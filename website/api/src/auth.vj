@@ -1,0 +1,137 @@
+import clock from "std.clock"
+import crypto from "std.crypto"
+import db from "std.db"
+import http from "std.http"
+import strings from "std.string"
+import { Database, SqlValue } from "std.db"
+import { JsonValue } from "std.jsonValue"
+import { Action, Context, Header, Next, Outcome, Request } from "backendBoot"
+import { empty, headerValue, problem, requestObject, response, stringValue, textField } from "./http"
+
+export struct AdminConfig {
+    username: string,
+    passwordHash: string,
+    secureCookie: bool,
+    origin: string,
+}
+
+const cookieName: string = "vj_website_session"
+const sessionSeconds: int = 28800
+const tokenCharacters: string = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+
+export func validPasswordHash(hash: string) -> bool {
+    if strings.len(hash) != 60 { return false }
+    let variant = strings.substring(hash, 0, 4)
+    let cost = strings.substring(hash, 4, 7)
+    return (variant == "$2a$" || variant == "$2b$" || variant == "$2y$") &&
+        (cost == "10$" || cost == "11$" || cost == "12$" || cost == "13$" || cost == "14$") &&
+        strings.allAsciiIn(strings.substring(hash, 7, 60),
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789./")
+}
+
+export async func applyCredentials(database: Database, config: AdminConfig) -> void {
+    let credentials = [SqlValue::String(config.username), SqlValue::String(config.passwordHash)]
+    let writes = await db.executeBatchOrNull(database, [
+        "DELETE FROM admin_sessions WHERE NOT EXISTS (SELECT 1 FROM admin_credentials WHERE id = 1 AND username = ? AND password_hash = ?)",
+        "INSERT INTO admin_credentials VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET username = excluded.username, password_hash = excluded.password_hash",
+    ], [credentials, credentials])
+    if writes == null { throw "Unable to configure website administrator" }
+}
+
+func sessionToken(request: Request) -> string {
+    let prefix = cookieName + "="
+    for part in strings.split(headerValue(request, "cookie"), ";") {
+        let field = strings.trim(part)
+        if strings.startsWith(field, prefix) {
+            let token = strings.substring(field, strings.len(prefix), strings.len(field))
+            if strings.len(token) == 43 && strings.allAsciiIn(token, tokenCharacters) { return token }
+        }
+    }
+    return ""
+}
+
+func sessionCookie(config: AdminConfig, token: string, age: int) -> Header {
+    let attributes = `Path=/api/admin; HttpOnly; SameSite=Strict; Max-Age=${age}`
+    mut secure = ""
+    if config.secureCookie { secure = "; Secure" }
+    return Header { name: "set-cookie", value: `${cookieName}=${token}; ${attributes}${secure}` }
+}
+
+func identity(config: AdminConfig) -> JsonValue {
+    return JsonValue::Object([textField("id", "admin"), textField("username", config.username)])
+}
+
+export async func sameOrigin(config: AdminConfig, context: Context, next: Next) -> Outcome {
+    let method = context.request.method
+    if method != "GET" && method != "HEAD" && method != "OPTIONS" {
+        let origin = headerValue(context.request, "origin")
+        mut expected = config.origin
+        if expected == "" { expected = "http://" + headerValue(context.request, "host") }
+        let fetchSite = headerValue(context.request, "sec-fetch-site")
+        if (origin != "" && origin != expected) ||
+            (fetchSite != "" && fetchSite != "same-origin" && fetchSite != "none") {
+            return problem(403, "cross_origin", "Use the website origin for administrator actions.")
+        }
+    }
+    return await next(Action::Continue(context))
+}
+
+export async func login(database: Database, config: AdminConfig, request: Request) -> Outcome {
+    let input = requestObject(request)
+    let username = stringValue(input, "username")
+    let password = stringValue(input, "password")
+    if username == null || password == null {
+        return problem(400, "invalid_input", "Enter a username and password in a JSON object.")
+    }
+    let enteredPassword = password ?? ""
+    if enteredPassword == "" || strings.byteLen(enteredPassword) > 72 {
+        return problem(401, "invalid_credentials", "The username or password is incorrect.")
+    }
+    let forwardedClient = headerValue(request, "x-real-ip")
+    mut clientAddress = request.remoteAddress
+    if forwardedClient != "" { clientAddress = forwardedClient }
+    let attempt = http.rateLimitConsume("website-admin-login", clientAddress, 60000, 8)
+    if !attempt.allowed {
+        let retrySeconds = (attempt.retryAfterMilliseconds + 999) / 1000
+        return response(429, JsonValue::Object([
+            textField("error", "too_many_attempts"), textField("message", "Try signing in again in a minute."),
+        ]), [Header { name: "retry-after", value: strings.fromInt(retrySeconds) }])
+    }
+    let verified = await crypto.bcryptVerify(enteredPassword, config.passwordHash)
+    if !verified || (username ?? "") != config.username {
+        return problem(401, "invalid_credentials", "The username or password is incorrect.")
+    }
+    let token = crypto.randomToken(32)
+    let now = clock.now()
+    let saved = await db.executeBatchOrNull(database, [
+        "DELETE FROM admin_sessions WHERE expires_at <= ? OR token = ?",
+        "INSERT INTO admin_sessions (token, expires_at) VALUES (?, ?)",
+    ], [
+        [SqlValue::Integer(now), SqlValue::String(sessionToken(request))],
+        [SqlValue::String(token), SqlValue::Integer(now + sessionSeconds)],
+    ])
+    if saved == null { throw "Unable to create website administrator session" }
+    return response(200, identity(config), [sessionCookie(config, token, sessionSeconds)])
+}
+
+export async func authenticate(database: Database, context: Context, next: Next) -> Outcome {
+    let token = sessionToken(context.request)
+    if token != "" {
+        let rows = await db.query(database, "SELECT 1 FROM admin_sessions WHERE token = ? AND expires_at > ?",
+            [SqlValue::String(token), SqlValue::Integer(clock.now())])
+        if rows.length > 0 { return await next(Action::Continue(context)) }
+    }
+    return problem(401, "authentication_required", "Sign in to continue.")
+}
+
+export async func session(config: AdminConfig) -> Outcome {
+    return response(200, identity(config), [])
+}
+
+export async func logout(database: Database, config: AdminConfig, request: Request) -> Outcome {
+    let token = sessionToken(request)
+    if token != "" {
+        let _ = await db.execute(database, "DELETE FROM admin_sessions WHERE token = ?", [SqlValue::String(token)])
+    }
+    return empty([sessionCookie(config, "", 0)])
+}

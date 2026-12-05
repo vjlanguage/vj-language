@@ -1,0 +1,442 @@
+const assert = require('node:assert/strict')
+const { readFile, writeFile, mkdir, mkdtemp, rm } = require('node:fs/promises')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
+const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright')
+
+const origin = process.env.ADMIN_ORIGIN
+const password = process.env.ADMIN_PASSWORD
+const ossOrigin = process.env.OSS_FIXTURE_ORIGIN
+const evidence = process.env.ADMIN_EVIDENCE_DIRECTORY
+assert.ok(origin && password && ossOrigin, 'Provide an isolated website origin, editor password, and TLS OSS fixture origin.')
+
+const heading = (page, name) => page.getByRole('heading', { name, exact: true })
+const button = (root, name) => root.getByRole('button', { name, exact: true })
+const field = (root, name) => root.getByLabel(name, { exact: true })
+const link = (root, name) => root.getByRole('link', { name, exact: true })
+const adminUrl = (path) => origin + '/admin' + path
+const apiUrl = (path) => origin + '/api' + path
+const fixturePut = (url) => url.origin === ossOrigin && url.searchParams.has('x-oss-signature') && url.pathname.includes('/staging/')
+
+function deferred() {
+  let resolve
+  const promise = new Promise((done) => { resolve = done })
+  return { promise, resolve }
+}
+
+async function screenshot(page, name) {
+  if (!evidence) return
+  await mkdir(evidence, { recursive: true })
+  await page.screenshot({ path: join(evidence, name), fullPage: true })
+}
+
+async function signIn(page) {
+  await heading(page, 'Sign in').waitFor()
+  await field(page, 'Username').fill('editor')
+  await field(page, 'Password').fill(password)
+  await button(page, 'Sign in').click()
+}
+
+async function publishedHome(page, reader) {
+  await page.goto(adminUrl('/pages'))
+  await signIn(page)
+  await heading(page, 'Pages').waitFor()
+  await link(page, 'Edit / in English').waitFor()
+  assert.equal(await page.getByRole('link', { name: /^Edit .* in English$/ }).count(), 11)
+  assert.equal(await page.getByRole('link', { name: /^Edit .* in 简体中文$/ }).count(), 11)
+  const variants = await page.locator('main a[href^="/admin/pages/"]').evaluateAll((links) => links.map((link) => link.href))
+  assert.equal(variants.length, 22)
+  await screenshot(page, 'admin-pages-desktop.png')
+  for (const variant of variants) {
+    await page.goto(variant)
+    await heading(page, 'Hero').waitFor()
+    assert.equal(await page.getByRole('alert').count(), 0)
+  }
+  await page.goto(adminUrl('/pages'))
+  await link(page, 'Edit / in English').click()
+  const hero = page.locator('section').filter({ has: heading(page, 'Hero') }).last()
+  const title = field(hero, 'Title')
+  await title.fill('Managed homepage title')
+  await page.getByText('Priorities', { exact: true }).click()
+  const priorities = page.locator('details').filter({ has: page.locator('summary', { hasText: /^Priorities$/ }) })
+  await button(priorities, 'Add card').click()
+  const added = priorities.getByRole('listitem').last()
+  await field(added, 'Title').fill('Managed priority card')
+  await field(added, 'Description').fill('Published from the Pages console.')
+  await button(priorities, 'Move card 3 up').click()
+  await button(page, 'Preview changes').click()
+  await heading(page, 'Managed homepage title').waitFor()
+  await heading(page, 'Managed priority card').waitFor()
+  const existing = await reader.request.get(apiUrl('/public/pages/home/en'))
+  assert.notEqual((await existing.json()).hero.title, 'Managed homepage title')
+  await button(page, 'Publish page').click()
+  await page.getByText('Page published.', { exact: true }).waitFor()
+
+  await reader.goto(origin + '/')
+  await heading(reader, 'Managed homepage title').waitFor()
+  const priorityCards = await reader.locator('article h2').allTextContents()
+  assert.equal(priorityCards[1], 'Managed priority card')
+
+  await button(page, 'Back to editor').click()
+  await link(page, '简体中文').click()
+  const homeZh = apiUrl('/admin/pages/home/zh')
+  const staleReadCaptured = deferred()
+  const releaseRead = deferred()
+  await field(hero, 'Title').fill('网站后台发布的中文标题')
+  await page.route(homeZh, async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const oldResponse = await route.fetch()
+    staleReadCaptured.resolve()
+    await releaseRead.promise
+    await route.fulfill({ response: oldResponse }).catch(() => {})
+  })
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await staleReadCaptured.promise
+  const save = page.waitForResponse((response) => response.url() === homeZh && response.request().method() === 'PUT')
+  await button(page, 'Publish page').click()
+  assert.equal((await save).status(), 200)
+  await page.getByText('Unpublished changes', { exact: true }).waitFor({ state: 'hidden' })
+  releaseRead.resolve()
+  await page.unroute(homeZh)
+  assert.equal(await field(hero, 'Title').inputValue(), '网站后台发布的中文标题')
+  await reader.evaluate(() => localStorage.setItem('i18nextLng', 'zh'))
+  await reader.reload()
+  await heading(reader, '网站后台发布的中文标题').waitFor()
+  await reader.evaluate(() => localStorage.setItem('i18nextLng', 'en'))
+  console.log('PASS localized page editors, card order, preview isolation, and late GET after publish')
+}
+
+async function siteAndDestinations(page, reader) {
+  await link(page, 'Site settings').click()
+  const siteName = field(page, 'Site name')
+  await siteName.fill('Managed VJ site title')
+  const siteEn = apiUrl('/admin/site/en')
+  await page.route(siteEn, (route) => route.abort('failed'))
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await page.getByRole('alert').getByText('Could not reach the website API.').waitFor()
+  assert.equal(await siteName.inputValue(), 'Managed VJ site title')
+  await page.unroute(siteEn)
+  await button(page, 'Try again').click()
+  await page.getByRole('alert').waitFor({ state: 'hidden' })
+  assert.equal(await siteName.inputValue(), 'Managed VJ site title')
+  await button(page, 'Save settings').click()
+  await page.getByText('Site settings saved.', { exact: true }).waitFor()
+  await reader.reload()
+  await reader.locator('header').getByText('Managed VJ site title', { exact: true }).waitFor()
+
+  await link(page, 'Destinations').click()
+  const repository = page.locator('details').filter({ has: page.getByText('repository', { exact: true }) })
+  await repository.locator('summary').click()
+  const previous = await field(repository, 'Destination URL').inputValue()
+  const managed = 'https://example.com/vj-cms-repository'
+  await field(repository, 'Destination URL').fill(managed)
+  await button(repository, 'Save destination').click()
+  await page.getByText('Destination saved.', { exact: true }).last().waitFor()
+  await reader.reload()
+  await reader.locator(`header a[href="${managed}"]`).first().waitFor()
+  assert.ok(await reader.locator(`main a[href="${managed}"]`).count())
+  assert.ok(await reader.locator(`footer a[href="${managed}"]`).count())
+
+  const settings = await (await reader.request.get(apiUrl('/public/site/en'))).json()
+  await reader.setViewportSize({ width: 390, height: 844 })
+  await button(reader, settings.menuLabels.open).click()
+  await reader.locator(`header a[href="${managed}"]`).filter({ visible: true }).waitFor()
+  await reader.setViewportSize({ width: 1365, height: 900 })
+
+  await field(repository, 'Visible on the website').uncheck()
+  const hide = page.waitForResponse((response) => response.url() === apiUrl('/admin/destinations/repository') && response.request().method() === 'PUT')
+  await button(repository, 'Save destination').click()
+  assert.equal((await hide).status(), 200)
+  await reader.reload()
+  await reader.locator('header').getByText('Managed VJ site title', { exact: true }).waitFor()
+  assert.equal(await reader.locator(`a[href="${managed}"]`).count(), 0)
+  await field(repository, 'Destination URL').fill(previous)
+  await field(repository, 'Visible on the website').check()
+  const restore = page.waitForResponse((response) => response.url() === apiUrl('/admin/destinations/repository') && response.request().method() === 'PUT')
+  await button(repository, 'Save destination').click()
+  assert.equal((await restore).status(), 200)
+  console.log('PASS site edit survives API retry; shared destination updates desktop, mobile, Home, and footer')
+}
+
+async function upload(page, path, kind) {
+  await field(page, 'Resource type').selectOption(kind)
+  await field(page, 'File').setInputFiles(path)
+  const completed = page.waitForResponse((response) => response.request().method() === 'POST'
+    && /\/api\/admin\/assets\/[^/]+\/complete$/.test(response.url()))
+  await button(page, 'Upload file').click()
+  const response = await completed
+  assert.equal(response.status(), 200)
+  await button(page, 'Upload file').waitFor()
+  return response.json()
+}
+
+async function uploadWhileFirstListIsPending(page, work) {
+  const filename = 'asset-before-first-list.txt'
+  const path = join(work, filename)
+  await writeFile(path, 'Upload while the resource list is loading.')
+  const assetsUrl = apiUrl('/admin/assets')
+  const firstRead = deferred()
+  const deliverRead = deferred()
+  let held = false
+  const holdFirstRead = async (route) => {
+    if (route.request().method() !== 'GET' || held) return route.continue()
+    held = true
+    const stale = await route.fetch()
+    assert.equal(stale.status(), 200)
+    firstRead.resolve()
+    await deliverRead.promise
+    await route.fulfill({ response: stale }).catch(() => {})
+  }
+  await page.route(assetsUrl, holdFirstRead)
+  try {
+    await page.goto(adminUrl('/resources'))
+    await firstRead.promise
+    await page.getByText('Loading resources…', { exact: true }).waitFor()
+    await upload(page, path, 'media')
+    const asset = page.getByRole('listitem').filter({ has: heading(page, filename) })
+    await asset.getByText('Ready', { exact: true }).waitFor()
+    await page.getByText('Loading resources…', { exact: true }).waitFor({ state: 'hidden' })
+  } finally {
+    deliverRead.resolve()
+    await page.unroute(assetsUrl, holdFirstRead)
+  }
+  console.log('PASS completing an upload while the first list read is held refreshes the resource list')
+}
+
+async function resourcesAndRelease(page, reader, work) {
+  const filename = 'vj-v9.8.7-rc.1-macos-aarch64.tar.gz'
+  const binaryPath = join(work, filename)
+  const bytes = Buffer.alloc(256 * 1024, 'VJ website browser TLS fixture\n')
+  await writeFile(binaryPath, bytes)
+  await link(page, 'Resource library').click()
+  const failFirstPut = (route) => route.request().method() === 'PUT' ? route.abort('failed') : route.continue()
+  await page.route(fixturePut, failFirstPut)
+  await field(page, 'Resource type').selectOption('bundle')
+  await field(page, 'File').setInputFiles(binaryPath)
+  await button(page, 'Upload file').click()
+  await page.getByRole('alert').getByText('Could not upload the file to object storage.').waitFor()
+  await page.unroute(fixturePut, failFirstPut)
+  const bundleResponse = page.waitForResponse((response) => response.request().method() === 'POST'
+    && /\/api\/admin\/assets\/[^/]+\/complete$/.test(response.url()) && response.ok())
+  await button(page, 'Retry upload').click()
+  const bundle = await (await bundleResponse).json()
+  await page.getByText(filename + ' is ready.', { exact: true }).waitFor()
+  const firstManifestPath = join(work, 'first', 'SHA256SUMS')
+  const secondManifestPath = join(work, 'second', 'SHA256SUMS')
+  await mkdir(join(work, 'first'))
+  await mkdir(join(work, 'second'))
+  await writeFile(firstManifestPath, 'Build one checksum fixture.')
+  await writeFile(secondManifestPath, 'Build two checksum fixture.')
+  const firstManifest = await upload(page, firstManifestPath, 'checksum-manifest')
+  const secondManifest = await upload(page, secondManifestPath, 'checksum-manifest')
+
+  await link(page, 'Releases').click()
+  await link(page, 'New release').click()
+  await field(page, 'Version').fill('v9.8.7-rc.1')
+  const slug = 'browser-release-rc-1'
+  await field(page, 'Release slug').fill(slug)
+  const en = page.getByRole('region', { name: 'English release notes' })
+  const zh = page.getByRole('region', { name: '简体中文 release notes' })
+  await field(en, 'Title').fill('Browser candidate release')
+  await field(en, 'Notes (Markdown)').fill('Fixture **candidate** notes.')
+  await field(zh, 'Title').fill('浏览器验证候选版本')
+  await field(zh, 'Notes (Markdown)').fill('浏览器验证说明。')
+  await field(page, 'Attach a verified file').selectOption({ label: `${filename} · ${bundle.id.slice(0, 8)}` })
+  await button(page, 'Save draft').click()
+  await heading(page, 'Edit release').waitFor()
+  assert.equal((await reader.request.get(apiUrl('/public/releases/' + slug))).status(), 404)
+  await button(page, 'Publish release').click()
+  await button(page, 'Withdraw release').waitFor()
+  await screenshot(page, 'admin-release-desktop.png')
+
+  await reader.goto(origin + '/download')
+  const publicFile = reader.getByRole('link', { name: new RegExp(filename) })
+  await publicFile.waitFor()
+  const artifactRoute = await publicFile.getAttribute('href')
+  const downloadEvent = reader.waitForEvent('download')
+  await publicFile.click()
+  const downloaded = await downloadEvent
+  assert.equal(downloaded.suggestedFilename(), filename)
+  assert.deepEqual(await readFile(await downloaded.path()), bytes)
+
+  await reader.goto(origin + '/releases/' + slug)
+  await heading(reader, 'Browser candidate release').waitFor()
+  assert.equal(await publicFile.getAttribute('href'), artifactRoute)
+  await reader.evaluate(() => localStorage.setItem('i18nextLng', 'zh'))
+  await reader.reload()
+  await heading(reader, '浏览器验证候选版本').waitFor()
+  await reader.evaluate(() => localStorage.setItem('i18nextLng', 'en'))
+
+  await link(page, 'Resource library').first().click()
+  const ready = page.getByRole('listitem').filter({ has: heading(page, filename) })
+    .filter({ has: page.getByText('Ready', { exact: true }) })
+  await button(ready, 'Delete ' + filename).click()
+  const dialog = page.getByRole('alertdialog')
+  await button(dialog, 'Delete resource').click()
+  await dialog.getByRole('alert').getByText('Remove this asset from its releases and pages before deleting it.').waitFor()
+  await button(dialog, 'Cancel').click()
+
+  await link(page, 'Releases').click()
+  await link(page, 'Edit v9.8.7-rc.1').click()
+  await button(page, 'Withdraw release').click()
+  await button(page, 'Publish release').waitFor()
+  assert.equal((await reader.request.get(origin + artifactRoute)).status(), 404)
+  const downloads = reader.waitForResponse((response) => response.url().includes('/api/public/downloads/toolchain'))
+  await reader.goto(origin + '/download')
+  assert.deepEqual((await (await downloads).json()).items, [])
+  assert.equal(await publicFile.count(), 0)
+  console.log('PASS upload failure and retry, localized release, byte-exact download, referenced deletion and withdrawal')
+
+  for (const label of ['Product', 'Channel', 'Version', 'Release slug']) {
+    assert.equal(await field(page, label).isDisabled(), true)
+  }
+  await button(page, 'Detach macos-aarch64').click()
+  const picker = field(page, 'Attach a verified file')
+  await picker.selectOption(bundle.id)
+  const manifestOptions = picker.locator('option').filter({ hasText: 'SHA256SUMS' })
+  assert.deepEqual((await manifestOptions.allTextContents()).sort(), [firstManifest, secondManifest]
+    .map((asset) => `SHA256SUMS · ${asset.id.slice(0, 8)}`).sort())
+  await picker.selectOption(firstManifest.id)
+  const releaseUrl = apiUrl('/admin/releases/' + page.url().split('/').at(-1))
+  const saved = page.waitForResponse((response) => response.url() === releaseUrl && response.request().method() === 'PUT')
+  await button(page, 'Save changes').click()
+  const withdrawnUpdate = await saved
+  assert.equal(withdrawnUpdate.status(), 200)
+  const updated = await withdrawnUpdate.json()
+  assert.equal(updated.status, 'withdrawn')
+  assert.equal(updated.version, 'v9.8.7-rc.1')
+  assert.ok(updated.assets.some(({ assetId }) => assetId === firstManifest.id))
+
+  await link(page, 'Releases').last().click()
+  await link(page, 'New release').click()
+  await field(page, 'Version').fill('v9.8.8-rc.1')
+  await field(page, 'Release slug').fill('browser-next-release-rc-1')
+  await field(en, 'Title').fill('Next browser candidate release')
+  await field(en, 'Notes (Markdown)').fill('Second release with a separate manifest.')
+  await picker.locator(`option[value="${secondManifest.id}"]`).waitFor({ state: 'attached' })
+  assert.deepEqual(await manifestOptions.evaluateAll((options) => options.map((option) => option.value)), [secondManifest.id])
+  await picker.selectOption(secondManifest.id)
+  const created = page.waitForResponse((response) => response.url() === apiUrl('/admin/releases') && response.request().method() === 'POST')
+  await button(page, 'Save draft').click()
+  const nextRelease = await created
+  assert.equal(nextRelease.status(), 201)
+  assert.deepEqual((await nextRelease.json()).assets.map(({ assetId }) => assetId), [secondManifest.id])
+  console.log('PASS withdrawn identity stays locked, its attachments remain editable, and each release gets its own SHA256SUMS')
+}
+
+async function extensionVersion(page, reader, work) {
+  const filename = 'vj-language-9.8.7.vsix'
+  const path = join(work, filename)
+  const duplicateDirectory = join(work, 'replacement')
+  const duplicatePath = join(duplicateDirectory, filename)
+  await mkdir(duplicateDirectory)
+  await writeFile(path, 'VSIX byte fixture')
+  await writeFile(duplicatePath, 'Replacement VSIX byte fixture')
+  await link(page, 'Resource library').first().click()
+  const original = await upload(page, path, 'vsix')
+  const replacement = await upload(page, duplicatePath, 'vsix')
+  await link(page, 'Releases').click()
+  await link(page, 'New release').click()
+  await field(page, 'Product').selectOption('vscode')
+  await field(page, 'Channel').selectOption('production')
+  await field(page, 'Version').fill('9.8.7')
+  await field(page, 'Release slug').fill('browser-extension')
+  const notes = page.getByRole('region', { name: 'English release notes' })
+  await field(notes, 'Title').fill('Browser VSIX version')
+  await field(notes, 'Notes (Markdown)').fill('Fixture extension version notes.')
+  const picker = field(page, 'Attach a verified file')
+  const replacementLabel = `${filename} · ${replacement.id.slice(0, 8)}`
+  await picker.locator(`option[value="${replacement.id}"]`).waitFor({ state: 'attached' })
+  const options = picker.locator('option').filter({ hasText: filename })
+  assert.deepEqual((await options.allTextContents()).sort(), [
+    `${filename} · ${original.id.slice(0, 8)}`, replacementLabel,
+  ].sort())
+  await picker.selectOption({ label: replacementLabel })
+  await button(page, 'Save draft').click()
+  await heading(page, 'Edit release').waitFor()
+  await button(page, 'Publish release').click()
+  await button(page, 'Withdraw release').waitFor()
+  await reader.goto(origin + '/vscode-vj')
+  const file = reader.getByRole('link', { name: filename, exact: true })
+  await file.waitFor()
+  assert.equal(await file.getAttribute('href'), `/api/public/releases/browser-extension/assets/${replacement.id}`)
+  console.log('PASS duplicate VSIX filenames show distinct IDs and the release serves the selected replacement')
+}
+
+async function sessionOwnedUpload(page, work) {
+  const path = join(work, 'session-ownership.txt')
+  await writeFile(path, 'The old session owns this asset reservation.')
+  await page.goto(adminUrl('/resources'))
+  const staged = deferred()
+  const release = deferred()
+  const delivered = deferred()
+  let completions = 0
+  const track = (request) => {
+    if (request.method() === 'POST' && /\/api\/admin\/assets\/[^/]+\/complete$/.test(request.url())) completions += 1
+  }
+  page.on('request', track)
+  await page.route(fixturePut, async (route) => {
+    if (route.request().method() !== 'PUT') return route.continue()
+    try {
+      const response = await route.fetch()
+      assert.equal(response.status(), 200)
+      staged.resolve()
+      await release.promise
+      await route.fulfill({ response }).catch(() => {})
+    } finally {
+      delivered.resolve()
+    }
+  })
+  await field(page, 'File').setInputFiles(path)
+  await button(page, 'Upload file').click()
+  await staged.promise
+  await button(page, 'Sign out').click()
+  await signIn(page)
+  await heading(page, 'Resource library').waitFor()
+  release.resolve()
+  await delivered.promise
+  await page.unroute(fixturePut)
+  await page.reload()
+  const row = page.getByRole('listitem').filter({ has: heading(page, 'session-ownership.txt') })
+  await row.getByText('Pending', { exact: true }).waitFor()
+  assert.equal(completions, 0)
+  assert.equal(await page.getByText('session-ownership.txt is ready.', { exact: true }).count(), 0)
+  page.off('request', track)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await screenshot(page, 'admin-library-mobile.png')
+  console.log('PASS logout retires a staged old upload without completing it under the new cookie')
+}
+
+async function main() {
+  const work = await mkdtemp(join(tmpdir(), 'website-admin-browser-'))
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true })
+  const context = await browser.newContext({ viewport: { width: 1365, height: 900 }, ignoreHTTPSErrors: true })
+  const page = await context.newPage()
+  const reader = await context.newPage()
+  page.setDefaultTimeout(12000)
+  reader.setDefaultTimeout(12000)
+  const errors = []
+  for (const tab of [page, reader]) tab.on('pageerror', (error) => errors.push(error.message))
+
+  try {
+    await publishedHome(page, reader)
+    await siteAndDestinations(page, reader)
+    await uploadWhileFirstListIsPending(page, work)
+    await resourcesAndRelease(page, reader, work)
+    await extensionVersion(page, reader, work)
+    await sessionOwnedUpload(page, work)
+    assert.deepEqual(errors, [])
+  } catch (error) {
+    console.error('Admin UI:', page.url(), await page.locator('body').innerText())
+    console.error('Public UI:', reader.url(), await reader.locator('body').innerText())
+    throw error
+  } finally {
+    await browser.close()
+    await rm(work, { recursive: true, force: true })
+  }
+}
+
+main().catch((error) => {
+  console.error(error)
+  process.exitCode = 1
+})

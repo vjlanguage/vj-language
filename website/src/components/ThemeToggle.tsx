@@ -3,7 +3,7 @@ import { Moon, Sun } from 'lucide-react'
 import { Button } from './ui/button'
 import { useTheme } from '../lib/use-theme'
 
-const ThemeToggle: React.FC = () => {
+const ThemeToggle: React.FC<{ label: string }> = ({ label }) => {
   const { theme, setTheme } = useTheme()
 
   const toggleTheme = () => {
@@ -16,7 +16,8 @@ const ThemeToggle: React.FC = () => {
       size="sm"
       onClick={toggleTheme}
       className="h-9 w-9 p-0"
-      title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
+      title={label}
+      aria-label={label}
     >
       {theme === 'light' ? (
         <Moon className="h-4 w-4" />

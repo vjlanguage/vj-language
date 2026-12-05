@@ -1,0 +1,72 @@
+import json from "std.json"
+import strings from "std.string"
+import { JsonField, JsonValue } from "std.jsonValue"
+import { Header, Outcome, Request, Response } from "backendBoot"
+
+export func textField(key: string, value: string) -> JsonField {
+    return JsonField { key: key, value: JsonValue::String(value) }
+}
+
+export func response(status: int, value: JsonValue, extra: [Header]) -> Outcome {
+    mut headers = [
+        Header { name: "content-type", value: "application/json; charset=utf-8" },
+        Header { name: "cache-control", value: "no-store" },
+        Header { name: "x-content-type-options", value: "nosniff" },
+    ]
+    for header in extra { headers.append(header) }
+    return Outcome::Respond(Response {
+        status: status, body: json.stringifyValue(value), headers: headers,
+        filePath: "", removeFileAfterOpen: false,
+    })
+}
+
+export func empty(extra: [Header]) -> Outcome {
+    mut headers = [Header { name: "cache-control", value: "no-store" }]
+    for header in extra { headers.append(header) }
+    return Outcome::Respond(Response {
+        status: 204, body: "", headers: headers, filePath: "", removeFileAfterOpen: false,
+    })
+}
+
+export func redirect(location: string) -> Outcome {
+    return Outcome::Respond(Response {
+        status: 307, body: "", headers: [
+            Header { name: "cache-control", value: "no-store" },
+            Header { name: "location", value: location },
+            Header { name: "referrer-policy", value: "no-referrer" },
+        ],
+        filePath: "", removeFileAfterOpen: false,
+    })
+}
+
+export func problem(status: int, code: string, message: string) -> Outcome {
+    return response(status, JsonValue::Object([
+        textField("error", code), textField("message", message),
+    ]), [])
+}
+
+export func headerValue(request: Request, name: string) -> string {
+    for header in request.headers {
+        if strings.toLower(header.name) == name { return header.value }
+    }
+    return ""
+}
+
+export func requestObject(request: Request) -> JsonValue {
+    let mediaType = strings.split(strings.toLower(headerValue(request, "content-type")), ";")
+    if strings.trim(mediaType[0]) != "application/json" || !json.isValid(request.body) {
+        return JsonValue::Null
+    }
+    let body = json.parseValue(request.body)
+    match body {
+        JsonValue::Object(_) => { return body },
+        _ => { return JsonValue::Null },
+    }
+}
+
+export func stringValue(body: JsonValue, key: string) -> string? {
+    match json.objectGet(body, key) {
+        JsonValue::String(value) => { return value },
+        _ => { return null },
+    }
+}

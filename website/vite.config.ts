@@ -6,6 +6,11 @@ import tailwindcss from "@tailwindcss/vite"
 export default defineConfig({
   base: process.env.VITE_BASE_PATH || '/',
   plugins: [react(), tailwindcss()],
+  server: {
+    proxy: {
+      '/api/public/': process.env.VJ_WEBSITE_API_TARGET || 'http://127.0.0.1:8787',
+    },
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

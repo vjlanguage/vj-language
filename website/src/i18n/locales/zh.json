@@ -1,97 +1,16 @@
 {
-  "nav": {
-    "features": "语言特性",
-    "gettingStarted": "快速开始",
-    "examples": "代码示例",
-    "download": "下载",
-    "github": "GitHub",
-    "language": "语言",
-    "openMenu": "打开导航",
-    "closeMenu": "关闭导航"
+  "content": {
+    "loading": "正在加载内容…",
+    "unavailable": "网站内容暂时无法加载。"
   },
-  "hero": {
-    "badge": "Stage 10 公开网站定位收口中",
-    "title": "问剑编程语言",
-    "subtitle": "围绕真实 VJ 语言、vscode-vj 与 vjblog 产品表面的公开入口",
-    "getStarted": "打开快速开始",
-    "viewExamples": "查看示例",
-    "stable": "预发布线",
-    "license": "Apache 2.0 开源协议",
-    "crossPlatform": "跨平台"
-  },
-  "features": {
-    "title": "当前语言表面",
-    "subtitle": "从产品视角概括网站当前可以真实公开描述的语言与工具链表面。",
-    "lightningFast": {
-      "title": "闪电般快速",
-      "description": "通过 LLVM 后端进行 JIT 编译和原生代码生成，获得最佳性能。",
-      "badge": "性能"
-    },
-    "memorySafe": {
-      "title": "内存安全",
-      "description": "分代垃圾回收器，支持可选的手动内存管理。",
-      "badge": "安全性"
-    },
-    "modernSyntax": {
-      "title": "现代语法",
-      "description": "简洁表达的语法，支持模式匹配和泛型。",
-      "badge": "开发体验"
-    },
-    "asyncAwait": {
-      "title": "诚实的开放袋",
-      "description": "JSON 形 `object` 袋与 `JsonValue` 线型，不开 soft any→T 口子。",
-      "badge": "类型诚实"
-    },
-    "crossPlatform": {
-      "title": "跨平台",
-      "description": "支持 Linux、macOS、Windows，可编译为 WebAssembly。",
-      "badge": "可移植性"
-    },
-    "unicodeFirst": {
-      "title": "Unicode 优先",
-      "description": "原生 Unicode 支持，包括中文变量名和标识符。",
-      "badge": "国际化"
-    }
+  "editorial": {
+    "loading": "正在加载发布内容…",
+    "loadError": "发布内容暂时无法加载。",
+    "retry": "重试"
   },
   "code": {
-    "title": "语法快照",
-    "subtitle": "面向公开入口展示当前 VJ 语法表面的快速样例。",
-    "filename": "斐波那契.vj"
-  },
-  "performance": {
-    "title": "性能至关重要",
-    "fasterThanPython": "比 Python 快",
-    "cPerformance": "C 语言性能",
-    "coldStartTime": "冷启动时间"
-  },
-  "cta": {
-    "title": "从真实公开入口开始",
-    "subtitle": "先使用当前安装、发布、文档和博客入口，再扩大发布叙事。",
-    "download": "下载问剑",
-    "viewOnGithub": "在 GitHub 查看"
-  },
-  "footer": {
-    "description": "围绕真实 VJ 语言、vscode-vj 与 vjblog 产品状态对齐的公开网站。",
-    "documentation": "文档",
-    "gettingStarted": "快速开始",
-    "languageFeatures": "语言特性",
-    "codeExamples": "代码示例",
-    "apiReference": "API 参考",
-    "community": "社区",
-    "github": "GitHub",
-    "contributing": "贡献代码",
-    "reportIssues": "反馈问题",
-    "discussions": "讨论",
-    "resources": "资源",
-    "download": "下载",
-    "blog": "博客",
-    "roadmap": "路线图",
-    "releaseNotes": "版本说明",
-    "copyright": "© 2026 问剑编程语言",
-    "madeWith": "以真实产品状态为准"
-  },
-  "common": {
-    "comingSoon": "敬请期待"
-  },
-  "historicalPage": "本页保留早期产品资料。VJ 源码目前为私有，页面中的版本、安装和特性说明对应当时的项目范围。"
+    "copy": "复制代码",
+    "copied": "已复制",
+    "copyFailed": "复制代码失败"
+  }
 }

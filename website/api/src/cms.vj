@@ -1,0 +1,248 @@
+import boot from "backendBoot"
+import db from "std.db"
+import json from "std.json"
+import validation from "./cmsValidation"
+import values from "./values"
+import { seedData } from "./cmsSeeds"
+import { empty, problem, requestObject, response, textField } from "./http"
+import { Context, Next, Outcome, Router } from "backendBoot"
+import { Database, SqlValue } from "std.db"
+import { JsonField, JsonValue } from "std.jsonValue"
+
+func seeds() -> JsonValue {
+    return json.parseValue(seedData())
+}
+
+func notFound() -> Outcome {
+    return problem(404, "not_found", "The requested content does not exist.")
+}
+
+async func insertDocument(database: Database, id: string, value: JsonValue) -> void {
+    let _ = await db.execute(database, "INSERT INTO cms_documents (id, locale, content) VALUES (?, ?, ?) ON CONFLICT (id, locale) DO NOTHING",
+        [SqlValue::String(id), SqlValue::String(json.objectGetString(value, "locale")), SqlValue::String(json.stringifyValue(value))])
+}
+
+export async func initialize(database: Database) -> void {
+    let _ = await db.execute(database, "CREATE TABLE IF NOT EXISTS cms_documents (id TEXT NOT NULL, locale TEXT NOT NULL CHECK (locale IN ('en','zh')), content TEXT NOT NULL, PRIMARY KEY (id, locale))", [])
+    let _ = await db.execute(database, "CREATE TABLE IF NOT EXISTS cms_destinations (id TEXT PRIMARY KEY NOT NULL, url TEXT NOT NULL, enabled INTEGER NOT NULL CHECK (enabled IN (0,1)), new_tab INTEGER NOT NULL CHECK (new_tab IN (0,1)))", [])
+    let _ = await db.execute(database, "CREATE TABLE IF NOT EXISTS cms_seed_versions (version INTEGER PRIMARY KEY)", [])
+    let done = await db.query(database, "SELECT version FROM cms_seed_versions WHERE version = 1", [])
+    if done.length > 0 { return }
+    let initial = seeds()
+    for page in values.array(json.objectGet(initial, "pages")) {
+        await insertDocument(database, json.objectGetString(page, "id"), page)
+    }
+    let settings = await db.query(database, "SELECT site_name, description FROM site_settings WHERE id = 1", [])
+    for site in values.array(json.objectGet(initial, "sites")) {
+        mut current = site
+        if settings.length > 0 {
+            let setting = settings[0]
+            let name = values.text(setting[0])
+            let description = values.text(setting[1])
+            if name != "" { current = json.objectSet(current, "siteName", JsonValue::String(name)) }
+            if description != "" { current = json.objectSet(current, "description", JsonValue::String(description)) }
+        }
+        await insertDocument(database, "site", current)
+    }
+    for destination in values.array(json.objectGet(initial, "destinations")) {
+        let _ = await db.execute(database, "INSERT INTO cms_destinations (id, url, enabled, new_tab) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
+            destinationParameters(destination))
+    }
+    let _ = await db.execute(database, "INSERT INTO cms_seed_versions (version) VALUES (1) ON CONFLICT DO NOTHING", [])
+}
+
+func destinationParameters(input: JsonValue) -> [SqlValue] {
+    mut enabled = 0
+    mut newTab = 0
+    if json.objectGetBool(input, "enabled") { enabled = 1 }
+    if json.objectGetBool(input, "newTab") { newTab = 1 }
+    return [
+        SqlValue::String(json.objectGetString(input, "id")), SqlValue::String(json.objectGetString(input, "url")),
+        SqlValue::Integer(enabled), SqlValue::Integer(newTab),
+    ]
+}
+
+func destinationJson(row: [SqlValue]) -> JsonValue {
+    return JsonValue::Object([
+        textField("id", values.text(row[0])), textField("url", values.text(row[1])),
+        JsonField { key: "enabled", value: JsonValue::Bool(values.integer(row[2]) == 1) },
+        JsonField { key: "newTab", value: JsonValue::Bool(values.integer(row[3]) == 1) },
+    ])
+}
+
+async func destinations(database: Database) -> Outcome {
+    let rows = await db.query(database, "SELECT id, url, enabled, new_tab FROM cms_destinations ORDER BY id", [])
+    mut result: [JsonValue] = []
+    for row in rows { result.append(destinationJson(row)) }
+    return response(200, values.items(result), [])
+}
+
+async func destination(database: Database, context: Context) -> Outcome {
+    let rows = await db.query(database, "SELECT id, url, enabled, new_tab FROM cms_destinations WHERE id = ?",
+        [SqlValue::String(boot.parameter(context.parameters, "id"))])
+    if rows.length == 0 { return notFound() }
+    return response(200, destinationJson(rows[0]), [])
+}
+
+async func saveDestination(database: Database, context: Context, create: bool) -> Outcome {
+    let input = requestObject(context.request)
+    let id = json.objectGetString(input, "id")
+    if !validation.destination(input) || (!create && boot.parameter(context.parameters, "id") != id) {
+        return problem(400, "invalid_destination", "Supply a stable destination ID, an HTTPS URL and both link settings.")
+    }
+    let parameters = destinationParameters(input)
+    if create {
+        let inserted = await db.execute(database, "INSERT INTO cms_destinations (id, url, enabled, new_tab) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO NOTHING", parameters)
+        if inserted == 0 { return problem(409, "duplicate_destination", "This destination ID is already in use.") }
+        return response(201, input, [])
+    }
+    let updated = await db.execute(database, "UPDATE cms_destinations SET url = ?2, enabled = ?3, new_tab = ?4 WHERE id = ?1", parameters)
+    if updated == 0 { return notFound() }
+    return response(200, input, [])
+}
+
+async func deleteDestination(database: Database, context: Context) -> Outcome {
+    let changed = await db.execute(database, "DELETE FROM cms_destinations WHERE id = ?",
+        [SqlValue::String(boot.parameter(context.parameters, "id"))])
+    if changed == 0 { return notFound() }
+    return empty([])
+}
+
+func resolveAction(value: JsonValue, target: JsonValue, links: JsonValue, media: JsonValue) -> JsonValue {
+    let kind = json.objectGetString(target, "kind")
+    mut href = ""
+    mut newTab = false
+    if kind == "route" {
+        href = validation.route(json.objectGetString(target, "routeId"))
+    } else if kind == "anchor" {
+        href = "#" + json.objectGetString(target, "anchorId")
+    } else if kind == "external" {
+        let destination = json.objectGet(links, json.objectGetString(target, "destinationId"))
+        href = json.objectGetString(destination, "url")
+        newTab = json.objectGetBool(destination, "newTab")
+    } else if kind == "asset" {
+        let id = json.objectGetString(target, "assetId")
+        if json.objectHas(media, id) { href = `/api/public/assets/${id}` }
+    }
+    if href == "" { return value }
+    if json.objectHas(value, "openInNewTab") { newTab = json.objectGetBool(value, "openInNewTab") }
+    return json.objectSet(json.objectSet(value, "href", JsonValue::String(href)), "newTab", JsonValue::Bool(newTab))
+}
+
+func project(value: JsonValue, links: JsonValue, media: JsonValue) -> JsonValue {
+    match value {
+        JsonValue::Object(fields) => {
+            let target = json.objectGet(value, "target")
+            if json.nodeType(target) == "object" { return resolveAction(value, target, links, media) }
+            mut projected: [JsonField] = []
+            for field in fields {
+                projected.append(JsonField { key: field.key, value: project(field.value, links, media) })
+            }
+            return JsonValue::Object(projected)
+        },
+        JsonValue::Array(items) => {
+            mut projected: [JsonValue] = []
+            for item in items {
+                let current = project(item, links, media)
+                if !json.objectHas(current, "target") || json.objectHas(current, "href") { projected.append(current) }
+            }
+            return JsonValue::Array(projected)
+        },
+        _ => { return value },
+    }
+}
+
+func documentId(context: Context, site: bool) -> string {
+    if site { return "site" }
+    let page = boot.parameter(context.parameters, "page")
+    if validation.route(page) == "" { return "" }
+    return page
+}
+
+async func document(database: Database, site: bool, publicView: bool, context: Context) -> Outcome {
+    let id = documentId(context, site)
+    let locale = boot.parameter(context.parameters, "locale")
+    if id == "" || !values.locale(locale) { return notFound() }
+    let rows = await db.query(database, "SELECT content FROM cms_documents WHERE id = ? AND locale = ?",
+        [SqlValue::String(id), SqlValue::String(locale)])
+    if rows.length == 0 { return notFound() }
+    let row = rows[0]
+    let value = json.parseValue(values.text(row[0]))
+    if !publicView { return response(200, value, []) }
+    let destinations = await db.query(database, "SELECT id, url, enabled, new_tab FROM cms_destinations WHERE enabled = 1", [])
+    mut links: [JsonField] = []
+    for row in destinations {
+        links.append(JsonField { key: values.text(row[0]), value: destinationJson(row) })
+    }
+    let mediaRows = await db.query(database, "SELECT id FROM website_assets WHERE status = 'ready' AND kind = 'media'", [])
+    mut media: [JsonField] = []
+    for row in mediaRows {
+        media.append(JsonField { key: values.text(row[0]), value: JsonValue::Bool(true) })
+    }
+    return response(200, project(value, JsonValue::Object(links), JsonValue::Object(media)), [])
+}
+
+func pageSchema(seed: JsonValue, id: string, locale: string) -> JsonValue {
+    for page in values.array(json.objectGet(seed, "pages")) {
+        if json.objectGetString(page, "id") == id && json.objectGetString(page, "locale") == locale {
+            return page
+        }
+    }
+    return JsonValue::Null
+}
+
+async func saveDocument(database: Database, seed: JsonValue, site: bool, context: Context) -> Outcome {
+    let id = documentId(context, site)
+    let locale = boot.parameter(context.parameters, "locale")
+    if id == "" || !values.locale(locale) { return notFound() }
+    let input = requestObject(context.request)
+    mut valid = false
+    if site {
+        valid = validation.site(input, locale)
+    } else {
+        let schema = pageSchema(seed, id, locale)
+        valid = values.exists(schema) && validation.page(input, schema, id, locale)
+    }
+    if !valid {
+        return problem(400, "invalid_document", "Check the document identity, section types, text fields and action targets.")
+    }
+    let serialized = json.stringifyValue(input)
+    let rows = await db.query(database, "UPDATE cms_documents SET content = ?1 WHERE id = ?2 AND locale = ?3 AND NOT EXISTS (SELECT 1 FROM json_tree(?1) AS tree WHERE tree.key = 'target' AND tree.type = 'object' AND json_extract(tree.value, '$.kind') = 'asset' AND NOT EXISTS (SELECT 1 FROM website_assets AS a WHERE a.id = json_extract(tree.value, '$.assetId') AND a.kind = 'media' AND a.status = 'ready')) RETURNING id",
+        [SqlValue::String(serialized), SqlValue::String(id), SqlValue::String(locale)])
+    if rows.length == 0 { return problem(400, "invalid_reference", "Use a ready media asset in each file action.") }
+    return response(200, input, [])
+}
+
+async func pages(database: Database) -> Outcome {
+    let rows = await db.query(database, "SELECT id, locale, json_extract(content, '$.hero.title') FROM cms_documents WHERE id <> 'site' ORDER BY id, locale", [])
+    mut result: [JsonValue] = []
+    for row in rows {
+        result.append(JsonValue::Object([
+            textField("id", values.text(row[0])), textField("locale", values.text(row[1])), textField("title", values.text(row[2])),
+        ]))
+    }
+    return response(200, values.items(result), [])
+}
+
+export func adminRoutes(database: Database) -> Router {
+    let initial = seeds()
+    let routes = boot.createRouter()
+        .get("/pages", (_context: Context, _next: Next) => pages(database))
+        .get("/pages/:page/:locale", (context: Context, _next: Next) => document(database, false, false, context))
+        .put("/pages/:page/:locale", (context: Context, _next: Next) => saveDocument(database, initial, false, context))
+        .get("/site/:locale", (context: Context, _next: Next) => document(database, true, false, context))
+        .put("/site/:locale", (context: Context, _next: Next) => saveDocument(database, initial, true, context))
+        .get("/destinations", (_context: Context, _next: Next) => destinations(database))
+        .post("/destinations", (context: Context, _next: Next) => saveDestination(database, context, true))
+    let _ = routes.route("/destinations/:id")
+        .get((context: Context, _next: Next) => destination(database, context))
+        .put((context: Context, _next: Next) => saveDestination(database, context, false))
+        .on("DELETE", (context: Context, _next: Next) => deleteDestination(database, context))
+    return routes
+}
+
+export func publicRoutes(database: Database) -> Router {
+    return boot.createRouter()
+        .get("/pages/:page/:locale", (context: Context, _next: Next) => document(database, false, true, context))
+        .get("/site/:locale", (context: Context, _next: Next) => document(database, true, true, context))
+}

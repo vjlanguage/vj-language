@@ -1,0 +1,56 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import './theme.css';
+
+@custom-variant dark (&:is(.dark *));
+
+@theme {
+  --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --color-ink: #272520;
+  --color-paper: #f9f7f1;
+  --color-published: #23634b;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply min-h-svh bg-background text-foreground antialiased;
+  }
+
+  button:not(:disabled) {
+    @apply cursor-pointer;
+  }
+}
+
+@layer components {
+  .page-title {
+    @apply text-[1.75rem] leading-tight font-semibold tracking-tight sm:text-[2.15rem];
+  }
+
+  .page-description {
+    @apply mt-1.5 text-sm leading-relaxed text-muted-foreground;
+  }
+
+  .login-art {
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    border-radius: inherit;
+    background-image:
+      radial-gradient(ellipse at 50% 65%, #95613944, transparent 60%),
+      linear-gradient(90deg, #f7dfa10c 1px, transparent 1px),
+      linear-gradient(#f7dfa10c 1px, transparent 1px);
+    background-size: auto, 2.25rem 2.25rem, 2.25rem 2.25rem;
+  }
+
+  .login-art span {
+    color: transparent;
+    -webkit-text-stroke: 1px #edba8577;
+    font: 650 clamp(7rem, 18vw, 16rem)/1 var(--font-mono);
+    letter-spacing: -0.13em;
+    padding-inline-end: 0.12em;
+  }
+}

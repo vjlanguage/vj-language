@@ -1,0 +1,83 @@
+import env from "std.env"
+import db from "std.db"
+import io from "std.io"
+import json from "std.json"
+import strings from "std.string"
+import auth from "./src/auth"
+import storage from "./src/storage"
+import assets from "./src/assets"
+import oss from "./src/oss"
+import { OssConfiguration } from "./src/oss"
+import { AdminConfig } from "./src/auth"
+import { application } from "./src/application"
+import { Database } from "std.db"
+import { JsonValue } from "std.jsonValue"
+import { ServerConfig } from "backendBoot"
+import { Plugin, withPlugin } from "backendBoot/plugins"
+
+func portNumber(value: string) -> int {
+    if value == "" { return 8787 }
+    if json.isValid(value) {
+        match json.parseValue(value) {
+            JsonValue::Integer(port) => {
+                if port >= 1 && port <= 65535 { return port }
+            },
+            _ => {},
+        }
+    }
+    throw "WEBSITE_API_PORT must be an integer from 1 to 65535"
+}
+
+func browserOrigin(value: string, secure: bool) -> string {
+    if value == "" && !secure { return "" }
+    mut scheme = "http://"
+    if secure { scheme = "https://" }
+    if strings.startsWith(value, scheme) && strings.len(value) > strings.len(scheme) {
+        let authority = strings.substring(value, strings.len(scheme), strings.len(value))
+        if strings.allAsciiIn(authority, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:[]") {
+            return value
+        }
+    }
+    throw "WEBSITE_API_ORIGIN must be the browser origin, without a path, and use HTTPS with secure cookies"
+}
+
+async func run(database: Database, config: AdminConfig, port: int, objectStorage: OssConfiguration) -> void {
+    await auth.applyCredentials(database, config)
+    await assets.cleanup(database, objectStorage)
+    let server = await application(database, config, objectStorage).listenOn(ServerConfig {
+        host: "127.0.0.1", port: port, maxRequestBodyBytes: 1048576,
+    })
+    io.print(`Website API listening on http://127.0.0.1:${port}`)
+    let _ = await server.closed()
+}
+
+async func main() -> int {
+    let username = strings.trim(env.get("WEBSITE_API_ADMIN_USERNAME"))
+    if username == "" || strings.len(username) > 120 {
+        throw "WEBSITE_API_ADMIN_USERNAME must contain 1 to 120 characters"
+    }
+    let passwordHash = env.get("WEBSITE_API_ADMIN_PASSWORD_HASH")
+    if !auth.validPasswordHash(passwordHash) {
+        throw "WEBSITE_API_ADMIN_PASSWORD_HASH must be a bcrypt hash with a cost of 10 to 14"
+    }
+    let path = env.get("WEBSITE_API_DB")
+    if path == "" || path == ":memory:" {
+        throw "WEBSITE_API_DB must point to a persistent SQLite file"
+    }
+    let secure = env.get("WEBSITE_API_SECURE_COOKIE")
+    if secure != "" && secure != "0" && secure != "1" {
+        throw "WEBSITE_API_SECURE_COOKIE must be 0 or 1"
+    }
+    let secureCookie = secure == "1"
+    let origin = browserOrigin(env.get("WEBSITE_API_ORIGIN"), secureCookie)
+    let config = AdminConfig { username: username, passwordHash: passwordHash, secureCookie: secureCookie, origin: origin }
+    let port = portNumber(env.get("WEBSITE_API_PORT"))
+    let objectStorage = oss.configuration()
+    let persistence: Plugin<Database> = Plugin {
+        name: "website-sqlite",
+        start: () => storage.open(path),
+        stop: db.close,
+    }
+    await withPlugin(persistence, (database: Database) => run(database, config, port, objectStorage))
+    return 0
+}

@@ -1,0 +1,157 @@
+import bytes from "std.bytes"
+import clock from "std.clock"
+import crypto from "std.crypto"
+import datetime from "std.datetime"
+import env from "std.env"
+import fs from "std.fs"
+import https from "std.https"
+import json from "std.json"
+import strings from "std.string"
+import url from "std.url"
+import { Header } from "std.http"
+import { JsonValue } from "std.jsonValue"
+import { QueryParameter } from "std.url"
+import credentials from "vjblog/src/services/ossCredentials"
+import endpoint from "vjblog/src/services/ossEndpoint"
+import signature from "vjblog/src/services/ossSignature"
+import { Origin } from "vjblog/src/services/ossEndpoint"
+import { Credentials } from "vjblog/src/services/ossSignature"
+
+export struct OssConfiguration {
+    enabled: bool,
+    bucket: string,
+    prefix: string,
+    region: string,
+    endpoint: Origin,
+    source: Credentials,
+    role: string,
+    stsEndpoint: string,
+    scratch: string,
+}
+
+export struct ObjectMetadata {
+    status: int,
+    headers: JsonValue,
+    body: string,
+}
+
+func setting(name: string) -> string {
+    return strings.trim(env.get(`WEBSITE_OSS_${name}`))
+}
+
+export func configuration() -> OssConfiguration {
+    let bucket = setting("BUCKET")
+    let prefix = setting("PREFIX")
+    mut region = setting("REGION")
+    if strings.startsWith(region, "oss-") { region = strings.substring(region, 4, strings.len(region)) }
+    let service = endpoint.origin(setting("ENDPOINT"), true)
+    let role = setting("ROLE_ARN")
+    let stsEndpoint = setting("STS_ENDPOINT")
+    let scratch = setting("SCRATCH_DIR")
+    let source = Credentials {
+        accessKeyId: setting("ACCESS_KEY_ID"), secret: setting("ACCESS_KEY_SECRET"), securityToken: setting("STS_TOKEN"),
+    }
+    let configured = bucket != "" || prefix != "" || region != "" || setting("ENDPOINT") != "" ||
+        role != "" || stsEndpoint != "" || scratch != "" || source.accessKeyId != "" ||
+        source.secret != "" || source.securityToken != ""
+    if configured {
+        let hostChars = "abcdefghijklmnopqrstuvwxyz0123456789-"
+        if strings.len(bucket) < 3 || strings.len(bucket) > 63 || !strings.allAsciiIn(bucket, hostChars) ||
+            strings.startsWith(bucket, "-") || strings.endsWith(bucket, "-") || prefix == "" ||
+            strings.len(prefix) > 180 || region == "" || !strings.allAsciiIn(region, hostChars) ||
+            service.value == "" || !strings.startsWith(scratch, "/") || source.accessKeyId == "" ||
+            source.secret == "" || (role != "" && source.securityToken != "") {
+            throw "Configure the website OSS bucket, prefix, region, HTTPS endpoint, credentials and absolute scratch directory"
+        }
+        for segment in strings.split(prefix, "/") {
+            if segment == "" || !strings.allAsciiIn(segment, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") {
+                throw "WEBSITE_OSS_PREFIX must contain nonempty path segments of letters, digits, underscores and hyphens"
+            }
+        }
+    }
+    return OssConfiguration {
+        enabled: configured, bucket: bucket, prefix: prefix, region: region, endpoint: service,
+        source: source, role: role, stsEndpoint: stsEndpoint, scratch: scratch,
+    }
+}
+
+export func scope(config: OssConfiguration) -> string {
+    return `${config.endpoint.value}/${config.bucket}/${config.prefix}/${config.region}`
+}
+
+export async func resolve(config: OssConfiguration, requiredSeconds: int) -> Credentials {
+    return await credentials.resolveIn(config.scratch, config.scratch, config.bucket, config.prefix,
+        config.source, config.role, config.stsEndpoint, "website-cms", requiredSeconds)
+}
+
+func timestamp() -> string {
+    return datetime.formatUtc(clock.now(), "%Y%m%dT%H%M%SZ")
+}
+
+func target(config: OssConfiguration, key: string) -> string {
+    return endpoint.upstreamOrigin(config.endpoint, config.bucket) +
+        endpoint.originPath(config.endpoint, config.bucket, `${config.prefix}/${key}`)
+}
+
+func resource(config: OssConfiguration, key: string) -> string {
+    return signature.objectPath(`${config.bucket}/${config.prefix}/${key}`)
+}
+
+export func signedUrl(config: OssConfiguration, source: Credentials, method: string, key: string,
+    query: [QueryParameter], headers: [Header], lifetime: int) -> string {
+    let signed = signature.presignWithHeaders(source, config.region, timestamp(), method,
+        resource(config, key), query, lifetime, headers)
+    return `${target(config, key)}?${signed}`
+}
+
+func transportFailure() -> ObjectMetadata {
+    return ObjectMetadata { status: 503, headers: JsonValue::Null, body: "" }
+}
+
+async func request(config: OssConfiguration, source: Credentials, method: string, key: string,
+    headers: [Header], readBody: bool) -> ObjectMetadata {
+    if !await fs.createDirectoryAsync(config.scratch) { return transportFailure() }
+    let base = `${config.scratch}/${crypto.uuid()}`
+    let metadataPath = `${base}.result`
+    let data = bytes.fromString("")
+    if !await fs.writeBytesNewAsync(metadataPath, data) { return transportFailure() }
+    defer { let _ = await fs.removeFileAsync(metadataPath) }
+    mut bodyPath = ""
+    if readBody {
+        bodyPath = `${base}.xml`
+        if !await fs.writeBytesNewAsync(bodyPath, data) { return transportFailure() }
+    }
+    defer { if bodyPath != "" { let _ = await fs.removeFileAsync(bodyPath) } }
+    let signed = signature.authorize(source, config.region, timestamp(), method, resource(config, key), "", headers)
+    if !await https.transfer(method, target(config, key), signed, "", bodyPath, metadataPath, 65536, 0) {
+        return transportFailure()
+    }
+    let result = json.parseValue(fs.readText(metadataPath))
+    let status = url.positiveQueryInteger(json.objectGetString(result, "status"), 503)
+    mut body = ""
+    if readBody { body = fs.readText(bodyPath) }
+    return ObjectMetadata { status: status, headers: json.objectGet(result, "headers"), body: body }
+}
+
+export async func inspect(config: OssConfiguration, source: Credentials, key: string) -> ObjectMetadata {
+    return await request(config, source, "HEAD", key, [], false)
+}
+
+export async func copy(config: OssConfiguration, source: Credentials, staging: string, key: string,
+    metadata: JsonValue) -> ObjectMetadata {
+    mut headers = [
+        Header { name: "x-oss-copy-source", value: resource(config, staging) },
+        Header { name: "x-oss-copy-source-if-match", value: json.objectGetString(metadata, "etag") },
+        Header { name: "x-oss-object-acl", value: "private" },
+    ]
+    for name in ["x-oss-storage-class", "x-oss-server-side-encryption", "x-oss-server-side-encryption-key-id"] {
+        let value = json.objectGetString(metadata, name)
+        if value != "" { headers.append(Header { name: name, value: value }) }
+    }
+    return await request(config, source, "PUT", key, headers, true)
+}
+
+export async func remove(config: OssConfiguration, source: Credentials, key: string) -> bool {
+    let result = await request(config, source, "DELETE", key, [], false)
+    return result.status == 204 || result.status == 404
+}

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Copy, Check } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
 import { Button } from './ui/button'
@@ -31,8 +32,11 @@ const CodeBlock: React.FC<CodeBlockProps> = ({
   showHeader = true,
   className
 }) => {
+  const { t } = useTranslation()
   const codeRef = useRef<HTMLElement>(null)
-  const [copied, setCopied] = React.useState(false)
+  const [copyStatus, setCopyStatus] = React.useState<'copied' | 'copyFailed' | null>(null)
+  const copied = copyStatus === 'copied'
+  const copyLabel = t(copyStatus ? `code.${copyStatus}` : 'code.copy')
 
   // Register VJ language with Prism
   useEffect(() => {
@@ -57,14 +61,19 @@ const CodeBlock: React.FC<CodeBlockProps> = ({
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(code)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    } catch (err) {
-      console.error('Failed to copy code:', err)
+      setCopyStatus('copied')
+    } catch {
+      setCopyStatus('copyFailed')
     }
   }
 
-  const languageBadge = language === 'vj' ? 'VJ Language' : language
+  useEffect(() => {
+    if (!copyStatus) return
+    const timeout = window.setTimeout(() => setCopyStatus(null), 2000)
+    return () => window.clearTimeout(timeout)
+  }, [copyStatus])
+
+  const languageBadge = language === 'vj' ? 'VJ' : language
 
   return (
     <Card className={cn("overflow-hidden", className)}>
@@ -89,7 +98,8 @@ const CodeBlock: React.FC<CodeBlockProps> = ({
                   size="sm"
                   onClick={handleCopy}
                   className="h-8 w-8 p-0"
-                  title="Copy code"
+                  title={copyLabel}
+                  aria-label={copyLabel}
                 >
                   {copied ? (
                     <Check className="h-4 w-4 text-green-500" />
@@ -108,7 +118,6 @@ const CodeBlock: React.FC<CodeBlockProps> = ({
             <code 
               ref={codeRef}
               className={`language-${language}`}
-              data-prismjs-copy="Copy"
             >
               {code}
             </code>
@@ -119,7 +128,8 @@ const CodeBlock: React.FC<CodeBlockProps> = ({
               size="sm"
               onClick={handleCopy}
               className="absolute top-2 right-2 h-8 w-8 p-0 opacity-80 hover:opacity-100"
-              title="Copy code"
+              title={copyLabel}
+                  aria-label={copyLabel}
             >
               {copied ? (
                 <Check className="h-4 w-4 text-green-500" />

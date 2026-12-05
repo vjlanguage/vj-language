@@ -1,97 +1,16 @@
 {
-  "nav": {
-    "features": "Features",
-    "gettingStarted": "Getting Started",
-    "examples": "Examples",
-    "download": "Download",
-    "github": "GitHub",
-    "language": "Language",
-    "openMenu": "Open navigation",
-    "closeMenu": "Close navigation"
+  "content": {
+    "loading": "Loading content…",
+    "unavailable": "Website content is temporarily unavailable."
   },
-  "hero": {
-    "badge": "Stage 10 public website alignment in progress",
-    "title": "VJ Language",
-    "subtitle": "A public-facing entrypoint for the real VJ language, vscode-vj, and vjblog product surfaces",
-    "getStarted": "Open getting started",
-    "viewExamples": "View Examples",
-    "stable": "Prerelease",
-    "license": "Apache License 2.0",
-    "crossPlatform": "Cross Platform"
-  },
-  "features": {
-    "title": "Current Language Surface",
-    "subtitle": "A product-facing summary of the language and toolchain surface the website can describe truthfully today.",
-    "lightningFast": {
-      "title": "Lightning Fast",
-      "description": "JIT compilation with native code generation via LLVM for optimal performance.",
-      "badge": "Performance"
-    },
-    "memorySafe": {
-      "title": "Memory Safe",
-      "description": "Generational garbage collection with optional manual memory management.",
-      "badge": "Safety"
-    },
-    "modernSyntax": {
-      "title": "Modern Syntax",
-      "description": "Clean, expressive syntax with pattern matching and generics support.",
-      "badge": "Developer Experience"
-    },
-    "asyncAwait": {
-      "title": "Typed Open Bags",
-      "description": "JSON-shaped `object` bags and `JsonValue` wires without soft any→T holes.",
-      "badge": "Type Honesty"
-    },
-    "crossPlatform": {
-      "title": "Cross Platform",
-      "description": "Runs on Linux, macOS, Windows, and compiles to WebAssembly.",
-      "badge": "Portability"
-    },
-    "unicodeFirst": {
-      "title": "Unicode First",
-      "description": "Native Unicode support including Chinese variable names and identifiers.",
-      "badge": "Internationalization"
-    }
+  "editorial": {
+    "loading": "Loading publications…",
+    "loadError": "Publications are temporarily unavailable.",
+    "retry": "Try again"
   },
   "code": {
-    "title": "Syntax Snapshot",
-    "subtitle": "A quick public-facing look at the current VJ syntax surface.",
-    "filename": "fibonacci.vj"
-  },
-  "performance": {
-    "title": "Performance That Matters",
-    "fasterThanPython": "Faster than Python",
-    "cPerformance": "C performance",
-    "coldStartTime": "Cold start time"
-  },
-  "cta": {
-    "title": "Start from the truthful public entrypoints",
-    "subtitle": "Use the current install, release, docs, and blog entrypoints before broader launch claims.",
-    "download": "Download VJ",
-    "viewOnGithub": "View on GitHub"
-  },
-  "footer": {
-    "description": "A public site aligned to the real VJ language, vscode-vj, and vjblog product state.",
-    "documentation": "Documentation",
-    "gettingStarted": "Getting Started",
-    "languageFeatures": "Language Features",
-    "codeExamples": "Code Examples",
-    "apiReference": "API Reference",
-    "community": "Community",
-    "github": "GitHub",
-    "contributing": "Contributing",
-    "reportIssues": "Report Issues",
-    "discussions": "Discussions",
-    "resources": "Resources",
-    "download": "Download",
-    "blog": "Blog",
-    "roadmap": "Roadmap",
-    "releaseNotes": "Release Notes",
-    "copyright": "© 2026 VJ Language",
-    "madeWith": "Shaped by real product state"
-  },
-  "common": {
-    "comingSoon": "Coming Soon"
-  },
-  "historicalPage": "Archived product material. VJ source is currently private. Release, installation, and feature details on this page reflect earlier project scope."
+    "copy": "Copy code",
+    "copied": "Copied",
+    "copyFailed": "Could not copy code"
+  }
 }

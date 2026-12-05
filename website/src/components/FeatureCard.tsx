@@ -1,26 +1,27 @@
 import React from 'react'
 import { motion } from 'framer-motion'
 import type { Variants } from 'framer-motion'
-import type { LucideProps } from 'lucide-react'
+import type { IconId } from '../../content/contracts'
+import { ContentIcon } from './ContentIcon'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card'
 import { Badge } from './ui/badge'
 import { cn } from '@/lib/utils'
 
 interface FeatureCardProps {
-  icon: React.ComponentType<LucideProps>
+  icon?: IconId
   title: string
-  description: string
-  badge?: string
+  description?: string
+  badges?: string[]
   index?: number
   className?: string
   variant?: 'default' | 'glass' | 'gradient'
 }
 
 const FeatureCard: React.FC<FeatureCardProps> = ({
-  icon: Icon,
+  icon,
   title,
   description,
-  badge,
+  badges,
   index = 0,
   className,
   variant = 'default'
@@ -82,13 +83,11 @@ const FeatureCard: React.FC<FeatureCardProps> = ({
               whileHover={{ rotate: 5, scale: 1.1 }}
               transition={{ duration: 0.2 }}
             >
-              <Icon className="w-6 h-6 text-primary" />
+              <ContentIcon icon={icon} className="w-6 h-6 text-primary" />
             </motion.div>
-            {badge && (
-              <Badge variant="outline" className="text-xs">
-                {badge}
-              </Badge>
-            )}
+            <div className="flex flex-wrap gap-2">
+              {badges?.map((badge, index) => <Badge key={index} variant="outline" className="text-xs">{badge}</Badge>)}
+            </div>
           </div>
           <CardTitle className="text-xl group-hover:text-primary transition-colors duration-300">
             {title}

@@ -1,0 +1,510 @@
+import boot from "backendBoot"
+import crypto from "std.crypto"
+import db from "std.db"
+import json from "std.json"
+import markdown from "std.markdown"
+import strings from "std.string"
+import url from "std.url"
+import assets from "./assets"
+import oss from "./oss"
+import values from "./values"
+import { empty, problem, requestObject, response, textField } from "./http"
+import { Context, Next, Outcome, Router } from "backendBoot"
+import { Database, SqlValue, Transaction } from "std.db"
+import { JsonField, JsonValue } from "std.jsonValue"
+import { OssConfiguration } from "./oss"
+import { validSlug } from "./model"
+
+const releaseColumns: string = "id, slug, product, version, channel, status, published_at, created_at, updated_at, issuer_evidence, legacy"
+const timestamp: string = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now')"
+
+struct Translation {
+    locale: string,
+    title: string,
+    summary: string,
+    notes: string,
+}
+
+struct Association {
+    assetId: string,
+    kind: string,
+    target: string,
+}
+
+struct Draft {
+    product: string,
+    version: string,
+    channel: string,
+    slug: string,
+    translations: [Translation],
+    assets: [Association],
+    issuerEvidence: string,
+}
+
+enum DraftInput { Valid(Draft), Invalid(string) }
+
+export async func initialize(database: Database) -> void {
+    let _ = await db.execute(database,
+        "CREATE TABLE IF NOT EXISTS website_releases (id TEXT PRIMARY KEY NOT NULL, slug TEXT UNIQUE NOT NULL, product TEXT NOT NULL CHECK (product IN ('toolchain','vscode')), version TEXT NOT NULL, channel TEXT NOT NULL CHECK (channel IN ('candidate','production')), status TEXT NOT NULL CHECK (status IN ('draft','published','withdrawn')), published_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, issuer_evidence TEXT NOT NULL DEFAULT '', legacy INTEGER NOT NULL DEFAULT 0 CHECK (legacy IN (0,1)), CHECK (status <> 'published' OR published_at IS NOT NULL))", [])
+    let _ = await db.execute(database,
+        "CREATE UNIQUE INDEX IF NOT EXISTS website_release_canonical_identity ON website_releases (product, version, channel) WHERE legacy = 0", [])
+    let _ = await db.execute(database,
+        "CREATE TABLE IF NOT EXISTS website_release_translations (release_id TEXT NOT NULL REFERENCES website_releases(id) ON DELETE CASCADE, locale TEXT NOT NULL CHECK (locale IN ('en','zh')), title TEXT NOT NULL, summary TEXT NOT NULL, notes TEXT NOT NULL, body_html TEXT NOT NULL, PRIMARY KEY (release_id, locale))", [])
+    let _ = await db.execute(database,
+        "CREATE TABLE IF NOT EXISTS website_release_assets (release_id TEXT NOT NULL REFERENCES website_releases(id) ON DELETE CASCADE, asset_id TEXT NOT NULL UNIQUE REFERENCES website_assets(id), kind TEXT NOT NULL CHECK (kind IN ('bundle','checksum-manifest','vsix')), target TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY (release_id, kind, target), CHECK ((kind = 'bundle') = (target <> '')))", [])
+    let _ = await db.execute(database, "CREATE TABLE IF NOT EXISTS website_release_migration (id INTEGER PRIMARY KEY)", [])
+    let transaction = await db.begin(database)
+    mut committed = false
+    defer { if !committed { await db.rollback(transaction) } }
+    let started = await db.executeTransaction(transaction, "INSERT INTO website_release_migration VALUES (1) ON CONFLICT DO NOTHING", [])
+    if started == 1 {
+        let _ = await db.executeTransaction(transaction,
+            "INSERT INTO website_releases (id, slug, product, version, channel, status, published_at, created_at, updated_at, legacy) SELECT id, slug, 'toolchain', version, 'candidate', status, published_at, created_at, updated_at, 1 FROM publications WHERE kind = 'release'", [])
+        let _ = await db.executeTransaction(transaction,
+            "INSERT INTO website_release_translations SELECT id, 'en', title, summary, body, body_html FROM publications WHERE kind = 'release'", [])
+        let _ = await db.executeTransaction(transaction, "DELETE FROM publications WHERE kind = 'release'", [])
+    }
+    await db.commit(transaction)
+    committed = true
+}
+
+func isProduct(product: string) -> bool {
+    return product == "toolchain" || product == "vscode"
+}
+
+func isTarget(target: string) -> bool {
+    return target == "linux-x86_64" || target == "linux-aarch64" || target == "macos-aarch64" || target == "macos-x86_64"
+}
+
+func semverIdentifiers(value: string, prerelease: bool) -> bool {
+    for part in strings.split(value, ".") {
+        if part == "" || !strings.allAsciiIn(part, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-") {
+            return false
+        }
+        if prerelease && strings.allAsciiIn(part, "0123456789") && strings.len(part) > 1 && strings.startsWith(part, "0") {
+            return false
+        }
+    }
+    return true
+}
+
+func canonicalVersion(product: string, channel: string, value: string) -> bool {
+    if value == "" || strings.len(value) > 80 { return false }
+    mut version = value
+    if product == "toolchain" {
+        if !strings.startsWith(value, "v") { return false }
+        version = strings.substring(value, 1, strings.len(value))
+    }
+    let metadata = strings.indexOf(version, "+")
+    if metadata >= 0 {
+        if product == "vscode" || !semverIdentifiers(strings.substring(version, metadata + 1, strings.len(version)), false) {
+            return false
+        }
+        version = strings.substring(version, 0, metadata)
+    }
+    let dash = strings.indexOf(version, "-")
+    if product == "toolchain" && ((channel == "candidate") != (dash >= 0)) { return false }
+    if dash >= 0 {
+        if product == "vscode" || !semverIdentifiers(strings.substring(version, dash + 1, strings.len(version)), true) { return false }
+        version = strings.substring(version, 0, dash)
+    }
+    let core = strings.split(version, ".")
+    if core.length != 3 { return false }
+    for part in core {
+        if part == "" || !strings.allAsciiIn(part, "0123456789") || (strings.len(part) > 1 && strings.startsWith(part, "0")) {
+            return false
+        }
+    }
+    return true
+}
+
+func parse(input: JsonValue, legacy: bool, legacyVersion: string) -> DraftInput {
+    let product = json.objectGetString(input, "product")
+    let slug = json.objectGetString(input, "slug")
+    let version = json.objectGetString(input, "version")
+    let channel = json.objectGetString(input, "channel")
+    if !values.fitsFields(input, ["product", "slug", "version", "channel", "translations", "assets", "issuerEvidence"]) ||
+        !isProduct(product) || !validSlug(slug) || (channel != "candidate" && channel != "production") ||
+        (!canonicalVersion(product, channel, version) && !(legacy && version == legacyVersion)) ||
+        !values.textBetween(json.objectGet(input, "issuerEvidence"), 0, 40000) {
+        return DraftInput::Invalid("Use a valid release slug, product, channel and canonical artifact version.")
+    }
+
+    let translations = values.array(json.objectGet(input, "translations"))
+    mut translated: [Translation] = []
+    mut hasEn = false
+    mut hasZh = false
+    for translation in translations {
+        let locale = json.objectGetString(translation, "locale")
+        if !values.fitsFields(translation, ["locale", "title", "summary", "notes"]) ||
+            !values.locale(locale) || (locale == "en" && hasEn) || (locale == "zh" && hasZh) ||
+            !values.textBetween(json.objectGet(translation, "title"), 1, 160) ||
+            !values.textBetween(json.objectGet(translation, "summary"), 0, 500) ||
+            !values.textBetween(json.objectGet(translation, "notes"), 1, 100000) {
+            return DraftInput::Invalid("Each release translation needs a unique locale, a title, a summary and Markdown notes.")
+        }
+        if locale == "en" { hasEn = true } else { hasZh = true }
+        translated.append(Translation {
+            locale: locale, title: json.objectGetString(translation, "title"),
+            summary: json.objectGetString(translation, "summary"), notes: json.objectGetString(translation, "notes"),
+        })
+    }
+    if translated.length == 0 { return DraftInput::Invalid("Provide the release notes in English or Chinese.") }
+
+    let fileInput = json.objectGet(input, "assets")
+    let files = values.array(fileInput)
+    if json.nodeType(fileInput) != "array" || files.length > 5 || (legacy && files.length > 0) {
+        return DraftInput::Invalid("Supply the release asset list. Archived notes do not accept binaries.")
+    }
+    mut associations: [Association] = []
+    for file in files {
+        let kind = json.objectGetString(file, "kind")
+        let assetId = json.objectGetString(file, "assetId")
+        let target = json.objectGetString(file, "target")
+        let bundle = product == "toolchain" && kind == "bundle" && isTarget(target)
+        let checksum = product == "toolchain" && kind == "checksum-manifest" && target == ""
+        let vsix = product == "vscode" && kind == "vsix" && target == ""
+        if !values.fitsFields(file, ["assetId", "kind", "target"]) || !values.key(assetId) ||
+            (json.objectHas(file, "target") && json.nodeType(json.objectGet(file, "target")) != "string") ||
+            (!bundle && !checksum && !vsix) {
+            return DraftInput::Invalid("Choose a release asset kind and the artifact's actual target.")
+        }
+        for association in associations {
+            if association.assetId == assetId || (association.kind == kind && association.target == target) {
+                return DraftInput::Invalid("Use each asset and release target once.")
+            }
+        }
+        associations.append(Association { assetId: assetId, kind: kind, target: target })
+    }
+    return DraftInput::Valid(Draft {
+        product: product, version: version, channel: channel, slug: slug, translations: translated,
+        assets: associations, issuerEvidence: json.objectGetString(input, "issuerEvidence"),
+    })
+}
+
+func nullableText(value: SqlValue) -> JsonValue {
+    match value {
+        SqlValue::Null => { return JsonValue::Null },
+        _ => { return JsonValue::String(values.text(value)) },
+    }
+}
+
+func baseFields(row: [SqlValue]) -> [JsonField] {
+    mut fields = [
+        textField("id", values.text(row[0])), textField("slug", values.text(row[1])),
+        textField("product", values.text(row[2])), textField("version", values.text(row[3])),
+        textField("channel", values.text(row[4])), textField("status", values.text(row[5])),
+        JsonField { key: "publishedAt", value: nullableText(row[6]) },
+        textField("createdAt", values.text(row[7])), textField("updatedAt", values.text(row[8])),
+    ]
+    if values.integer(row[10]) == 1 { fields.append(JsonField { key: "legacy", value: JsonValue::Bool(true) }) }
+    return fields
+}
+
+async func fileList(database: Database, id: string, slug: string, admin: bool, scope: string) -> JsonValue {
+    mut adminFlag = 0
+    if admin { adminFlag = 1 }
+    let rows = await db.query(database,
+        "SELECT a.id, ra.kind, ra.target, a.filename, a.content_type, a.size FROM website_release_assets AS ra JOIN website_assets AS a ON a.id = ra.asset_id WHERE ra.release_id = ? AND a.status = 'ready' AND (? = 1 OR a.scope = ?) ORDER BY ra.position",
+        [SqlValue::String(id), SqlValue::Integer(adminFlag), SqlValue::String(scope)])
+    mut items: [JsonValue] = []
+    for row in rows {
+        let assetId = values.text(row[0])
+        let target = values.text(row[2])
+        mut fields = [
+            textField("kind", values.text(row[1])), textField("filename", values.text(row[3])),
+            textField("contentType", values.text(row[4])), JsonField { key: "size", value: JsonValue::Integer(values.integer(row[5])) },
+        ]
+        if target != "" { fields.append(textField("target", target)) }
+        if admin {
+            fields.append(textField("assetId", assetId))
+        } else {
+            fields.append(textField("id", assetId))
+            fields.append(textField("href", `/api/public/releases/${slug}/assets/${assetId}`))
+        }
+        items.append(JsonValue::Object(fields))
+    }
+    return JsonValue::Array(items)
+}
+
+async func adminJson(database: Database, row: [SqlValue]) -> JsonValue {
+    let id = values.text(row[0])
+    let rows = await db.query(database, "SELECT locale, title, summary, notes FROM website_release_translations WHERE release_id = ? ORDER BY locale", [SqlValue::String(id)])
+    mut translations: [JsonValue] = []
+    for language in rows {
+        translations.append(JsonValue::Object([
+            textField("locale", values.text(language[0])), textField("title", values.text(language[1])),
+            textField("summary", values.text(language[2])), textField("notes", values.text(language[3])),
+        ]))
+    }
+    mut fields = baseFields(row)
+    fields.append(textField("issuerEvidence", values.text(row[9])))
+    fields.append(JsonField { key: "translations", value: JsonValue::Array(translations) })
+    fields.append(JsonField { key: "assets", value: await fileList(database, id, values.text(row[1]), true, "") })
+    return JsonValue::Object(fields)
+}
+
+async func publicJson(database: Database, row: [SqlValue], locale: string, detail: bool, scope: string) -> JsonValue {
+    let id = values.text(row[0])
+    let rows = await db.query(database,
+        "SELECT locale, title, summary, body_html FROM website_release_translations WHERE release_id = ? ORDER BY locale = ? DESC, locale LIMIT 1",
+        [SqlValue::String(id), SqlValue::String(locale)])
+    if rows.length == 0 { return JsonValue::Null }
+    let translation = rows[0]
+    mut fields = baseFields(row)
+    fields.append(textField("locale", values.text(translation[0])))
+    fields.append(textField("title", values.text(translation[1])))
+    fields.append(textField("summary", values.text(translation[2])))
+    if detail { fields.append(textField("bodyHtml", values.text(translation[3]))) }
+    fields.append(JsonField { key: "assets", value: await fileList(database, id, values.text(row[1]), false, scope) })
+    return JsonValue::Object(fields)
+}
+
+func missing() -> Outcome {
+    return problem(404, "not_found", "The requested release does not exist.")
+}
+
+func releaseConflict() -> Outcome {
+    return problem(409, "release_conflict", "That release slug or product, version and channel combination already exists.")
+}
+
+func locked() -> Outcome {
+    return problem(409, "release_locked", "Published release identities are fixed. Withdraw a release before changing its assets.")
+}
+
+async func adminList(database: Database) -> Outcome {
+    let rows = await db.query(database, "SELECT " + releaseColumns + " FROM website_releases ORDER BY updated_at DESC, rowid DESC", [])
+    mut items: [JsonValue] = []
+    for row in rows { items.append(await adminJson(database, row)) }
+    return response(200, values.items(items), [])
+}
+
+async func adminDetail(database: Database, id: string) -> Outcome {
+    let rows = await db.query(database, "SELECT " + releaseColumns + " FROM website_releases WHERE id = ?", [SqlValue::String(id)])
+    if rows.length == 0 { return missing() }
+    return response(200, await adminJson(database, rows[0]), [])
+}
+
+func filename(version: string, association: Association) -> string {
+    if association.kind == "bundle" { return `vj-${version}-${association.target}.tar.gz` }
+    if association.kind == "vsix" { return `vj-language-${version}.vsix` }
+    return "SHA256SUMS"
+}
+
+async func validateAssets(transaction: Transaction, draft: Draft, id: SqlValue) -> bool {
+    for association in draft.assets {
+        let rows = await db.queryTransaction(transaction, "SELECT filename, kind FROM website_assets AS a WHERE id = ? AND status = 'ready' AND NOT EXISTS (SELECT 1 FROM website_release_assets ra WHERE ra.asset_id = a.id AND ra.release_id <> ?)",
+            [SqlValue::String(association.assetId), id])
+        if rows.length == 0 { return false }
+        let row = rows[0]
+        if values.text(row[0]) != filename(draft.version, association) || values.text(row[1]) != association.kind {
+            return false
+        }
+    }
+    return true
+}
+
+async func unchangedAssets(transaction: Transaction, proposed: [Association], id: SqlValue) -> bool {
+    let rows = await db.queryTransaction(transaction, "SELECT asset_id, kind, target FROM website_release_assets WHERE release_id = ? ORDER BY position", [id])
+    if rows.length != proposed.length { return false }
+    mut index = 0
+    for row in rows {
+        let item = proposed[index]
+        if item.assetId != values.text(row[0]) || item.kind != values.text(row[1]) || item.target != values.text(row[2]) {
+            return false
+        }
+        index = index + 1
+    }
+    return true
+}
+
+async func save(database: Database, context: Context, create: bool) -> Outcome {
+    mut id = boot.parameter(context.parameters, "id")
+    if create { id = crypto.uuid() }
+    let key = SqlValue::String(id)
+    let input = requestObject(context.request)
+    let transaction = await db.begin(database)
+    mut committed = false
+    defer { if !committed { await db.rollback(transaction) } }
+    mut legacy = false
+    mut legacyVersion = ""
+    mut existing: [[SqlValue]] = []
+    if !create {
+        existing = await db.queryTransaction(transaction, "SELECT " + releaseColumns + " FROM website_releases WHERE id = ?", [key])
+        if existing.length == 0 { return missing() }
+        let row = existing[0]
+        legacy = values.integer(row[10]) == 1
+        legacyVersion = values.text(row[3])
+    }
+    let result = parse(input, legacy, legacyVersion)
+    match result {
+        DraftInput::Invalid(message) => { return problem(400, "invalid_release", message) },
+        DraftInput::Valid(draft) => {
+            mut published = false
+            if !create {
+                let row = existing[0]
+                if values.exists(nullableText(row[6])) &&
+                    (draft.slug != values.text(row[1]) || draft.product != values.text(row[2]) ||
+                        draft.version != values.text(row[3]) || draft.channel != values.text(row[4])) {
+                    return locked()
+                }
+                published = values.text(row[5]) == "published"
+                if published && !await unchangedAssets(transaction, draft.assets, key) { return locked() }
+            }
+            if !await validateAssets(transaction, draft, key) {
+                return problem(400, "invalid_asset_association", "Select a verified, unassigned asset with the build's canonical filename.")
+            }
+            let parameters = [
+                key, SqlValue::String(draft.slug), SqlValue::String(draft.product), SqlValue::String(draft.version),
+                SqlValue::String(draft.channel), SqlValue::String(draft.issuerEvidence),
+            ]
+            mut changed = 0
+            if create {
+                changed = await db.executeTransaction(transaction,
+                    "INSERT INTO website_releases (id, slug, product, version, channel, issuer_evidence, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'draft', " + timestamp + ", " + timestamp + ") ON CONFLICT DO NOTHING", parameters)
+            } else {
+                changed = await db.executeTransaction(transaction,
+                    "UPDATE OR IGNORE website_releases SET slug = ?2, product = ?3, version = ?4, channel = ?5, issuer_evidence = ?6, updated_at = " + timestamp + " WHERE id = ?1", parameters)
+            }
+            if changed == 0 { return releaseConflict() }
+
+            let _ = await db.executeTransaction(transaction, "DELETE FROM website_release_translations WHERE release_id = ?", [key])
+            for language in draft.translations {
+                let _ = await db.executeTransaction(transaction, "INSERT INTO website_release_translations VALUES (?, ?, ?, ?, ?, ?)",
+                    [key, SqlValue::String(language.locale), SqlValue::String(language.title), SqlValue::String(language.summary),
+                        SqlValue::String(language.notes), SqlValue::String(markdown.renderHtml(language.notes))])
+            }
+            if !published {
+                let _ = await db.executeTransaction(transaction, "DELETE FROM website_release_assets WHERE release_id = ?", [key])
+                mut position = 0
+                for file in draft.assets {
+                    let _ = await db.executeTransaction(transaction, "INSERT INTO website_release_assets VALUES (?, ?, ?, ?, ?)",
+                        [key, SqlValue::String(file.assetId), SqlValue::String(file.kind), SqlValue::String(file.target), SqlValue::Integer(position)])
+                    position = position + 1
+                }
+            }
+            await db.commit(transaction)
+            committed = true
+            let rows = await db.query(database, "SELECT " + releaseColumns + " FROM website_releases WHERE id = ?", [key])
+            mut status = 200
+            if create { status = 201 }
+            return response(status, await adminJson(database, rows[0]), [])
+        },
+    }
+}
+
+async func transition(database: Database, config: OssConfiguration, context: Context, publish: bool) -> Outcome {
+    let id = boot.parameter(context.parameters, "id")
+    let key = SqlValue::String(id)
+    let transaction = await db.begin(database)
+    mut committed = false
+    defer { if !committed { await db.rollback(transaction) } }
+    let found = await db.queryTransaction(transaction, "SELECT status FROM website_releases WHERE id = ?", [key])
+    if found.length == 0 { return missing() }
+    let row = found[0]
+    let current = values.text(row[0])
+    if publish && current != "published" {
+        let rows = await db.queryTransaction(transaction,
+            "SELECT count(*), count(CASE WHEN ra.kind IN ('bundle','vsix') THEN 1 END), count(CASE WHEN a.status = 'ready' AND a.scope = ? THEN 1 END) FROM website_release_assets AS ra JOIN website_assets AS a ON a.id = ra.asset_id WHERE ra.release_id = ?",
+            [SqlValue::String(availableScope(config)), key])
+        let counts = rows[0]
+        let total = values.integer(counts[0])
+        let binaries = values.integer(counts[1])
+        let available = values.integer(counts[2])
+        if total > 0 && (binaries == 0 || available != total) {
+            return problem(409, "release_assets_unavailable", "Confirm at least one binary and make every associated asset available in website storage.")
+        }
+        let _ = await db.executeTransaction(transaction,
+            "UPDATE website_releases SET status = 'published', published_at = coalesce(published_at, " + timestamp + "), updated_at = " + timestamp + " WHERE id = ?", [key])
+    } else if !publish && current == "draft" {
+        return problem(409, "release_is_draft", "Publish a release before withdrawing it.")
+    } else if !publish && current == "published" {
+        let _ = await db.executeTransaction(transaction, "UPDATE website_releases SET status = 'withdrawn', updated_at = " + timestamp + " WHERE id = ?", [key])
+    }
+    await db.commit(transaction)
+    committed = true
+    return await adminDetail(database, id)
+}
+
+async func remove(database: Database, context: Context) -> Outcome {
+    let id = SqlValue::String(boot.parameter(context.parameters, "id"))
+    let transaction = await db.begin(database)
+    mut committed = false
+    defer { if !committed { await db.rollback(transaction) } }
+    let found = await db.queryTransaction(transaction, "SELECT status FROM website_releases WHERE id = ?", [id])
+    if found.length == 0 { return missing() }
+    let row = found[0]
+    if values.text(row[0]) != "draft" { return problem(409, "release_locked", "Only draft releases can be deleted.") }
+    let _ = await db.executeTransaction(transaction, "DELETE FROM website_release_assets WHERE release_id = ?", [id])
+    let _ = await db.executeTransaction(transaction, "DELETE FROM website_release_translations WHERE release_id = ?", [id])
+    let _ = await db.executeTransaction(transaction, "DELETE FROM website_releases WHERE id = ?", [id])
+    await db.commit(transaction)
+    committed = true
+    return empty([])
+}
+
+func requestedLocale(context: Context) -> string {
+    let requested = url.first(url.parseQuery(context.request.query), "locale")
+    if requested == "" { return "en" }
+    return requested
+}
+
+func availableScope(config: OssConfiguration) -> string {
+    if config.enabled { return oss.scope(config) }
+    return ""
+}
+
+async func publicList(database: Database, config: OssConfiguration, context: Context, downloads: bool) -> Outcome {
+    let locale = requestedLocale(context)
+    if !values.locale(locale) { return problem(400, "invalid_locale", "Choose English or Chinese.") }
+    let scope = availableScope(config)
+    mut rows: [[SqlValue]] = []
+    if downloads {
+        let product = boot.parameter(context.parameters, "product")
+        if !isProduct(product) { return missing() }
+        rows = await db.query(database, "SELECT " + releaseColumns +
+            " FROM website_releases r WHERE r.status = 'published' AND r.product = ? AND EXISTS (SELECT 1 FROM website_release_assets ra JOIN website_assets a ON a.id = ra.asset_id WHERE ra.release_id = r.id AND ra.kind IN ('bundle','vsix') AND a.scope = ? AND a.status = 'ready') ORDER BY published_at DESC, rowid DESC",
+            [SqlValue::String(product), SqlValue::String(scope)])
+    } else {
+        rows = await db.query(database, "SELECT " + releaseColumns + " FROM website_releases WHERE status = 'published' ORDER BY published_at DESC, rowid DESC", [])
+    }
+    mut items: [JsonValue] = []
+    for row in rows {
+        let release = await publicJson(database, row, locale, false, scope)
+        if values.exists(release) { items.append(release) }
+    }
+    return response(200, values.items(items), [])
+}
+
+async func publicDetail(database: Database, config: OssConfiguration, context: Context) -> Outcome {
+    let locale = requestedLocale(context)
+    if !values.locale(locale) { return problem(400, "invalid_locale", "Choose English or Chinese.") }
+    let rows = await db.query(database, "SELECT " + releaseColumns + " FROM website_releases WHERE slug = ? AND status = 'published'",
+        [SqlValue::String(boot.parameter(context.parameters, "slug"))])
+    if rows.length == 0 { return missing() }
+    let release = await publicJson(database, rows[0], locale, true, availableScope(config))
+    if !values.exists(release) { return missing() }
+    return response(200, release, [])
+}
+
+export func adminRoutes(database: Database, config: OssConfiguration) -> Router {
+    let routes = boot.createRouter()
+        .get("/", (_context: Context, _next: Next) => adminList(database))
+        .post("/", (context: Context, _next: Next) => save(database, context, true))
+        .post("/:id/publish", (context: Context, _next: Next) => transition(database, config, context, true))
+        .post("/:id/withdraw", (context: Context, _next: Next) => transition(database, config, context, false))
+    let _ = routes.route("/:id")
+        .get((context: Context, _next: Next) => adminDetail(database, boot.parameter(context.parameters, "id")))
+        .put((context: Context, _next: Next) => save(database, context, false))
+        .on("DELETE", (context: Context, _next: Next) => remove(database, context))
+    return routes
+}
+
+export func publicRoutes(database: Database, config: OssConfiguration) -> Router {
+    return boot.createRouter()
+        .get("/releases", (context: Context, _next: Next) => publicList(database, config, context, false))
+        .get("/releases/:slug", (context: Context, _next: Next) => publicDetail(database, config, context))
+        .get("/releases/:slug/assets/:assetId", (context: Context, _next: Next) => assets.fetch(database, config, context, true))
+        .get("/downloads/:product", (context: Context, _next: Next) => publicList(database, config, context, true))
+        .get("/assets/:assetId", (context: Context, _next: Next) => assets.fetch(database, config, context, false))
+}

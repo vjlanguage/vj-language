@@ -1,0 +1,290 @@
+import boot from "backendBoot"
+import bytes from "std.bytes"
+import clock from "std.clock"
+import crypto from "std.crypto"
+import datetime from "std.datetime"
+import db from "std.db"
+import json from "std.json"
+import strings from "std.string"
+import values from "./values"
+import oss from "./oss"
+import { empty, problem, redirect, requestObject, response, textField } from "./http"
+import { Context, Header, Next, Outcome, Router } from "backendBoot"
+import { Database, SqlValue } from "std.db"
+import { JsonField, JsonValue } from "std.jsonValue"
+import { QueryParameter } from "std.url"
+import { Credentials } from "vjblog/src/services/ossSignature"
+import { pathSegment } from "vjblog/src/services/urlEncoding"
+import { OssConfiguration } from "./oss"
+
+const uploadLifetime: int = 840
+const columns: string = "id, filename, content_type, size, kind, status, expires_at, object_key, scope, staging_key"
+const assetReference: string = "EXISTS (SELECT 1 FROM cms_documents AS d, json_tree(d.content) AS tree WHERE tree.key = 'target' AND tree.type = 'object' AND json_extract(tree.value, '$.kind') = 'asset' AND json_extract(tree.value, '$.assetId') = a.id)"
+
+export async func initialize(database: Database) -> void {
+    let _ = await db.execute(database, "CREATE TABLE IF NOT EXISTS website_assets (id TEXT PRIMARY KEY NOT NULL, filename TEXT NOT NULL, content_type TEXT NOT NULL, size INTEGER NOT NULL CHECK (size > 0), kind TEXT NOT NULL CHECK (kind IN ('bundle','checksum-manifest','vsix','media')), status TEXT NOT NULL CHECK (status IN ('pending','ready')), expires_at INTEGER NOT NULL, staging_key TEXT NOT NULL UNIQUE, object_key TEXT UNIQUE, scope TEXT NOT NULL, CHECK ((status = 'ready') = (object_key IS NOT NULL)))", [])
+    let _ = await db.execute(database, "CREATE TABLE IF NOT EXISTS website_asset_cleanup (scope TEXT NOT NULL, object_key TEXT NOT NULL, after_seconds INTEGER NOT NULL, PRIMARY KEY (scope, object_key))", [])
+}
+
+func readAsset(row: [SqlValue]) -> JsonValue {
+    let status = values.text(row[5])
+    mut fields = [
+        textField("id", values.text(row[0])), textField("filename", values.text(row[1])),
+        textField("contentType", values.text(row[2])),
+        JsonField { key: "size", value: JsonValue::Integer(values.integer(row[3])) },
+        textField("kind", values.text(row[4])), textField("status", status),
+    ]
+    if status == "pending" {
+        fields.append(textField("expiresAt", datetime.formatUtc(values.integer(row[6]), "%Y-%m-%dT%H:%M:%SZ")))
+    }
+    return JsonValue::Object(fields)
+}
+
+func kindAllowed(kind: string) -> bool {
+    return kind == "bundle" || kind == "checksum-manifest" || kind == "vsix" || kind == "media"
+}
+
+func validMime(value: string) -> bool {
+    let parts = strings.split(value, "/")
+    if parts.length != 2 || strings.len(value) > 120 { return false }
+    for part in parts {
+        if part == "" || !strings.allAsciiIn(part, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$&^_.+-") {
+            return false
+        }
+    }
+    return true
+}
+
+func artifactFilename(value: string) -> bool {
+    return value != "" && strings.len(value) <= 200 && !strings.startsWith(value, ".") &&
+        strings.allAsciiIn(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-")
+}
+
+func validFilename(value: string, kind: string) -> bool {
+    if kind != "media" { return artifactFilename(value) }
+    let trimmed = strings.trim(value)
+    if trimmed == "" || trimmed == "." || trimmed == ".." || strings.len(value) > 200 { return false }
+    let raw = bytes.fromString(value)
+    let length = bytes.len(raw)
+    mut index = 0
+    while index < length {
+        let octet = bytes.at(raw, index) ?? 0
+        if octet < 32 || octet == 127 || octet == 47 || octet == 92 { return false }
+        if octet == 194 {
+            let next = bytes.at(raw, index + 1) ?? 0
+            if next >= 128 && next <= 159 { return false }
+        }
+        index = index + 1
+    }
+    return true
+}
+
+func objectName(filename: string, kind: string) -> string {
+    if kind == "media" { return "file" }
+    return filename
+}
+
+func notFound() -> Outcome {
+    return problem(404, "not_found", "The requested asset does not exist.")
+}
+
+func unavailable() -> Outcome {
+    return problem(503, "storage_unavailable", "Website object storage is unavailable.")
+}
+
+async func retire(database: Database, config: OssConfiguration, source: Credentials, key: string) -> void {
+    if await oss.remove(config, source, key) {
+        let _ = await db.execute(database, "DELETE FROM website_asset_cleanup WHERE scope = ? AND object_key = ?",
+            [SqlValue::String(oss.scope(config)), SqlValue::String(key)])
+    }
+}
+
+async func cleanOwned(database: Database, config: OssConfiguration, source: Credentials) -> void {
+    let rows = await db.query(database, "SELECT object_key FROM website_asset_cleanup WHERE scope = ? AND after_seconds <= ? ORDER BY after_seconds LIMIT 10",
+        [SqlValue::String(oss.scope(config)), SqlValue::Integer(clock.now())])
+    for row in rows { await retire(database, config, source, values.text(row[0])) }
+}
+
+export async func cleanup(database: Database, config: OssConfiguration) -> void {
+    if !config.enabled { return }
+    let rows = await db.query(database, "SELECT 1 FROM website_asset_cleanup WHERE scope = ? AND after_seconds <= ? LIMIT 1",
+        [SqlValue::String(oss.scope(config)), SqlValue::Integer(clock.now())])
+    if rows.length == 0 { return }
+    let source = await oss.resolve(config, 300)
+    if source.accessKeyId != "" { await cleanOwned(database, config, source) }
+}
+
+async func list(database: Database) -> Outcome {
+    let rows = await db.query(database, "SELECT " + columns + " FROM website_assets ORDER BY rowid DESC", [])
+    mut output: [JsonValue] = []
+    for row in rows { output.append(readAsset(row)) }
+    return response(200, values.items(output), [])
+}
+
+async func create(database: Database, config: OssConfiguration, context: Context) -> Outcome {
+    let input = requestObject(context.request)
+    let filename = json.objectGetString(input, "filename")
+    let mime = json.objectGetString(input, "contentType")
+    let size = json.objectGetInteger(input, "size")
+    let kind = json.objectGetString(input, "kind")
+    if !values.fitsFields(input, ["filename", "contentType", "size", "kind"]) ||
+        !validFilename(filename, kind) || !validMime(mime) || size <= 0 || size > 5368709120 || !kindAllowed(kind) {
+        return problem(400, "invalid_asset", "Provide an artifact filename, MIME type, kind and a size of 1 byte to 5 GiB.")
+    }
+    if !config.enabled { return unavailable() }
+    await cleanup(database, config)
+    let source = await oss.resolve(config, uploadLifetime + 5)
+    if source.accessKeyId == "" { return unavailable() }
+    let id = crypto.uuid()
+    let staging = `staging/${id}/${objectName(filename, kind)}`
+    let headers = [Header { name: "content-type", value: mime }, Header { name: "x-oss-object-acl", value: "private" }]
+    let expiresAt = clock.now() + uploadLifetime
+    let rows = await db.query(database, "INSERT INTO website_assets (id, filename, content_type, size, kind, status, expires_at, staging_key, scope) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?) RETURNING " + columns,
+        [SqlValue::String(id), SqlValue::String(filename), SqlValue::String(mime), SqlValue::Integer(size),
+            SqlValue::String(kind), SqlValue::Integer(expiresAt), SqlValue::String(staging), SqlValue::String(oss.scope(config))])
+    let target = oss.signedUrl(config, source, "PUT", staging, [], headers, uploadLifetime)
+    return response(201, JsonValue::Object([
+        JsonField { key: "asset", value: readAsset(rows[0]) },
+        JsonField { key: "upload", value: JsonValue::Object([
+            textField("url", target),
+            JsonField { key: "headers", value: JsonValue::Object([textField("content-type", mime), textField("x-oss-object-acl", "private")]) },
+        ]) },
+    ]), [])
+}
+
+async func rowById(database: Database, id: string) -> [[SqlValue]] {
+    return await db.query(database, "SELECT " + columns + " FROM website_assets WHERE id = ?", [SqlValue::String(id)])
+}
+
+func verified(metadata: oss.ObjectMetadata, size: int, mime: string) -> bool {
+    if metadata.status != 200 { return false }
+    let length = json.objectGetString(metadata.headers, "content-length")
+    return length == strings.fromInt(size) && json.objectGetString(metadata.headers, "content-type") == mime &&
+        json.objectGetString(metadata.headers, "etag") != ""
+}
+
+async func complete(database: Database, config: OssConfiguration, context: Context) -> Outcome {
+    let id = boot.parameter(context.parameters, "id")
+    let rows = await rowById(database, id)
+    if rows.length == 0 { return notFound() }
+    let asset = rows[0]
+    if values.text(asset[5]) == "ready" { return response(200, readAsset(asset), []) }
+    if values.integer(asset[6]) <= clock.now() {
+        return problem(410, "upload_expired", "This upload expired. Request a fresh upload ticket.")
+    }
+    if !config.enabled || values.text(asset[8]) != oss.scope(config) { return unavailable() }
+    let source = await oss.resolve(config, 300)
+    if source.accessKeyId == "" { return unavailable() }
+    let staging = values.text(asset[9])
+    let metadata = await oss.inspect(config, source, staging)
+    if metadata.status != 200 && metadata.status != 404 { return unavailable() }
+    let size = values.integer(asset[3])
+    let mime = values.text(asset[2])
+    if !verified(metadata, size, mime) {
+        return problem(409, "upload_mismatch", "Upload the declared file with the original upload headers before completing it.")
+    }
+
+    let object = objectName(values.text(asset[1]), values.text(asset[4]))
+    let key = `objects/${id}/${crypto.uuid()}/${object}`
+    let owned = [SqlValue::String(oss.scope(config)), SqlValue::String(key)]
+    let _ = await db.execute(database, "INSERT INTO website_asset_cleanup (scope, object_key, after_seconds) VALUES (?, ?, ?)",
+        [owned[0], owned[1], SqlValue::Integer(clock.now() + 900)])
+    let copied = await oss.copy(config, source, staging, key, metadata.headers)
+    if copied.status == 412 || copied.status == 404 {
+        let _ = await db.execute(database, "DELETE FROM website_asset_cleanup WHERE scope = ? AND object_key = ?", owned)
+        return problem(409, "upload_changed", "The upload changed during verification. Complete the uploaded file again.")
+    }
+    if copied.status != 200 || !strings.contains(copied.body, "<CopyObjectResult>") ||
+        !verified(await oss.inspect(config, source, key), size, mime) {
+        return unavailable()
+    }
+
+    let transaction = await db.begin(database)
+    mut committed = false
+    defer { if !committed { await db.rollback(transaction) } }
+    let updated = await db.queryTransaction(transaction,
+        "UPDATE website_assets SET status = 'ready', object_key = ? WHERE id = ? AND status = 'pending' RETURNING " + columns,
+        [SqlValue::String(key), SqlValue::String(id)])
+    if updated.length > 0 {
+        let _ = await db.executeTransaction(transaction, "DELETE FROM website_asset_cleanup WHERE scope = ? AND object_key = ?", owned)
+    }
+    await db.commit(transaction)
+    committed = true
+    if updated.length > 0 { return response(200, readAsset(updated[0]), []) }
+    await retire(database, config, source, key)
+    let winner = await rowById(database, id)
+    if winner.length == 0 { return notFound() }
+    return response(200, readAsset(winner[0]), [])
+}
+
+async func remove(database: Database, config: OssConfiguration, context: Context) -> Outcome {
+    let id = SqlValue::String(boot.parameter(context.parameters, "id"))
+    let transaction = await db.begin(database)
+    mut committed = false
+    defer { if !committed { await db.rollback(transaction) } }
+    let existing = await db.queryTransaction(transaction, "SELECT scope, object_key FROM website_assets WHERE id = ?", [id])
+    if existing.length == 0 { return notFound() }
+    let changed = await db.executeTransaction(transaction,
+        "DELETE FROM website_assets AS a WHERE a.id = ? AND NOT EXISTS (SELECT 1 FROM website_release_assets r WHERE r.asset_id = a.id) AND NOT " + assetReference, [id])
+    if changed == 0 { return problem(409, "asset_referenced", "Remove this asset from its releases and pages before deleting it.") }
+    let row = existing[0]
+    match row[1] {
+        SqlValue::String(_) => {
+            let _ = await db.executeTransaction(transaction,
+                "INSERT INTO website_asset_cleanup (scope, object_key, after_seconds) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                [row[0], row[1], SqlValue::Integer(clock.now())])
+        },
+        _ => {},
+    }
+    await db.commit(transaction)
+    committed = true
+    await cleanup(database, config)
+    return empty([])
+}
+
+export async func fetch(database: Database, config: OssConfiguration, context: Context, release: bool) -> Outcome {
+    let id = SqlValue::String(boot.parameter(context.parameters, "assetId"))
+    mut rows: [[SqlValue]] = []
+    if release {
+        rows = await db.query(database,
+            "SELECT a.filename, a.scope, a.object_key FROM website_release_assets AS ra JOIN website_releases AS r ON r.id = ra.release_id JOIN website_assets AS a ON a.id = ra.asset_id WHERE r.slug = ? AND a.id = ? AND r.status = 'published' AND a.status = 'ready'",
+            [SqlValue::String(boot.parameter(context.parameters, "slug")), id])
+    } else {
+        rows = await db.query(database, "SELECT a.filename, a.scope, a.object_key FROM website_assets AS a WHERE a.id = ? AND a.status = 'ready' AND a.kind = 'media' AND " + assetReference, [id])
+    }
+    if rows.length == 0 { return notFound() }
+    return await access(config, context.request.method, rows[0])
+}
+
+async func preview(database: Database, config: OssConfiguration, context: Context) -> Outcome {
+    let rows = await db.query(database, "SELECT filename, scope, object_key FROM website_assets WHERE id = ? AND status = 'ready'",
+        [SqlValue::String(boot.parameter(context.parameters, "id"))])
+    if rows.length == 0 { return notFound() }
+    return await access(config, context.request.method, rows[0])
+}
+
+async func access(config: OssConfiguration, method: string, row: [SqlValue]) -> Outcome {
+    if !config.enabled || values.text(row[1]) != oss.scope(config) { return unavailable() }
+    let source = await oss.resolve(config, 300)
+    if source.accessKeyId == "" { return unavailable() }
+    let filename = values.text(row[0])
+    mut query: [QueryParameter] = []
+    if method == "GET" {
+        mut disposition = `attachment; filename="${filename}"`
+        if !artifactFilename(filename) {
+            disposition = `attachment; filename*=UTF-8''${pathSegment(filename)}`
+        }
+        query.append(QueryParameter { name: "response-content-disposition", value: disposition })
+    }
+    return redirect(oss.signedUrl(config, source, method, values.text(row[2]), query, [], 120))
+}
+
+export func adminRoutes(database: Database, config: OssConfiguration) -> Router {
+    let routes = boot.createRouter()
+        .get("/", (_context: Context, _next: Next) => list(database))
+        .post("/", (context: Context, _next: Next) => create(database, config, context))
+        .post("/:id/complete", (context: Context, _next: Next) => complete(database, config, context))
+        .get("/:id/download", (context: Context, _next: Next) => preview(database, config, context))
+    let _ = routes.route("/:id").on("DELETE", (context: Context, _next: Next) => remove(database, config, context))
+    return routes
+}

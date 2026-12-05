@@ -1,0 +1,139 @@
+import crypto from "std.crypto"
+import db from "std.db"
+import markdown from "std.markdown"
+import assets from "./assets"
+import cms from "./cms"
+import releases from "./releases"
+import { Database, SqlValue } from "std.db"
+import { JsonField, JsonValue } from "std.jsonValue"
+import { textField } from "./http"
+import { ContentDraft, ContentKind, kindName, statusName } from "./model"
+
+export async func open(path: string) -> Database {
+    let database = await db.open("sqlite:" + path)
+    mut initialized = false
+    defer { if !initialized { await db.close(database) } }
+    let _ = await db.execute(database, "CREATE TABLE IF NOT EXISTS publications (id TEXT PRIMARY KEY NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('post', 'release')), slug TEXT NOT NULL, version TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL, body TEXT NOT NULL, body_html TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('draft', 'published')), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, published_at TEXT, UNIQUE (kind, slug), CHECK ((status = 'published') = (published_at IS NOT NULL)))", [])
+    let _ = await db.execute(database, "CREATE TABLE IF NOT EXISTS site_settings (id INTEGER PRIMARY KEY CHECK (id = 1), site_name TEXT NOT NULL, description TEXT NOT NULL)", [])
+    let _ = await db.execute(database, "INSERT INTO site_settings VALUES (1, '', '') ON CONFLICT(id) DO NOTHING", [])
+    let _ = await db.execute(database, "CREATE TABLE IF NOT EXISTS admin_credentials (id INTEGER PRIMARY KEY CHECK (id = 1), username TEXT NOT NULL, password_hash TEXT NOT NULL)", [])
+    let _ = await db.execute(database, "CREATE TABLE IF NOT EXISTS admin_sessions (token TEXT PRIMARY KEY NOT NULL, expires_at INTEGER NOT NULL)", [])
+    await assets.initialize(database)
+    await releases.initialize(database)
+    await cms.initialize(database)
+    initialized = true
+    return database
+}
+
+const contentSummary: string = "id, slug, version, title, summary, status, created_at, updated_at, published_at"
+const timestamp: string = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now')"
+
+export enum ContentView { AdminDetail, Summary, PublicDetail }
+export enum SavedContent { Saved(JsonValue), Conflict, Missing }
+
+func sqlText(value: SqlValue) -> string {
+    match value {
+        SqlValue::String(text) => { return text },
+        _ => { throw "Website API expected a SQLite text value" },
+    }
+}
+
+func contentJson(kind: ContentKind, row: [SqlValue], view: ContentView) -> JsonValue {
+    mut values = [
+        textField("id", sqlText(row[0])),
+        textField("slug", sqlText(row[1])),
+        textField("title", sqlText(row[3])),
+        textField("summary", sqlText(row[4])),
+        textField("status", sqlText(row[5])),
+        textField("createdAt", sqlText(row[6])),
+        textField("updatedAt", sqlText(row[7])),
+    ]
+    let publishedAt = match row[8] {
+        SqlValue::Null => JsonValue::Null,
+        _ => JsonValue::String(sqlText(row[8])),
+    }
+    values.append(JsonField { key: "publishedAt", value: publishedAt })
+    if kindName(kind) == "release" { values.append(textField("version", sqlText(row[2]))) }
+    if kindName(kind) == "post" { values.append(textField("locale", "en")) }
+    match view {
+        ContentView::AdminDetail => { values.append(textField("body", sqlText(row[9]))) },
+        ContentView::PublicDetail => { values.append(textField("bodyHtml", sqlText(row[9]))) },
+        _ => {},
+    }
+    return JsonValue::Object(values)
+}
+
+export async func adminList(database: Database, kind: ContentKind) -> JsonValue {
+    let rows = await db.query(database, "SELECT " + contentSummary + " FROM publications WHERE kind = ? ORDER BY updated_at DESC, rowid DESC",
+        [SqlValue::String(kindName(kind))])
+    mut items: [JsonValue] = []
+    for row in rows { items.append(contentJson(kind, row, ContentView::Summary)) }
+    return JsonValue::Object([JsonField { key: "items", value: JsonValue::Array(items) }])
+}
+
+export async func publicList(database: Database, kind: ContentKind) -> JsonValue {
+    let rows = await db.query(database, "SELECT " + contentSummary + " FROM publications WHERE kind = ? AND status = 'published' ORDER BY published_at DESC, rowid DESC",
+        [SqlValue::String(kindName(kind))])
+    mut items: [JsonValue] = []
+    for row in rows { items.append(contentJson(kind, row, ContentView::Summary)) }
+    return JsonValue::Object([JsonField { key: "items", value: JsonValue::Array(items) }])
+}
+
+export async func adminDetail(database: Database, kind: ContentKind, id: string) -> JsonValue {
+    let rows = await db.query(database, "SELECT " + contentSummary + ", body FROM publications WHERE kind = ? AND id = ?",
+        [SqlValue::String(kindName(kind)), SqlValue::String(id)])
+    if rows.length == 0 { return JsonValue::Null }
+    return contentJson(kind, rows[0], ContentView::AdminDetail)
+}
+
+export async func publicDetail(database: Database, kind: ContentKind, slug: string) -> JsonValue {
+    let rows = await db.query(database, "SELECT " + contentSummary + ", body_html FROM publications WHERE kind = ? AND slug = ? AND status = 'published'",
+        [SqlValue::String(kindName(kind)), SqlValue::String(slug)])
+    if rows.length == 0 { return JsonValue::Null }
+    return contentJson(kind, rows[0], ContentView::PublicDetail)
+}
+
+func draftParameters(draft: ContentDraft) -> [SqlValue] {
+    return [
+        SqlValue::String(draft.slug), SqlValue::String(draft.version), SqlValue::String(draft.title),
+        SqlValue::String(draft.summary), SqlValue::String(draft.body),
+        SqlValue::String(markdown.renderHtml(draft.body)), SqlValue::String(statusName(draft.status)),
+    ]
+}
+
+export async func create(database: Database, draft: ContentDraft) -> SavedContent {
+    mut parameters = draftParameters(draft)
+    parameters.append(SqlValue::String(crypto.uuid()))
+    parameters.append(SqlValue::String(kindName(draft.kind)))
+    let rows = await db.query(database, "INSERT INTO publications (slug, version, title, summary, body, body_html, status, id, kind, created_at, updated_at, published_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, " + timestamp + ", " + timestamp + ", CASE WHEN ?7 = 'published' THEN " + timestamp + " END) ON CONFLICT(kind, slug) DO NOTHING RETURNING " + contentSummary + ", body",
+        parameters)
+    if rows.length == 0 { return SavedContent::Conflict }
+    return SavedContent::Saved(contentJson(draft.kind, rows[0], ContentView::AdminDetail))
+}
+
+export async func update(database: Database, draft: ContentDraft, id: string) -> SavedContent {
+    mut parameters = draftParameters(draft)
+    parameters.append(SqlValue::String(kindName(draft.kind)))
+    parameters.append(SqlValue::String(id))
+    let transaction = await db.begin(database)
+    mut committed = false
+    defer { if !committed { await db.rollback(transaction) } }
+    let rows = await db.queryTransaction(transaction, "UPDATE publications SET slug = ?1, version = ?2, title = ?3, summary = ?4, body = ?5, body_html = ?6, status = ?7, updated_at = " + timestamp + ", published_at = CASE WHEN ?7 = 'published' THEN coalesce(published_at, " + timestamp + ") END WHERE kind = ?8 AND id = ?9 AND NOT EXISTS (SELECT 1 FROM publications AS existing WHERE existing.kind = ?8 AND existing.slug = ?1 AND existing.id <> ?9) RETURNING " + contentSummary + ", body",
+        parameters)
+    mut result = SavedContent::Missing
+    if rows.length > 0 {
+        result = SavedContent::Saved(contentJson(draft.kind, rows[0], ContentView::AdminDetail))
+    } else {
+        let existing = await db.queryTransaction(transaction, "SELECT 1 FROM publications WHERE kind = ? AND id = ?",
+            [SqlValue::String(kindName(draft.kind)), SqlValue::String(id)])
+        if existing.length > 0 { result = SavedContent::Conflict }
+    }
+    await db.commit(transaction)
+    committed = true
+    return result
+}
+
+export async func remove(database: Database, kind: ContentKind, id: string) -> bool {
+    return (await db.execute(database, "DELETE FROM publications WHERE kind = ? AND id = ?",
+        [SqlValue::String(kindName(kind)), SqlValue::String(id)])) == 1
+}

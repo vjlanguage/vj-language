@@ -1,0 +1,77 @@
+import strings from "std.string"
+import { JsonValue } from "std.jsonValue"
+import { stringValue } from "./http"
+
+export enum ContentKind { Post, Release }
+export enum PublicationStatus { Draft, Published }
+
+export struct ContentDraft {
+    kind: ContentKind,
+    slug: string,
+    version: string,
+    title: string,
+    summary: string,
+    body: string,
+    status: PublicationStatus,
+}
+
+export enum ContentInput { Valid(ContentDraft), Invalid(string) }
+
+export func kindName(kind: ContentKind) -> string {
+    match kind {
+        ContentKind::Post => { return "post" },
+        ContentKind::Release => { return "release" },
+    }
+}
+
+export func statusName(status: PublicationStatus) -> string {
+    match status {
+        PublicationStatus::Draft => { return "draft" },
+        PublicationStatus::Published => { return "published" },
+    }
+}
+
+export func validSlug(slug: string) -> bool {
+    return slug != "" && strings.len(slug) <= 100 &&
+        strings.allAsciiIn(slug, "abcdefghijklmnopqrstuvwxyz0123456789-") &&
+        !strings.startsWith(slug, "-") && !strings.endsWith(slug, "-") &&
+        !strings.contains(slug, "--")
+}
+
+export func readContent(kind: ContentKind, input: JsonValue) -> ContentInput {
+    let slug = stringValue(input, "slug") ?? ""
+    if !validSlug(slug) {
+        return ContentInput::Invalid("Use up to 100 lowercase letters and digits separated by single hyphens for the slug.")
+    }
+    let title = strings.trim(stringValue(input, "title") ?? "")
+    if title == "" || strings.len(title) > 160 {
+        return ContentInput::Invalid("Enter a title of 1 to 160 characters.")
+    }
+    let summary = stringValue(input, "summary")
+    let summaryText = strings.trim(summary ?? "")
+    if summary == null || strings.len(summaryText) > 500 {
+        return ContentInput::Invalid("Enter a summary of up to 500 characters.")
+    }
+    let body = stringValue(input, "body") ?? ""
+    if strings.trim(body) == "" || strings.len(body) > 100000 {
+        return ContentInput::Invalid("Enter a Markdown body of 1 to 100,000 characters.")
+    }
+    mut status = PublicationStatus::Draft
+    let requestedStatus = stringValue(input, "status") ?? ""
+    if requestedStatus == "published" {
+        status = PublicationStatus::Published
+    } else if requestedStatus != "draft" {
+        return ContentInput::Invalid("Choose draft or published.")
+    }
+    mut version = ""
+    if kindName(kind) == "release" {
+        version = strings.trim(stringValue(input, "version") ?? "")
+        if version == "" || strings.len(version) > 80 {
+            return ContentInput::Invalid("Enter a release version of 1 to 80 characters.")
+        }
+    }
+    return ContentInput::Valid(ContentDraft {
+        kind: kind, slug: slug, version: version, title: title,
+        summary: summaryText, body: body, status: status,
+    })
+}

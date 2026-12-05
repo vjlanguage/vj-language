@@ -1,0 +1,340 @@
+import json from "std.json"
+import strings from "std.string"
+import url from "std.url"
+import values from "./values"
+import { JsonValue } from "std.jsonValue"
+
+const pageIds: [string] = [
+    "home", "getting-started", "download", "releases", "vscode-vj", "api",
+    "blog", "roadmap", "contributing", "features", "examples",
+]
+
+const icons: [string] = [
+  "AlertCircle", "AlertTriangle", "ArrowRight", "ArrowUpRight", "BadgeCheck", "BookOpen", "Box", "Boxes",
+  "Bug", "Calendar", "CheckCircle", "CheckCircle2", "CircleCheck", "Code", "Code2", "Cog", "Cpu", "Database",
+  "Download", "ExternalLink", "FileCode", "FileCode2", "FileSearch", "FileText", "Flag", "FlaskConical",
+  "FolderTree", "Gauge", "GitBranch", "GitCommitHorizontal", "GitPullRequest", "Github", "Globe", "Heart",
+  "Keyboard", "Layers", "LayoutTemplate", "Library", "ListChecks", "Lock", "LockKeyhole", "Map", "MessageCircle",
+  "MessageSquare", "Network", "Package", "PackageCheck",
+  "PanelsTopLeft", "PlayCircle", "Rocket", "Route", "Rss", "Scale", "Settings", "Shield", "ShieldAlert", "ShieldCheck", "Sparkles", "Tag",
+  "Terminal", "TriangleAlert", "Users", "Wrench", "Zap",
+]
+
+export func route(id: string) -> string {
+    for page in pageIds {
+        if page == id {
+            if id == "home" { return "/" }
+            return `/${id}`
+        }
+    }
+    return ""
+}
+
+func anchor(id: string) -> bool {
+    return id == "install-lanes" || id == "shipped-surface" || id == "owner-links"
+}
+
+func icon(id: string) -> bool {
+    for item in icons {
+        if item == id { return true }
+    }
+    return false
+}
+
+func text(value: JsonValue, field: string, limit: int) -> bool {
+    return values.textBetween(json.objectGet(value, field), 1, limit)
+}
+
+func optionalText(value: JsonValue, field: string, limit: int) -> bool {
+    return !json.objectHas(value, field) || values.textBetween(json.objectGet(value, field), 0, limit)
+}
+
+func stringsList(value: JsonValue) -> bool {
+    if json.nodeType(value) != "array" { return false }
+    let items = values.array(value)
+    if items.length > 200 { return false }
+    for item in items {
+        if !values.textBetween(item, 1, 24000) { return false }
+    }
+    return true
+}
+
+func action(value: JsonValue, page: string) -> bool {
+    if !values.fitsFields(value, ["id", "label", "target", "openInNewTab"]) ||
+        (json.objectHas(value, "openInNewTab") && json.nodeType(json.objectGet(value, "openInNewTab")) != "bool") ||
+        !values.key(json.objectGetString(value, "id")) || !text(value, "label", 500) {
+        return false
+    }
+    let target = json.objectGet(value, "target")
+    let kind = json.objectGetString(target, "kind")
+    if kind == "route" {
+        return values.fitsFields(target, ["kind", "routeId"]) && route(json.objectGetString(target, "routeId")) != ""
+    }
+    if kind == "anchor" {
+        return values.fitsFields(target, ["kind", "anchorId"]) &&
+            page == "vscode-vj" && anchor(json.objectGetString(target, "anchorId"))
+    }
+    if kind == "external" {
+        return values.fitsFields(target, ["kind", "destinationId"]) && values.key(json.objectGetString(target, "destinationId"))
+    }
+    return kind == "asset" && values.fitsFields(target, ["kind", "assetId"]) && values.key(json.objectGetString(target, "assetId"))
+}
+
+func actions(value: JsonValue, page: string) -> bool {
+    if json.nodeType(value) != "array" { return false }
+    let items = values.array(value)
+    if items.length > 200 || !values.identifiers(items) { return false }
+    for item in items {
+        if !action(item, page) { return false }
+    }
+    return true
+}
+
+func intro(value: JsonValue, page: string) -> bool {
+    return values.fitsFields(value, ["eyebrow", "title", "body", "badges", "actions"]) &&
+        text(value, "title", 500) && optionalText(value, "eyebrow", 500) && optionalText(value, "body", 24000) &&
+        (!json.objectHas(value, "badges") || stringsList(json.objectGet(value, "badges"))) &&
+        (!json.objectHas(value, "actions") || actions(json.objectGet(value, "actions"), page))
+}
+
+func snippet(value: JsonValue) -> bool {
+    let language = json.objectGetString(value, "language")
+    return values.fitsFields(value, ["id", "filename", "language", "code"]) &&
+        (!json.objectHas(value, "id") || values.key(json.objectGetString(value, "id"))) &&
+        optionalText(value, "filename", 200) && text(value, "code", 100000) &&
+        (language == "bash" || language == "vj" || language == "text")
+}
+
+func snippets(value: JsonValue) -> bool {
+    let items = values.array(value)
+    if json.nodeType(value) != "array" || items.length > 200 { return false }
+    mut used: [string] = []
+    for item in items {
+        if !snippet(item) { return false }
+        let id = json.objectGetString(item, "id")
+        if id != "" {
+            for previous in used {
+                if previous == id { return false }
+            }
+            used.append(id)
+        }
+    }
+    return true
+}
+
+func namedText(value: JsonValue, schema: JsonValue) -> bool {
+    if !values.fitsFields(value, json.objectKeys(schema)) { return false }
+    for field in json.objectKeys(value) {
+        if !values.textBetween(json.objectGet(value, field), 0, 24000) { return false }
+    }
+    return true
+}
+
+func fixedFields(value: JsonValue, schema: JsonValue) -> bool {
+    let expected = json.objectGet(schema, "fields")
+    let actual = json.objectGet(value, "fields")
+    if json.objectKeys(expected).length == 0 && !json.objectHas(value, "fields") { return true }
+    return json.objectKeys(expected).length == json.objectKeys(actual).length && namedText(actual, expected)
+}
+
+func fixedActions(value: JsonValue, schema: JsonValue) -> bool {
+    let actual = values.array(value)
+    let expected = values.array(json.objectGet(schema, "actions"))
+    if actual.length != expected.length { return false }
+    for placement in expected {
+        let id = json.objectGetString(placement, "id")
+        mut matched = false
+        for item in actual {
+            if json.objectGetString(item, "id") == id { matched = true }
+        }
+        if !matched { return false }
+    }
+    return true
+}
+
+func cards(value: JsonValue, prototypes: [JsonValue], page: string) -> bool {
+    let items = values.array(value)
+    if json.nodeType(value) != "array" || items.length > 200 || !values.identifiers(items) { return false }
+    mut fields = json.object()
+    for prototype in prototypes {
+        let names = json.objectGet(prototype, "fields")
+        for name in json.objectKeys(names) {
+            fields = json.objectSet(fields, name, json.objectGet(names, name))
+        }
+    }
+    for item in items {
+        if !values.fitsFields(item, ["id", "title", "body", "label", "badges", "items", "icon", "snippets", "actions", "fields"]) ||
+            !text(item, "title", 500) || !optionalText(item, "body", 24000) || !optionalText(item, "label", 500) ||
+            (json.objectHas(item, "icon") && !icon(json.objectGetString(item, "icon"))) ||
+            (json.objectHas(item, "badges") && !stringsList(json.objectGet(item, "badges"))) ||
+            (json.objectHas(item, "items") && !stringsList(json.objectGet(item, "items"))) ||
+            (json.objectHas(item, "snippets") && !snippets(json.objectGet(item, "snippets"))) ||
+            (json.objectHas(item, "actions") && !actions(json.objectGet(item, "actions"), page)) ||
+            (json.objectHas(item, "fields") && !namedText(json.objectGet(item, "fields"), fields)) {
+            return false
+        }
+    }
+    return true
+}
+
+func examples(value: JsonValue) -> bool {
+    let items = values.array(value)
+    if json.nodeType(value) != "array" || items.length > 200 || !values.identifiers(items) { return false }
+    for item in items {
+        if !values.fitsFields(item, ["id", "title", "description", "category", "icon", "snippet"]) ||
+            !text(item, "title", 500) || !text(item, "description", 24000) || !text(item, "category", 500) ||
+            !icon(json.objectGetString(item, "icon")) || !snippet(json.objectGet(item, "snippet")) {
+            return false
+        }
+    }
+    return true
+}
+
+func section(value: JsonValue, schema: JsonValue, page: string, parentId: string) -> bool {
+    let kind = json.objectGetString(schema, "kind")
+    if kind == "" || kind != json.objectGetString(value, "kind") ||
+        (json.objectHas(value, "intro") && !intro(json.objectGet(value, "intro"), page)) ||
+        !fixedFields(value, schema) {
+        return false
+    }
+    mut fields = ["id", "intro", "fields", "kind"]
+    if kind == "prose" {
+        fields.append("paragraphs")
+        return values.fitsFields(value, fields) && stringsList(json.objectGet(value, "paragraphs"))
+    }
+    if kind == "list" {
+        fields.append("ordered")
+        fields.append("items")
+        return values.fitsFields(value, fields) && json.nodeType(json.objectGet(value, "ordered")) == "bool" &&
+            json.objectGetBool(value, "ordered") == json.objectGetBool(schema, "ordered") &&
+            stringsList(json.objectGet(value, "items"))
+    }
+    if kind == "cards" || kind == "facts" || kind == "steps" {
+        fields.append("cards")
+        return values.fitsFields(value, fields) &&
+            cards(json.objectGet(value, "cards"), values.array(json.objectGet(schema, "cards")), page)
+    }
+    if kind == "code" {
+        fields.append("snippets")
+        return values.fitsFields(value, fields) && snippets(json.objectGet(value, "snippets"))
+    }
+    if kind == "examples" {
+        fields.append("items")
+        return values.fitsFields(value, fields) && examples(json.objectGet(value, "items"))
+    }
+    if kind == "actions" {
+        fields.append("actions")
+        let entries = json.objectGet(value, "actions")
+        let fixed = (page == "api" && json.objectGetString(value, "id") == "documentationLinks") ||
+            (page == "download" && parentId == "relatedDocs")
+        return values.fitsFields(value, fields) && actions(entries, page) && (!fixed || fixedActions(entries, schema))
+    }
+    if kind == "group" {
+        fields.append("sections")
+        return values.fitsFields(value, fields) && sections(json.objectGet(value, "sections"), json.objectGet(schema, "sections"), page, json.objectGetString(value, "id"))
+    }
+    fields.append("emptyLabel")
+    mut fixed = "collection"
+    if kind == "downloads" { fixed = "product" }
+    fields.append(fixed)
+    return values.fitsFields(value, fields) && text(value, "emptyLabel", 500) &&
+        json.objectGetString(value, fixed) == json.objectGetString(schema, fixed)
+}
+
+func sections(value: JsonValue, schema: JsonValue, page: string, parentId: string) -> bool {
+    let items = values.array(value)
+    let slots = values.array(schema)
+    if json.nodeType(value) != "array" || items.length != slots.length || !values.identifiers(items) { return false }
+    for item in items {
+        let id = json.objectGetString(item, "id")
+        mut expected = JsonValue::Null
+        for slot in slots {
+            if json.objectGetString(slot, "id") == id { expected = slot }
+        }
+        if !section(item, expected, page, parentId) { return false }
+    }
+    return true
+}
+
+export func page(value: JsonValue, schema: JsonValue, id: string, locale: string) -> bool {
+    let seo = json.objectGet(value, "seo")
+    return values.fitsFields(value, ["id", "locale", "seo", "hero", "sections", "archiveNotice"]) &&
+        json.objectGetString(value, "id") == id && json.objectGetString(value, "locale") == locale &&
+        values.fitsFields(seo, ["title", "description"]) && text(seo, "title", 500) && text(seo, "description", 1000) &&
+        intro(json.objectGet(value, "hero"), id) && optionalText(value, "archiveNotice", 24000) &&
+        sections(json.objectGet(value, "sections"), json.objectGet(schema, "sections"), id, "")
+}
+
+func textFields(value: JsonValue, fields: [string], limit: int) -> bool {
+    if !values.fitsFields(value, fields) { return false }
+    for field in fields {
+        if !text(value, field, limit) { return false }
+    }
+    return true
+}
+
+export func site(value: JsonValue, locale: string) -> bool {
+    let groups = json.objectGet(value, "footerGroups")
+    let footer = values.array(groups)
+    let notices = json.objectGet(value, "notices")
+    let editorial = json.objectGet(value, "editorial")
+    if !values.fitsFields(value, [
+        "locale", "siteName", "languageLabel", "description", "tagline", "navigation", "primaryAction",
+        "headerLinks", "footerGroups", "copyright", "legalLinks", "notices", "menuLabels", "editorial",
+    ]) || json.objectGetString(value, "locale") != locale ||
+        !text(value, "siteName", 120) || !text(value, "languageLabel", 120) ||
+        !text(value, "description", 500) || !text(value, "tagline", 500) ||
+        !text(value, "copyright", 500) || !actions(json.objectGet(value, "navigation"), "") ||
+        !action(json.objectGet(value, "primaryAction"), "") || !actions(json.objectGet(value, "headerLinks"), "") ||
+        !actions(json.objectGet(value, "legalLinks"), "") ||
+        json.nodeType(groups) != "array" || footer.length > 40 || !values.identifiers(footer) ||
+        !values.fitsFields(notices, pageIds) ||
+        !textFields(json.objectGet(value, "menuLabels"), ["open", "close", "language", "theme"], 120) ||
+        !values.fitsFields(editorial, ["posts", "releases"]) {
+        return false
+    }
+    for group in footer {
+        if !values.fitsFields(group, ["id", "title", "links"]) || !text(group, "title", 500) ||
+            !actions(json.objectGet(group, "links"), "") {
+            return false
+        }
+    }
+    for id in json.objectKeys(notices) {
+        if !text(notices, id, 24000) { return false }
+    }
+    for collection in ["posts", "releases"] {
+        if !textFields(json.objectGet(editorial, collection), ["title", "description", "back", "missing"], 1000) {
+            return false
+        }
+    }
+    return true
+}
+
+func httpsUrl(value: string) -> bool {
+    if !strings.startsWith(value, "https://") || strings.len(value) > 2048 ||
+        !strings.allAsciiIn(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:/?#[]@!$&'()*+,;=._~-%") {
+        return false
+    }
+    let rest = strings.substring(value, 8, strings.len(value))
+    let hostPort = strings.split(strings.split(strings.split(rest, "/")[0], "?")[0], "#")[0]
+    let parts = strings.split(hostPort, ":")
+    if parts.length > 2 || parts[0] == "" || !strings.allAsciiIn(parts[0],
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-") {
+        return false
+    }
+    for segment in strings.split(parts[0], ".") {
+        if segment == "" || strings.startsWith(segment, "-") || strings.endsWith(segment, "-") { return false }
+    }
+    if parts.length == 2 {
+        if parts[1] == "" || strings.len(parts[1]) > 5 || !strings.allAsciiIn(parts[1], "0123456789") { return false }
+        let port = url.positiveQueryInteger(parts[1], 0)
+        if port < 1 || port > 65535 { return false }
+    }
+    return true
+}
+
+export func destination(input: JsonValue) -> bool {
+    return values.fitsFields(input, ["id", "url", "enabled", "newTab"]) &&
+        values.key(json.objectGetString(input, "id")) && httpsUrl(json.objectGetString(input, "url")) &&
+        json.nodeType(json.objectGet(input, "enabled")) == "bool" && json.nodeType(json.objectGet(input, "newTab")) == "bool"
+}

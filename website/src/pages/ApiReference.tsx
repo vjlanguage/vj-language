@@ -1,6 +1,6 @@
-import ExternalEntry from '../components/ExternalEntry'
+import ActionButtons from '../components/ActionButtons'
+import ManagedLink from '../components/ManagedLink'
 import React from 'react'
-import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {
   ArrowRight,
@@ -21,12 +21,13 @@ import GradientText from '../components/GradientText'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card'
-import { SITE_PATHS } from '../lib/site-map'
+import type { PublicPage } from '../../content/contracts'
+import { placement, section } from '../lib/public-content'
 
 interface DocLinkCard {
   description: string
   descriptionZh: string
-  href: string
+  actionId: string
   icon: React.ComponentType<{ className?: string }>
   label: string
   labelZh: string
@@ -38,13 +39,11 @@ interface DocSection {
   titleZh: string
 }
 
-const DOCS_ROOT = 'https://github.com/vjlanguage/vj/blob/main/docs'
-
 const ownerSources: DocLinkCard[] = [
   {
     label: 'Documentation Index',
     labelZh: '文档总索引',
-    href: `${DOCS_ROOT}/README.md`,
+    actionId: 'docsIndex',
     icon: Map,
     description: 'Start from the checked-in docs entrypoint that explains the real structure under `docs/`.',
     descriptionZh: '从仓库里的 `docs/README.md` 开始，先看 `docs/` 的真实结构入口。',
@@ -52,7 +51,7 @@ const ownerSources: DocLinkCard[] = [
   {
     label: 'Release Owner',
     labelZh: '发布 owner 文档',
-    href: `${DOCS_ROOT}/project/RELEASE.md`,
+    actionId: 'releaseOwner',
     icon: Flag,
     description: 'Owns release identity, maturity boundary, public platform support, and artifact contract.',
     descriptionZh: '它负责版本身份、成熟度边界、公开平台支持与发布资产合同。',
@@ -60,7 +59,7 @@ const ownerSources: DocLinkCard[] = [
   {
     label: 'First-Time Setup',
     labelZh: '首次搭建指南',
-    href: `${DOCS_ROOT}/guides/first-time-setup.md`,
+    actionId: 'firstTimeSetup',
     icon: Rocket,
     description: 'Owns the real onboarding path for bundle users and source-checkout contributors.',
     descriptionZh: '它负责真实的上手路径，包括 release bundle 用户与源码 checkout 贡献者。',
@@ -68,7 +67,7 @@ const ownerSources: DocLinkCard[] = [
   {
     label: 'Language Reference',
     labelZh: '语言参考',
-    href: `${DOCS_ROOT}/reference/language-reference.md`,
+    actionId: 'languageReference',
     icon: Library,
     description: 'Reference surface for language constructs, syntax, and semantics.',
     descriptionZh: '语言结构、语法与语义的参考入口。',
@@ -83,7 +82,7 @@ const documentationSections: DocSection[] = [
       {
         label: 'API Reference',
         labelZh: 'API 参考',
-        href: `${DOCS_ROOT}/reference/api-reference.md`,
+        actionId: 'apiReference',
         icon: FileCode2,
         description: 'General checked-in API reference material for the project surface.',
         descriptionZh: '项目表面的通用 API 参考资料。',
@@ -91,7 +90,7 @@ const documentationSections: DocSection[] = [
       {
         label: 'Stdlib Reference',
         labelZh: '标准库参考',
-        href: `${DOCS_ROOT}/reference/stdlib-reference.md`,
+        actionId: 'stdlibReference',
         icon: BookOpen,
         description: 'Language/library reference material for the current standard-library surface.',
         descriptionZh: '当前标准库表面的语言/库参考资料。',
@@ -99,7 +98,7 @@ const documentationSections: DocSection[] = [
       {
         label: 'API Directory Index',
         labelZh: 'API 目录索引',
-        href: `${DOCS_ROOT}/api/README.md`,
+        actionId: 'apiDirectory',
         icon: Boxes,
         description: 'Narrower API-specific docs such as the native linker API live here.',
         descriptionZh: '更窄的 API 专项文档在这里，例如 native linker API。',
@@ -113,7 +112,7 @@ const documentationSections: DocSection[] = [
       {
         label: 'Guides Index',
         labelZh: '指南索引',
-        href: `${DOCS_ROOT}/guides/README.md`,
+        actionId: 'guidesIndex',
         icon: Map,
         description: 'Entry to setup, troubleshooting, modules, tooling, and contributor-focused guides.',
         descriptionZh: '进入 setup、troubleshooting、modules、tooling 与贡献者指南。',
@@ -121,7 +120,7 @@ const documentationSections: DocSection[] = [
       {
         label: 'Troubleshooting',
         labelZh: '故障排查',
-        href: `${DOCS_ROOT}/guides/TROUBLESHOOTING.md`,
+        actionId: 'troubleshootingGuide',
         icon: Wrench,
         description: 'Current troubleshooting path for practical build/runtime/documentation issues.',
         descriptionZh: '面向真实构建、运行与文档问题的当前排查入口。',
@@ -129,7 +128,7 @@ const documentationSections: DocSection[] = [
       {
         label: 'Testing Guide',
         labelZh: '测试指南',
-        href: `${DOCS_ROOT}/guides/TESTING.md`,
+        actionId: 'testingGuide',
         icon: Scale,
         description: 'Checked-in testing workflow and boundaries.',
         descriptionZh: '仓库内置的测试流程与边界说明。',
@@ -143,7 +142,7 @@ const documentationSections: DocSection[] = [
       {
         label: 'Architecture Overview',
         labelZh: '架构总览',
-        href: `${DOCS_ROOT}/design/architecture-overview.md`,
+        actionId: 'architectureOverview',
         icon: FolderTree,
         description: 'High-level architecture owner for the current VJ compilation/runtime stack.',
         descriptionZh: '当前 VJ 编译/运行时栈的高层架构 owner。',
@@ -151,7 +150,7 @@ const documentationSections: DocSection[] = [
       {
         label: 'Stages Index',
         labelZh: '阶段索引',
-        href: `${DOCS_ROOT}/stages/README.md`,
+        actionId: 'stagesIndex',
         icon: Flag,
         description: 'Roadmap and stage-status entrypoint, separate from release-owner truth.',
         descriptionZh: '路线图与阶段状态入口，与 release owner 真相分开。',
@@ -159,7 +158,7 @@ const documentationSections: DocSection[] = [
       {
         label: 'Contributing',
         labelZh: '贡献指南',
-        href: `${DOCS_ROOT}/CONTRIBUTING.md`,
+        actionId: 'contributingGuide',
         icon: BookOpen,
         description: 'Contribution workflow, repo expectations, and working rules.',
         descriptionZh: '贡献流程、仓库约定与协作规则。',
@@ -168,7 +167,9 @@ const documentationSections: DocSection[] = [
   },
 ]
 
-const DocsEntryPage: React.FC = () => {
+const DocsEntryPage: React.FC<{ page: PublicPage }> = ({ page }) => {
+  const documentationActions = section(page, 'documentationLinks', 'actions').actions
+  const siteActions = section(page, 'relatedPages', 'actions').actions
   const { i18n } = useTranslation()
   const isChinese = i18n.language.startsWith('zh')
 
@@ -205,7 +206,7 @@ const DocsEntryPage: React.FC = () => {
 
                 <h1 className="text-4xl md:text-5xl font-bold">
                   <GradientText animate={true}>
-                    {isChinese ? '文档与 API 入口' : 'Docs & API Entry'}
+                    {page.hero.title}
                   </GradientText>
                 </h1>
 
@@ -216,19 +217,10 @@ const DocsEntryPage: React.FC = () => {
                 </p>
 
                 <div className="flex flex-wrap items-center justify-center gap-3">
-                  <Button variant="gradient" size="lg" asChild>
-                    <ExternalEntry href={`${DOCS_ROOT}/README.md`} target="_blank" rel="noopener noreferrer">
-                      <BookOpen className="w-4 h-4 mr-2" />
-                      {isChinese ? '打开 docs/README.md' : 'Open docs/README.md'}
-                      <ExternalLink className="w-4 h-4 ml-2" />
-                    </ExternalEntry>
-                  </Button>
-                  <Button variant="outline" size="lg" asChild>
-                    <Link to={SITE_PATHS['getting-started']}>
-                      {isChinese ? '返回安装与上手路径' : 'Back to getting started'}
-                      <ArrowRight className="w-4 h-4 ml-2" />
-                    </Link>
-                  </Button>
+                  <ActionButtons actions={page.hero.actions} size="lg" styles={{
+                    'docs-index': { variant: 'gradient', leading: BookOpen, trailing: ExternalLink },
+                    'getting-started': { trailing: ArrowRight },
+                  }} />
                 </div>
               </div>
             </AnimatedSection>
@@ -250,10 +242,10 @@ const DocsEntryPage: React.FC = () => {
                 </CardHeader>
                 <CardContent>
                   <Button variant="outline" size="sm" asChild>
-                    <ExternalEntry href={source.href} target="_blank" rel="noopener noreferrer">
-                      {isChinese ? '查看 owner 文档' : 'Open owner doc'}
+                    <ManagedLink action={placement(documentationActions, source.actionId)}>
+                      {placement(documentationActions, source.actionId)?.label}
                       <ExternalLink className="w-4 h-4 ml-2" />
-                    </ExternalEntry>
+                    </ManagedLink>
                   </Button>
                 </CardContent>
               </Card>
@@ -314,10 +306,10 @@ const DocsEntryPage: React.FC = () => {
                       </CardHeader>
                       <CardContent>
                         <Button variant="outline" size="sm" asChild>
-                          <ExternalEntry href={entry.href} target="_blank" rel="noopener noreferrer">
-                            {isChinese ? '打开文档' : 'Open doc'}
+                          <ManagedLink action={placement(documentationActions, entry.actionId)}>
+                            {placement(documentationActions, entry.actionId)?.label}
                             <ExternalLink className="w-4 h-4 ml-2" />
-                          </ExternalEntry>
+                          </ManagedLink>
                         </Button>
                       </CardContent>
                     </Card>
@@ -344,21 +336,7 @@ const DocsEntryPage: React.FC = () => {
                 </CardDescription>
               </CardHeader>
               <CardContent className="flex flex-wrap gap-3">
-                <Button variant="outline" asChild>
-                  <Link to={SITE_PATHS.download}>
-                    {isChinese ? '下载与分发' : 'Download & Distribution'}
-                  </Link>
-                </Button>
-                <Button variant="outline" asChild>
-                  <Link to={SITE_PATHS.releases}>
-                    {isChinese ? '发布线状态' : 'Release-line status'}
-                  </Link>
-                </Button>
-                <Button variant="outline" asChild>
-                  <Link to={SITE_PATHS.roadmap}>
-                    {isChinese ? '路线图' : 'Roadmap'}
-                  </Link>
-                </Button>
+                <ActionButtons actions={siteActions} />
               </CardContent>
             </Card>
           </div>

@@ -1,0 +1,57 @@
+name: Website Build (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit or branch to build"
+        required: true
+        default: "main"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout build ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            website/package-lock.json
+            website/admin/package-lock.json
+
+      - name: Install website dependencies
+        working-directory: website
+        run: npm ci
+
+      - name: Install admin dependencies
+        working-directory: website/admin
+        run: npm ci
+
+      - name: Lint website
+        working-directory: website
+        run: npm run lint
+
+      - name: Lint admin
+        working-directory: website/admin
+        run: npm run lint
+
+      - name: Build website and admin
+        working-directory: website
+        run: npm run build:all
+
+      - name: Upload web application assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: vj-website-web
+          path: website/dist
+          if-no-files-found: error

@@ -1,0 +1,81 @@
+import json from "std.json"
+import strings from "std.string"
+import { SqlValue } from "std.db"
+import { JsonField, JsonValue } from "std.jsonValue"
+
+export func text(value: SqlValue) -> string {
+    match value {
+        SqlValue::String(content) => { return content },
+        _ => { throw "Website API expected SQLite text" },
+    }
+}
+
+export func integer(value: SqlValue) -> int {
+    match value {
+        SqlValue::Integer(content) => { return content },
+        _ => { throw "Website API expected a SQLite integer" },
+    }
+}
+
+export func array(value: JsonValue) -> [JsonValue] {
+    match value {
+        JsonValue::Array(items) => { return items },
+        _ => { return [] },
+    }
+}
+
+export func items(values: [JsonValue]) -> JsonValue {
+    return JsonValue::Object([JsonField { key: "items", value: JsonValue::Array(values) }])
+}
+
+export func locale(value: string) -> bool {
+    return value == "en" || value == "zh"
+}
+
+export func key(value: string) -> bool {
+    return value != "" && strings.len(value) <= 100 &&
+        strings.allAsciiIn(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+}
+
+export func textBetween(value: JsonValue, minimum: int, maximum: int) -> bool {
+    match value {
+        JsonValue::String(content) => {
+            return strings.len(content) <= maximum && strings.len(strings.trim(content)) >= minimum
+        },
+        _ => { return false },
+    }
+}
+
+export func fitsFields(value: JsonValue, fields: [string]) -> bool {
+    if json.nodeType(value) != "object" { return false }
+    mut seen: [string] = []
+    for field in json.objectKeys(value) {
+        for previous in seen {
+            if previous == field { return false }
+        }
+        seen.append(field)
+        mut known = false
+        for allowed in fields {
+            if field == allowed { known = true }
+        }
+        if !known { return false }
+    }
+    return true
+}
+
+export func identifiers(values: [JsonValue]) -> bool {
+    mut used: [string] = []
+    for value in values {
+        let id = json.objectGetString(value, "id")
+        if !key(id) { return false }
+        for previous in used {
+            if previous == id { return false }
+        }
+        used.append(id)
+    }
+    return true
+}
+
+export func exists(value: JsonValue) -> bool {
+    return json.nodeType(value) != "null"
+}
