@@ -187,13 +187,24 @@ pub(crate) async fn prune_transaction_admission_index(
 const DEFAULT_SQLITE_MAX_CONNECTIONS: u32 = 8;
 const SQLITE_BUSY_TIMEOUT_MILLISECONDS: u32 = 5_000;
 
+// Each SQLx SQLite connection owns a thread. Keep the pool proportional to the
+// per-process HTTP worker allocation while retaining two file connections for
+// overlapping database work; in-memory databases remain single-connection.
+fn sqlite_max_connections(filename: &str) -> u32 {
+    if filename == ":memory:" {
+        return 1;
+    }
+    std::env::var("VJ_HTTP_EXECUTION_WORKERS")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .filter(|workers| (1..=4).contains(workers))
+        .map(|workers| workers.max(2))
+        .unwrap_or(DEFAULT_SQLITE_MAX_CONNECTIONS)
+}
+
 pub(crate) async fn open(pools: &Pools, token: i64, url: String) -> Result<HostValue, String> {
     let filename = sqlite_filename(&url)?;
-    let max_connections = if filename == ":memory:" {
-        1
-    } else {
-        DEFAULT_SQLITE_MAX_CONNECTIONS
-    };
+    let max_connections = sqlite_max_connections(&filename);
     let options = SqliteConnectOptions::new()
         .filename(filename)
         .create_if_missing(true)
