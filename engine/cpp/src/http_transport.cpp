@@ -814,7 +814,8 @@ bool HttpTransport::listen(const std::string& host, unsigned port, std::size_t b
         }
     });
     if (!impl_->listening)
-        error = "HTTP listener bind failed";
+        error = "HTTP listener bind failed (host=" + host + ", port=" +
+            std::to_string(port) + ", errno=" + std::to_string(errno) + ")";
     else
         vj::runtime::startup_trace_process_event("listener.ready", 0.0);
     return impl_->listening;
