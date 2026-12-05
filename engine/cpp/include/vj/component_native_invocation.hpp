@@ -28,6 +28,7 @@ class ComponentNativeFallback final {
     ComponentNativeCursor checkpoint_{};
 public:
     bool blocked() const noexcept { return kind_ != Kind::None; }
+    bool awaiting_checked_progress() const noexcept { return kind_ == Kind::Instruction; }
     void handoff(ComponentNativeCursor position) noexcept {
         if (kind_ == Kind::Deoptimized) return;
         kind_ = Kind::Instruction; checkpoint_ = position;
@@ -121,10 +122,10 @@ struct ComponentNativeFrame {
     void (*trace_attempt)(void*) noexcept = nullptr;
     void (*trace_exit)(void*, ComponentNativeExit) noexcept = nullptr;
     void (*trace_completed)(void*, std::uint64_t) noexcept = nullptr;
-    // Optional read-only aliases for authenticated immutable parameters.
-    // Indexed by checked value id; a null entry uses the owned frame words.
-    // The caller activation remains live until the callee retires.
-    const std::uint64_t* const* borrowed_values = nullptr;
+    // Optional aliases for authenticated synchronous parameters. Indexed by
+    // checked value id; a null entry uses the owned frame words. A callee may
+    // clear its entry on first write to detach that slot from the caller.
+    const std::uint64_t** borrowed_values = nullptr;
 };
 static_assert(std::is_standard_layout_v<ComponentNativeCursor> && std::is_trivially_copyable_v<ComponentNativeCursor>);
 static_assert(sizeof(ComponentNativeCursor) == 16);

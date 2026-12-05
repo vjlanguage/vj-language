@@ -40,9 +40,14 @@ class ComponentValueAccess final {
         std::uint8_t initialization_tag_=1;
         std::span<const VjValue> cells_;
         std::span<const std::uint64_t> bindings_;
-        std::span<const std::uint64_t* const> borrowed_values_;
+        std::span<const std::uint64_t*> borrowed_values_;
         std::uint64_t mutation_epoch_=0;
         void mutated() noexcept { if(++mutation_epoch_==0)std::terminate(); }
+        bool has_live_binding(std::uint32_t value) const noexcept {
+            if (bindings_.empty()) return false;
+            const auto binding = layout_->binding_index(value);
+            return binding != UINT32_MAX && bindings_[binding] != 0;
+        }
         bool is_initialized(std::uint32_t value) const noexcept {
             return is_borrowed(value) ||
                 (value < initialized_.size() && initialized_[value] == initialization_tag_);
@@ -56,10 +61,29 @@ class ComponentValueAccess final {
             if (is_borrowed(value)) return {borrowed_values_[value], count};
             return std::span<const std::uint64_t>(components_).subspan(at.offset,count);
         }
-        bool writable(std::uint32_t value, std::string& error) const {
+        bool writable(std::uint32_t value, std::string& error, bool preserve = true) {
             if (!is_borrowed(value)) return true;
-            error = "checked execution attempted to write an immutable borrowed parameter slot";
-            return false;
+            if (value >= layout_->ranges().values.size()) {
+                error = "borrowed component destination is outside its checked frame";
+                return false;
+            }
+            const auto& at = layout_->ranges().values[value];
+            if (at.shape == UINT32_MAX || at.shape >= owner_->layouts().size()) {
+                error = "borrowed component destination has an invalid checked shape";
+                return false;
+            }
+            const auto words = owner_->layouts()[at.shape].words;
+            if (at.offset > components_.size() || words > components_.size() - at.offset) {
+                error = "borrowed component destination exceeds its checked frame";
+                return false;
+            }
+            // Preserve untouched fields for partial record/aggregate writes.
+            // The alias remains live until the complete old value is copied.
+            if (preserve && words)
+                std::memmove(components_.data() + at.offset, borrowed_values_[value],
+                    std::size_t(words) * sizeof(std::uint64_t));
+            borrowed_values_[value] = nullptr;
+            return true;
         }
         void mark_initialized(std::uint32_t value) noexcept {
             initialized_[value] = initialization_tag_;
@@ -73,7 +97,7 @@ class ComponentValueAccess final {
             std::span<std::uint8_t> initialized,std::span<std::uint8_t> destinations,
             std::span<std::uint64_t> traversal,std::span<const VjValue> cells={},
             std::span<const std::uint64_t> bindings={},std::uint8_t initialization_tag=1,
-            std::span<const std::uint64_t* const> borrowed_values={})
+            std::span<const std::uint64_t*> borrowed_values={})
             :layout_(layout),references_(references),owner_(layout_->owner().get()),components_(components),staging_(staging),traversal_(traversal),initialized_(initialized),destinations_(destinations),initialization_tag_(initialization_tag ? initialization_tag : 1),cells_(cells),bindings_(bindings),borrowed_values_(borrowed_values){}
         ComponentValueAccess(const ComponentValueAccess&)=delete;
         ComponentValueAccess& operator=(const ComponentValueAccess&)=delete;
@@ -83,8 +107,7 @@ class ComponentValueAccess final {
                     ", ranges="+std::to_string(layout_->ranges().values.size())+")";return nullptr;
             }
             if(!cells_.empty() && cells_[value].payload){error="shared local requires its canonical cell owner";return nullptr;}
-            const auto binding=layout_->binding_index(value);
-            if(binding!=UINT32_MAX && !bindings_.empty() && bindings_[binding]){error="shared local requires its canonical cell owner";return nullptr;}
+            if(has_live_binding(value)){error="shared local requires its canonical cell owner";return nullptr;}
             return &layout_->ranges().values[value];
         }
         const ValueRange* range_admitted(std::uint32_t value,
@@ -94,8 +117,7 @@ class ComponentValueAccess final {
             }
             const auto* at=&layout_->ranges().values[value];
             if(!cells_.empty() && cells_[value].payload){error="shared local requires its canonical cell owner";return nullptr;}
-            const auto binding=layout_->binding_index(value);
-            if(binding!=UINT32_MAX && !bindings_.empty() && bindings_[binding]){error="shared local requires its canonical cell owner";return nullptr;}
+            if(has_live_binding(value)){error="shared local requires its canonical cell owner";return nullptr;}
             return at;
         }
         VjValue reference(IRTypeKind kind,std::uint64_t payload)const noexcept{
@@ -107,7 +129,7 @@ class ComponentValueAccess final {
             return walk_component_value(*owner_,shape,words,{},true,traversal_,[&](std::uint32_t at,IRTypeKind kind,std::uint64_t payload){return visit(at,kind,reference(kind,payload));},error);
         }
         bool publish_payload(std::uint32_t value,std::span<const std::uint64_t> words,std::string& error){
-            const auto* at=range(value,error);if(!at || !writable(value,error))return false;const auto count=owner_->layouts()[at->shape].words;
+            const auto* at=range(value,error);if(!at)return false;const auto count=owner_->layouts()[at->shape].words;
             if(words.size()!=count){error="component publication size differs from its shape";return false;}
             if(!walk(at->shape,words,[&](std::uint32_t shape,IRTypeKind,VjValue value){return references_->validate(references_->context.get(),*owner_,shape,value,error);},error)){
                 error += " [publication_value=" + std::to_string(value) +
@@ -115,6 +137,7 @@ class ComponentValueAccess final {
                     ", kind=" + std::to_string(static_cast<unsigned>(owner_->graph().nodes()[at->shape].kind)) + "]";
                 return false;
             }
+            if(!writable(value,error,false))return false;
             if(!words.empty())std::memmove(components_.data()+at->offset,words.data(),words.size_bytes());
             mark_initialized(value);return true;
         }
@@ -134,11 +157,11 @@ class ComponentValueAccess final {
                     if(to->shape!=from->shape){error="component transfer source and destination shapes differ";return false;}
                 }
                 if(!is_initialized(transfer.source)){error="component transfer reads uninitialized source value "+std::to_string(transfer.source)+" for destination "+std::to_string(transfer.destination);return false;}
-                if(!writable(transfer.destination,error))return false;
                 if(!singleton && destinations_[transfer.destination]){error="component transfer writes a destination more than once";return false;}
                 const auto count=owner_->layouts()[to->shape].words;if(count>staging_.size()-cursor){error="component transfer exceeds staging capacity";return false;}
                 const auto source_words=value_words(transfer.source,*from);
                 if (singleton) {
+                    if(!writable(transfer.destination,error,false))return false;
                     if (count == 1)
                         components_[to->offset] = source_words.front();
                     else if (count)
@@ -148,6 +171,8 @@ class ComponentValueAccess final {
                 }
                 std::copy_n(source_words.begin(),count,staging_.begin()+cursor);cursor+=count;destinations_[transfer.destination]=1;
             }
+            for(const auto transfer:transfers)
+                if(!writable(transfer.destination,error,false))return false;
             cursor=0;for(const auto transfer:transfers){const auto to=layout_->ranges().values[transfer.destination];const auto count=owner_->layouts()[to.shape].words;
                 std::copy_n(staging_.begin()+cursor,count,components_.begin()+to.offset);cursor+=count;
             }
@@ -161,6 +186,37 @@ class ComponentValueAccess final {
             const ComponentAdmittedExecutionKey& key,std::string& error){
             return transfer_payload_impl<true>(transfers,error,
                 [&](std::uint32_t value,std::string& detail){return range_admitted(value,key,detail);});
+        }
+        bool transfer_local_admitted(std::uint32_t destination,const ValueRange& destination_range,
+            std::uint32_t source,const ValueRange& source_range,std::uint32_t words,
+            std::string& error){
+            if(destination>=initialized_.size() || source>=initialized_.size() ||
+                destination_range.shape==UINT32_MAX || source_range.shape!=destination_range.shape){
+                error="admitted local transfer has an invalid checked slot";return false;
+            }
+            if(!is_initialized(source)){
+                error="component transfer reads uninitialized source value "+std::to_string(source)+
+                    " for destination "+std::to_string(destination);return false;
+            }
+            if(!cells_.empty() && (cells_[source].payload || cells_[destination].payload)){
+                error="shared local requires its canonical cell owner";return false;
+            }
+            if(has_live_binding(source) || has_live_binding(destination)){
+                error="shared local requires its canonical cell owner";return false;
+            }
+            if(words!=owner_->layouts()[destination_range.shape].words ||
+                source_range.offset>components_.size() || words>components_.size()-source_range.offset ||
+                destination_range.offset>components_.size() || words>components_.size()-destination_range.offset){
+                error="admitted local transfer exceeds its checked frame";return false;
+            }
+            const auto input=value_words(source,source_range);
+            if(input.size()!=words){error="admitted local transfer source width differs from its certificate";return false;}
+            if(!writable(destination,error,false))return false;
+            if(words==1)components_[destination_range.offset]=input[0];
+            else if(words)std::memmove(components_.data()+destination_range.offset,input.data(),
+                std::size_t(words)*sizeof(std::uint64_t));
+            mark_initialized(destination);mutated();
+            return true;
         }
         ComponentNativeFrame native_frame(void* context,ComponentNativeFrame::PublishReference publish,
             ComponentNativeFrame::ParallelTransfer parallel,ComponentNativeFrame::SynchronousOperation synchronous,
@@ -227,11 +283,11 @@ class ComponentValueAccess final {
         bool publish(std::uint32_t destination,const CanonicalValue& value,std::string& error){
             if(!valid(value,error))return false;
             const auto* to=range(destination,error);if(!to)return false;
-            if(!writable(destination,error))return false;
             if(to->shape!=value.shape_ &&
                !owner_->graph().relocatable_equivalent(to->shape, value.shape_)){
                 error="canonical publication differs from its exact destination shape";return false;
             }
+            if(!writable(destination,error,false))return false;
             if(!value.words_.empty())std::memmove(components_.data()+to->offset,
                 value.words_.data(),value.words_.size_bytes());
             mark_initialized(destination);mutated();return true;
@@ -262,8 +318,7 @@ class ComponentValueAccess final {
                 error="component admitted operand requires its canonical cell owner";
                 return {};
             }
-            const auto binding=layout_->binding_index(value);
-            if(binding!=UINT32_MAX && !bindings_.empty() && bindings_[binding]){
+            if(has_live_binding(value)){
                 error="component admitted operand requires its canonical cell owner";
                 return {};
             }
@@ -315,13 +370,11 @@ class ComponentValueAccess final {
                 error="component admitted destination has an invalid checked slot";
                 return false;
             }
-            if(!writable(value,error))return false;
             if(!cells_.empty() && cells_[value].payload){
                 error="component admitted destination requires its canonical cell owner";
                 return false;
             }
-            const auto binding=layout_->binding_index(value);
-            if(binding!=UINT32_MAX && !bindings_.empty() && bindings_[binding]){
+            if(has_live_binding(value)){
                 error="component admitted destination requires its canonical cell owner";
                 return false;
             }
@@ -331,6 +384,7 @@ class ComponentValueAccess final {
             // managed-edge invariant. Internal frame publication may copy the
             // frozen words directly; recursive ownership validation belongs at
             // external decode and heap publication boundaries.
+            if(!writable(value,error,false))return false;
             if(!words.empty())std::memmove(components_.data()+at.offset,words.data(),words.size_bytes());
             mark_initialized(value);mutated();return true;
         }
@@ -344,7 +398,8 @@ class ComponentValueAccess final {
         }
         bool scalar_admitted(std::uint32_t value,const ValueRange& at,
             std::uint64_t& output,std::string& error) const {
-            return scalar_admitted(value,at,layout_->binding_index(value),output,error);
+            const auto binding = bindings_.empty() ? UINT32_MAX : layout_->binding_index(value);
+            return scalar_admitted(value,at,binding,output,error);
         }
         bool scalar_admitted(std::uint32_t value,const ValueRange& at,
             std::uint32_t binding,std::uint64_t& output,std::string& error) const {
@@ -370,44 +425,45 @@ class ComponentValueAccess final {
         }
         bool publish_scalar(std::uint32_t value,std::uint64_t word,std::string& error) {
             const auto* at=range(value,error);if(!at)return false;
-            if(!writable(value,error))return false;
             const auto& layout=owner_->layouts()[at->shape];
             if(layout.kind!=ValueLayoutKind::Scalar || layout.words!=1){error="execution scalar producer has a non-scalar destination";return false;}
             if(owner_->graph().nodes()[at->shape].kind==IR_TYPE_I1 && word>1){error="component Bool payload is invalid";return false;}
+            if(!writable(value,error,false))return false;
             components_[at->offset]=word;mark_initialized(value);mutated();return true;
         }
         bool publish_scalar_admitted(std::uint32_t value,const ValueRange& at,
             std::uint64_t word,std::string& error) {
-            return publish_scalar_admitted(value,at,layout_->binding_index(value),word,error);
+            const auto binding = bindings_.empty() ? UINT32_MAX : layout_->binding_index(value);
+            return publish_scalar_admitted(value,at,binding,word,error);
         }
         bool publish_scalar_admitted(std::uint32_t value,const ValueRange& at,
             std::uint32_t binding,std::uint64_t word,std::string& error) {
             if(value>=initialized_.size() || at.shape==UINT32_MAX){error="execution scalar producer has an invalid checked slot";return false;}
-            if(!writable(value,error))return false;
             if(!cells_.empty() && cells_[value].payload){error="execution scalar producer requires its canonical cell owner";return false;}
             if(binding!=UINT32_MAX && !bindings_.empty() && bindings_[binding]){error="execution scalar producer requires its canonical cell owner";return false;}
             const auto& shape=owner_->layouts()[at.shape];
             if(shape.kind!=ValueLayoutKind::Scalar || shape.words!=1){error="execution scalar producer has a non-scalar destination";return false;}
             if(owner_->graph().nodes()[at.shape].kind==IR_TYPE_I1 && word>1){error="component Bool payload is invalid";return false;}
+            if(!writable(value,error,false))return false;
             components_[at.offset]=word;mark_initialized(value);mutated();return true;
         }
         bool publish_scalar_admitted(const NativeValueSlot& slot,std::uint64_t word,
             std::string& error) {
             if(slot.value>=initialized_.size() || slot.shape==UINT32_MAX ||
                !slot.scalar || slot.words!=1){error="execution scalar producer has an invalid frozen slot";return false;}
-            if(!writable(slot.value,error))return false;
             if(!cells_.empty() && cells_[slot.value].payload){error="execution scalar producer requires its canonical cell owner";return false;}
             if(slot.binding!=UINT32_MAX && !bindings_.empty() && bindings_[slot.binding]){error="execution scalar producer requires its canonical cell owner";return false;}
             if(slot.boolean && word>1){error="component Bool payload is invalid";return false;}
+            if(!writable(slot.value,error,false))return false;
             components_[slot.offset]=word;mark_initialized(slot.value);mutated();return true;
         }
         bool publish_reference(std::uint32_t value,std::uint64_t word,std::string& error) {
             const auto* at=range(value,error);if(!at)return false;
-            if(!writable(value,error))return false;
             const std::uint64_t words[]{word};
             if(!walk(at->shape,words,[&](std::uint32_t shape,IRTypeKind,VjValue ref){
                 return references_->validate(references_->context.get(),*owner_,shape,ref,error);
             },error))return false;
+            if(!writable(value,error,false))return false;
             components_[at->offset]=word;mark_initialized(value);mutated();return true;
         }
         bool copy(std::uint32_t destination,std::uint32_t source,std::string& error) {
@@ -415,8 +471,10 @@ class ComponentValueAccess final {
         }
         bool copy_admitted(std::uint32_t destination,const ValueRange& destination_range,
             std::uint32_t source,const ValueRange& source_range,std::string& error) {
-            return copy_admitted(destination,destination_range,layout_->binding_index(destination),
-                source,source_range,layout_->binding_index(source),error);
+            const auto destination_binding = bindings_.empty() ? UINT32_MAX : layout_->binding_index(destination);
+            const auto source_binding = bindings_.empty() ? UINT32_MAX : layout_->binding_index(source);
+            return copy_admitted(destination,destination_range,destination_binding,
+                source,source_range,source_binding,error);
         }
         bool copy_admitted(std::uint32_t destination,const ValueRange& destination_range,
             std::uint32_t destination_binding,std::uint32_t source,const ValueRange& source_range,
@@ -427,7 +485,6 @@ class ComponentValueAccess final {
                 (!cells_.empty() && cells_[destination].payload)){
                 error="admitted component copy has an invalid checked slot";return false;
             }
-            if(!writable(destination,error))return false;
             if((source_binding!=UINT32_MAX && !bindings_.empty() && bindings_[source_binding]) ||
                 (destination_binding!=UINT32_MAX && !bindings_.empty() && bindings_[destination_binding])){
                 error="admitted component copy requires canonical cell owners";return false;
@@ -439,6 +496,7 @@ class ComponentValueAccess final {
             }
             const auto source_words=value_words(source,source_range);
             if(source_words.size()!=words){error="admitted component copy source range is invalid";return false;}
+            if(!writable(destination,error,false))return false;
             if(words)std::memmove(components_.data()+destination_range.offset,source_words.data(),words*sizeof(std::uint64_t));
             mark_initialized(destination);mutated();return true;
         }
@@ -451,7 +509,6 @@ class ComponentValueAccess final {
                 (!cells_.empty() && cells_[destination.value].payload)){
                 error="admitted component copy has an invalid frozen slot";return false;
             }
-            if(!writable(destination.value,error))return false;
             if((source.binding!=UINT32_MAX && !bindings_.empty() && bindings_[source.binding]) ||
                 (destination.binding!=UINT32_MAX && !bindings_.empty() && bindings_[destination.binding])){
                 error="admitted component copy requires canonical cell owners";return false;
@@ -462,6 +519,7 @@ class ComponentValueAccess final {
             }
             const auto source_words=value_words(source.value,layout_->ranges().values[source.value]);
             if(source_words.size()!=source.words){error="admitted component copy source range is invalid";return false;}
+            if(!writable(destination.value,error,false))return false;
             if(source.words)std::memmove(components_.data()+destination.offset,source_words.data(),source.words*sizeof(std::uint64_t));
             mark_initialized(destination.value);mutated();return true;
         }

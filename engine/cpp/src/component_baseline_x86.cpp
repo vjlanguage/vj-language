@@ -188,6 +188,18 @@ class X86ComponentEmitter final {
         return std::any_of(layout.target->parameters().begin(), layout.target->parameters().end(),
             [&](const auto& parameter) { return parameter.destination == value; });
     }
+    void detach_parameter_alias(const CheckedComponentProgram::FunctionLayout& layout,
+                                std::uint32_t value) {
+        if (!parameter_value(layout, value)) return;
+        const auto owned = a_.new_label();
+        const auto offset = static_cast<std::int32_t>(value * sizeof(std::uint64_t));
+        check(a_.mov(r8, qword_ptr(frame_, offsetof(ComponentNativeFrame, borrowed_values))));
+        check(a_.test(r8, r8)); check(a_.jz(owned));
+        check(a_.mov(r9, qword_ptr(r8, offset)));
+        check(a_.test(r9, r9)); check(a_.jz(owned));
+        check(a_.mov(qword_ptr(r8, offset), 0));
+        bind(owned);
+    }
     void require(std::uint32_t id, const CheckedComponentProgram::FunctionLayout& layout) {
         // The initialized/destination tables are indexed by checked value id;
         // only the component word array uses the payload offset.  Mixing the
@@ -259,6 +271,7 @@ class X86ComponentEmitter final {
         if (source != destination) {
             for (std::uint64_t word = 0; word < count; ++word) {
                 load_word(source, word, layout);
+                if (word == 0) detach_parameter_alias(layout, destination);
                 check(a_.mov(qword_ptr(words_, static_cast<std::int32_t>(
                     (values[destination].offset + word) * sizeof(std::uint64_t))), value_));
             }

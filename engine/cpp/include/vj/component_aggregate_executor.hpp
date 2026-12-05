@@ -250,6 +250,33 @@ private:
         }
         std::optional<Busy> guard;
         if(acquire_busy)guard.emplace(busy_);
+        if (trusted_admitted && operation.kind() == Kind::ArrayRead) {
+            const auto operands = operation.operands();
+            const auto& ranges = operation.frame()->ranges().values;
+            if (!admitted_key || operands.size() != 2 ||
+                operation.aggregate_shape() >= program_->shapes()->layouts().size() ||
+                operation.result() >= ranges.size() ||
+                operands[0].value >= ranges.size() || operands[1].value >= ranges.size()) {
+                error = "admitted array read differs from its checked frame";
+                return false;
+            }
+            const auto array_words = frame.read_admitted(operands[0].value,
+                ranges[operands[0].value], *admitted_key, error);
+            if (!error.empty()) return false;
+            const auto index_words = frame.read_admitted(operands[1].value,
+                ranges[operands[1].value], *admitted_key, error);
+            if (!error.empty()) return false;
+            if (array_words.size() != 1 || index_words.size() != 1) {
+                error = "admitted array read operands differ from their checked shapes";
+                return false;
+            }
+            const VjValue array{VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), array_words[0]};
+            const auto element = heap_->array_element(operation.aggregate_shape(), array,
+                index_words[0], error);
+            if (!element) return false;
+            return frame.publish_admitted(operation.result(), ranges[operation.result()],
+                *element, *admitted_key, error);
+        }
         if (allocating && !trusted_admitted && operation.kind() == Kind::ArrayAppend &&
             owner && owner->certified_local_array_append(operation.instruction())) {
             const auto operands = operation.operands();

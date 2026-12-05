@@ -181,7 +181,7 @@ private:
         std::optional<Producer> producer;
         // Dense by checked value id. Non-null entries alias immutable caller
         // parameter words; the caller frame stays live below this record.
-        std::span<const std::uint64_t* const> borrowed_values;
+        std::span<const std::uint64_t*> borrowed_values;
     };
     // Both native activation contexts borrow the same checked slots. Keep
     // local-copy authentication and staged publication at one boundary.
@@ -1308,14 +1308,30 @@ private:
                                 source_owner.references_->context.get(),*shapes_,shape,
                                 source_owner.reference(kind,payload),error);
                         },error)) return;
-                std::copy_n(source_words.begin(),words_count,output.begin()+target.storage().component_words+to->offset);
+                if constexpr (admitted_parameters) {
+                    // Admitted parameters target a fresh, unpublished callee
+                    // frame with unique destinations. Keep its initialized
+                    // bits clear until every source has been validated, and
+                    // copy directly into those hidden slots instead of
+                    // staging each word only to copy it a second time.
+                    std::copy_n(source_words.begin(),words_count,output.begin()+to->offset);
+                } else {
+                    std::copy_n(source_words.begin(),words_count,
+                        output.begin()+target.storage().component_words+to->offset);
+                }
             }
-            // All source words were staged before any visible destination changes.
-            for(std::size_t i=0;i<count;++i){const auto item=mapping(i);
-                const auto& to=target.ranges().values[item.destination];const auto words_count=shapes_->layouts()[to.shape].words;
-                std::copy_n(output.begin()+target.storage().component_words+to.offset,words_count,output.begin()+to.offset);
-                initialized[item.destination]=1;
-            }accepted=true;
+            if constexpr (!admitted_parameters) {
+                // Generic transfers can alias or overlap their source ranges,
+                // so publish from staging only after every source is ready.
+                for(std::size_t i=0;i<count;++i){const auto item=mapping(i);
+                    const auto& to=target.ranges().values[item.destination];const auto words_count=shapes_->layouts()[to.shape].words;
+                    std::copy_n(output.begin()+target.storage().component_words+to.offset,words_count,output.begin()+to.offset);
+                    initialized[item.destination]=1;
+                }
+            } else {
+                for(std::size_t i=0;i<count;++i) initialized[mapping(i).destination]=1;
+            }
+            accepted=true;
         };
         if(&source_owner==this && destination.storage_==source.storage_ &&
             destination.storage_->contains(destination.memory_) && destination.storage_->contains(source.memory_))
@@ -1434,7 +1450,7 @@ private:
             destination.storage_ == source.storage_) {
             auto& destination_record = frames_[destination.slot_];
             const auto& source_record = frames_[source.slot_];
-            std::span<const std::uint64_t* const> aliases;
+            std::span<const std::uint64_t*> aliases;
             try {
                 aliases = borrowed_value_workspace_.prepare(
                     destination.slot_, to_layout.ranges().values.size(),
@@ -4848,7 +4864,8 @@ public:
             return boundary;
         }
         auto& cursor=*record.execution;
-        (void)cursor.native_fallback.resume_after_checked_progress(cursor.native_position());
+        if (cursor.native_fallback.awaiting_checked_progress())
+            (void)cursor.native_fallback.resume_after_checked_progress(cursor.native_position());
         bool checked_attempt_recorded=false;
         if (!cursor.contract_authenticated) {
             if (!validate_execution_identity(cursor,error)) return {};
@@ -5561,7 +5578,8 @@ public:
                 }
             };
             while(quantum){
-                (void)cursor.native_fallback.resume_after_checked_progress(cursor.native_position());
+                if (cursor.native_fallback.awaiting_checked_progress())
+                    (void)cursor.native_fallback.resume_after_checked_progress(cursor.native_position());
                 if (!cursor.native_fallback.blocked() && cursor.use_native && tiers_owner_ &&
                     tiers_owner_->has(ComponentExecutionTiers::Kind::NativeBaseline)) {
                     checked_loop_scope.reset();
@@ -5716,7 +5734,21 @@ public:
                     }
                     if(function.shared_locals[op.local_slot]){stop(Action::Effect,op.opcode==VJ_CPP_OPCODE_LOAD_LOCAL?std::optional(op.result):std::nullopt);return;}
                     const ComponentTransfer move{op.opcode==VJ_CPP_OPCODE_LOAD_LOCAL?op.result:function.local_base+op.local_slot,op.opcode==VJ_CPP_OPCODE_LOAD_LOCAL?function.local_base+op.local_slot:op.left};
-                    if(!parallel({&move,1})){fail();return;}++cursor.instruction;continue;}
+                    const bool local_transfer_admitted = cursor.instruction < function.local_transfer_admitted.size() &&
+                        function.local_transfer_admitted[cursor.instruction];
+                    if (local_transfer_admitted) {
+                        const auto& ranges = layout.ranges().values;
+                        if (move.destination >= ranges.size() || move.source >= ranges.size()) {
+                            error = "admitted local transfer is outside its checked frame";
+                            fail();return;
+                        }
+                        const auto& destination_range = ranges[move.destination];
+                        const auto& source_range = ranges[move.source];
+                        const auto words = layout.owner()->layouts()[source_range.shape].words;
+                        if (!access.transfer_local_admitted(move.destination, destination_range,
+                            move.source, source_range, words, error)) { fail(); return; }
+                    } else if (!parallel({&move,1})) { fail(); return; }
+                    ++cursor.instruction;continue;}
                 case VJ_CPP_OPCODE_ADD_INT:case VJ_CPP_OPCODE_SUBTRACT_INT:case VJ_CPP_OPCODE_MULTIPLY_INT:case VJ_CPP_OPCODE_LESS_THAN_INT:case VJ_CPP_OPCODE_EQUAL_INT:case VJ_CPP_OPCODE_EQUAL_BOOL:
                     if(!read(op.left,left)||!read(op.right,right)){fail();return;}
                     if(op.opcode==VJ_CPP_OPCODE_ADD_INT)value=left+right;else if(op.opcode==VJ_CPP_OPCODE_SUBTRACT_INT)value=left-right;else if(op.opcode==VJ_CPP_OPCODE_MULTIPLY_INT)value=left*right;

@@ -19,13 +19,13 @@ class ComponentBorrowedValueWorkspace final {
     std::deque<Row> rows_;
 
 public:
-    [[nodiscard]] std::span<const std::uint64_t* const> prepare(std::size_t depth,
+    [[nodiscard]] std::span<const std::uint64_t*> prepare(std::size_t depth,
         std::size_t value_count, std::size_t parameter_count) {
         while (rows_.size() <= depth) rows_.emplace_back();
         auto& row = rows_[depth];
         row.bound_slots.reserve(parameter_count);
         row.aliases.resize(value_count, nullptr);
-        return row.aliases;
+        return {row.aliases.data(), row.aliases.size()};
     }
 
     // The caller supplies one admitted destination per parameter.

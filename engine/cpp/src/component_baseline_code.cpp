@@ -80,6 +80,19 @@ class ArmComponentEmitter final {
         return std::any_of(layout.target->parameters().begin(), layout.target->parameters().end(),
             [&](const auto& parameter) { return parameter.destination == value; });
     }
+    void detach_parameter_alias(const CheckedComponentProgram::FunctionLayout& layout,
+                                std::uint32_t value) {
+        if (!parameter_value(layout, value)) return;
+        const auto owned = a_.new_label();
+        check(a_.ldr(x16, ptr(x19, offsetof(ComponentNativeFrame, borrowed_values))));
+        check(a_.cbz(x16, owned));
+        const auto slot = address(x16, static_cast<std::uint64_t>(value) * sizeof(std::uint64_t), 8);
+        check(a_.ldr(x15, slot));
+        check(a_.cbz(x15, owned));
+        check(a_.str(xzr, address(x16,
+            static_cast<std::uint64_t>(value) * sizeof(std::uint64_t), 8)));
+        bind(owned);
+    }
     void load_word(Gp reg, const CheckedComponentProgram::FunctionLayout& layout,
                    std::uint32_t value, std::uint64_t relative = 0) {
         const auto& range = layout.frame->ranges().values[value];
@@ -276,7 +289,11 @@ class ArmComponentEmitter final {
         require(from,layout);
         const auto count=layout.frame->owner()->layouts()[values[to].shape].words;
         // Canonical ranges are either identical or disjoint. No boxed mirror.
-        if(to!=from) for(std::uint64_t i=0;i<count;++i){load_word(x9,layout,from,i);store_word(x9,values[to].offset+i);}
+        if(to!=from) for(std::uint64_t i=0;i<count;++i){
+            load_word(x9,layout,from,i);
+            if (i == 0) detach_parameter_alias(layout, to);
+            store_word(x9,values[to].offset+i);
+        }
         mark(to);return true;
     }
     bool float_scalar(const CheckedComponentProgram::FunctionLayout& layout,

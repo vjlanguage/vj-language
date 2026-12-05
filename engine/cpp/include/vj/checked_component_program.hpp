@@ -621,6 +621,7 @@ public:
         CandidateVector<BlockPlan> blocks;
         CheckedCfgBackedges cfg_feedback;
         CandidateVector<std::uint8_t> shared_locals;
+        CandidateVector<std::uint8_t> local_transfer_admitted;
         CandidateVector<CheckedLocalArrayAppend> local_array_appends;
         CandidateVector<DirectResult> direct_results;
         // Parameter order matches the frozen target. Aliasing proofs are
@@ -649,6 +650,7 @@ public:
             : block_indices(ComponentCandidateAllocator<std::uint32_t>{memory}),
               blocks(ComponentCandidateAllocator<BlockPlan>{memory}),
               shared_locals(ComponentCandidateAllocator<std::uint8_t>{memory}),
+              local_transfer_admitted(ComponentCandidateAllocator<std::uint8_t>{memory}),
               local_array_appends(ComponentCandidateAllocator<CheckedLocalArrayAppend>{memory}),
               direct_results(ComponentCandidateAllocator<DirectResult>{memory}),
               parameter_write_proofs(ComponentCandidateAllocator<std::uint8_t>{memory}),
@@ -772,10 +774,9 @@ public:
         // path.  Runtime calls still validate initialized bits and every
         // reference edge, but do not repeat generation-bound layout checks.
         bool reference_transfer_candidate = false;
-        // Immutable proof that every synchronous parameter slot is read-only
-        // and may alias its live caller slot. Dynamic initialization, edge
-        // validation, storage ownership and generation checks remain runtime
-        // obligations before installing aliases.
+        // Immutable proof that synchronous parameter slots may initially alias
+        // their live caller slots. Native and checked writes detach the slot
+        // into the callee frame before publishing a new value.
         bool borrowed_parameter_candidate = false;
         std::optional<StringPrefixLeaf> string_prefix_leaf;
         explicit NativeCallPlan(std::shared_ptr<ComponentCandidateMemory> memory = {})
@@ -1855,6 +1856,27 @@ private:
             function.signature = signatures[index];
             function.local_base = result->functions_[index].local_base;
             function.shared_locals.assign(demanded_shared_locals.begin(), demanded_shared_locals.end());
+            function.local_transfer_admitted.resize(body.instructions.size(), 0);
+            const auto& local_ranges = function.frame->ranges().values;
+            for (std::size_t instruction = 0; instruction < body.instructions.size(); ++instruction) {
+                const auto& op = body.instructions[instruction];
+                if ((op.opcode != VJ_CPP_OPCODE_LOAD_LOCAL &&
+                     op.opcode != VJ_CPP_OPCODE_STORE_LOCAL) ||
+                    op.local_slot >= function.shared_locals.size() ||
+                    function.shared_locals[op.local_slot])
+                    continue;
+                if (op.local_slot > UINT32_MAX - function.local_base) continue;
+                const auto source = op.opcode == VJ_CPP_OPCODE_LOAD_LOCAL
+                    ? function.local_base + op.local_slot : op.left;
+                const auto destination = op.opcode == VJ_CPP_OPCODE_LOAD_LOCAL
+                    ? op.result : function.local_base + op.local_slot;
+                if (source < local_ranges.size() && destination < local_ranges.size() &&
+                    local_ranges[source].shape != UINT32_MAX &&
+                    local_ranges[source].shape == local_ranges[destination].shape &&
+                    function.frame->binding_index(source) == UINT32_MAX &&
+                    function.frame->binding_index(destination) == UINT32_MAX)
+                    function.local_transfer_admitted[instruction] = 1;
+            }
             const auto has_append = std::any_of(body.instructions.begin(), body.instructions.end(),
                 [](const auto& op) {
                     return op.opcode == VJ_CPP_OPCODE_ARRAY_PRIMITIVE &&
@@ -3622,8 +3644,7 @@ public:
                         if (move.source_binding != UINT32_MAX ||
                             move.destination_binding != UINT32_MAX ||
                             move.source_value >= caller_plan->frame->ranges().values.size() ||
-                            move.destination >= target.frame->ranges().values.size() ||
-                            parameter_written(index)) {
+                            move.destination >= target.frame->ranges().values.size()) {
                             borrowable = false;
                             break;
                         }
