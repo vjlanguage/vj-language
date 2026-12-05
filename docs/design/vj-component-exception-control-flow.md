@@ -7,7 +7,7 @@ the component execution path. It is a design proposal, not a performance
 result. The scheduler queues registered cleanup before rejecting an
 asynchronous producer failure; direct source-throw acceptance for awaited
 cleanup remains unverified. `defer` registration and joined runtime cleanup
-are tracked in the [cleanup-region contract](vj-async-cleanup-regions-2026-10-19.md).
+are represented by the checked-body cleanup-region implementation and its maintained regressions.
 
 ## Current boundary
 

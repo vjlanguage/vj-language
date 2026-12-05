@@ -1,18 +1,16 @@
-# Introspection and Debugger Metadata
+# Runtime debugger metadata
 
-<!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference.
+<!-- VJ-DOC-SCOPE: historical; reviewed 2026-12-05 -->
+> **Applicability:** Historical runtime reference.
 
-Debugger data is derived from the canonical metadata graph and is available
-only for `full` artifacts. Frames carry canonical `function_id` and
-`artifact_identity`; locals and closure captures use validated descriptors.
-Unavailable native aggregate or register-only values remain unavailable.
+The program-facing frame and capture queries are declared in
+[`std.reflect`](../../stdlib/std/reflect.vj) and read the active native
+introspection frames in `src/runtime/vj_native_runtime.cpp`. Frame depth zero
+is the current VJ frame. A frame resolves to a canonical `FunctionId`; its
+artifact identity is queried separately from function metadata, not stored on
+the frame. Frame, local, and capture queries return empty or zero when the
+requested metadata is unavailable.
 
-`std.reflect.frameCount`, `frameFunctionId`, `frameName`, `frameSourceFile`,
-`frameLocalCount`, `frameLocalName`, `frameLocalValue`, and capture queries are
-the program-facing read-only slice. The diagnostics/DAP layer may expose a
-larger debugger view, but it must preserve the same canonical IDs.
-
-Frame depth zero is the VJ caller of the reflection wrapper. Invalid depths,
-indexes, stale IDs, and profile-erased data fail closed. Debugger metadata does
-not grant private-member authority or source evaluation capability.
+The full-profile behavior fixture is
+[`testReflectFullMetadata.vj`](../../tests/misc/testReflectFullMetadata.vj);
+the L0 fixture checks that frame metadata is absent without full-profile data.

@@ -19,11 +19,16 @@ For one module build, contributors should think in this order:
 
 1. `parse`
 2. `semantic bind`
-3. `globals`
-4. `local helper IR`
-5. `exported function IR`
-6. `imported entry-point IR`
-7. `runtime init / finalize`
+3. initial imported-function scheduling
+4. `globals`
+5. `local helper IR`
+6. `exported function IR`
+7. `imported entry-point IR`
+8. `runtime init / finalize`
+
+The IR builder starts imported-function scheduling before global emission;
+imported module support then advances through its own globals, local-helper,
+exported-function, and entry-point phases.
 
 The loader-owned pre-IR contract is fixed in `include/vj/module.hpp` as:
 

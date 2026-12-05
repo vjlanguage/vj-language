@@ -11,8 +11,6 @@
 - [Package policy and implementation distinction](features/package-manager.md)
 - [Documentation maintenance](guides/documentation-maintenance.md)
 
-Product policy and contribution review decisions remain available in the
-[agent-first direction record](design/vj-agent-first-direction-2026-10-02.md).
 Completed [documentation reconciliation](completed/vj-documentation-reconciliation-audit-2026-10-02.md)
 records the earlier inventory and disposition.
 

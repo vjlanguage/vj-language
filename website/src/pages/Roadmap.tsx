@@ -16,7 +16,7 @@ export default function Roadmap() {
         <li>Does it belong in the core, standard library, a package, or an independent platform?</li>
       </ul>
       <p>Record the benefit, complexity cost, disposition, and validation method. Correctness and compatibility remain required. Historical stage and workflow queues do not define current priorities.</p>
-      <p>The checked-in policy is in docs/design/vj-agent-first-direction-2026-10-02.md. Publication of this local update is separate from documentation acceptance.</p>
+      <p>The checked-in product direction is summarized in README.md. Publication of this local update is separate from documentation acceptance.</p>
     </section>
   )
 }

@@ -17,7 +17,7 @@ REQUIRED_RELEASE_LINES: tuple[str, ...] = (
     "The canonical closure proof for that child is `make check-release-module-import-docs`.",
     "- `include/vj/module.hpp` owns the loader-side pre-IR phase contract `parse -> semantic bind -> finalize`",
     "- `docs/design/module-ir-phase-contract.md` is the contributor-facing contract for the current module/import model",
-    "- `docs/design/module-ir-compilation-pipeline.md` is the detailed current snapshot and must not contradict that contract",
+    "- `docs/design/module-ir-compilation-pipeline.md` is a historical implementation snapshot, not current contributor guidance",
     "- later semantic and IR reuse must be described through finalized loader-owned accessors, not raw cache-field reuse",
     "- imported scheduling must stay explicit and deterministic instead of being described as incidental compile-on-reference behavior",
 )
@@ -32,12 +32,8 @@ REQUIRED_PHASE_CONTRACT_LINES: tuple[str, ...] = (
 )
 
 REQUIRED_PIPELINE_LINES: tuple[str, ...] = (
-    "After CLI semantic analysis finishes, `main.cpp` registers each CLI root through",
-    "`module_loader_register_cli_module(...)` and then discovers imported modules",
-    "through the loader-owned ready-module lane.",
-    "same-module helpers, exported functions, imported function refs, and namespace",
-    "function refs now reuse this scheduled state instead of compiling on first reference",
-    "The current pipeline is deterministic, but it is still transitional:",
+    "<!-- VJ-DOC-SCOPE: historical; reviewed 2026-12-05 -->",
+    "Historical Stage 9 implementation snapshot; not current product or contributor guidance.",
 )
 
 REQUIRED_HEADER_LINES: tuple[str, ...] = (
@@ -88,9 +84,9 @@ def main() -> int:
             failures.append(f"missing phase-contract line: {line}")
 
     for line in REQUIRED_PIPELINE_LINES:
-        print(f"required_pipeline={line}")
+        print(f"required_historical_pipeline_scope={line}")
         if line not in pipeline_text:
-            failures.append(f"missing pipeline line: {line}")
+            failures.append(f"missing historical pipeline scope line: {line}")
 
     for line in REQUIRED_HEADER_LINES:
         print(f"required_header={line}")

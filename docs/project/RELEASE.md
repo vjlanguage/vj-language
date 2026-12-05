@@ -1002,7 +1002,7 @@ together instead of scattering them across stale notes:
 
 - `include/vj/module.hpp` owns the loader-side pre-IR phase contract `parse -> semantic bind -> finalize`
 - `docs/design/module-ir-phase-contract.md` is the contributor-facing contract for the current module/import model
-- `docs/design/module-ir-compilation-pipeline.md` is the detailed current snapshot and must not contradict that contract
+- `docs/design/module-ir-compilation-pipeline.md` is a historical implementation snapshot, not current contributor guidance
 - later semantic and IR reuse must be described through finalized loader-owned accessors, not raw cache-field reuse
 - imported scheduling must stay explicit and deterministic instead of being described as incidental compile-on-reference behavior
 

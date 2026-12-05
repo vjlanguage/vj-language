@@ -1,9 +1,9 @@
 # C++ Callable-Root Ownership: Five-Strategy Results
 
-<!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
+<!-- VJ-DOC-SCOPE: historical; reviewed 2026-12-05 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
 
-## Implemented change
+## Historical implementation and measurements
 
 Callable identity validation now resolves the owned function signature once from the function/closure handle. Root admission no longer scans every program signature. The shared scheduler preserves ownership, tags, closure generation, bounds, full reachable-root validation and transactional publication. The focused typed-slot tests and read-only review passed. An outdated indirect-host diagnostic assertion was updated to the current checked host result-contract rejection; the fixture still cannot execute the colliding program function. Rust was not modified.
 
@@ -52,6 +52,8 @@ This controlled application comparison supports a roughly 4.96% throughput incre
 Typed-slot still uses about 1.61 times Node CPU per response and delivers about 0.70 times its throughput. Full goal completion remains unproven: warm artifact startup, authenticated writes/media, peak memory, long-run behavior and complete lifecycle semantics lack acceptance. The next investigation should quantify other repeated root publication/graph traversal and execution representation costs on the current revision before selecting a larger ownership redesign. Current sampled diagnostics refer to the pre-change signal-owner revision; they are not a post-change attribution.
 
 ## Evidence
+
+The referenced raw result archives, build scripts, and binary identities are unavailable in this checkout. Tables below describe the reported 2026 acquisition only and do not qualify the current source revision.
 
 - [All metrics, build identities and controlled comparison](../plan/evidence/cpp-callable-root-five-2026-10-02-result.json) (unavailable)
 - [Five-strategy build reproduction](../plan/evidence/cpp-callable-root-five-2026-10-02-build_five.py) (unavailable)

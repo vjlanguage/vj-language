@@ -506,4 +506,4 @@ func unwrapOr<T, E>(result: Result<T, E>, default: T) -> T {
 
 - [Type System](../guides/type-system.md)
 - Language Syntax (unavailable retained target: `syntax.md`)
-- [Standard Library](../reference/stdlib.md)
+- [Standard-library API source map](../reference/api-reference.md#standard-library-modules)

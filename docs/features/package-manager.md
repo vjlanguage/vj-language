@@ -15,8 +15,7 @@ fallback manifests or command inventory as the selected future package contract.
 Inspect the exact tool's source and help before invoking it. No current public
 registry endpoint or package installation quick start is certified here.
 
-Future package work must pass the [three-question review](../design/vj-agent-first-direction-2026-10-02.md).
-It needs reproducible identities, compatibility requirements, version-aligned API
+Future package work needs reproducible identities, compatibility requirements, version-aligned API
 documentation, and explicit boundaries for dependency code execution. These are
 requirements to design and validate, not implemented capabilities claimed by this page.
 See [current architecture](../design/vj-current-architecture-2026-11-09.md).

@@ -19,6 +19,5 @@ status below the original design are obsolete.
 | Execution lifecycle | `ComponentProductSession` and `ComponentJobRuntime` | [`component_product_session.hpp`](../../engine/cpp/include/vj/component_product_session.hpp), [`component_job_runtime.hpp`](../../engine/cpp/include/vj/component_job_runtime.hpp) |
 
 This map identifies implementation owners; it does not establish language
-parity, platform support, or workload performance acceptance. See the
-[agent-first product direction](vj-agent-first-direction-2026-10-02.md) for the
-remaining product-level judgment policy.
+parity, platform support, or workload performance acceptance. Product priorities
+are summarized in the repository [README](../../README.md#direction-and-status).

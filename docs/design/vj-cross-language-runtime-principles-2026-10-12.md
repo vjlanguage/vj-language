@@ -9,6 +9,5 @@ for a single checked-program owner, immutable package identity, explicit
 execution lifetimes, and shared semantics across tiers are represented by
 those current owners.
 
-The remaining product-level judgment is maintained in the
-[agent-first product direction](vj-agent-first-direction-2026-10-02.md). This
-record does not define a separate implementation order or acceptance gate.
+Product-level priorities are summarized in the repository [README](../../README.md#direction-and-status).
+This record does not define a separate implementation order or acceptance gate.

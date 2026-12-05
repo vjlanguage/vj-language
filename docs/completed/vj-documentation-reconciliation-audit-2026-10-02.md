@@ -7,7 +7,7 @@ Scope: Project documentation and local website copy. No publication performed.
 
 | Requirement | Evidence and disposition |
 | --- | --- |
-| Record accepted direction and three change-review questions | [Direction](../design/vj-agent-first-direction-2026-10-02.md), root README, and AGENTS.md contain the accepted policy. Four foundation contracts remain next language-development work, not implemented by cleanup. |
+| Record accepted direction and three change-review questions | Root README and AGENTS.md summarize current product priorities. Four foundation contracts remain next language-development work, not implemented by cleanup. |
 | Reconcile implementation authority | The [November architecture map](../design/vj-current-architecture-2026-11-09.md) owns current product routing. The October source-state checkpoint remains a dated evidence log. Dated Rust and C++ descriptions have distinct scopes; no new implementation language is selected. |
 | Remove retired queue authority | Root and docs indexes, contribution guidance, GitHub agent instructions, and website direction/roadmap point to the accepted policy. Retained queue bodies have historical applicability notices and cannot select work. |
 | Inventory architecture, release, reference, and component surfaces | [Per-file inventory](vj-documentation-reconciliation-inventory-2026-10-02.md) covers every discovered project Markdown file and records lifecycle, surface, disposition, missing evidence, and inspected bytes. |

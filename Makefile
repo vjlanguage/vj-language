@@ -8,8 +8,9 @@
 .PHONY: check-vjblog-jwt-http check-vjblog-graceful-shutdown check-vjblog-schema-lifecycle check-vjblog-publish-worker check-vjblog-publish-worker-loop check-vjblog-host-effects check-server-core-dependency-boundary
 .PHONY: check-vjblog-ga check-vjblog-ga-module check-vjblog-ga-list check-vjblog-ga-status
 .PHONY: check-doc-local-links
+.PHONY: check-vj-process-entry-status
 
-.PHONY: all build clean test aux-tools run help install format format-cpp format-cpp-check generate-compile-commands tidy-cpp tidy-cpp-fix-safe tidy-cpp-remove-unused-includes docs debug release examples coverage coverage-html coverage-clean wasm-check wasm-run wasm-clone check-links check-namespaces check-script-namespaces check-workflow-test-namespaces check-vj-language-complexity-budget check-vj-language-foundation-contract check-vj-build-entrypoints check-vj-live-build-ownership check-vj-component-product-owner vj-dev-resource-report vj-dev-resource-check vj-dev-resource-prune vj-dev-resource-throttle vj-dev-resource-maintain vj-dev-resource-docker-prune vj-dev-resource-schedule-install vj-dev-resource-schedule-uninstall vj-dev-resource-schedule-status loop-auto stage9-loop-auto stage9-loop-logs stage9-loop-events stage9-loop-status stage10-loop-auto stage10-loop-logs stage10-loop-events stage10-loop-status stage11-loop-auto stage11-loop-logs stage11-loop-events stage11-loop-status stage12_1-loop-auto stage12_1-loop-logs stage12_1-loop-events stage12_1-loop-status stage12_1-html-guardrail stage12_2-loop-auto stage12_2-loop-logs stage12_2-loop-events stage12_2-loop-status release-candidate-matrix check-release-candidate-build-matrix check-release-candidate-matrix-binaries check-release-package-channel-contract check-workflow-connector-effect-bridge check-workflow-connector-public-sdk check-vjblog-jwt-local check-vjblog-ga-local clean-vjblog-local check-docs-english check-docs-historical-scope
+.PHONY: all build clean test aux-tools run help install format format-cpp format-cpp-check generate-compile-commands tidy-cpp tidy-cpp-fix-safe tidy-cpp-remove-unused-includes docs debug release examples coverage coverage-html coverage-clean wasm-check wasm-run wasm-clone check-links check-namespaces check-script-namespaces check-workflow-test-namespaces check-vj-language-complexity-budget check-vj-language-foundation-contract check-vj-build-entrypoints check-vj-live-build-ownership check-vj-component-product-owner vj-dev-resource-report vj-dev-resource-check vj-dev-resource-prune vj-dev-resource-throttle vj-dev-resource-maintain vj-dev-resource-docker-prune vj-dev-resource-schedule-install vj-dev-resource-schedule-uninstall vj-dev-resource-schedule-status loop-auto stage9-loop-auto stage9-loop-logs stage9-loop-events stage9-loop-status stage10-loop-auto stage10-loop-logs stage10-loop-events stage10-loop-status stage11-loop-auto stage11-loop-logs stage11-loop-events stage11-loop-status stage12_1-loop-auto stage12_1-loop-logs stage12_1-loop-events stage12_1-loop-status stage12_1-html-guardrail stage12_2-loop-auto stage12_2-loop-logs stage12_2-loop-events stage12_2-loop-status release-candidate-matrix check-release-candidate-build-matrix check-release-candidate-matrix-binaries check-release-package-channel-contract check-workflow-connector-effect-bridge check-workflow-connector-public-sdk check-vjblog-jwt-local check-vjblog-ga-local clean-vjblog-local check-docs-english check-docs-historical-scope check-docs-architecture-source-refs
 
 # Loop settings belong in `.env`. Command-line make vars still win:
 #   make LOOP_MODEL=gpt-5.4 loop-auto
@@ -63,6 +64,10 @@ release-safe:
 
 check-vj-http-retired-imports:
 	@python3 scripts/checks/product/check_vj_http_retired_imports.py
+
+check-vj-process-entry-status:
+	@test -n "$(VJ_PROCESS_ENTRY_EVIDENCE)" || (echo "VJ_PROCESS_ENTRY_EVIDENCE must name a new evidence directory" >&2; exit 2)
+	@python3 scripts/checks/product/check_vj_process_entry_status.py "$(VJ_BIN)" --evidence "$(VJ_PROCESS_ENTRY_EVIDENCE)"
 
 check-vj-http-representative-contract:
 	@VJ_ARTIFACT_ROOT="$${VJ_ARTIFACT_ROOT:-$$(scripts/lib/artifacts/resolve_root.sh)}" bash scripts/checks/runtime/check_vj_http_representative_contract.sh
@@ -392,6 +397,7 @@ docs-check:
 	@python3 scripts/checks/general/check_english_documentation.py
 	@python3 scripts/checks/general/check_historical_doc_scope.py
 	@python3 scripts/checks/general/check_missing_local_links.py
+	@python3 scripts/checks/docs/check_architecture_source_refs.py
 
 check-docs-english:
 	@python3 scripts/checks/general/test_english_documentation.py
@@ -400,6 +406,12 @@ check-docs-english:
 check-docs-historical-scope:
 	@python3 scripts/checks/general/check_historical_doc_scope.py
 	@python3 scripts/checks/general/check_missing_local_links.py
+	@python3 -m unittest tests/unit/test_architecture_claim_inventory.py
+	@python3 -m unittest tests/unit/test_architecture_source_refs.py
+
+check-docs-architecture-source-refs:
+	@python3 -m unittest tests/unit/test_architecture_source_refs.py
+	@python3 scripts/checks/docs/check_architecture_source_refs.py
 
 check-doc-local-links:
 	@python3 scripts/checks/general/check_missing_local_links.py

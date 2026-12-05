@@ -48,7 +48,7 @@ from urllib.parse import unquote
 import subprocess,re,json,collections
 root=Path.cwd()
 files=[Path(x) for x in subprocess.check_output(['rg','--files','--hidden','-g','*.md','-g','!**/.git/**','-g','!**/vendor/**','-g','!**/third_party/**','-g','!**/node_modules/**','-g','!**/target/**','-g','!zig-out/**','-g','!**/evidence/**','-g','!**/.zig-cache/**'],text=True).splitlines()]
-current=set('''README.md AGENTS.md docs/README.md docs/design/README.md docs/CONTRIBUTING.md docs/guides/first-time-setup.md docs/guides/TESTING.md docs/guides/README.md docs/features/package-manager.md docs/design/vj-agent-first-direction-2026-10-02.md docs/design/vj-current-architecture-2026-11-09.md docs/plan/vj-documentation-cleanup-2026-10-02.md .github/copilot-instructions.md .github/agents/vj.agent.md website/README.md docs/guides/documentation-maintenance.md docs/completed/vj-documentation-reconciliation-audit-2026-10-02.md docs/completed/vj-documentation-reconciliation-inventory-2026-10-02.md'''.split())
+current=set('''README.md AGENTS.md docs/README.md docs/design/README.md docs/CONTRIBUTING.md docs/guides/first-time-setup.md docs/guides/TESTING.md docs/guides/README.md docs/features/package-manager.md docs/design/vj-current-architecture-2026-11-09.md docs/plan/vj-documentation-cleanup-2026-10-02.md .github/copilot-instructions.md .github/agents/vj.agent.md website/README.md docs/guides/documentation-maintenance.md docs/completed/vj-documentation-reconciliation-audit-2026-10-02.md docs/completed/vj-documentation-reconciliation-inventory-2026-10-02.md'''.split())
 issues=[];link_count=0;classes=collections.Counter();snippets=collections.Counter();reference_count=0
 for p in files:
  s=p.read_text()

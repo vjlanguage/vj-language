@@ -1,26 +1,15 @@
-# Startup image boundary
+# Startup-image and checked-artifact boundary
 
-<!-- VJ-DOC-SCOPE: current implementation map; reviewed 2026-12-05 -->
+The selected `vj` CLI emits `.vjp` program artifacts, executable binaries,
+and semantic packs. It rejects `.vjimg` as a retired bytecode/startup-image
+input. The accepted build output modes and rejection are defined in
+`src/main.cpp`.
 
-The CLI has two `.vjimg` lanes. `--emit startup-image` writes a linked program
-artifact; `--emit prepared-startup-image` also stores explicitly selected
-relocatable state and requires a deserialize-main entry. These artifacts do
-not represent a serialized live VM heap or V8-style startup snapshot.
+The active component artifact is `CheckedProgramArtifact`, read and hydrated
+by the C++ product runner. The legacy bytecode runtime still declares the
+separate `VjStartupImage` C API in `include/vj/startup_image.hpp`, implemented
+in `src/runtime/startup_image.cpp`; that API is not the selected `.vjp`
+component-artifact format or an executable `.vjimg` CLI lane.
 
-`CheckedProgramArtifact` owns the current artifact format, producer/content
-identity, checked program tables, and optional native image codec. Native code
-relocations use semantic indexes into immutable checked-program data rather
-than process addresses. Runtime selection and restore are implemented in
-`src/main.cpp` and the C++ product runner.
-
-Maintained probes cover header rejection, state relocation and resource
-rejection, restore ordering, fresh-process relocation without source/compiler
-phases, size limits, and native-image boundaries:
-
-- `scripts/checks/stages/check_vj_startup_image_clean_process.py`
-- `scripts/checks/stages/check_vj_startup_image_header_fields.py`
-- `scripts/checks/stages/check_vj_startup_state_relocation_boundary.py`
-- `scripts/checks/runtime/check_vj_startup_image_restore_order.py`
-
-These probes establish artifact and restore behavior only. They do not establish
-VJBlog rollout, broad source/image equivalence, or startup-performance gains.
+The current CLI boundary is checked by
+`scripts/checks/runtime/check_vj_retired_startup_image_cli.py`.

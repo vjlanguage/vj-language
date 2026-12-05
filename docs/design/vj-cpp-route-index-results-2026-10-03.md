@@ -23,8 +23,7 @@ The index and its value handling are declared in
 [`http_route_index_values.hpp`](../../engine/cpp/include/vj/http_route_index_values.hpp).
 Focused source fixtures are present in
 [`http_route_index_test.cpp`](../../tests/doctest/engine/http_route_index_test.cpp)
-and [`http_route_index_values_test.cpp`](../../tests/doctest/engine/http_route_index_values_test.cpp);
-this review did not locate their maintained build invocation.
+and [`http_route_index_values_test.cpp`](../../tests/doctest/engine/http_route_index_values_test.cpp). Their targets are registered as `test-doctest-http-route-index` and `test-doctest-http-route-index-values` in [`build/tests/doctest.zig`](../../build/tests/doctest.zig).
 
 The comparison's raw archive at
 `docs/plan/evidence/cpp-route-index-owner-2026-10-03/` is unavailable. Current

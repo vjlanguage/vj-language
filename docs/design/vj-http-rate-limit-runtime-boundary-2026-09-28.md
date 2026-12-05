@@ -16,11 +16,15 @@ window. The host rejects empty or oversized keys and non-positive window or
 maximum values. `engine/src/http_rate_limit.rs` and its tests own the counter
 transition and storage limits.
 
-The current VJBlog middleware applies a configurable 60-second API window and
-an additional 60-second comment-submission window. The API maximum comes from
-`VJBLOG_RATE_LIMIT_MAX_REQUESTS` and defaults to 100. Denials become HTTP 429
-JSON with a `Retry-After` header. Origin and HTTPS rejection occur before API
-window consumption; an accepted CORS preflight consumes a request.
+The current VJBlog middleware applies its 60-second API window only when
+`VJBLOG_RATE_LIMIT_ENABLED` is set to `1`, `true`, `yes`, or `on` and
+`VJBLOG_RATE_LIMIT_MAX_REQUESTS` is a positive integer. An optional separate
+comment-submission window also requires the switch and a positive
+`VJBLOG_COMMENT_RATE_LIMIT_MAX_REQUESTS`. Missing or invalid maxima disable
+their respective limits.
+Denials become HTTP 429 JSON with a `Retry-After` header. Origin and HTTPS
+rejection occur before API window consumption; an accepted CORS preflight
+consumes a request when the API limit is enabled.
 
 The application key combines the caller-supplied scope and peer IP. The
 current VJBlog adapter may derive a production ingress address from configured

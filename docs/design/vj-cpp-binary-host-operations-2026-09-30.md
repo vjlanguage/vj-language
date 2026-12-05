@@ -5,9 +5,7 @@
 
 ## Scope and current evidence
 
-`bytes_runtime.hpp` implements all seven operations imported by `std.bytes` at the C++ ValueStore tagged host boundary. A–E were freshly rebuilt and passed eight CTest cases each. The value-store case covers all 256 byte values, embedded NUL, valid and invalid UTF-8 String encoding, empty inputs, range failures, exact prefix/search behavior, repeated prefixes, foreign owners, stale handles, and a short exhaustive search oracle. See raw evidence (unavailable retained target: `../plan/evidence/cpp-binary-host-operations-2026-09-30.json`).
-
-This component is not yet registered in the ordinary source host registry. It does not establish source-level `std.bytes`, asynchronous binary transport, HTTP service completion, or performance. Every complete-application A–E metric remains Unknown. No Rust code is part of this change.
+`src/semantic/bytes_builtin_contracts.hpp` defines the current ordinary `std.bytes` builtin signatures, registered by the semantic analyzer and declared for LLVM lowering. The runtime implementation is in `src/runtime/vj_native_bytes.cpp`; C++ ValueStore host operations are separately defined in `engine/cpp/include/vj/bytes_runtime.hpp`. The September 2026 CTest and A–E build claims below describe that earlier component snapshot only; their raw evidence is unavailable in this checkout. They do not qualify current source integration, async transport, HTTP completion, or performance.
 
 ## Contract and ownership
 
@@ -25,8 +23,6 @@ Exact prefix and substring matching operate on raw bytes; payloads need not be U
 
 Substring search uses KMP: build one prefix-fallback table in O(m) time and O(m) memory, then scan the n-byte input in O(n) time. Exact and ASCII-insensitive modes share the same algorithm, including folded prefix comparisons. This prevents repeated-prefix inputs from producing a quadratic scan. It is an algorithmic bound, not measured application speedup. The exhaustive short binary oracle checks correctness against STL search; the repeated-prefix case exercises fallback. Future alternatives must preserve the contract and be evaluated using representative HTTP payloads.
 
-## Remaining source integration gate
+## Current contract boundary
 
-The scalar CFG currently represents nullable heap references, but cannot encode every optional Int by mapping zero to Null: zero is a valid byte, and every signed Int payload must remain representable. Registering ByteAt requires a general optional primitive representation with checked inner identity, storage, calls, returns, phi nodes, null checks, unwrapping, suspension spill/reload, and A–E backend parity. The tagged host result is ready for that contract; no ByteAt-specific representation is introduced.
-
-After that gate, register the complete intrinsic module using exact compiler-owned signatures and connect the production dispatcher. Verify unchanged public `std.bytes` source through ordinary `vj run`, binary aggregate transport, asynchronous results, and errors before claiming integration. Then proceed to HTTP services and equivalent full-application measurements.
+The public source API is defined by `stdlib/std/bytes.vj` and `src/semantic/bytes_builtin_contracts.hpp`. Runtime operations use registered byte objects, copy input for construction and slicing, return `-1` for invalid `get`, return `null` for invalid construction/slice ranges, and compare byte payloads in `equals`. `set` mutates the resolved byte object and validates index and byte range. These implementation facts do not imply cross-backend, async transport, HTTP workload, or performance qualification. The detailed September 2026 ValueStore contract remains applicable only to that scoped host component; its owner and generation guarantees must not be generalized to the ordinary native runtime.

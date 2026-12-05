@@ -1,16 +1,25 @@
-# Aborted HTTP Request Task Ownership
+# C++ HTTP request cancellation
 
-<!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
-> **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
+<!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-12-05 -->
 
-Date: 2026-10-02. Status: implemented and focused-test verified; product shutdown incomplete.
+This record's 2026-10-02 retention policy is superseded. In the current
+component coordinator, a transport abort cancels the scheduler request and its
+host notification, then retires the request entry. An aborted request does not
+remain counted until normal handler completion.
 
-Previously `HttpRequestDispatch::abort` erased the request entry even though the handler retained hot execution semantics. The dispatch owner could no longer count that accepted work or publish its explicit request Task root. Socket disappearance must not imply retirement of accepted application work.
+## Current owners and coverage
 
-Abort now detaches delivery by marking the entry and keeps its Task in `retained_roots` and `pending_count`. Repeated abort notifications are inert; the request identity cannot be reused until retirement. Drain follows the existing single nested Task layer. A successful terminal aborted result retires without decoding or sending a response; terminal failure still propagates. Existing send-callback reentrancy handling remains in effect.
+- [`ComponentHttpJobCoordinator::abort`](../../engine/cpp/include/vj/component_http_job_coordinator.hpp)
+  handles pending admissions and admitted request slots; `pending_count()`
+  reports live request entries.
+- The same coordinator waits for request retirement and transport output drain
+  before settling the service Task during graceful drain.
+- [`component_product_session_test.cpp`](../../tests/doctest/engine/component_product_session_test.cpp)
+  registers `http_source_active_query_cancel_generation_drain` and
+  `http_program_active_query_cancel_generation_drain`. The source/program
+  scenarios reset a client while a Blog write is blocked, observe database
+  cancellation, verify the write did not commit, and check old-generation drain
+  and replacement health behavior.
 
-Debug and ASan/UBSan builds and HTTP request-value test executables exited 0. The added checks verify retained pending count, duplicate identity rejection, retained roots during actual GC, and retirement without sending after execution. Scoped review approved the ownership change. Dedicated nested-task and failed-task abort cases remain additional coverage; full lifecycle correctness is not inferred from this test.
-
-[Source identities and checks](../plan/evidence/cpp-http-aborted-task-owner-2026-10-02.json) (unavailable).
-
-Next integration must require both transport output drain and dispatch pending count zero before completing the serve Task. Owner-thread pumps must continue after client abort and external I/O settlement. Process signals and source continuation through database close remain unimplemented. No performance improvement or five-strategy acceptance is claimed for this revision. Rust and Cargo were not modified.
+These tests establish the exercised abort and drain cases only; they do not
+qualify every host operation or shutdown sequence.

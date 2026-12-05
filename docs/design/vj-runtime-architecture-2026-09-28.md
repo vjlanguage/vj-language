@@ -15,6 +15,6 @@ and separate Rust scope are shown in the
 [current architecture map](vj-current-architecture-2026-11-09.md).
 
 The selected shared-Task semantics remain in the
-[async task execution decision](vj-async-task-execution-decision-2026-09-28.md).
+maintained Rust execution and test sources.
 Use the current [runtime backend validation record](../plan/vj-runtime-backend-validation-reset-2026-11-23.md)
 for workload qualification.

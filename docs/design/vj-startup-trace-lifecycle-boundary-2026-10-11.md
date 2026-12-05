@@ -1,19 +1,14 @@
-# Startup Trace Lifecycle Boundary
+# Startup trace lifecycle boundary
 
-The component product runner previously wrapped the complete scheduler drive in
-`cpp.component-scheduler-drive`. For a standalone HTTP server, that call remains
-active while the event loop waits for requests and shutdown. Its duration was
-therefore lifecycle time, not startup time, and could not be used for startup
-attribution.
+Standalone component sessions omit the `cpp.component-scheduler-drive`
+duration because the drive includes the server event loop. Short-lived sessions
+retain that phase. The runner emits `vm.execute.begin/end`; the listener emits
+`listener.ready`, and the startup trace owner brackets the process with
+`startup.begin/end`.
 
-The runner now records that phase only for short-lived products. Standalone
-services still emit the explicit `startup.begin`, `vm.execute.begin`,
-`listener.ready`, `vm.execute.end`, and `startup.end` events, while their
-long-lived execution is excluded from startup phase duration. This preserves the
-ordinary server path and corrects the evidence boundary without changing
-scheduling or shutdown behavior.
-
-The startup trace verifier and the VJ Blog async source/program lifecycle gate
-pass after this change. Startup phase durations must still be treated as
-implementation evidence until a fixed, equivalent workload establishes the
-formal performance baseline.
+Owners: `engine/cpp/src/cpp_product_runner.cpp`,
+`engine/cpp/src/http_transport.cpp`, `src/runtime/native_startup_trace.cpp`,
+and `src/runtime/startup_trace.cpp`. The opt-in lifecycle verifier is
+`scripts/checks/stages/check_vj_startup_trace.py`. These phase durations
+describe instrumented lifecycle boundaries; they are not a performance
+acceptance result.

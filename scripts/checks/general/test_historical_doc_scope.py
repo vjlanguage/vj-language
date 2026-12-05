@@ -15,7 +15,7 @@ class HistoricalDocScopeTest(unittest.TestCase):
             [
                 "<!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->",
                 "> **Applicability:** Historical reference. The retained body describes an earlier implementation.",
-                "> Use the [current source-state reference](docs/design/vj-current-state-2026-10-02.md).",
+                "> Use the [current architecture reference](docs/design/vj-current-architecture-2026-11-09.md).",
             ]
         )
         self.assertEqual(

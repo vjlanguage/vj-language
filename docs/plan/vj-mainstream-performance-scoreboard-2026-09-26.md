@@ -2294,54 +2294,18 @@ Scope is the explicit populated 19-route public-read contract, native ARM64 macO
 
 [Current design, ranges, confidence intervals and limitations](../design/vj-cpp-native-emitter-binding-2026-10-03.md). [Retained evidence and product archive](evidence/cpp-native-emitter-cost-study-2026-10-03/README.md) (unavailable). The preceding [component-provider five-policy generation](evidence/cpp-component-provider-five-policy-2026-10-03/README.md) (unavailable) remains separately sealed; its scores are not this candidate's other-policy proof.
 
-# Historical verified generation: native constant-address selection (2026-10-03)
+# Historical source checkpoint: native constant-address selection (2026-10-03)
 
-Artifact availability: generated products under `zig-out` are now absent; a completed external cleanup task removed the generated tree before the next
-diagnostic archive was made. The preceding 104-file formal archive authenticates
-and its 7,392 source identities still match. Subsequent client-diagnostic raw files
-were lost before archival, so their terminal observations do not qualify new
-performance or causal conclusions. Original three write-p95 failures remain.
-Next C++ component is the [database task timeline](../design/vj-cpp-database-task-timeline-2026-10-03.md),
-with disjoint lease/queue/worker/handoff/settlement intervals; implementation and
-measurement are pending. Further raw acquisition must use retained evidence storage
-independent of generated build directories.
-[Artifact-loss record](evidence/cpp-current-write-tail-client-unavailable-2026-10-03/README.md) (unavailable).
+The ARM64 direct emitter selects an aligned scaled displacement when the index is
+within its immediate range and falls back to a register-indexed address otherwise.
+The x86-64 direct emitter encodes slot displacements in memory operands. Current
+owners and the limits of this source review are in the [slot-address record](../design/vj-cpp-native-slot-address-selection-2026-10-03.md).
 
-The C++ direct MC emitter uses encodable slot displacements for all functions,
-retaining general addressing beyond target limits. Complete static checks and the
-455-function catalog remain. Rust/Cargo are unchanged. Qualification passes 298
-Debug tests, five ReleaseFast builds, frontend checks, fifteen routes and 155
-ordinary-source gates.
-
-Formal equivalent reads and persisted category edits validate 13M response bodies
-and headers, with 200 normal exits. Independent verification authenticates 7,392
-sources, 109 resources, fifteen executables, 10,895 comparator dependencies and all
-sixty bootstrap intervals. External LLVM bytes match before and after acquisition.
-All sixty median/interval gates pass; individual gates are 597/600.
-
-| Current AOT metric: paired VJ/Node ratio | Public read | Persisted category edit |
-|---|---:|---:|
-| First valid response (ms) | 1.5730x | 1.5754x |
-| All paths ready (ms) | 1.4673x | 1.1141x |
-| Throughput (responses/s) | 1.1403x | 1.1731x |
-| p95 latency (ms) | 0.9968x | 0.5626x |
-| Load CPU/response (ms) | 1.1044x | 1.1482x |
-| End RSS (MiB) | 0.8470x | 0.9790x |
-
-Three retained individual failures are category-edit p95: tiered JIT rounds two
-and eight (2.2869x, 2.4256x), and AOT round three (3.4086x). No scored runtime profile
-separates their causes. Request-level shared runtime/persistence attribution is the
-next priority. All-round stability is unqualified; a good median cannot erase the
-failures. Historical startup spikes remain unexplained in their own generations.
-
-Separate instrumented diagnostics retain 455 functions/19,469 checked instructions.
-Native instructions fall from 542,885 to 444,228; object bytes from 2,243,312 to
-1,848,960. Native emission median is 29.259 ms. Diagnostic/predecessor cohorts are
-not randomized paired causal measurements. Full language/application parity,
-source-free hot artifacts, independent unwind checks, other-platform execution,
-startup CPU and peak memory remain open. The goal remains active.
-[Sixty absolute metrics, ranges, intervals, failures and evidence](../design/vj-cpp-constant-address-five-policy-results-2026-10-03.md).
-[Address-selection contract and diagnostics](../design/vj-cpp-native-slot-address-selection-2026-10-03.md).
+The cited performance archive is absent from this checkout. Its historical
+workload ratios, gate totals, instruction counts and timings are unverified and
+are not used as current product qualification. The source check establishes the
+address-selection mechanism only; it does not establish execution coverage on
+other targets or performance improvement.
 
 # Historical source checkpoint: AOT owner attribution observer (2026-10-03)
 
@@ -2522,7 +2486,7 @@ Current source audit: the frozen continuation emitter already merges straight-li
 
 [Integration design and diagnostic boundaries](../design/vj-cpp-continuation-object-catalog-2026-10-03.md).
 
-[Current five-policy read/write results and limits](../design/vj-cpp-aot-product-catalog-five-policy-results-2026-10-03.md): AOT first-valid median 1,978.446 ms versus Node 61.212 ms, paired ratio 32.380930; throughput 1.177724x, end RSS 2.615397x. Runtime throughput does not cancel cold compilation or memory failures. Mutation acquisition and sixty-metric audit are complete. The four non-AOT policies pass all recorded gates on both workloads; this does not establish broader acceptance. C++ remains selected; the Rust fallback condition is not met.
+[Dated five-policy AOT result record](../design/vj-cpp-aot-product-catalog-five-policy-results-2026-10-03.md): the cited acquisition archive is absent from this checkout, so its numeric AOT startup, memory, and gate claims are unverified historical results. Current AOT package and ordinary optimizing-tier ownership are described in `component_execution_tiers.hpp`; this does not establish cold-start performance or complete application AOT coverage.
 
 # Previous component checkpoint: C++ continuation object catalog (2026-10-03)
 
@@ -9324,11 +9288,24 @@ unresolved. See the [write qualification and measurement boundary](../design/vj-
 
 ## C++ valid-artifact startup capability audit (2026-10-04)
 
-Warm-artifact startup remains unqualified because the selected C++ product does not yet own a checked-CFG artifact admission/publication mechanism. Current source explicitly rejects legacy bytecode/startup-image inputs; its checked-source runner returns before the legacy cache publication path. Repeated cold-source execution cannot be reported as valid-artifact hot startup. This is an implementation gap, not a measured latency result.
+This dated section recorded an implementation gap that is now superseded. The
+selected C++ product has checked-program artifact admission and ordinary
+adjacent `.vjp` selection. Its sidecar manifest binds the entry, reachable
+source digests, package manifests, and replayed import-resolution edges before
+artifact admission; missing or invalid manifests fall through to checked
+source execution. Current owners are `src/main.cpp`,
+`engine/cpp/src/cpp_product_artifact_reader.cpp`, and the
+[checked-program artifact boundary](../design/vj-cpp-checked-program-artifact-decision-2026-10-04.md).
 
-The live five-policy/two-profile comparison uses ordinary cold-source execution and does not close this gap. A future ordinary artifact owner must preserve transitive static checking before effects, source/package and compiler/runtime identity, stale-artifact rejection, and typed program lifecycle ownership. Its design remains unselected pending the current complete comparison and remaining failures. See the [source-path audit](../design/vj-cpp-startup-next-owner-investigation-2026-10-04.md#c-warm-artifact-path-audit).
+The five-policy/two-profile comparison below measured ordinary cold-source
+execution; it does not measure warm valid-artifact startup. The artifact path
+is implemented, while its startup performance remains unqualified. See the
+[historical source-path audit](../design/vj-cpp-startup-next-owner-investigation-2026-10-04.md#c-warm-artifact-path-audit).
 
-The repository build option still defaults to `legacy`. The five retained products explicitly select their C++ owner at build time. Their ordinary-run results do not establish a default-build, installed-CLI, or release-package transition. Default selection and retirement of the replaced execution owner remain separate integration gates; see the [default-build boundary](../design/vj-cpp-startup-next-owner-investigation-2026-10-04.md#default-build-transition-boundary).
+The old `legacy` default statement was specific to this October snapshot. The
+maintained product build now selects `component-runtime` in
+[`build/runtime.zig`](../../build/runtime.zig); see the
+[historical default-build boundary](../design/vj-cpp-startup-next-owner-investigation-2026-10-04.md#default-build-transition-boundary).
 
 ## Accepted five-policy storage-profile comparison (2026-10-04)
 

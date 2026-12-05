@@ -14,8 +14,7 @@ delivery, with code that remains readable and reviewable by people.
 
 ## Direction and status
 
-The [accepted product direction and change-review policy](docs/design/vj-agent-first-direction-2026-10-02.md)
-is the current product-priority reference. The immediate focus is values and
+The immediate focus is values and
 sharing, errors, task lifecycle, and resource release, validated through real
 backend and automation tasks. These are priorities, not claims of completion.
 
@@ -30,7 +29,6 @@ queues are historical and do not define current work.
 
 ## Start here
 
-- [Product direction and feature review](docs/design/vj-agent-first-direction-2026-10-02.md)
 - [Repository working rules](AGENTS.md)
 - [Documentation index](docs/README.md)
 - [Design records and scope notes](docs/design/README.md)

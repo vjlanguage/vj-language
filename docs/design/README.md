@@ -7,12 +7,6 @@ Architecture, parser, IR, type system, and migration-related design decisions fo
 
 - [Current architecture map](vj-current-architecture-2026-11-09.md)
 
-## Product policy reference
-
-[Agent-first direction and change review](vj-agent-first-direction-2026-10-02.md)
-records product-level placement and priority decisions. Consult it when a change
-needs that judgment.
-
 ## Dated design records
 
 The records below are not a current implementation coverage matrix. Check each
@@ -47,7 +41,6 @@ No host language is selected by this index. Retired queues remain historical.
 - `vj-nominal-recursion-and-alias-rules-decision-2026-09-27.md` - Acyclic transparent aliases and nominal recursive data
 - `vj-enum-matching-decision-2026-09-28.md` - Exhaustive enum matching semantics and compiler/runtime ownership
 - `vj-blank-identifier-decision-2026-09-28.md` - Discard declarations that evaluate without introducing lexical bindings
-- `vj-async-task-execution-decision-2026-09-28.md` - Hot shared task semantics and backend-independent async state-machine contract
 - `vj-validated-cfg-artifact-decision-2026-09-28.md` - Versioned, input-validated CFG artifact for ordinary source and warm-artifact runs
 
 ### Historical architecture references
@@ -59,7 +52,7 @@ No host language is selected by this index. Retired queues remain historical.
 - `types.md` - Historical type-system notes
 
 ### Checked language references
-- [`grammar.md`](grammar.md) - EBNF reference checked against the active grammar and language contract
+- [`grammar.md`](grammar.md) - executable grammar owner and contract-check scope
 
 ### Historical C++ migration design
 - `architecture-decisions.md` - C++20 migration ADRs

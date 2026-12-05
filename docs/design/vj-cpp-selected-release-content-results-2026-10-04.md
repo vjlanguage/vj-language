@@ -21,7 +21,7 @@ tiered and AOT require the native provider. Providers use `.dylib` on macOS and
 installations source them from `lib`. The declared staged destination is `lib/vj`,
 which the existing product loader already supports.
 
-This selected contract does not require legacy `stdlib/express`, module packs or
+This selected contract does not require the retired Express standard-library tree, module packs or
 `libvj_stdlib_native.o`. Current C++ builds intentionally omit legacy native
 standard-library generation. It is not yet consumed by the existing staging and
 stage-content checker. Their replacement must use this contract together with

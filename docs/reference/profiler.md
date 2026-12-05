@@ -1,25 +1,15 @@
-# Introspection and Profiler Metadata
+# Runtime function profile metadata
 
-<!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference.
+<!-- VJ-DOC-SCOPE: historical; reviewed 2026-12-05 -->
+> **Applicability:** Historical runtime reference.
 
-The runtime records canonical per-function inclusive samples in `full`
-artifacts. VM call frames and native generated frames update the same registry
-by canonical `FunctionId`; tail-call reuse closes and reopens logical samples.
+`std.reflect.functionCallCount` and `functionTotalTimeNs` read function profile
+snapshots from full-profile metadata. Other metadata profiles return zero.
+The C++ runtime records these samples at native frame entry and exit.
 
-Program-facing queries:
-
-```vj
-reflect.functionCallCount(functionId)       // uint64-compatible integer
-reflect.functionTotalTimeNs(functionId)     // inclusive nanoseconds
-```
-
-The debugger C API and optional profiler backend additionally render text, CSV,
-JSON, and flamegraph data. Those records retain `function_id` and
-`artifact_identity` alongside display names. Minimal and standard artifacts
-return zero from the program-facing counter queries; they do not collect
-profile data accidentally.
-
-Counters are observational only: they do not expose addresses, stack memory,
-source text, or executable code. The canonical mutex protects updates and
-snapshots across native threads.
+Owners: `stdlib/std/reflect.vj`, `src/runtime/introspection.cpp`,
+`src/runtime/vj_native_runtime.cpp`, and `src/runtime/types.cpp`. The registered
+fixtures [`testReflectFullMetadata.vj`](../../tests/misc/testReflectFullMetadata.vj),
+[`testReflectMinimalRuntime.vj`](../../tests/misc/testReflectMinimalRuntime.vj),
+and [`testReflectStandardRuntime.vj`](../../tests/misc/testReflectStandardRuntime.vj)
+cover full-profile counters and non-full-profile absence.

@@ -3,7 +3,7 @@
 Date: 2026-10-02
 Status: Completed documentation cleanup and audit; see the final report.
 Owner: Maintainer of each affected subsystem; cross-cutting product policy follows
-[the accepted direction](../design/vj-agent-first-direction-2026-10-02.md).
+the product priorities summarized in the repository README.
 
 ## Objective and scope
 
