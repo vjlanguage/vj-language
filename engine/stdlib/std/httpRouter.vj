@@ -1,5 +1,5 @@
 import { Header, Handler, Request, Response, ServerConfig, serve as serveHttp } from "std.http"
-import { contains, len as stringLen, split as stringSplit, startsWith, substring } from "std.string"
+import { concatParts, contains, len as stringLen, split as stringSplit, startsWith, substring } from "std.string"
 import { RouteIndex } from "std.httpRouterTypes"
 import { compileRoutes as compileRouteIndex, resolveRoute as resolveRouteIndex } from "intrinsic.httpRouter"
 import url from "std.url"
@@ -34,6 +34,7 @@ struct CompiledRoute {
 struct Router {
     routes: [CompiledRoute],
     index: RouteIndex,
+    methods: [string],
 }
 
 struct RouteParameterResult {
@@ -74,16 +75,23 @@ func compileRoutes(routes: [Route]) -> Router {
     mut compiled: [CompiledRoute] = []
     mut methods: [string] = []
     mut patterns: [string] = []
+    mut uniqueMethods: [string] = []
     for route in routes {
         compiled.append(compileRoute(route))
         methods.append(route.method)
         patterns.append(route.pattern)
+        mut seen = false
+        for method in uniqueMethods {
+            if method == route.method { seen = true; }
+        }
+        if !seen { uniqueMethods.append(route.method); }
     }
     // The native index matches paths and methods together. The VJ route table
     // owns handlers and parameter names in the original registration order.
     return Router {
         routes: compiled,
         index: compileRouteIndex(methods, patterns),
+        methods: uniqueMethods,
     }
 }
 
@@ -140,10 +148,18 @@ async func dispatch(router: Router, request: Request) -> Response {
     }
 
     if selectedIndex == -2 {
+        mut allowed: [string] = []
+        for method in router.methods {
+            if resolveRouteIndex(router.index, method, request.path) >= 0 {
+                if allowed.length > 0 { allowed.append(", "); }
+                allowed.append(method)
+            }
+        }
         return Response {
             filePath: "", removeFileAfterOpen: false,
             status: 405,
-            headers: [Header { name: "content-type", value: "text/plain; charset=utf-8" }],
+            headers: [Header { name: "content-type", value: "text/plain; charset=utf-8" },
+                      Header { name: "allow", value: concatParts(allowed) }],
             body: "method not allowed",
         }
     }

@@ -8,7 +8,7 @@ binary="$artifact_root/bin/vj"
 fixture="$repo_root/benchmarks/http/vjExpressMiddlewareBenchmarkServer.vj"
 work_root="$(mktemp -d "${TMPDIR:-/tmp}/vj-http-middleware.XXXXXX")"
 
-run_lane() {
+run_lane() (
     local lane="$1" port="$2"
     local command=("$binary" run "$fixture")
     local log="$work_root/$lane.log" err="$work_root/$lane.stderr"
@@ -19,6 +19,7 @@ run_lane() {
     fi
     VJ_ARTIFACT_ROOT="$artifact_root" VJ_ENV=test BENCHMARK_PORT="$port" "${command[@]}" >>"$log" 2>>"$err" &
     local pid=$! ready=0
+    trap 'kill -TERM "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
     for _ in $(seq 1 120); do
         if curl --noproxy '*' --silent --show-error --fail --max-time 1 "http://127.0.0.1:$port/health" >"$work_root/$lane-health" 2>/dev/null; then
             ready=1; break
@@ -27,8 +28,6 @@ run_lane() {
     done
     if [[ "$ready" != 1 ]]; then
         cat "$log" "$err" >&2 || true
-        kill -TERM "$pid" 2>/dev/null || true
-        wait "$pid" 2>/dev/null || true
         return 1
     fi
     [[ "$(cat "$work_root/$lane-health")" == '{"status":"ok"}' ]]
@@ -38,12 +37,13 @@ run_lane() {
         --data '{"name":"vj"}' "http://127.0.0.1:$port/api/echo")"
     [[ "$http_status" == 200 ]]
     grep -q '"echo":"vj"' "$response"
-    kill -TERM "$pid"
-    # SIGTERM is the expected lifecycle completion signal for this short-lived
-    # contract server. The shell reports that signal as a non-zero wait status;
-    # it must not turn a successful response contract into a false failure.
-    wait "$pid" || true
-}
+    local method_headers="$work_root/$lane-method-headers"
+    http_status="$(curl --noproxy '*' --silent --show-error --max-time 2 --output /dev/null \
+        --dump-header "$method_headers" --write-out '%{http_code}' -X PUT \
+        "http://127.0.0.1:$port/api/echo")"
+    [[ "$http_status" == 405 ]]
+    tr -d '\r' <"$method_headers" | rg -qi '^allow: POST$'
+)
 
 run_lane source 39235
 run_lane program 39236
