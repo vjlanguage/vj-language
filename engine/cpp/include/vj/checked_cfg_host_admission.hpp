@@ -136,9 +136,10 @@ namespace vj::engine::cpp {
             else if (identity == 4) inner = ScalarType::String;
             else if (identity == 5) inner = ScalarType::Handle;
             else if (identity > 6 && identity - 6 <= layouts.size() &&
-                     layouts[identity - 7].kind == AggregateKind::Array) inner = ScalarType::Handle;
+                     (layouts[identity - 7].kind == AggregateKind::Array ||
+                      layouts[identity - 7].kind == AggregateKind::Record)) inner = ScalarType::Handle;
             else if (identity != 0 || operation != OptionalOperation::None)
-                return reject("checked optional helper has an invalid inner identity or array layout");
+                return reject("checked optional helper has an invalid inner identity or aggregate layout");
             if (operation == OptionalOperation::None) {
                 if (!args.empty() || op.result_type != ScalarType::NullableHandle)
                     return reject("checked optional None signature is invalid");

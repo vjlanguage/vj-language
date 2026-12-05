@@ -881,8 +881,8 @@ private:
                         fail("direct CFG if-let binding lost its checked value type"); return false;
                     }
                     const uint32_t unwrap_args[]{*if_let_value};
-                    const auto unwrapped = aggregate_call(static_cast<uint32_t>(OptionalOperation::Unwrap),
-                        *if_let_identity, *binding_type, unwrap_args, optional_runtime_module);
+                    const auto unwrapped = publish_checked_root(aggregate_call(static_cast<uint32_t>(OptionalOperation::Unwrap),
+                        *if_let_identity, *binding_type, unwrap_args, optional_runtime_module), if_let_type);
                     if (!unwrapped) return false;
                     binding_slot = next_local_++;
                     locals_.emplace(if_let_binding, *binding_slot);
@@ -1544,7 +1544,9 @@ private:
         if (resolved->nullable && (inner->kind == TypeKind::TYPE_INT || inner->kind == TypeKind::TYPE_BOOL ||
                 inner->kind == TypeKind::TYPE_STRING || inner->kind == TypeKind::TYPE_BYTES))
             return VJ_CPP_SCALAR_NULLABLE_HANDLE;
-        if (resolved->nullable && inner->kind == TypeKind::TYPE_ARRAY && layouts_ && layouts_->contains(type))
+        if (resolved->nullable && (inner->kind == TypeKind::TYPE_ARRAY ||
+                (inner->kind == TypeKind::TYPE_STRUCT && !inner->as.structure.enum_declaration)) &&
+                layouts_ && layouts_->contains(type))
             return VJ_CPP_SCALAR_NULLABLE_HANDLE;
         if (auto primitive = scalar(type)) return primitive;
         if (!resolved->nullable && (inner->kind == TypeKind::TYPE_BYTES || inner->kind == TypeKind::TYPE_ANY)) return VJ_CPP_SCALAR_HANDLE;
@@ -1562,10 +1564,14 @@ private:
             case TypeKind::TYPE_INT: return 2;
             case TypeKind::TYPE_STRING: return 4;
             case TypeKind::TYPE_BYTES: return 5;
+            case TypeKind::TYPE_STRUCT:
+                if (resolved->type->as.structure.enum_declaration)
+                    return fail("direct CFG optional enum inner type is unsupported");
+                [[fallthrough]];
             case TypeKind::TYPE_ARRAY:
                 if (layouts_ && layouts_->contains(type) && layouts_->at(type) <= UINT32_MAX - 6)
                     return layouts_->at(type) + 6;
-                return fail("direct CFG optional array lacks its checked layout identity");
+                return fail("direct CFG optional aggregate lacks its checked layout identity");
             default: return fail("direct CFG optional inner type is unsupported");
         }
     }
@@ -2901,7 +2907,8 @@ private:
                     if (!value) return std::nullopt;
                     arguments[target] = *value;
                 }
-                return aggregate_call(static_cast<uint32_t>(RecordOperation::Construct), layouts_->at(current_input_type), *type, arguments);
+                return publish_checked_root(aggregate_call(static_cast<uint32_t>(RecordOperation::Construct),
+                    layouts_->at(current_input_type), *type, arguments), current_input_type);
             }
             case EXPR_MEMBER: {
                 const auto* member_structure = sealed_structure ? sealed_structure : typed_structure(node);

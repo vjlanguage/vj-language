@@ -1,0 +1,23 @@
+import io from "std.io"
+import strings from "std.string"
+import { Address } from "./optionalRecordModules/types"
+func address(present: bool) -> Address? {
+    if present { return Address { port: 1234, host: "localhost" }; }
+    return null
+}
+func main() -> int {
+    let absent = address(false)
+    let value = address(true)
+    let copied = value
+    mut resolved = copied ?? Address { port: 0, host: "fallback" }
+    resolved.host = "changed"
+    let preserved = value ?? Address { port: 0, host: "missing" }
+    let missing = absent ?? Address { port: 2, host: "absent" }
+    let preservedCopy = copied ?? Address { port: 0, host: "missing" }
+    if preserved.host != "localhost" || preservedCopy.host != "localhost" || resolved.host != "changed" || missing.host != "absent" { return 1; }
+    mut presentPort = 0
+    if (let item = copied) { presentPort = item.port; }
+    if (let item = absent) { return 2; }
+    io.print(`OPTIONAL_RECORD_${strings.fromInt(presentPort + missing.port)}`)
+    return 0
+}

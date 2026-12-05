@@ -351,6 +351,9 @@ struct CheckedTypeTransferResult {
         case IR_TYPE_F32: case IR_TYPE_F64: return 3;
         case IR_TYPE_STRING: return 4;
         case IR_TYPE_BYTES: return 5;
+        case IR_TYPE_STRUCT:
+            if (nodes[node].is_variant) return std::nullopt;
+            [[fallthrough]];
         case IR_TYPE_ARRAY: {
             const auto layout = plan.layout(node);
             if (layout && *layout <= UINT32_MAX - 6) return *layout + 6;

@@ -3141,6 +3141,11 @@ private:
                 : std::nullopt;
             if (!result_scalar) {
                 error = "direct source lazy function lacks an admitted result storage identity";
+                error += " [function=" + qualify_function_name(symbol) + ", type=";
+                char type_name[512]{};
+                type_to_string(const_cast<Type*>(completion), type_name, sizeof(type_name));
+                error += type_name;
+                error += "]";
                 return std::nullopt;
             }
             lazy.descriptor.result_type = *result_scalar;

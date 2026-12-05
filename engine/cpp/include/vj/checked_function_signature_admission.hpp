@@ -27,6 +27,8 @@ namespace vj::engine::cpp {
         case IR_TYPE_I1: case IR_TYPE_I8: case IR_TYPE_I16: case IR_TYPE_I32: case IR_TYPE_I64:
         case IR_TYPE_STRING: case IR_TYPE_BYTES: case IR_TYPE_ARRAY:
             return VJ_CPP_SCALAR_NULLABLE_HANDLE;
+        case IR_TYPE_STRUCT:
+            return node->is_variant ? std::nullopt : std::optional<std::uint32_t>{VJ_CPP_SCALAR_NULLABLE_HANDLE};
         default: return std::nullopt;
         }
     }

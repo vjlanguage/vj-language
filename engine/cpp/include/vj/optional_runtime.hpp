@@ -18,8 +18,9 @@ inline VjStatus call_optional_runtime(ValueStore& values, OptionalOperation oper
     }
     if (inner_identity < 1)
         return fail("C++ optional runtime inner identity is invalid");
-    if (inner_identity >= 6 && !values.array_element_type(inner_identity - 6))
-        return fail("C++ optional array has an unknown checked layout");
+    if (inner_identity >= 6 && (inner_identity == 6 ||
+            inner_identity - 6 > values.aggregate_layout_count()))
+        return fail("C++ optional aggregate has an unknown checked layout");
     if (operation == OptionalOperation::None) {
         if (!arguments.empty()) return fail("C++ optional None requires no arguments");
         result = {VJ_VALUE_NULL, 0, 0};
@@ -47,10 +48,12 @@ inline VjStatus call_optional_runtime(ValueStore& values, OptionalOperation oper
         } else if (inner_identity == 5) {
             if (!values.bytes_view(value, error)) return VJ_STATUS_FAILED;
         } else {
-            const auto layout = values.array_layout(value, error);
+            const auto expected = inner_identity - 6;
+            const auto layout = values.array_element_type(expected)
+                ? values.array_layout(value, error) : values.record_layout(value, error);
             if (!layout) return VJ_STATUS_FAILED;
             if (*layout != inner_identity - 6)
-                return fail("C++ optional array has a different checked layout");
+                return fail("C++ optional aggregate has a different checked layout");
         }
         result = operation == OptionalOperation::HasValue
             ? VjValue{VJ_VALUE_BOOL, 0, 1} : value;

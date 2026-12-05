@@ -5703,6 +5703,8 @@ static void finalize_checked_body_execution_metadata(CheckedBodySummary& summary
     add_root(result_type);
     for (size_t index = 0; index < formal_count; ++index)
         add_root(formals[index].type);
+    for (const auto& statement : summary.statement_structures)
+        if (statement.conditional_binding) add_root(statement.conditional_binding->type);
     for (const auto& fact : summary.facts()) {
         if (fact.owner != owner) continue;
         if (fact.expression) {
@@ -10171,6 +10173,13 @@ static Type* type_check_struct_literal_with_expected(TypeChecker* checker, // NO
         }
     }
 
+    if (type_is_nullable(struct_type) || type_is_nullable(resolved_struct)) {
+        Type* present = static_cast<Type*>(arena_alloc(checker->arena, sizeof(Type)));
+        if (!present) return type_error(checker->types);
+        *present = *resolved_struct;
+        present->flags &= ~static_cast<uint32_t>(TypeFlags::TYPE_FLAG_NULLABLE);
+        return present;
+    }
     return struct_type;
 }
 
