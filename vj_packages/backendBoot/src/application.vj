@@ -1,69 +1,97 @@
-import { ServerConfig } from "std.http"
+import { Request, Response, ServerConfig } from "std.http"
 import routes from "./routes"
-import { Route, RouteHandler, RouteMiddleware } from "./routes"
-export { RouteHandler, RouteMiddleware } from "./routes"
-export { Request, Response, Header } from "std.http"
-export { PathParameter } from "std.httpRouter"
+import dispatch from "./dispatch"
+import matcher from "./matcher"
+import strings from "std.string"
+import { Action, Application, Context, ErrorMiddleware, Handler, Layer, MethodHandler, Middleware, Next, Outcome, RouteState, RouterOptions, RouterState } from "./types"
+export { Request, Response, Header, ServerConfig } from "std.http"
+export { Action, Application, Context, ErrorMiddleware, FrameworkError, Middleware, Next, Outcome, PathParameter, RouteHandler, RouterOptions } from "./types"
+export { parameter } from "./matcher"
 
-export struct Router {
-    routes: [Route],
-    middleware: [RouteMiddleware],
+export struct Route { state: RouteState }
+impl Route {
+    func on(method: string, handler: Middleware) -> Route {
+        self.state.add(MethodHandler { method: strings.toUpper(method), handler: Handler::Normal(handler) })
+        return self
+    }
+    func get(handler: Middleware) -> Route { return self.on("GET", handler); }
+    func post(handler: Middleware) -> Route { return self.on("POST", handler); }
+    func put(handler: Middleware) -> Route { return self.on("PUT", handler); }
+    func patch(handler: Middleware) -> Route { return self.on("PATCH", handler); }
+    func head(handler: Middleware) -> Route { return self.on("HEAD", handler); }
+    func options(handler: Middleware) -> Route { return self.on("OPTIONS", handler); }
+    func all(handler: Middleware) -> Route { return self.on("*", handler); }
+    func onError(handler: ErrorMiddleware) -> Route {
+        self.state.add(MethodHandler { method: "*", handler: Handler::Error(handler) })
+        return self
+    }
 }
 
+export struct Router { state: RouterState }
 impl Router {
-    func route(method: string, path: string, handler: RouteHandler) -> Router {
-        mut registered = self.routes
-        let additions = routes.group("", [Route { method: method, pattern: path, handler: handler }], self.middleware)
-        for route in additions { registered.append(route); }
-        return Router { routes: registered, middleware: self.middleware }
+    func route(path: string) -> Route {
+        matcher.validatePattern(path)
+        let state = routes.createRouteState()
+        self.state.add(Layer::Endpoint(path, state))
+        return Route { state: state }
     }
-
-    func get(path: string, handler: RouteHandler) -> Router {
-        return self.route("GET", path, handler)
+    func on(method: string, path: string, handler: Middleware) -> Router {
+        let route = self.route(path)
+        let _ = route.on(method, handler)
+        return self
     }
-
-    func post(path: string, handler: RouteHandler) -> Router {
-        return self.route("POST", path, handler)
+    func get(path: string, handler: Middleware) -> Router { return self.on("GET", path, handler); }
+    func post(path: string, handler: Middleware) -> Router { return self.on("POST", path, handler); }
+    func put(path: string, handler: Middleware) -> Router { return self.on("PUT", path, handler); }
+    func patch(path: string, handler: Middleware) -> Router { return self.on("PATCH", path, handler); }
+    func head(path: string, handler: Middleware) -> Router { return self.on("HEAD", path, handler); }
+    func options(path: string, handler: Middleware) -> Router { return self.on("OPTIONS", path, handler); }
+    func all(path: string, handler: Middleware) -> Router { return self.on("*", path, handler); }
+    func at(path: string, handler: Middleware) -> Router {
+        matcher.validatePattern(path)
+        self.state.add(Layer::Use(path, Handler::Normal(handler)))
+        return self
     }
-
-    func put(path: string, handler: RouteHandler) -> Router {
-        return self.route("PUT", path, handler)
+    func useMiddleware(handler: Middleware) -> Router { return self.at("/", handler); }
+    func atError(path: string, handler: ErrorMiddleware) -> Router {
+        matcher.validatePattern(path)
+        self.state.add(Layer::Use(path, Handler::Error(handler)))
+        return self
     }
-
-    func patch(path: string, handler: RouteHandler) -> Router {
-        return self.route("PATCH", path, handler)
+    func useError(handler: ErrorMiddleware) -> Router { return self.atError("/", handler); }
+    func mount(path: string, child: Router) -> Router {
+        matcher.validatePattern(path)
+        if self.state.isApplication && child.state.isApplication {
+            child.state.application.attach(path, self.state.application.name, self.state.application.setting)
+        }
+        self.state.add(Layer::Use(path, Handler::Normal((context: Context, next: Next) => dispatch.mounted(child.state, self.state.isApplication, context, next))))
+        return self
     }
-
-    func head(path: string, handler: RouteHandler) -> Router {
-        return self.route("HEAD", path, handler)
+    func named(name: string) -> Router {
+        self.state.application.rename(name)
+        return self
     }
-
-    func options(path: string, handler: RouteHandler) -> Router {
-        return self.route("OPTIONS", path, handler)
+    func set(name: string, value: string) -> Router {
+        self.state.application.writeSetting(name, value)
+        return self
     }
-
-    func useMiddleware(middleware: RouteMiddleware) -> Router {
-        mut wrappers = self.middleware
-        wrappers.append(middleware)
-        return Router { routes: self.routes, middleware: wrappers }
-    }
-
-    func mount(prefix: string, child: Router) -> Router {
-        mut registered = self.routes
-        let mounted = routes.group(prefix, child.routes, self.middleware)
-        for route in mounted { registered.append(route); }
-        return Router { routes: registered, middleware: self.middleware }
-    }
-
+    func setting(name: string) -> string? { return self.state.application.setting(name); }
+    func handle(request: Request) -> Task<Response> { return dispatch.handle(self.state, request); }
+    func listenOn(config: ServerConfig) -> Task<void> { return dispatch.serve(self.state, config); }
     func listen(port: int) -> Task<void> {
-        return routes.serve(ServerConfig { host: "0.0.0.0", port: port, maxRequestBodyBytes: 1048576 }, self.routes, [])
+        return self.listenOn(ServerConfig { host: "0.0.0.0", port: port, maxRequestBodyBytes: 1048576 })
     }
 }
 
-export func createRouter() -> Router {
-    return Router { routes: [], middleware: [] }
+export func createRouterWithOptions(options: RouterOptions) -> Router {
+    return Router { state: routes.createRouterState(options, false) }
 }
-
+export func createAppWithOptions(options: RouterOptions) -> Router {
+    return Router { state: routes.createRouterState(options, true) }
+}
+export func createRouter() -> Router {
+    return createRouterWithOptions(RouterOptions { caseSensitive: false, strict: false, mergeParams: false })
+}
 export func createApp() -> Router {
-    return createRouter()
+    return createAppWithOptions(RouterOptions { caseSensitive: false, strict: false, mergeParams: false })
 }

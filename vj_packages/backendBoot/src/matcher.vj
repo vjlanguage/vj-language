@@ -1,0 +1,101 @@
+import strings from "std.string"
+import url from "std.url"
+import { PathParameter, RouterOptions } from "./types"
+
+export struct PathMatch {
+    matched: bool,
+    consumed: string,
+    parameters: [PathParameter],
+    error: string,
+}
+func cleanTrailingSlash(path: string) -> string {
+    if strings.len(path) > 1 && strings.endsWith(path, "/") {
+        return strings.substring(path, 0, strings.len(path) - 1)
+    }
+    return path
+}
+
+export func matchPath(pattern: string, path: string, prefix: bool, options: RouterOptions) -> PathMatch {
+    if !prefix && pattern == "" {
+        let matched = path == "" || (!options.strict && path == "/")
+        return PathMatch { matched: matched, consumed: path, parameters: [], error: "" }
+    }
+    mut expectedPath = pattern
+    mut actualPath = path
+    if prefix || !options.strict {
+        expectedPath = cleanTrailingSlash(expectedPath)
+        actualPath = cleanTrailingSlash(actualPath)
+    }
+    if prefix && (expectedPath == "/" || expectedPath == "") {
+        return PathMatch { matched: true, consumed: "", parameters: [], error: "" }
+    }
+    let expected = strings.split(expectedPath, "/")
+    let actual = strings.split(actualPath, "/")
+    if expected.length > actual.length || (!prefix && expected.length != actual.length) {
+        return PathMatch { matched: false, consumed: "", parameters: [], error: "" }
+    }
+    mut parameters: [PathParameter] = []
+    mut consumed = ""
+    mut index = 1
+    while index < expected.length {
+        let segment = expected[index]
+        let incoming = actual[index]
+        if strings.startsWith(segment, ":") {
+            if incoming == "" { return PathMatch { matched: false, consumed: "", parameters: [], error: "" }; }
+            parameters.append(PathParameter { name: strings.substring(segment, 1, strings.len(segment)), value: incoming })
+        } else {
+            mut literal = segment
+            mut value = incoming
+            if !options.caseSensitive { literal = strings.toLower(literal); value = strings.toLower(value); }
+            if literal != value { return PathMatch { matched: false, consumed: "", parameters: [], error: "" }; }
+        }
+        consumed = `${consumed}/${incoming}`
+        index = index + 1
+    }
+    mut decodedParameters: [PathParameter] = []
+    for parameter in parameters {
+        let decoded = url.decodePathSegment(parameter.value)
+        if decoded == null { return PathMatch { matched: false, consumed: "", parameters: [], error: "bad request" }; }
+        decodedParameters = mergeParameters(decodedParameters, [PathParameter { name: parameter.name, value: decoded ?? "" }])
+    }
+    return PathMatch { matched: true, consumed: consumed, parameters: decodedParameters, error: "" }
+}
+
+export func mergeParameters(parent: [PathParameter], child: [PathParameter]) -> [PathParameter] {
+    mut result = parent
+    for value in child {
+        mut found = false
+        mut index = 0
+        while index < result.length {
+            if result[index].name == value.name { result[index] = value; found = true; }
+            index = index + 1
+        }
+        if !found { result.append(value); }
+    }
+    return result
+}
+
+export func parameter(parameters: [PathParameter], name: string) -> string {
+    for value in parameters { if value.name == name { return value.value; } }
+    return ""
+}
+
+export func validatePattern(pattern: string) -> void {
+    if pattern != "" && !strings.startsWith(pattern, "/") { throw "route pattern must start with /"; }
+    for reserved in ["*", "{", "}", "[", "]", "(", ")", "?", "+", "!", "\\"] {
+        if strings.contains(pattern, reserved) { throw "unsupported route pattern syntax"; }
+    }
+    for segment in strings.split(pattern, "/") {
+        if strings.startsWith(segment, ":") {
+            let name = strings.substring(segment, 1, strings.len(segment))
+            if name == "" || !strings.allAsciiIn(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_$") {
+                throw "unsupported route parameter syntax"
+            }
+            if !strings.allAsciiIn(strings.substring(name, 0, 1), "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$") {
+                throw "unsupported route parameter syntax"
+            }
+        } else {
+            if strings.contains(segment, ":") { throw "unsupported route parameter syntax"; }
+        }
+    }
+}

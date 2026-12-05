@@ -1,0 +1,240 @@
+import http from "std.http"
+import { Request, Response, Header, ServerConfig } from "std.http"
+import strings from "std.string"
+import matcher from "./matcher"
+import { Action, Application, Context, DispatchMode, ErrorMiddleware, FrameworkError, Handler, Layer, MethodHandler, Middleware, Next, Outcome, PathParameter, RouteState, RouterState } from "./types"
+
+func response(status: int, body: string, headers: [Header]) -> Response {
+    return Response { status: status, body: body, headers: headers, filePath: "", removeFileAfterOpen: false }
+}
+func requestPath(request: Request, path: string) -> Request {
+    return Request { method: request.method, path: path, query: request.query, headers: request.headers,
+        body: request.body, bodyBytes: request.bodyBytes, multipartParts: request.multipartParts,
+        multipartError: request.multipartError, remoteAddress: request.remoteAddress, isSecure: request.isSecure }
+}
+func scoped(context: Context, path: string, baseUrl: string, parameters: [PathParameter], application: Application) -> Context {
+    return Context { request: requestPath(context.request, path), baseUrl: baseUrl,
+        originalUrl: context.originalUrl, parameters: parameters, application: application }
+}
+func restore(context: Context, parent: Context, consumed: string, prefix: bool, addedSlash: bool) -> Context {
+    mut path = context.request.path
+    if prefix && consumed != "" {
+        if addedSlash && path == "/" { path = consumed; }
+        else { path = `${consumed}${path}`; }
+    }
+    return scoped(context, path, parent.baseUrl, parent.parameters, context.application)
+}
+func routeMethod(route: RouteState, incoming: string) -> string {
+    if incoming != "HEAD" { return incoming; }
+    for entry in route.read() { if entry.method == "HEAD" { return incoming; } }
+    return "GET"
+}
+func routeAccepts(route: RouteState, method: string) -> bool {
+    let selected = routeMethod(route, method)
+    for entry in route.read() {
+        match entry.handler {
+            Handler::Normal(_handler) => { if entry.method == "*" || entry.method == selected { return true; } },
+            _ => {},
+        }
+    }
+    return false
+}
+func advertised(route: RouteState, previous: [string]) -> [string] {
+    mut methods = previous
+    for entry in route.read() {
+        match entry.handler {
+            Handler::Normal(_handler) => {
+                if entry.method != "*" {
+                    methods.append(entry.method)
+                    if entry.method == "GET" { methods.append("HEAD"); }
+                }
+            },
+            _ => {},
+        }
+    }
+    return methods
+}
+func optionsResponse(methods: [string]) -> Response {
+    mut sorted = methods
+    mut i = 0
+    while i < sorted.length {
+        mut j = i + 1
+        while j < sorted.length {
+            if sorted[j] < sorted[i] {
+                let value = sorted[i]
+                sorted[i] = sorted[j]
+                sorted[j] = value
+            }
+            j = j + 1
+        }
+        i = i + 1
+    }
+    mut parts: [string] = []
+    mut previous = ""
+    for method in sorted {
+        if method != previous {
+            if parts.length > 0 { parts.append(", "); }
+            parts.append(method)
+            previous = method
+        }
+    }
+    let allow = strings.concatParts(parts)
+    return response(200, allow, [Header { name: "allow", value: allow }, Header { name: "content-type", value: "text/plain; charset=utf-8" }])
+}
+async func repeated(context: Context) -> Outcome {
+    return Outcome::Failed(FrameworkError { status: 500, message: "continuation_already_called" }, context)
+}
+async func invoke(handler: Handler, mode: DispatchMode, context: Context, next: Next) -> Outcome {
+    mut called = false
+    let once: Next = (action: Action) => {
+        if called { return repeated(context); }
+        called = true
+        return next(action)
+    }
+    match mode {
+        DispatchMode::Request => {
+            match handler {
+                Handler::Normal(run) => { return await run(context, once); },
+                Handler::Error(_run) => { return await once(Action::Continue(context)); },
+            }
+        },
+        DispatchMode::Error(error) => {
+            match handler {
+                Handler::Normal(_run) => { return await once(Action::Fail(error, context)); },
+                Handler::Error(run) => { return await run(error, context, once); },
+            }
+        },
+    }
+}
+async func continueRouter(router: RouterState, index: int, parentParameters: [PathParameter], parent: Context,
+    consumed: string, prefix: bool, addedSlash: bool, allowed: [string], action: Action) -> Outcome {
+    match action {
+        Action::Continue(context) => { return await advance(router, index, parentParameters, restore(context, parent, consumed, prefix, addedSlash), DispatchMode::Request, allowed); },
+        Action::SkipRoute(context) => { return await advance(router, index, parentParameters, restore(context, parent, consumed, prefix, addedSlash), DispatchMode::Request, allowed); },
+        Action::ExitRouter(context) => { return Outcome::Fallthrough(restore(context, parent, consumed, prefix, addedSlash)); },
+        Action::Fail(error, context) => { return await advance(router, index, parentParameters, restore(context, parent, consumed, prefix, addedSlash), DispatchMode::Error(error), allowed); },
+    }
+}
+async func advance(router: RouterState, index: int, parentParameters: [PathParameter], context: Context, mode: DispatchMode, allowed: [string]) -> Outcome {
+    let layers = router.read()
+    if index >= layers.length {
+        match mode {
+            DispatchMode::Error(error) => { return Outcome::Failed(error, context); },
+            DispatchMode::Request => {
+                if context.request.method == "OPTIONS" && allowed.length > 0 { return Outcome::Respond(optionsResponse(allowed)); }
+                return Outcome::Fallthrough(context)
+            },
+        }
+    }
+    let layer = layers[index]
+    let pattern = match layer { Layer::Use(path, _handler) => path, Layer::Endpoint(path, _route) => path }
+    let prefix = match layer { Layer::Use(_path, _handler) => true, _ => false }
+    let matched = matcher.matchPath(pattern, context.request.path, prefix, router.options)
+    if matched.error != "" {
+        match mode {
+            DispatchMode::Error(_error) => { return await advance(router, index + 1, parentParameters, context, mode, allowed); },
+            DispatchMode::Request => {
+                return await advance(router, index + 1, parentParameters, context,
+                    DispatchMode::Error(FrameworkError { status: 400, message: matched.error }), allowed)
+            },
+        }
+    }
+    if !matched.matched { return await advance(router, index + 1, parentParameters, context, mode, allowed); }
+    match layer {
+        Layer::Endpoint(_path, route) => {
+            match mode {
+                DispatchMode::Error(_error) => { return await advance(router, index + 1, parentParameters, context, mode, allowed); },
+                _ => {},
+            }
+            if !routeAccepts(route, context.request.method) {
+                mut methods = allowed
+                if context.request.method == "OPTIONS" { methods = advertised(route, allowed); }
+                return await advance(router, index + 1, parentParameters, context, mode, methods)
+            }
+        },
+        _ => {},
+    }
+    mut parameters = matched.parameters
+    if router.options.mergeParams { parameters = matcher.mergeParameters(parentParameters, parameters); }
+    mut path = context.request.path
+    mut baseUrl = context.baseUrl
+    mut addedSlash = false
+    if prefix && matched.consumed != "" {
+        path = strings.substring(path, strings.len(matched.consumed), strings.len(path))
+        if path == "" { path = "/"; addedSlash = true; }
+        baseUrl = `${baseUrl}${matched.consumed}`
+    }
+    let incoming = scoped(context, path, baseUrl, parameters, context.application)
+    let next: Next = (action: Action) => continueRouter(router, index + 1, parentParameters, context,
+        matched.consumed, prefix, addedSlash, allowed, action)
+    match layer {
+        Layer::Use(_path, handler) => { return await invoke(handler, mode, incoming, next); },
+        Layer::Endpoint(_path, route) => { return await routeAdvance(route, 0, routeMethod(route, incoming.request.method), incoming, DispatchMode::Request, next); },
+    }
+}
+async func continueRoute(route: RouteState, index: int, method: string, outer: Next, action: Action) -> Outcome {
+    match action {
+        Action::Continue(context) => { return await routeAdvance(route, index, method, context, DispatchMode::Request, outer); },
+        Action::SkipRoute(context) => { return await outer(Action::Continue(context)); },
+        Action::ExitRouter(context) => { return await outer(Action::ExitRouter(context)); },
+        Action::Fail(error, context) => { return await routeAdvance(route, index, method, context, DispatchMode::Error(error), outer); },
+    }
+}
+async func routeAdvance(route: RouteState, index: int, method: string, context: Context, mode: DispatchMode, outer: Next) -> Outcome {
+    let handlers = route.read()
+    if index >= handlers.length {
+        match mode {
+            DispatchMode::Request => { return await outer(Action::Continue(context)); },
+            DispatchMode::Error(error) => { return await outer(Action::Fail(error, context)); },
+        }
+    }
+    let entry = handlers[index]
+    if entry.method != "*" && entry.method != method { return await routeAdvance(route, index + 1, method, context, mode, outer); }
+    let next: Next = (action: Action) => continueRoute(route, index + 1, method, outer, action)
+    return await invoke(entry.handler, mode, context, next)
+}
+export async func dispatch(router: RouterState, context: Context) -> Outcome {
+    return await advance(router, 0, context.parameters, context, DispatchMode::Request, [])
+}
+export async func mounted(child: RouterState, parentIsApplication: bool, context: Context, next: Next) -> Outcome {
+    mut application = context.application
+    if child.isApplication { application = child.application; }
+    let incoming = scoped(context, context.request.path, context.baseUrl, context.parameters, application)
+    let result = await dispatch(child, incoming)
+    match result {
+        Outcome::Fallthrough(leaving) => {
+            mut restored = leaving
+            if parentIsApplication && child.isApplication {
+                restored = scoped(leaving, leaving.request.path, leaving.baseUrl, leaving.parameters, context.application)
+            }
+            return await next(Action::Continue(restored))
+        },
+        Outcome::Failed(error, leaving) => {
+            mut restored = leaving
+            if parentIsApplication && child.isApplication {
+                restored = scoped(leaving, leaving.request.path, leaving.baseUrl, leaving.parameters, context.application)
+            }
+            return await next(Action::Fail(error, restored))
+        },
+        _ => { return result; },
+    }
+}
+export async func handle(router: RouterState, request: Request) -> Response {
+    mut originalUrl = request.path
+    if request.query != "" { originalUrl = `${originalUrl}?${request.query}`; }
+    let context = Context { request: request, baseUrl: "", originalUrl: originalUrl, parameters: [], application: router.application }
+    let result = await dispatch(router, context)
+    match result {
+        Outcome::Respond(value) => { return value; },
+        Outcome::Fallthrough(_context) => { return response(404, "not found", []); },
+        Outcome::Failed(error, _context) => {
+            if error.message == "continuation_already_called" {
+                return response(500, "{\"error\":\"continuation_already_called\"}", [Header { name: "content-type", value: "application/json" }])
+            }
+            return response(error.status, error.message, [])
+        },
+    }
+}
+export func serve(router: RouterState, config: ServerConfig) -> Task<void> {
+    return http.serve(config, (request: Request) => handle(router, request))
+}

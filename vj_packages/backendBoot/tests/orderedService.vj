@@ -1,0 +1,154 @@
+import env from "std.env"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+import boot from "backendBoot"
+import { Action, Context, FrameworkError, Header, Next, Outcome, Request, Response, Route, Router, RouterOptions } from "backendBoot"
+
+func reply(status: int, body: string) -> Response {
+    return Response { status: status, body: body, headers: [], filePath: "", removeFileAfterOpen: false }
+}
+func trace(context: Context) -> string {
+    mut parts = ""
+    for header in context.request.headers { if header.name == "x-contract-trace" { parts = `${parts}${header.value}`; } }
+    return parts
+}
+func withTrace(context: Context, label: string) -> Context {
+    let request = context.request
+    mut headers = request.headers
+    headers.append(Header { name: "x-contract-trace", value: label })
+    let incoming = Request { method: request.method, path: request.path, query: request.query, headers: headers,
+        body: request.body, bodyBytes: request.bodyBytes, multipartParts: request.multipartParts,
+        multipartError: request.multipartError, remoteAddress: request.remoteAddress, isSecure: request.isSecure }
+    return Context { request: incoming, baseUrl: context.baseUrl, originalUrl: context.originalUrl,
+        parameters: context.parameters, application: context.application }
+}
+async func health(context: Context, _next: Next) -> Outcome {
+    if context.application.mountPath() != "/" { return Outcome::Respond(reply(500, "root-mount-path")); }
+    return Outcome::Respond(reply(200, "health"))
+}
+async func literal(_context: Context, _next: Next) -> Outcome { return Outcome::Respond(reply(200, "literal")); }
+async func parameter(context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(reply(200, `parameter:${boot.parameter(context.parameters, "id")}`))
+}
+async func before(context: Context, next: Next) -> Outcome { return await next(Action::Continue(withTrace(context, "before>"))); }
+async func first(context: Context, next: Next) -> Outcome { return await next(Action::Continue(withTrace(context, "first>"))); }
+async func between(context: Context, next: Next) -> Outcome { return await next(Action::Continue(withTrace(context, "between>"))); }
+async func last(context: Context, _next: Next) -> Outcome { return Outcome::Respond(reply(200, `${trace(context)}last`)); }
+async func late(_context: Context, _next: Next) -> Outcome { return Outcome::Respond(reply(200, "registered-after-mount")); }
+async func original(_context: Context, _next: Next) -> Outcome { return Outcome::Respond(reply(200, "original-position")); }
+async func skip(context: Context, next: Next) -> Outcome { return await next(Action::SkipRoute(context)); }
+async func nextRoute(_context: Context, _next: Next) -> Outcome { return Outcome::Respond(reply(200, "next-route")); }
+async func exitRouter(context: Context, next: Next) -> Outcome { return await next(Action::ExitRouter(context)); }
+async func parentRoute(_context: Context, _next: Next) -> Outcome { return Outcome::Respond(reply(200, "parent-route")); }
+async func unreachable(_context: Context, _next: Next) -> Outcome { return Outcome::Respond(reply(500, "unreachable")); }
+async func scope(context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(reply(200, `child:${context.request.path}|${context.baseUrl}|${context.originalUrl}|${boot.parameter(context.parameters, "tenant")}|${boot.parameter(context.parameters, "id")}|${context.application.name()}`))
+}
+async func restoreChild(context: Context, next: Next) -> Outcome {
+    if context.request.path != "/items/42" || context.baseUrl != "/restore/acme/v1" || context.originalUrl != "/restore/acme/v1/items/42?q=1" || boot.parameter(context.parameters, "tenant") != "acme" || boot.parameter(context.parameters, "id") != "42" || context.application.name() != "parent" {
+        return Outcome::Respond(reply(500, "restore-child"))
+    }
+    return await next(Action::ExitRouter(context))
+}
+async func restoreMiddle(context: Context, next: Next) -> Outcome {
+    if context.request.path != "/v1/items/42" || context.baseUrl != "/restore/acme" || boot.parameter(context.parameters, "tenant") != "acme" || boot.parameter(context.parameters, "id") != "" || context.application.name() != "parent" {
+        return Outcome::Respond(reply(500, "restore-middle"))
+    }
+    return await next(Action::Continue(context))
+}
+async func restoreParent(context: Context, _next: Next) -> Outcome {
+    if context.request.path != "/restore/acme/v1/items/42" || context.baseUrl != "" || context.originalUrl != "/restore/acme/v1/items/42?q=1" || context.application.name() != "parent" {
+        return Outcome::Respond(reply(500, "restore-parent"))
+    }
+    return Outcome::Respond(reply(200, "restored"))
+}
+async func nestedApp(context: Context, next: Next) -> Outcome {
+    if context.application.name() != "nested-child" || context.application.setting("custom") != null || context.application.parentName() != "" || context.application.mountPath() != "/" {
+        return Outcome::Respond(reply(500, "nested-app-inheritance"))
+    }
+    return await next(Action::Continue(withTrace(context, "nested-child|none|none|")))
+}
+async func afterNestedApp(context: Context, next: Next) -> Outcome {
+    if context.application.name() != "nested-child" || context.request.path != "/child/x" || context.baseUrl != "/nested-app" {
+        return Outcome::Respond(reply(500, "nested-app-router-context"))
+    }
+    return await next(Action::Continue(withTrace(context, `${context.application.name()}|`)))
+}
+async func afterNestedRouter(context: Context, _next: Next) -> Outcome {
+    if context.application.name() != "nested-child" || context.request.path != "/nested-app/child/x" || context.baseUrl != "" {
+        return Outcome::Respond(reply(500, "nested-app-parent-context"))
+    }
+    return Outcome::Respond(reply(200, `${trace(context)}${context.application.name()}`))
+}
+async func inspectSub(context: Context, next: Next) -> Outcome {
+    if context.application.name() != "child" || (context.application.setting("custom") ?? "") != "parent-value" || context.application.mountPath() != "/sub" || context.application.parentName() != "parent" {
+        return Outcome::Respond(reply(500, "subapp-scope"))
+    }
+    return await next(Action::Continue(context))
+}
+async func parentRestored(context: Context, _next: Next) -> Outcome {
+    if context.application.name() != "parent" || context.baseUrl != "" || context.request.path != "/sub/x" {
+        return Outcome::Respond(reply(500, "parent-scope"))
+    }
+    return Outcome::Respond(reply(200, "parent-restored"))
+}
+async func fail(context: Context, next: Next) -> Outcome {
+    return await next(Action::Fail(FrameworkError { status: 503, message: "explicit-failure" }, context))
+}
+async func errorResponse(error: FrameworkError, _context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(reply(error.status, error.message))
+}
+async func recover(_error: FrameworkError, context: Context, next: Next) -> Outcome { return await next(Action::Continue(context)); }
+async func recovered(_context: Context, _next: Next) -> Outcome { return Outcome::Respond(reply(200, "recovered")); }
+async func methodGet(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response { status: 200, body: "get", headers: [Header { name: "x-handler", value: "get" }], filePath: "", removeFileAfterOpen: false })
+}
+async func methodPut(_context: Context, _next: Next) -> Outcome { return Outcome::Respond(reply(200, "put")); }
+async func methodHead(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response { status: 200, body: "head", headers: [Header { name: "x-handler", value: "head" }], filePath: "", removeFileAfterOpen: false })
+}
+
+export func application() -> Router {
+    let app: Router = boot.createApp().named("parent").set("custom", "parent-value")
+    let _ = app.get("/health", health)
+    let _ = app.get("/order/:id", parameter).get("/order/fixed", literal)
+    let _ = app.at("/continue", before).get("/continue/:id", first).at("/continue", between).get("/continue/:id", last)
+    let lateRouter: Router = boot.createRouter()
+    let _ = app.mount("/late", lateRouter)
+    let _ = lateRouter.get("/x", late)
+    let held: Route = app.route("/route-position/:id")
+    let _ = app.get("/route-position/:id", unreachable)
+    let _ = held.get(original)
+    let skipped: Route = app.route("/skip/:id")
+    let _ = skipped.get(skip).get(unreachable)
+    let _ = app.get("/skip/:id", nextRoute)
+    let exiting: Router = boot.createRouter().get("/:id", exitRouter).useMiddleware(unreachable)
+    let _ = app.mount("/exit", exiting).get("/exit/:id", parentRoute)
+    let options = RouterOptions { caseSensitive: false, strict: false, mergeParams: true }
+    let nested: Router = boot.createRouterWithOptions(options)
+    let scopedApp: Router = boot.createAppWithOptions(options).named("child")
+    let _ = app.mount("/scope/:tenant", nested)
+    let _ = nested.mount("/v1", scopedApp)
+    let _ = scopedApp.get("/items/:id", scope)
+    let restoreNested: Router = boot.createRouterWithOptions(options)
+    let restoreLeaf: Router = boot.createRouterWithOptions(options).get("/items/:id", restoreChild).useMiddleware(unreachable)
+    let _ = app.mount("/restore/:tenant", restoreNested).get("/restore/:tenant/v1/items/:id", restoreParent)
+    let _ = restoreNested.mount("/v1", restoreLeaf).useMiddleware(restoreMiddle)
+    let nestedAppRouter: Router = boot.createRouter()
+    let indirectChild: Router = boot.createApp().named("nested-child").get("/x", nestedApp)
+    let _ = app.mount("/nested-app", nestedAppRouter).get("/nested-app/child/x", afterNestedRouter)
+    let _ = nestedAppRouter.mount("/child", indirectChild).useMiddleware(afterNestedApp)
+    let child: Router = boot.createApp().named("child").get("/x", inspectSub)
+    let _ = app.mount("/sub", child).get("/sub/x", parentRestored)
+    let _ = app.get("/error/x", fail).atError("/error", errorResponse)
+    let _ = app.get("/recover/x", fail).atError("/recover", recover).get("/recover/x", recovered)
+    let _ = app.get("/methods/x", methodGet).put("/methods/x", methodPut).head("/methods/x", methodHead)
+    let _ = app.at("/boundary/foo", unreachable)
+    return app
+}
+
+async func main() -> void {
+    let port = match json.parseValue(env.get("VJ_ROUTE_TEST_PORT")) { JsonValue::Integer(value) => value, _ => 0 }
+    let app = application()
+    await app.listen(port)
+}

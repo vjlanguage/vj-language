@@ -1,0 +1,93 @@
+import bytes from "std.bytes"
+import io from "std.io"
+import boot from "backendBoot"
+import { Action, Context, FrameworkError, Next, Outcome, Request, Response, Route, Router, RouterOptions } from "backendBoot"
+import { application } from "./orderedService"
+
+func request(method: string, path: string, query: string) -> Request {
+    return Request { method: method, path: path, query: query, headers: [], body: "",
+        bodyBytes: bytes.fromString(""), multipartParts: [], multipartError: null,
+        remoteAddress: "127.0.0.1", isSecure: false }
+}
+async func check(app: Router, path: string, expected: string) -> bool {
+    let response = await app.handle(request("GET", path, ""))
+    if response.status != 200 || response.body != expected {
+        io.print(`unexpected ${path} ${response.status} ${response.body}`)
+        return false
+    }
+    return true
+}
+func header(response: Response, name: string) -> string {
+    for field in response.headers { if field.name == name { return field.value; } }
+    return ""
+}
+async func exact(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response { status: 200, body: "exact", headers: [], filePath: "", removeFileAfterOpen: false })
+}
+async func parameters(context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response { status: 200, body: `${boot.parameter(context.parameters, "id")}|${boot.parameter(context.parameters, "tenant")}`, headers: [], filePath: "", removeFileAfterOpen: false })
+}
+async func localFailure(context: Context, next: Next) -> Outcome {
+    return await next(Action::Fail(FrameworkError { status: 503, message: "local" }, context))
+}
+async func localRecovery(_error: FrameworkError, context: Context, next: Next) -> Outcome {
+    return await next(Action::Continue(context))
+}
+async func unexpected(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response { status: 500, body: "unexpected", headers: [], filePath: "", removeFileAfterOpen: false })
+}
+async func main() -> int {
+    let app = application()
+    if !await check(app, "/order/fixed", "parameter:fixed") { return 1; }
+    if !await check(app, "/continue/x", "before>first>between>last") { return 2; }
+    if !await check(app, "/late/x", "registered-after-mount") { return 3; }
+    if !await check(app, "/route-position/x", "original-position") { return 4; }
+    if !await check(app, "/skip/x", "next-route") { return 5; }
+    if !await check(app, "/exit/x", "parent-route") { return 6; }
+    let scope = await app.handle(request("GET", "/scope/acme/v1/items/42", "q=1"))
+    if scope.body != "child:/items/42|/scope/acme/v1|/scope/acme/v1/items/42?q=1|acme|42|child" { return 7; }
+    if !await check(app, "/sub/x", "parent-restored") { return 8; }
+    let error = await app.handle(request("GET", "/error/x", ""))
+    if error.status != 503 || error.body != "explicit-failure" { return 9; }
+    if !await check(app, "/recover/x", "recovered") { return 10; }
+    let head = await app.handle(request("HEAD", "/methods/x", ""))
+    if head.status != 200 || header(head, "x-handler") != "get" { return 11; }
+    let options = await app.handle(request("OPTIONS", "/methods/x", ""))
+    if options.status != 200 || options.body != "GET, HEAD, PUT" || header(options, "allow") != "GET, HEAD, PUT" { return 12; }
+    let mismatch = await app.handle(request("POST", "/methods/x", ""))
+    if mismatch.status != 404 { return 13; }
+    let boundary = await app.handle(request("GET", "/boundary/foobar", ""))
+    if boundary.status != 404 { return 14; }
+    let restored = await app.handle(request("GET", "/restore/acme/v1/items/42", "q=1"))
+    if restored.status != 200 || restored.body != "restored" { return 15; }
+    if !await check(app, "/order/a%2Bb", "parameter:a+b") { return 16; }
+    if !await check(app, "/ORDER/FIXED/", "parameter:FIXED") { return 17; }
+    let strict: Router = boot.createAppWithOptions(RouterOptions { caseSensitive: true, strict: true, mergeParams: false }).get("/Exact", exact)
+    let lower = await strict.handle(request("GET", "/exact", ""))
+    let slash = await strict.handle(request("GET", "/Exact/", ""))
+    if lower.status != 404 || slash.status != 404 || !await check(strict, "/Exact", "exact") { return 18; }
+    let collisions: Router = boot.createRouterWithOptions(RouterOptions { caseSensitive: false, strict: false, mergeParams: true }).get("/:id", parameters)
+    let isolated: Router = boot.createRouter().get("/:id", parameters)
+    let parent: Router = boot.createApp().mount("/merge/:id", collisions).mount("/plain/:tenant", isolated)
+    if !await check(parent, "/merge/outer/inner", "inner|") { return 19; }
+    if !await check(parent, "/plain/outer/inner", "inner|") { return 20; }
+    let decoded: Router = boot.createApp().get("/:id/fixed", exact)
+    let unmatched = await decoded.handle(request("GET", "/%ZZ/other", ""))
+    let malformed = await decoded.handle(request("GET", "/%ZZ/fixed", ""))
+    if unmatched.status != 404 || malformed.status != 400 { return 21; }
+    let empty: Router = boot.createApp().get("", exact)
+    if !await check(empty, "/", "exact") { return 22; }
+    let strictEmpty: Router = boot.createAppWithOptions(RouterOptions { caseSensitive: false, strict: true, mergeParams: false }).get("", exact)
+    let emptyMismatch = await strictEmpty.handle(request("GET", "/", ""))
+    if emptyMismatch.status != 404 { return 23; }
+    let duplicates: Router = boot.createApp().get("/duplicates/:id/:id", parameters)
+    if !await check(duplicates, "/duplicates/first/last", "last|") { return 24; }
+    let local: Router = boot.createApp()
+    let localRoute: Route = local.route("/local")
+    let _ = localRoute.get(localFailure).get(unexpected).onError(localRecovery).get(exact)
+    if !await check(local, "/local", "exact") { return 25; }
+    if !await check(app, "/nested-app/child/x", "nested-child|none|none|nested-child|nested-child") { return 26; }
+    if !await check(app, "/health", "health") { return 27; }
+    io.print("ORDERED_PACKAGE_CONTRACT_PASS")
+    return 0
+}

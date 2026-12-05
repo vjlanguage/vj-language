@@ -1,52 +1,49 @@
-import { Request, Response, Header, ServerConfig } from "std.http"
-import router from "std.httpRouter"
-import { Route, RouteHandler, PathParameter, Middleware } from "std.httpRouter"
+import { Application, Layer, MethodHandler, RouteState, RouterState, RouterOptions, Setting, SettingLookup } from "./types"
 
-export { Route, RouteHandler, PathParameter, Middleware } from "std.httpRouter"
-
-export type RouteMiddleware = func(RouteHandler) -> RouteHandler
-
-async func repeatedContinuation() -> Response {
-    return Response {
-        status: 500,
-        headers: [Header { name: "content-type", value: "application/json" }],
-        body: "{\"error\":\"continuation_already_called\"}",
-        filePath: "",
-        removeFileAfterOpen: false,
+func createApplication(isApplication: bool) -> Application {
+    mut name = ""
+    if isApplication { name = "app"; }
+    mut settings: [Setting] = []
+    mut parent: SettingLookup = (_key: string) => null
+    mut path = "/"
+    mut parentName: func() -> string = () => ""
+    return Application {
+        name: () => { if name != "" { return name; } return parentName() },
+        rename: (value: string) => { name = value },
+        setting: (key: string) => {
+            mut index = settings.length
+            while index > 0 {
+                index = index - 1
+                if settings[index].name == key { return settings[index].value; }
+            }
+            return parent(key)
+        },
+        writeSetting: (key: string, value: string) => { settings.append(Setting { name: key, value: value }) },
+        attach: (mountPath: string, ownerName: func() -> string, lookup: SettingLookup) => {
+            path = mountPath
+            parentName = ownerName
+            parent = lookup
+        },
+        mountPath: () => path,
+        parentName: () => parentName(),
     }
 }
 
-async func invokeOnce(handler: RouteHandler, middleware: RouteMiddleware,
-    request: Request, parameters: [PathParameter]) -> Response {
-    mut called = false
-    let next: RouteHandler = (incoming: Request, values: [PathParameter]) => {
-        if called { return repeatedContinuation(); }
-        called = true
-        return handler(incoming, values)
+export func createRouterState(options: RouterOptions, isApplication: bool) -> RouterState {
+    mut layers: [Layer] = []
+    return RouterState {
+        add: (layer: Layer) => { layers.append(layer) },
+        read: () => layers,
+        options: options,
+        isApplication: isApplication,
+        application: createApplication(isApplication),
     }
-    return await middleware(next)(request, parameters)
 }
 
-func wrap(handler: RouteHandler, middleware: RouteMiddleware) -> RouteHandler {
-    return (request: Request, parameters: [PathParameter]) => invokeOnce(handler, middleware, request, parameters)
-}
-
-/// Middleware is listed outermost first and is scoped to this group.
-export func group(prefix: string, routes: [Route], middleware: [RouteMiddleware]) -> [Route] {
-    mut mounted: [Route] = []
-    for route in routes {
-        mut handler = route.handler
-        mut index = middleware.length
-        while index > 0 {
-            index = index - 1
-            handler = wrap(handler, middleware[index])
-        }
-        mounted.append(Route { method: route.method, pattern: `${prefix}${route.pattern}`, handler: handler })
+export func createRouteState() -> RouteState {
+    mut handlers: [MethodHandler] = []
+    return RouteState {
+        add: (handler: MethodHandler) => { handlers.append(handler) },
+        read: () => handlers,
     }
-    return mounted
-}
-
-/// The returned task owns the listener lifetime and its admitted requests.
-export func serve(config: ServerConfig, routes: [Route], middleware: [Middleware]) -> Task<void> {
-    return router.serveWithMiddleware(config, routes, middleware)
 }

@@ -1,0 +1,56 @@
+import { Request, Response } from "std.http"
+
+export struct PathParameter { name: string, value: string }
+export struct RouterOptions { caseSensitive: bool, strict: bool, mergeParams: bool }
+export struct Setting { name: string, value: string }
+export type SettingLookup = func(string) -> string?
+export struct Application {
+    name: func() -> string,
+    rename: func(string) -> void,
+    setting: SettingLookup,
+    writeSetting: func(string, string) -> void,
+    attach: func(string, func() -> string, SettingLookup) -> void,
+    mountPath: func() -> string,
+    parentName: func() -> string,
+}
+export struct Context {
+    request: Request,
+    baseUrl: string,
+    originalUrl: string,
+    parameters: [PathParameter],
+    application: Application,
+}
+export struct FrameworkError { status: int, message: string }
+export enum Action {
+    Continue(Context),
+    SkipRoute(Context),
+    ExitRouter(Context),
+    Fail(FrameworkError, Context),
+}
+export enum Outcome {
+    Respond(Response),
+    Fallthrough(Context),
+    Failed(FrameworkError, Context),
+}
+export type Next = func(Action) -> Task<Outcome>
+export type Middleware = func(Context, Next) -> Task<Outcome>
+export type RouteHandler = Middleware
+export type ErrorMiddleware = func(FrameworkError, Context, Next) -> Task<Outcome>
+export enum Handler { Normal(Middleware), Error(ErrorMiddleware) }
+export struct MethodHandler { method: string, handler: Handler }
+export struct RouteState {
+    add: func(MethodHandler) -> void,
+    read: func() -> [MethodHandler],
+}
+export enum Layer {
+    Use(string, Handler),
+    Endpoint(string, RouteState),
+}
+export struct RouterState {
+    add: func(Layer) -> void,
+    read: func() -> [Layer],
+    options: RouterOptions,
+    isApplication: bool,
+    application: Application,
+}
+export enum DispatchMode { Request, Error(FrameworkError) }

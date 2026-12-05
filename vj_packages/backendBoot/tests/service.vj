@@ -6,10 +6,9 @@ import io from "std.io"
 import json from "std.json"
 import { JsonValue } from "std.jsonValue"
 import { Header, Request, Response, ServerConfig } from "std.http"
-import { PathParameter, Route } from "std.httpRouter"
 import storage from "bootStorage"
 import boot from "backendBoot"
-import { Router, RouteHandler } from "backendBoot"
+import { Action, Context, Next, Outcome, Router } from "backendBoot"
 import { Plugin, withPlugin } from "backendBoot/plugins"
 
 func reply(status: int, body: string) -> Response {
@@ -17,11 +16,12 @@ func reply(status: int, body: string) -> Response {
         headers: [Header { name: "content-type", value: "application/json" }] }
 }
 
-async func health(_request: Request, _parameters: [PathParameter]) -> Response {
-    return reply(200, "{\"ok\":true}")
+async func health(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(reply(200, "{\"ok\":true}"))
 }
 
 async func write(database: Database, request: Request) -> Response {
+    defer { if request.body == "hold" { io.print("write-settled"); } }
     if request.body == "fail" {
         await clock.sleep(5)
         let _ = await db.execute(database, "INSERT INTO deliberately_missing_table DEFAULT VALUES", [])
@@ -31,21 +31,14 @@ async func write(database: Database, request: Request) -> Response {
         await clock.sleep(400)
     }
     let _ = await db.execute(database, "INSERT INTO writes DEFAULT VALUES", [])
+    if request.body == "hold" { io.print("write-committed"); }
     return reply(201, "{\"saved\":true}")
 }
 
-async func rejectedContinuation() -> Response {
-    return reply(500, "{\"error\":\"continuation_already_called\"}")
-}
-
-async func protectRoute(next: RouteHandler, request: Request, parameters: [PathParameter]) -> Response {
-    if request.query == "" { return reply(403, "{\"error\":\"forbidden\"}"); }
-    if request.query == "double" { let _ = await next(request, parameters); }
-    return await next(request, parameters)
-}
-
-func protect(next: RouteHandler) -> RouteHandler {
-    return (request: Request, parameters: [PathParameter]) => protectRoute(next, request, parameters)
+async func protect(context: Context, next: Next) -> Outcome {
+    if context.request.query == "" { return Outcome::Respond(reply(403, "{\"error\":\"forbidden\"}")); }
+    if context.request.query == "double" { let _ = await next(Action::Continue(context)); }
+    return await next(Action::Continue(context))
 }
 
 async func failStorage() -> Database {
@@ -53,21 +46,21 @@ async func failStorage() -> Database {
     return await db.open("sqlite:/")
 }
 
-async func decorate(next: RouteHandler, request: Request, parameters: [PathParameter], label: string) -> Response {
-    let response = await next(request, parameters)
-    return reply(response.status, `${label}(${response.body})`)
+async func decorate(context: Context, next: Next, label: string) -> Outcome {
+    let result = await next(Action::Continue(context))
+    match result {
+        Outcome::Respond(response) => { return Outcome::Respond(reply(response.status, `${label}(${response.body})`)); },
+        _ => { return result; },
+    }
 }
 
-func outer(next: RouteHandler) -> RouteHandler {
-    return (request: Request, parameters: [PathParameter]) => decorate(next, request, parameters, "outer")
+async func outer(context: Context, next: Next) -> Outcome { return await decorate(context, next, "outer"); }
+async func inner(context: Context, next: Next) -> Outcome { return await decorate(context, next, "inner"); }
+async func parameterEcho(context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(reply(200, boot.parameter(context.parameters, "id")))
 }
-
-func inner(next: RouteHandler) -> RouteHandler {
-    return (request: Request, parameters: [PathParameter]) => decorate(next, request, parameters, "inner")
-}
-
-async func parameterEcho(_request: Request, parameters: [PathParameter]) -> Response {
-    return reply(200, parameters[0].value)
+async func writeOutcome(database: Database, context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(await write(database, context.request))
 }
 
 async func serveApplication(database: Database) -> void {
@@ -85,7 +78,7 @@ async func serveApplication(database: Database) -> void {
     let objectRoutes = boot.createRouter().useMiddleware(inner).get("/:id", parameterEcho)
     let apiRoutes = boot.createRouter().useMiddleware(outer).mount("/objects", objectRoutes)
     let protectedRoutes = boot.createRouter().useMiddleware(protect).post("/writes",
-        (request: Request, _parameters: [PathParameter]) => write(database, request))
+        (context: Context, next: Next) => writeOutcome(database, context, next))
     let app = boot.createApp().mount("/public", publicRoutes).mount("/api", apiRoutes).mount("/protected", protectedRoutes)
     await app.listen(port)
 

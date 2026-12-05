@@ -1,0 +1,10 @@
+{
+  "manifestVersion": 1,
+  "name": "backendBootRawBenchmark",
+  "version": "0.1.0",
+  "entry": "server.vj",
+  "dependencies": {},
+  "exports": {
+    ".": "server.vj"
+  }
+}

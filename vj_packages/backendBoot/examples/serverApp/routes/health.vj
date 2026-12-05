@@ -1,13 +1,13 @@
-import { createRouter, Router, Request, Response, PathParameter, Header } from "backendBoot"
+import { createRouter, Router, Context, Next, Outcome, Response, Header } from "backendBoot"
 
-async func health(_request: Request, _parameters: [PathParameter]) -> Response {
-    return Response {
+async func health(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response {
         status: 200,
         headers: [Header { name: "content-type", value: "application/json" }],
         body: "{\"status\":\"ok\"}",
         filePath: "",
         removeFileAfterOpen: false,
-    }
+    })
 }
 
 export func healthRoutes() -> Router {

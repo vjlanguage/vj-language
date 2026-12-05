@@ -15,14 +15,15 @@ parser.add_argument("--evidence", type=Path, required=True)
 args = parser.parse_args()
 args.evidence.mkdir(parents=True, exist_ok=True)
 records = {"load": subprocess.check_output(["uptime"], text=True), "runs": [],
+           "executionWorkers": 1, "processExits": [],
            "claim": "Paired sequential loopback latency for equal parameter responses with one no-op package middleware"}
-entry = Path(__file__).with_name("benchmarkService.vj")
 for repetition in range(5):
     for variant in (("raw", "package") if repetition % 2 == 0 else ("package", "raw")):
+        entry = Path(__file__).parent / ("rawBenchmark/server.vj" if variant == "raw" else "benchmarkService.vj")
         with socket.socket() as lease:
             lease.bind(("127.0.0.1", 0))
             port = lease.getsockname()[1]
-        env = dict(os.environ, VJ_ENV_FILE=os.devnull, VJ_ROUTE_TEST_PORT=str(port), BOOT_BENCH_VARIANT=variant)
+        env = dict(os.environ, VJ_ENV_FILE=os.devnull, VJ_ROUTE_TEST_PORT=str(port), VJ_HTTP_EXECUTION_WORKERS="1")
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
         def request():
             conn.request("GET", "/api/objects/a%2Bb")
@@ -52,7 +53,7 @@ for repetition in range(5):
                     request()
                     samples.append((time.perf_counter_ns() - call_started) / 1e6)
                 duration = (time.perf_counter_ns() - started) / 1e9
-                records["runs"].append({"variant": variant, "repetition": repetition, "requests": 500,
+                records["runs"].append({"variant": variant, "entry": str(entry.resolve()), "repetition": repetition, "requests": 500,
                     "errors": 0, "readyMs": ready_ms, "medianMs": statistics.median(samples),
                     "p95Ms": sorted(samples)[474], "requestsPerSecond": 500 / duration, "samplesMs": samples,
                     "rssKiB": int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(process.pid)]))})
@@ -64,7 +65,9 @@ for repetition in range(5):
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
-            (args.evidence / "results.json").write_text(json.dumps(records, indent=2) + "\n")
+                records["processExits"].append({"variant": variant, "repetition": repetition, "exit": process.returncode})
+                (args.evidence / "results.json").write_text(json.dumps(records, indent=2) + "\n")
+            assert process.returncode == 0, records["processExits"][-1]
 for variant in ("raw", "package"):
     rows = [r for r in records["runs"] if r["variant"] == variant]
     print(variant, {key: {"median": statistics.median(r[key] for r in rows),

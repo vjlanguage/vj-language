@@ -16,7 +16,7 @@ args.evidence.mkdir(parents=True, exist_ok=True)
 results = {}
 for case in ("pluginFailure", "bindFailure"):
     with tempfile.TemporaryDirectory(prefix=f"backend-boot-{case}-") as directory, socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
+        listener.bind(("0.0.0.0", 0))
         port = listener.getsockname()[1]
         if case == "bindFailure":
             listener.listen()

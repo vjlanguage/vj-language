@@ -1,0 +1,17 @@
+import env from "std.env"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+import { Request, Response, ServerConfig } from "std.http"
+import router from "std.httpRouter"
+import { Route, PathParameter } from "std.httpRouter"
+
+async func respond(_request: Request, parameters: [PathParameter]) -> Response {
+    return Response { status: 200, headers: [], body: parameters[0].value,
+        filePath: "", removeFileAfterOpen: false }
+}
+
+async func main() -> void {
+    let port = match json.parseValue(env.get("VJ_ROUTE_TEST_PORT")) { JsonValue::Integer(value) => value, _ => 0 }
+    let config = ServerConfig { host: "127.0.0.1", port: port, maxRequestBodyBytes: 4096 }
+    await router.serve(config, [Route { method: "GET", pattern: "/api/objects/:id", handler: respond }])
+}
