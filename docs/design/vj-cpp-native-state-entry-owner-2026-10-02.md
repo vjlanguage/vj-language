@@ -4,8 +4,7 @@
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
 
 Date: 2026-10-02. Status: strategy-entry owner implemented and accepted.
-C++ only. This is the required entry-owner integration before native globals,
-captures and resumable generation; it does not claim those operations implemented.
+C++ only. This entry-owner integration authenticates program state before native globals, captures, and resumable execution. Later records establish selected global operations; this record does not qualify every operation or backend.
 
 The typed compiled program issues its owning immutable layout reference. Product
 strategy creation consumes that reference after typed program validation, rather
@@ -27,8 +26,8 @@ compilation borrows the source program and its checked tables. Shared layout
 ownership does not extend the lifetime of those function bodies.
 
 This component does not change C ABI/native frame layout, native global opcode
-admission, async policy or Rust. Full native global code generation remains the
-next implementation boundary. There is no legacy constructor overload or null
+admission, async policy or Rust. Later native-baseline/AOT work qualifies synchronous
+scalar globals; function/Task globals and tiered/trace admission remain separate. There is no legacy constructor overload or null
 state compatibility path. Standalone component callers explicitly own layouts
 and instances, including empty layouts; identity remains mandatory.
 
@@ -44,5 +43,4 @@ missing common entry authentication before expanding execution coverage.
 ## Acceptance
 
 [Five-strategy results and retained AOT control](vj-cpp-native-state-entry-five-result-2026-10-02.md)
-record correctness acceptance and no established speedup. Native global generation
-remains next; this component does not complete that boundary.
+record correctness acceptance and no established speedup. Native-baseline and AOT scalar global generation has a later component qualification; this state-entry record does not qualify every backend or global value kind.

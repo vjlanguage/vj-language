@@ -30,9 +30,9 @@ No source token grants a capability. Host operations will validate canonical key
 result layouts and consume the attached SigningKey or VerificationKey resource.
 Existing non-capability record construction and mutation retain their semantics.
 
-The generic resource storage is implemented in C++; key subclasses and crypto
-operation dispatch remain pending. Verification tests exercise source-shaped
-forgeries, wrong resource kinds, foreign owners, immutable carriers, header copies,
-collection of the original while a copy remains live, and final reclamation.
-This is a correctness boundary, not a performance result. All complete-app metrics
-remain Unknown. Rust source and Cargo are outside the implementation scope.
+Generic resource storage, Ed25519 key resources, and host dispatch are implemented.
+`crypto_host.hpp` owns key loading, signing, and verification;
+`crypto_host_test.cpp` exercises valid and invalid key operations.
+`component_resource_test.cpp` covers source-shaped forgeries, wrong resource kinds,
+foreign owners, immutable carriers, copied headers, collection, and reclamation.
+These are correctness boundaries, not performance results. Rust/Cargo remain outside scope.
