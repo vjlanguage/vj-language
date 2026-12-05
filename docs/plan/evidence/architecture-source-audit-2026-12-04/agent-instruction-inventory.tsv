@@ -1,7 +1,7 @@
 path	bytes	classification
 .github/agents/vj.agent.md	61	active checkout instruction or skill
 .github/copilot-instructions.md	34	active checkout instruction or skill
-AGENTS.md	1549	active checkout instruction or skill
+AGENTS.md	1275	active checkout instruction or skill
 docs/plan/evidence/ga-modules/release-gates/R02/ga1-source-repair-mt_pckly/arm64-build-hiOzwe/source/.github/agents/vj.agent.md	768	captured evidence; excluded from active guidance
 docs/plan/evidence/ga-modules/release-gates/R02/ga1-source-repair-mt_pckly/arm64-build-hiOzwe/source/.github/copilot-instructions.md	613	captured evidence; excluded from active guidance
 docs/plan/evidence/ga-modules/release-gates/R02/ga1-source-repair-mt_pckly/arm64-build-hiOzwe/source/AGENTS.md	16537	captured evidence; excluded from active guidance
