@@ -10,6 +10,9 @@ import sys
 root = Path.cwd()
 heading = re.compile(r"^\s{0,3}#{1,6}\s+(.*)$")
 bullet = re.compile(r"^\s*(?:[-+*]|\d+[.)])\s+")
+navigation_bullet = re.compile(r"^\s*(?:[-+*]|\d+[.)])\s+\[[^\]]+\]\([^)]+\)\s*$")
+# Standalone links are navigation metadata; local-link checks own their targets.
+scope_marker = re.compile(r"<!-- VJ-DOC-SCOPE:.*?-->")
 fence = re.compile(r"^\s*(\`{3,}|~{3,})(.*)$")
 behavior = re.compile(
     r"\b(?:must|shall|requires?|rejects?|returns?|always|never|exactly|at most|at least|"
@@ -21,6 +24,7 @@ rationale = re.compile(
 )
 lineslots = re.compile(r"(?<=[.!?])\s+(?=[A-Z\`])")
 codepath = re.compile(r"\`((?:src|engine|stdlib|build|tests|include|scripts|vjblog)/[^ \`]+)\`")
+structural_label = re.compile(r"(?:Owners and probes|Owners and focused fixtures):")
 
 
 def in_scope(name):
@@ -50,6 +54,9 @@ def segments(lines):
             if block:
                 yield section, "prose", block
                 block = []
+        has_continuation = number < len(lines) and re.match(r"^\s{2,}\S", lines[number])
+        if navigation_bullet.match(line) and not has_continuation:
+            continue
         if match:
             opening = match[1]
             block = [(number, line)]
@@ -90,7 +97,11 @@ def main() -> None:
         for name in sorted(name for name in paths if name and in_scope(name) and (root / name).is_file()):
             lines = (root / name).read_text(encoding="utf-8").splitlines()
             for section, kind, block in segments(lines):
-                content = " ".join(line.strip() for _, line in block)
+                content = scope_marker.sub("", " ".join(line.strip() for _, line in block)).strip()
+                if not content:
+                    continue
+                if structural_label.fullmatch(content):
+                    continue
                 for claim in lineslots.split(content) if kind == "prose" else [content]:
                     classification, reason, refs = classify(claim, section, kind)
                     out.writerow((name, block[0][0], block[-1][0], section, kind, classification,
