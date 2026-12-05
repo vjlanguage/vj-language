@@ -1719,6 +1719,86 @@ private:
             default: return fail("direct CFG optional inner type is unsupported");
         }
     }
+    std::optional<uint32_t> lower_optional_scalar_equality(uint32_t left, uint32_t right,
+        const Type* left_type, const Type* right_type, uint32_t inner, bool unequal) {
+        const bool left_optional = value_type(left_type) == VJ_CPP_SCALAR_NULLABLE_HANDLE;
+        const bool right_optional = value_type(right_type) == VJ_CPP_SCALAR_NULLABLE_HANDLE;
+        const auto identity = optional_identity(left_optional ? left_type : right_type);
+        if (!identity) return std::nullopt;
+        const auto optional_call = [&](OptionalOperation operation, uint32_t value, uint32_t result_type) {
+            const uint32_t arguments[]{value};
+            return aggregate_call(static_cast<uint32_t>(operation), *identity, result_type,
+                arguments, optional_runtime_module);
+        };
+        const auto first = optional_call(OptionalOperation::HasValue, left_optional ? left : right, VJ_CPP_SCALAR_BOOL);
+        if (!first) return std::nullopt;
+        const auto present = new_block(), absent = new_block(), merge = new_block();
+        if (!present || !absent || !merge) return std::nullopt;
+        std::optional<uint32_t> second;
+        if (left_optional && right_optional) {
+            second = optional_call(OptionalOperation::HasValue, right, VJ_CPP_SCALAR_BOOL);
+            const auto test_right = new_block();
+            if (!second || !test_right) return std::nullopt;
+            blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH,
+                *first, *test_right, *absent, VJ_CPP_SCALAR_VOID, 0};
+            active_ = *test_right;
+        }
+        blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH,
+            second.value_or(*first), *present, *absent, VJ_CPP_SCALAR_VOID, 0};
+
+        VjCppScalarCfgInstruction comparison{};
+        comparison.result_type = VJ_CPP_SCALAR_BOOL;
+        active_ = *present;
+        const auto lhs = left_optional ? optional_call(OptionalOperation::Unwrap, left, inner) : std::optional{left};
+        if (!lhs) return std::nullopt;
+        const auto rhs = right_optional ? optional_call(OptionalOperation::Unwrap, right, inner) : std::optional{right};
+        if (!rhs) return std::nullopt;
+        std::optional<uint32_t> equal;
+        if (inner == VJ_CPP_SCALAR_STRING) {
+            const auto* contract = vj_compiler_host_contract(VJCompilerHostIdentity::StringEqual);
+            if (!contract) return fail("direct CFG string equality lacks its compiler host contract");
+            const uint32_t arguments[]{*lhs, *rhs};
+            equal = aggregate_call(static_cast<uint32_t>(contract->identity), static_cast<uint32_t>(contract->result),
+                VJ_CPP_SCALAR_BOOL, arguments, contract->module);
+        } else {
+            comparison.opcode = inner == VJ_CPP_SCALAR_INT ? VJ_CPP_OPCODE_EQUAL_INT : VJ_CPP_OPCODE_EQUAL_BOOL;
+            comparison.left = *lhs;
+            comparison.right = *rhs;
+            equal = emit(comparison);
+        }
+        if (!equal) return std::nullopt;
+        jump(*present, *merge);
+
+        active_ = *absent;
+        comparison = {};
+        comparison.result_type = VJ_CPP_SCALAR_BOOL;
+        comparison.opcode = second ? VJ_CPP_OPCODE_EQUAL_BOOL : VJ_CPP_OPCODE_BOOL_CONSTANT;
+        if (second) {
+            comparison.left = *first;
+            comparison.right = *second;
+        }
+        const auto absent_equal = emit(comparison);
+        if (!absent_equal) return std::nullopt;
+        jump(*absent, *merge);
+
+        active_ = *merge;
+        if (tables_.phi_inputs.size() > UINT32_MAX - 2)
+            return fail("direct CFG optional equality phi table exceeds ABI limits");
+        VjCppScalarCfgInstruction phi{};
+        phi.opcode = VJ_CPP_OPCODE_PHI;
+        phi.result_type = VJ_CPP_SCALAR_BOOL;
+        phi.first_phi_input = static_cast<uint32_t>(tables_.phi_inputs.size());
+        phi.phi_input_count = 2;
+        tables_.phi_inputs.push_back({*present, *equal});
+        tables_.phi_inputs.push_back({*absent, *absent_equal});
+        const auto result = emit(phi);
+        if (!result || !unequal) return result;
+        VjCppScalarCfgInstruction negate{};
+        negate.opcode = VJ_CPP_OPCODE_NOT_BOOL;
+        negate.result_type = VJ_CPP_SCALAR_BOOL;
+        negate.left = *result;
+        return emit(negate);
+    }
     const CheckedInstanceTypeView::FunctionReference* instance_reference(ExpressionUse use) const {
         if (!typed_body_ || !instance_types_ || !use) return nullptr;
         if (use.index) return *use.index <= UINT32_MAX ? instance_types_->reference(*typed_body_, static_cast<std::uint32_t>(*use.index)) : nullptr;
@@ -3988,6 +4068,21 @@ private:
                         if (binary_operation == ast_token_kind(TOKEN_NOT_EQUAL)) return present;
                         instruction.opcode = VJ_CPP_OPCODE_NOT_BOOL; instruction.left = *present;
                         return emit(instruction);
+                    }
+                    const auto* left_checked = operand_type(node, 0, sealed_structure);
+                    const auto* right_checked = operand_type(node, 1, sealed_structure);
+                    const auto lhs = source_type(left_checked);
+                    const auto rhs = source_type(right_checked);
+                    if (lhs && rhs && lhs->type->kind == rhs->type->kind && (lhs->nullable || rhs->nullable)) {
+                        const auto kind = lhs->type->kind;
+                        if (kind == TypeKind::TYPE_STRING || kind == TypeKind::TYPE_INT || kind == TypeKind::TYPE_BOOL) {
+                            const auto inner = kind == TypeKind::TYPE_STRING ? VJ_CPP_SCALAR_STRING :
+                                kind == TypeKind::TYPE_INT ? VJ_CPP_SCALAR_INT : VJ_CPP_SCALAR_BOOL;
+                            const auto left = lower_left(depth + 1); if (!left) return std::nullopt;
+                            const auto right = lower_right(depth + 1); if (!right) return std::nullopt;
+                            return lower_optional_scalar_equality(*left, *right, left_checked, right_checked,
+                                inner, binary_operation == ast_token_kind(TOKEN_NOT_EQUAL));
+                        }
                     }
                 }
                 const auto left_type = scalar(left_operand ? operand_type(node, 0, sealed_structure) : nullptr);

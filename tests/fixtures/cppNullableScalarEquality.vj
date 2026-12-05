@@ -1,0 +1,34 @@
+import crypto from "std.crypto"
+
+mut order: int = 0
+func decodeLeft(text: string) -> string? {
+    order = order * 10 + 1
+    return crypto.base64UrlDecode(text)
+}
+async func decodeRight(text: string) -> string? {
+    order = order * 10 + 2
+    return crypto.base64UrlDecode(text)
+}
+func maybeInt(present: bool) -> int? {
+    if present { return 0 }
+    return null
+}
+func maybeBool(present: bool) -> bool? {
+    if present { return false }
+    return null
+}
+async func main() -> int {
+    if decodeLeft("Zm9v") != "foo" { return -1 }
+    if "foo" == decodeLeft("!") || decodeLeft("!") == "" { return -2 }
+    if decodeLeft("YmFy") == "foo" || "foo" != decodeLeft("Zm9v") { return -3 }
+    order = 0
+    if decodeLeft("Zm9v") != await decodeRight("Zm9v") || order != 12 { return -4 }
+    if decodeLeft("!") != await decodeRight("!") { return -5 }
+    if decodeLeft("!") == await decodeRight("Zm9v") { return -6 }
+    if decodeLeft("Zm9v") == await decodeRight("!") { return -7 }
+    if decodeLeft("Zm9v") == await decodeRight("YmFy") { return -8 }
+    if maybeInt(true) != 0 || maybeInt(false) == 0 { return -9 }
+    if false != maybeBool(true) || false == maybeBool(false) { return -10 }
+    if maybeInt(false) != maybeInt(false) || maybeBool(true) == maybeBool(false) { return -11 }
+    return 0
+}
