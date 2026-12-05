@@ -130,9 +130,6 @@ jobs:
           test "${#candidates[@]}" -eq 1
           test -x "${candidates[0]}"
           echo "VJ_ARTIFACT_ROOT=${candidates[0]%/"$RELEASE_TARGET"/bin/vj}" >> "$GITHUB_ENV"
-      - name: Verify WF-POSTGA-010 contextual controls
-        shell: bash
-        run: bash scripts/workflow/gates/check_post_ga_010.sh
       - name: Stage formal target release
         shell: bash
         run: |

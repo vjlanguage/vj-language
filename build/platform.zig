@@ -226,10 +226,21 @@ pub fn buildCppDirectCodeOwner(
     // Keep CMake state target-local. Reusing one directory across macOS and
     // Linux leaves host-only flags such as `-arch arm64` in CMakeCache.txt and
     // can silently invalidate a cross-target direct owner.
-    const directory_name = b.fmt("cpp-direct-code-{s}-{s}", .{
-        @tagName(target.os.tag),
-        @tagName(target.cpu.arch),
-    });
+    const configured_cxx_compiler = b.graph.environ_map.get("VJ_DIRECT_CXX_COMPILER");
+    const native_linux_target = target.os.tag == .linux and
+        b.graph.host.result.os.tag == .linux and
+        target.cpu.arch == b.graph.host.result.cpu.arch;
+    const use_zig_cxx = configured_cxx_compiler == null and native_linux_target;
+    const directory_name = if (use_zig_cxx)
+        b.fmt("cpp-direct-code-{s}-{s}-zig-cxx", .{
+            @tagName(target.os.tag),
+            @tagName(target.cpu.arch),
+        })
+    else
+        b.fmt("cpp-direct-code-{s}-{s}", .{
+            @tagName(target.os.tag),
+            @tagName(target.cpu.arch),
+        });
     const directory = b.pathJoin(&.{ b.install_prefix, "deps", directory_name });
     const configure = b.addSystemCommand(&.{ "cmake", "-G", "Unix Makefiles", "-S" });
     configure.addDirectoryArg(b.path("engine/cpp/direct-code"));
@@ -237,7 +248,10 @@ pub fn buildCppDirectCodeOwner(
     // provide versioned binaries (for example clang++-18) remain usable. A
     // target-toolchain wrapper may override this for cross builds so the
     // direct owner and the Zig product use the same libc/sysroot.
-    const cxx_compiler = b.graph.environ_map.get("VJ_DIRECT_CXX_COMPILER") orelse "clang++";
+    const cxx_compiler = configured_cxx_compiler orelse if (use_zig_cxx)
+        b.pathFromRoot("scripts/build/tooling/vj_linux_cxx.sh")
+    else
+        "clang++";
     // Make's dependency files compare timestamps, which is insufficient when
     // an immutable source snapshot replaces another at the same mount path.
     // Bind the direct-code compiler command to its actual source/include
