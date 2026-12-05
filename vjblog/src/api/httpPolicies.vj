@@ -6,6 +6,40 @@ import strings from "std.string"
 
 const SAFE_REQUEST_ID_CHARS: string = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ._-"
 
+func hasUnsupportedContentCoding(headers: [Header]) -> bool {
+    mut seen = false
+    for header in headers {
+        if header.name == "content-encoding" {
+            if seen || !strings.allAsciiIn(header.value, "identityIDENTITY \t") ||
+                strings.toLower(strings.trim(header.value)) != "identity" {
+                return true
+            }
+            seen = true
+        }
+    }
+    return false
+}
+
+async func rejectContentCoding() -> Response {
+    return Response {
+        status: 415,
+        headers: [
+            Header { name: "accept-encoding", value: "identity" },
+            Header { name: "connection", value: "close" },
+        ],
+        body: "unsupported content encoding",
+        filePath: "", removeFileAfterOpen: false,
+    }
+}
+
+/// Preserve the public identity-only request policy at VJBlog ingress.
+export func identityContentCoding(next: Handler) -> Handler {
+    return (request: Request) => {
+        if hasUnsupportedContentCoding(request.headers) { return rejectContentCoding(); }
+        return next(request);
+    }
+}
+
 func safeRequestId(value: string) -> bool {
     if value == "" { return false; }
     // Valid request IDs are ASCII, so their byte and scalar lengths are equal.

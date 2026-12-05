@@ -241,7 +241,7 @@ async func main() -> int {
         await httpRouter.serveWithMiddleware(
             ServerConfig { host: config.host, port: config.port, maxRequestBodyBytes: 67108864 },
             application,
-            [ingress],
+            [apiPolicies.identityContentCoding, ingress],
         )
     }
     await db.close(database)

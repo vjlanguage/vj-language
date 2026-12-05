@@ -96,7 +96,16 @@ def database_rows(database: Path) -> dict[str, list[dict[str, Any]]]:
     with closing(sqlite3.connect(database, timeout=2)) as db:
         db.row_factory = sqlite3.Row
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
-        return {table: [dict(row) for row in db.execute('SELECT * FROM "' + table.replace('"', '""') + '" ORDER BY rowid')] for table in tables}
+        without_rowid = {row["name"] for row in db.execute("PRAGMA table_list") if row["wr"]}
+        result = {}
+        for table in tables:
+            quoted = '"' + table.replace('"', '""') + '"'
+            ordering = "rowid"
+            if table in without_rowid:
+                columns = sorted((row["pk"], row["name"]) for row in db.execute(f"PRAGMA table_info({quoted})") if row["pk"])
+                ordering = ", ".join('"' + name.replace('"', '""') + '"' for _, name in columns)
+            result[table] = [dict(row) for row in db.execute(f"SELECT * FROM {quoted} ORDER BY {ordering}")]
+        return result
 
 
 def retain_request_input(body: bytes, path: Path, store: Path | None = None) -> None:
