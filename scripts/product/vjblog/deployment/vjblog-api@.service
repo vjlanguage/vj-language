@@ -1,0 +1,23 @@
+[Unit]
+Description=VJ Blog API instance on port %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vjblog
+Group=vjblog
+UMask=0077
+RuntimeDirectory=vjblog-oss-api-%i
+RuntimeDirectoryMode=0700
+WorkingDirectory=/opt/vjblog
+EnvironmentFile=/etc/vjblog/api.env
+EnvironmentFile=/etc/vjblog/api-%i.env
+Environment=VJBLOG_HOST=127.0.0.1
+Environment=VJBLOG_CLIENT_DIST=/opt/vjblog/client/dist
+Environment=VJBLOG_OSS_IMAGE_STYLES_FILE=/opt/vjblog/config/oss-image-styles.json
+ExecStart=/opt/vjblog/runtime/bin/vj-run --no-env /opt/vjblog/.vjbuild/api.vjp
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

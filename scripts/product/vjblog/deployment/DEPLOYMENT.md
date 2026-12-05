@@ -163,8 +163,54 @@ For a read-heavy deployment with many client addresses, run three API
 processes on distinct loopback ports. Give each process the same application
 root, SQLite database and configured Ed25519 signing key pair, with a
 separate runtime scratch directory. Run migrations and scheduled publication
-once against the shared database. Use the following configuration in
-Nginx's `http` context and point the HTTPS virtual host at this upstream.
+once against the shared database. On Linux ARM64, give each process a distinct
+CPU affinity mask containing one CPU from the service's effective CPU set. The
+tested floating processes migrated frequently and accumulated more runnable
+wait as replica count increased; per-replica affinity removed those migrations
+and reduced runnable wait. The same placement raised Rust four-process scaling
+from 1.154 to 1.305 for the interpreter and from 1.229 to 1.260 for Cranelift.
+For the tested C++ producer, it improved absolute four-process throughput by
+3.6% and reduced CPU cost, while the four-to-three scaling ratio did not
+significantly change. Treat these as deployment results for the measured Linux
+ARM64 workload, not guarantees for other CPU topologies.
+
+Install the API instance template and create one environment file per port.
+The instance files contain only per-process settings; keep credentials in the
+shared `/etc/vjblog/api.env` file.
+
+```sh
+sudo install -m 0644 /opt/vjblog/deploy/vjblog-api@.service /etc/systemd/system/vjblog-api@.service
+sudo install -d -m 0755 /etc/systemd/system/vjblog-api@3101.service.d
+sudo install -d -m 0755 /etc/systemd/system/vjblog-api@3102.service.d
+sudo install -d -m 0755 /etc/systemd/system/vjblog-api@3103.service.d
+sudo install -d -m 0755 /etc/vjblog
+```
+
+Create `/etc/vjblog/api-3101.env`, `/etc/vjblog/api-3102.env`, and
+`/etc/vjblog/api-3103.env`. Set `VJBLOG_PORT` to the file's port and
+`VJBLOG_OSS_SCRATCH_DIR` to `/run/vjblog-oss-api-<port>`. Keep these files
+root-owned with mode `0600`. In each instance drop-in, set a different
+`CPUAffinity` CPU chosen from the service's effective CPU set. The service
+threads inherit that affinity. Do not assign the same CPU to multiple
+instances when at least one distinct eligible CPU is available per process.
+
+```ini
+[Service]
+CPUAffinity=2
+```
+
+Use a different eligible CPU in each instance drop-in, then enable the
+instances and point Nginx at their ports. Stop the single-instance service
+first so it does not compete for the same requests or CPU allocation.
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl disable --now vjblog.service
+sudo systemctl enable --now vjblog-api@3101.service vjblog-api@3102.service vjblog-api@3103.service
+```
+
+Use the following configuration in Nginx's `http` context and point the HTTPS
+virtual host at this upstream.
 
 ```nginx
 upstream vjblog_api {
