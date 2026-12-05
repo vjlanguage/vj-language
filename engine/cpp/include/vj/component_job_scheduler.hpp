@@ -1176,6 +1176,85 @@ private:
                 if (auto* profile = state_->cost_profile)
                     boundary_admission_scope.emplace(profile, ComponentCostProfile::Phase::BoundaryAdmission,frame_function);
                 if(boundary->action==ComponentJobFrames::Action::Continue)continue;
+                if(boundary->action==ComponentJobFrames::Action::RunCleanup){
+                    auto& cursor = *slot.job->frames_.back().execution;
+                    const auto& operation = cursor.body_owner->instructions[cursor.instruction];
+                    ++cursor.instruction;
+                    cursor.pending.reset();
+                    if (!slot.job->begin_cleanup(current, error, static_cast<std::uint32_t>(operation.immediate)))
+                        return {};
+                    continue;
+                }
+                if(boundary->action==ComponentJobFrames::Action::Raise){
+                    auto& frame = slot.job->frames_.back();
+                    auto& cursor = *frame.execution;
+                    if (!cursor.failure || !cursor.plan || !cursor.body_owner) {
+                        error = "exceptional completion has no admitted failure or cursor";
+                        return {};
+                    }
+                    const auto& block = cursor.body_owner->blocks[cursor.plan->block_indices[cursor.block]];
+                    if (block.exception_handler && (!slot.pending_cancellation ||
+                        std::any_of(slot.job->frames_.begin(), slot.job->frames_.end(), [](const auto& candidate) {
+                            return candidate.execution && candidate.execution->cleanup_cursor;
+                        }))) {
+                        cursor.predecessor = cursor.block;
+                        cursor.block = block.exception_handler - 1;
+                        cursor.instruction = 0;
+                        cursor.entered = false;
+                        cursor.pending.reset();
+                        cursor.use_native = cursor.use_jit = cursor.use_optimized = cursor.use_trace = false;
+                        cursor.native_fallback.deoptimize();
+                        continue;
+                    }
+                    if (cursor.cleanup_cursor) {
+                        auto& cleanup = *cursor.cleanup_cursor;
+                        const bool resume_dispatch = cleanup.saved_failure && !cleanup.saved_pending;
+                        cleanup.saved_failure = std::move(cursor.failure);
+                        cursor.failure.reset();
+                        cleanup.saved_returned = false;
+                        if (!resume_dispatch) {
+                            cleanup.saved_entered = false;
+                            cleanup.saved_predecessor = UINT32_MAX;
+                            if (const auto landing = cursor.cleanup.exception_landing()) {
+                                cleanup.saved_block = landing - 1;
+                                cleanup.saved_pending.reset();
+                            } else {
+                                const auto origin = cursor.cleanup.exception_origin();
+                                if (origin != UINT32_MAX) cleanup.saved_block = origin;
+                                cleanup.saved_pending = ComponentJobFrames::Boundary{
+                                    ComponentJobFrames::Action::Raise, cleanup.saved_instruction, {}, 0, cursor.function};
+                            }
+                        }
+                        const auto identity = cleanup.site_identity;
+                        const auto registration = cleanup.registration;
+                        (void)slot.job->complete_cleanup(current, identity, registration, error);
+                        if (!error.empty()) return {};
+                        continue;
+                    }
+                    if (!cursor.cleanup.empty()) {
+                        if (!slot.job->begin_cleanup(current, error)) return {};
+                        continue;
+                    }
+                    if (frame.incoming) {
+                        auto failure = std::move(*cursor.failure);
+                        if (!slot.job->cancel_call(current, error)) return {};
+                        auto& caller = slot.job->frames_.back();
+                        caller.phase = ComponentJobFrames::Phase::Running;
+                        slot.job->raise_failure(*caller.execution, std::move(failure));
+                        continue;
+                    }
+                    if (current.slot_ > 0 && frame.producer) {
+                        if (!frame.producer->resolver->reject_failure(std::move(*cursor.failure), error)) return {};
+                        frame.producer->settled = true;
+                        if (!slot.job->pop(current, error)) return {};
+                        continue;
+                    }
+                    error = cursor.failure->diagnostic;
+                    frame.phase = ComponentJobFrames::Phase::Failed;
+                    auto kind = settle_failure(id.slot_, cursor.failure->kind, error);
+                    if (!kind) return {};
+                    return Step{{},*kind};
+                }
                 if(boundary->action==ComponentJobFrames::Action::IndirectCall){
                     bool admitted=false;
                     try{
@@ -1359,9 +1438,21 @@ private:
                     // continuation and resumes this same checked frame after
                     // every cleanup body settles.
                     auto& returning = slot.job->frames_.back();
+                    if (returning.execution && returning.execution->cleanup_cursor) {
+                        auto& cursor = *returning.execution;
+                        auto& cleanup = *cursor.cleanup_cursor;
+                        cleanup.saved_returned = true;
+                        cleanup.saved_pending = *boundary;
+                        cleanup.saved_failure.reset();
+                        const auto identity = cleanup.site_identity;
+                        const auto registration = cleanup.registration;
+                        (void)slot.job->complete_cleanup(current, identity, registration, error);
+                        if (!error.empty()) return {};
+                        continue;
+                    }
                     if(returning.execution && !returning.execution->cleanup.empty() &&
                        !returning.execution->cleanup_cursor){
-                        if(!slot.job->begin_cleanup(current,error)){
+                        if(!slot.job->begin_cleanup(current,error,returning.execution->cleanup.innermost_scope())){
                             returning.phase=ComponentJobFrames::Phase::Failed;
                             auto kind=settle_failure(id.slot_,ComponentTaskStore::FailureKind::Execution,error);
                             if(!kind)return {};

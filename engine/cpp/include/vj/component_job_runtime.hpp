@@ -249,6 +249,25 @@ class ComponentJobRuntime final {
             if(source_changed)return "optimized candidate cancelled: source body epoch changed";
             return "optimized candidate cancelled";
         }
+        bool prepare_source_closure_callers(ComponentCandidateCancellation cancellation) {
+            if(candidate_program->functions().size()>CheckedOptimizedGeneration::maximum_functions){
+                set_error("optimized candidate exceeds function budget");return false;
+            }
+            for(std::uint32_t function=0;function<candidate_program->functions().size();++function){
+                if(cancellation.stop_requested()){set_error("optimized candidate cancelled");return false;}
+                const auto certificate=candidate_program->body_certificate(function);
+                if(!certificate || std::atomic_load_explicit(&certificate->body,std::memory_order_acquire) ||
+                   !candidate_program->source()->deferred_body_may_create_closure(function))continue;
+                if(!candidate_program->materialize_deferred_body(function,error))return false;
+                // Advance past this caller's publication before taking
+                // the derivation snapshot. Other body changes still cancel it.
+                if(candidate_program->candidate_source_body_change_since(candidate_source_body_epoch)!=function){
+                    set_error("optimized candidate cancelled");return false;
+                }
+                ++candidate_source_body_epoch;
+            }
+            return true;
+        }
         void reserve_error_buffer() {
             error_buffer_reservation=candidate_memory->reserve_external(4097);
             error.reserve(4096);
@@ -555,6 +574,7 @@ public:
                 try{
                     const ComponentCandidateCancellation token{&work->cancellation_requested,
                         work.get(),&CandidateWork::plan_invalidated};
+                    if(!work->prepare_source_closure_callers(token))return CheckedExecutableBodyJobRegistry::Result{};
                     {
                         CandidateWork::DurationTimer derivation(work->timing_enabled?&work->derivation_ms:nullptr);
                         work->derivation=CheckedOptimizedGeneration::prepare_derived_candidate(work->candidate_program,words,work->error,token,

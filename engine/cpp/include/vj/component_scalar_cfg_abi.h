@@ -62,6 +62,9 @@ enum {
     // in `immediate`, and the lexical registration block in `reserved2`.
     VJ_CPP_OPCODE_REGISTER_CLEANUP = 34,
     VJ_CPP_OPCODE_TASK_CLOSE = 35,
+    VJ_CPP_OPCODE_CATCH_VALUE = 36,
+    VJ_CPP_OPCODE_RUN_CLEANUP = 37,
+    VJ_CPP_OPCODE_REGISTER_SCOPE_CLEANUP = 38,
 
     VJ_CPP_CAPTURE_VALUE = 0,
     VJ_CPP_CAPTURE_SHARED_CELL = 1,
@@ -72,7 +75,19 @@ enum {
     VJ_CPP_TERMINATOR_RETURN = 2,
     VJ_CPP_TERMINATOR_SUSPEND = 3,
     VJ_CPP_TERMINATOR_FAILURE = 4,
+    VJ_CPP_TERMINATOR_TRY = 5,
+    VJ_CPP_TERMINATOR_CATCH_MATCH = 6,
+    VJ_CPP_TERMINATOR_RETHROW = 7,
+    VJ_CPP_TERMINATOR_RETURN_FROM_CLEANUP = 8,
 };
+
+#ifdef __cplusplus
+namespace vj::engine::cpp {
+inline constexpr bool registers_checked_cleanup(uint32_t opcode) noexcept {
+    return opcode == VJ_CPP_OPCODE_REGISTER_CLEANUP || opcode == VJ_CPP_OPCODE_REGISTER_SCOPE_CLEANUP;
+}
+}
+#endif
 
 enum {
     VJ_CPP_STATUS_OK = 0,
@@ -139,6 +154,7 @@ typedef struct VjCppScalarCfgBlock {
     uint32_t first_instruction;
     uint32_t instruction_count;
     VjCppScalarCfgTerminator terminator;
+    uint32_t exception_handler; // One-based checked block identity, or zero.
 } VjCppScalarCfgBlock;
 
 typedef struct VjCppScalarCfgFunctionView {

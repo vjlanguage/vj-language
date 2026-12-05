@@ -156,6 +156,7 @@ fn addCheckedHostLibraries(b: *std.Build, artifact: *std.Build.Step.Compile, tar
         "src/runtime/process_args.cpp",
         "src/runtime/process_args_interop.cpp",
         "engine/cpp/src/native_https.cpp",
+        "engine/cpp/src/ecmascript_regexp.cpp",
     }, .flags = cpp_flags });
     // Product and component builds consume one SQLite policy before the
     // amalgamation emits its compile-option table and global defaults.
@@ -174,6 +175,9 @@ fn addCheckedHostLibraries(b: *std.Build, artifact: *std.Build.Step.Compile, tar
     artifact.root_module.addCSourceFiles(.{ .files = &.{
         "src/vendor/yyjson/src/yyjson.c",
         "src/vendor/utf8proc/utf8proc.c",
+        "src/vendor/quickjs-regexp/cutils.c",
+        "src/vendor/quickjs-regexp/libregexp.c",
+        "src/vendor/quickjs-regexp/libunicode.c",
         "third_party/vendor/libbcrypt/bcrypt.c",
         "third_party/vendor/libbcrypt/crypt_blowfish/crypt_blowfish.c",
         "third_party/vendor/libbcrypt/crypt_blowfish/crypt_gensalt.c",
@@ -181,6 +185,7 @@ fn addCheckedHostLibraries(b: *std.Build, artifact: *std.Build.Step.Compile, tar
     }, .flags = c_flags });
     artifact.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     artifact.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
+    artifact.root_module.addIncludePath(b.path("src/vendor/quickjs-regexp"));
     compiler_core.addCmarkGfm(b, artifact);
     compiler_core.linkThirdPartyCrypto(b, artifact, target, cpp_flags, use_libsodium, .{
         .skip_crypto_c = true,

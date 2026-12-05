@@ -122,6 +122,11 @@ enum class VJCompilerHostIdentity : std::uint32_t {
     HttpServerAddress = 115,
     HttpServerClose = 116,
     HttpServerClosed = 117,
+    RegExpCompile = 118,
+    RegExpExec = 119,
+    RegExpLastIndex = 120,
+    RegExpSetLastIndex = 121,
+    RegExpSource = 122,
     HttpRouteResolve = 111,
     HttpsTransfer = 105,
 

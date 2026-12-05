@@ -695,6 +695,8 @@ struct CheckedTypedBody final {
             binding(structure.binding); binding(structure.call_target);
             for (const auto& capture : structure.captures) binding(capture.binding);
         }
+        for (const auto& structure : result->statement_structures)
+            for (const auto& clause : structure.catch_clauses) binding(clause.binding);
         std::unordered_set<std::uint32_t> callable_ids;
         for (const auto* use : summary.callable_uses) {
             const auto found = summary.expression_structure_index.find(use);

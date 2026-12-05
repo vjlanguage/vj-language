@@ -44,7 +44,7 @@ func main() -> int {
     result = guardedValue(39)
     result = guardedValue(39)
     result = guardedValue(40)
-    if result != 40 {
+    if result != 41 {
         return 1
     }
     let negativeResult = guardedValue(-1)

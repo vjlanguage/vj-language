@@ -38,7 +38,7 @@ namespace vj::engine::cpp {
 class ComponentJobFrames final {
     friend class ComponentJobScheduler;
 public:
-    enum class Action { Yield, Effect, ManagedCall, IndirectCall, Await, Return, Continue };
+    enum class Action { Yield, Effect, ManagedCall, IndirectCall, Await, Return, Continue, Raise, RunCleanup };
     enum class KernelCompletion { Completed, NeedsCollection };
     enum class ReadyAwait { Pending, Completed, Failed };
     class AsyncPreparation;
@@ -120,6 +120,7 @@ private:
             std::uint32_t saved_block=UINT32_MAX,saved_instruction=0,saved_predecessor=UINT32_MAX;
             bool saved_entered=false,saved_returned=false;
             std::optional<Boundary> saved_pending;
+            std::optional<ComponentTaskStore::Failure> saved_failure;
         };
         const CheckedComponentProgram* program;std::uint32_t function,block;
         Execution(const CheckedComponentProgram* owner,std::uint32_t function_id,std::uint32_t entry)
@@ -140,6 +141,7 @@ private:
         std::uint64_t tier_epoch=0;
         std::uint64_t function_tier_epoch=0;
         std::optional<Boundary> pending;
+        std::optional<ComponentTaskStore::Failure> failure;
         bool allocation_retry=false;
         std::optional<Waiting> waiting;
         // Cleanup registration is owned by the activation and survives an
@@ -148,6 +150,7 @@ private:
         // Once runtime cleanup execution is wired, this cursor becomes the
         // sole continuation authority for a cleanup body across await.
         std::optional<CleanupCursor> cleanup_cursor;
+        std::vector<CleanupCursor> suspended_cleanups;
         // Stable package identity for this activation. The local index remains
         // an execution-image lookup, while the identity authenticates its
         // package owner across frame and tier transitions.
@@ -745,67 +748,53 @@ private:
         const auto& function=*function_owner;
         const auto* root_map=cursor.program->root_liveness(cursor.function,error);
         if(!root_map)return false;
-        if(cursor.cleanup_cursor && cursor.cleanup_cursor->active){
-            live=root_map->cleanup_roots(cursor.cleanup_cursor->site_identity);
-            if(!live){
-                error="job cleanup cursor has no authenticated cleanup root map (site="+
-                    std::to_string(cursor.cleanup_cursor->site_identity)+", entries="+
-                    std::to_string(root_map->cleanup_entry.size())+")";
-                return false;
+        const auto body_owner = cursor.body_owner ? cursor.body_owner : cursor.program->executable_body(cursor.function);
+        if (!body_owner || root_map->body_owner.get() != body_owner.get() || function.frame.get() != record.layout.get()) {
+            error = "job root map differs from its pinned body and frame"; return false;
+        }
+        const auto position_roots = [&](std::uint32_t block, std::uint32_t instruction,
+                                       std::uint32_t predecessor, bool entered) -> const RootLiveSet* {
+            if (block >= function.block_indices.size()) return nullptr;
+            const auto index = function.block_indices[block];
+            if (index >= root_map->blocks.size() || index >= body_owner->blocks.size()) return nullptr;
+            const auto& roots = root_map->blocks[index];
+            if (!entered) {
+                const auto incoming = std::find_if(roots.incoming.begin(), roots.incoming.end(),
+                    [&](const auto& candidate) { return candidate.predecessor == predecessor; });
+                if (incoming != roots.incoming.end()) return &incoming->roots;
+                return predecessor == UINT32_MAX && !roots.before.empty() ? &roots.before.front() : nullptr;
             }
+            const auto first = body_owner->blocks[index].first_instruction;
+            if (instruction < first || instruction - first >= roots.before.size()) return nullptr;
+            return &roots.before[instruction - first];
+        };
+        live = position_roots(cursor.block, cursor.instruction, cursor.predecessor, cursor.entered);
+        if (!live || live->size() != record.layout->storage().values) {
+            error = "job root cursor is outside its admitted frame map"; return false;
         }
-        const auto body_owner=cursor.body_owner ? cursor.body_owner : cursor.program->executable_body(cursor.function);
-        if(!body_owner || root_map->body_owner.get()!=body_owner.get() ||
-            function.frame.get()!=record.layout.get()){
-            error="job root map differs from its pinned body and frame";return false;
+        if (cursor.cleanup.empty() && !cursor.cleanup_cursor) return true;
+        if (!record.cleanup_live) {
+            try { record.cleanup_live.emplace(live->size()); }
+            catch (const std::bad_alloc&) { live = nullptr; return true; }
         }
-        if(cursor.cleanup_cursor && cursor.cleanup_cursor->active){
-            if(live->size()!=record.layout->storage().values){error="job cleanup root map width differs from its frame";return false;}
-            return true;
-        }
-        // Registered cleanup bodies may read values that are dead at the
-        // ordinary return cursor. Until the scheduler publishes the exact
-        // cleanup cursor, union every authenticated cleanup-entry map so a GC
-        // cannot clear a dependency before the deferred body gets its first
-        // instruction. If an older primitive has no map, retain the complete
-        // initialized frame as a safe fallback for that record.
-        if(!cursor.cleanup.empty()){
-            if(!record.cleanup_live){
-                try { record.cleanup_live.emplace(record.layout->storage().values); }
-                catch(const std::bad_alloc&) { live=nullptr; return true; }
-            }
-            if(record.cleanup_live->size()!=record.layout->storage().values){
-                error="job cleanup root scratch differs from its frame";
-                return false;
-            }
-            record.cleanup_live->reset();
-            bool missing=false;
-            cursor.cleanup.for_each_region([&](const auto& region){
-                if(const auto* roots=root_map->cleanup_roots(region.identity))
-                    record.cleanup_live->merge(*roots);
-                else
-                    missing=true;
-            });
-            live=missing ? nullptr : &*record.cleanup_live;
-            return true;
-        }
-        if(cursor.block>=function.block_indices.size()){error="job root cursor block is outside its admitted map";return false;}
-        const auto index=function.block_indices[cursor.block];
-        if(index>=root_map->blocks.size()){error="job root cursor has no admitted block map";return false;}
-        const auto& roots=root_map->blocks[index];
-        if(!cursor.entered){
-            const auto incoming=std::find_if(roots.incoming.begin(),roots.incoming.end(),
-                [&](const auto& candidate){return candidate.predecessor==cursor.predecessor;});
-            if(incoming!=roots.incoming.end())live=&incoming->roots;
-            else if(cursor.predecessor==UINT32_MAX && !roots.before.empty())live=&roots.before.front();
-            else {error="job root cursor has no admitted incoming edge";return false;}
-        }else{
-            if(index>=body_owner->blocks.size()){error="job root map block differs from its pinned body";return false;}
-            const auto& block=body_owner->blocks[index];
-            if(cursor.instruction<block.first_instruction || cursor.instruction-block.first_instruction>=roots.before.size()){error="job root cursor instruction is outside its admitted map";return false;}
-            live=&roots.before[cursor.instruction-block.first_instruction];
-        }
-        if(live->size()!=record.layout->storage().values){error="job root map width differs from its frame";return false;}return true;
+        auto& combined = *record.cleanup_live;
+        combined.assign_from(*live);
+        bool missing = false;
+        cursor.cleanup.for_each_region([&](const auto& region) {
+            if (const auto* roots = root_map->cleanup_roots(region.identity)) combined.merge(*roots);
+            else missing = true;
+        });
+        const auto saved_roots = [&](const auto& cleanup) {
+            if (const auto* roots = position_roots(cleanup.saved_block, cleanup.saved_instruction,
+                    cleanup.saved_predecessor, cleanup.saved_entered)) combined.merge(*roots);
+            else missing = true;
+            if (cleanup.saved_pending && cleanup.saved_pending->result)
+                combined[*cleanup.saved_pending->result] = true;
+        };
+        for (const auto& cleanup : cursor.suspended_cleanups) saved_roots(cleanup);
+        if (cursor.cleanup_cursor) saved_roots(*cursor.cleanup_cursor);
+        live = missing ? nullptr : &combined;
+        return true;
     }
     bool prune_roots(std::string& error){
         // Validate every cursor before changing any visible initialization state.
@@ -985,12 +974,18 @@ public:
         return frame.execution->cleanup.register_region(region,error);
     }
     std::optional<ComponentCleanupStack::Region> begin_cleanup(const Handle& handle,
-                                                                std::string& error){
+        std::string& error, std::optional<std::uint32_t> scope_site = std::nullopt){
         error.clear();if(!enter(error)||!valid(handle,error))return {};Busy guard(busy_);
         auto& frame=frames_[handle.slot_];
         if(!frame.execution){error="cleanup unwind requires an execution frame";return {};}
-        if(!frame.execution->cleanup.request_cancellation(error))return {};
-        auto region=frame.execution->cleanup.begin_unwind(error);
+        auto& execution = *frame.execution;
+        auto& stack = execution.cleanup;
+        if (execution.cleanup_cursor) {
+            if (!scope_site) { error = "cleanup unwind already has an active checked cursor"; return {}; }
+            execution.suspended_cleanups.reserve(execution.suspended_cleanups.size() + 1);
+        }
+        if (!scope_site && !stack.request_cancellation(error)) return {};
+        auto region = scope_site ? stack.begin_scoped_unwind(*scope_site,error) : stack.begin_unwind(error);
         if(!region)return {};
         if(vj::runtime::startup_trace_process_enabled())
             vj::runtime::startup_trace_process_metric("cpp.cleanup.begin", region->identity);
@@ -1016,17 +1011,15 @@ public:
             error="cleanup unwind region has no admitted body block";
             return {};
         }
-        auto& execution=*frame.execution;
-        if (execution.cleanup_cursor && execution.cleanup_cursor->active) {
-            error="cleanup unwind already has an active checked cursor";
-            return {};
-        }
+        if (execution.cleanup_cursor)
+            execution.suspended_cleanups.push_back(std::move(*execution.cleanup_cursor));
         execution.cleanup_cursor = Execution::CleanupCursor{
             region->identity,region->body_function,region->body_block,
             region->parent_block,region->registration,region->body_block,0,
             UINT32_MAX,false,true,
             execution.block,execution.instruction,execution.predecessor,execution.entered,
-            execution.returned,execution.pending};
+            execution.returned,execution.pending,std::move(execution.failure)};
+        execution.failure.reset();
         execution.block=region->body_block;
         execution.instruction=0;
         execution.predecessor=UINT32_MAX;
@@ -1059,18 +1052,24 @@ public:
         const auto saved_entered=execution.cleanup_cursor->saved_entered;
         const auto saved_returned=execution.cleanup_cursor->saved_returned;
         auto saved_pending=execution.cleanup_cursor->saved_pending;
+        auto saved_failure=std::move(execution.cleanup_cursor->saved_failure);
         auto next=frame.execution->cleanup.complete_region(expected_identity,expected_registration,error);
         if(!error.empty())return {};
         if(vj::runtime::startup_trace_process_enabled())
             vj::runtime::startup_trace_process_metric("cpp.cleanup.complete", expected_identity);
         if(!next){
             frame.execution->cleanup_cursor.reset();
+            if (!execution.suspended_cleanups.empty()) {
+                execution.cleanup_cursor = std::move(execution.suspended_cleanups.back());
+                execution.suspended_cleanups.pop_back();
+            }
             execution.block=saved_block;
             execution.instruction=saved_instruction;
             execution.predecessor=saved_predecessor;
             execution.entered=saved_entered;
             execution.returned=saved_returned;
             execution.pending=std::move(saved_pending);
+            execution.failure=std::move(saved_failure);
             return next;
         }
         if(next->body_function!=frame.execution->function || !frame.execution->body_owner){
@@ -1103,7 +1102,7 @@ public:
             next->identity,next->body_function,next->body_block,next->parent_block,
             next->registration,next->body_block,0,UINT32_MAX,false,true,
             saved_block,saved_instruction,saved_predecessor,saved_entered,
-            saved_returned,std::move(saved_pending)};
+            saved_returned,std::move(saved_pending),std::move(saved_failure)};
         execution.block=next->body_block;
         execution.instruction=0;
         execution.predecessor=UINT32_MAX;
@@ -3100,10 +3099,142 @@ private:
             }
         }
         if(!cleanup_failed_terminal && !begin_cleanup_unwind(error)) return false;
-        const bool rejected=diagnostic?producer->resolver->reject_owned(std::move(*diagnostic),error):producer->resolver->reject_out_of_memory(error);
+        auto& cursor = frames_[handle.slot_].execution;
+        const bool rejected=cursor && cursor->failure
+            ? producer->resolver->reject_failure(std::move(*cursor->failure), error)
+            : diagnostic?producer->resolver->reject_owned(std::move(*diagnostic),error):producer->resolver->reject_out_of_memory(error);
         if(!rejected)return false;producer->settled=true;
         for(auto& frame:frames_){frame.phase=Phase::Failed;if(frame.execution)frame.execution->waiting.reset();}
         return true;
+    }
+    void raise_failure(Execution& cursor, ComponentTaskStore::Failure failure) {
+        cursor.waiting.reset();
+        cursor.returned = false;
+        cursor.failure = std::move(failure);
+        cursor.pending = Boundary{Action::Raise, cursor.instruction, {}, 0, cursor.function};
+    }
+    bool receive_rejection(Execution& cursor, VjValue task, std::string& error) {
+        auto failure = task_owner_->rejection(task, error);
+        if (!failure) return false;
+        if (failure->kind == ComponentTaskStore::FailureKind::OutOfMemory) {
+            error = "Task producer ran out of memory";
+            return false;
+        }
+        raise_failure(cursor, std::move(*failure));
+        return true;
+    }
+    bool capture_failure(Execution& cursor, ComponentValueAccess& access, std::uint32_t source,
+                         std::string& error) {
+        const auto* range = access.range(source, error);
+        if (!range) return false;
+        const auto* heap = operations_owner_ ? operations_owner_->heap_.get() : nullptr;
+        return access.with_value(source, [&](const auto& value) {
+            auto shape = range->shape;
+            auto words = value.words();
+            while (true) {
+                const auto& node = shapes_->graph().nodes()[shape];
+                if (node.kind == IR_TYPE_ANY) {
+                    if (!heap) { error = "throwing Any requires its reference owner"; return false; }
+                    auto box = heap->any_view(shape, reference(IR_TYPE_ANY, words.front()), error);
+                    if (!box) return false;
+                    shape = box->dynamic_type_word - 1;
+                    words = box->words;
+                    continue;
+                }
+                if (node.kind != IR_TYPE_NULLABLE && node.kind != IR_TYPE_UNION) break;
+                const auto alternative = component_alternative(node, words.front(), error);
+                if (!alternative) return false;
+                if (*alternative == UINT32_MAX) break;
+                const auto offset = shapes_->layouts()[shape].child_offsets[*alternative];
+                shape = *shapes_->graph().identity(node.children[*alternative]) - 1;
+                words = words.subspan(offset, shapes_->layouts()[shape].words);
+            }
+            ComponentTaskStore::Failure failure;
+            failure.diagnostic = "language throw";
+            if (heap && shapes_->graph().nodes()[shape].kind == IR_TYPE_STRING) {
+                const auto text = heap->string(reference(IR_TYPE_STRING, words.front()), error);
+                if (!text) return false;
+                failure.diagnostic = *text;
+            }
+            failure.value.reset(new ComponentOwnedValue(shapes_, references_, shape, words));
+            cursor.failure = std::move(failure);
+            return true;
+        }, error);
+    }
+    bool matches_catch_type(std::uint32_t expected, std::uint32_t dynamic) const {
+        const auto& graph = shapes_->graph();
+        const auto& node = graph.nodes()[expected];
+        if (graph.structurally_equivalent(expected, dynamic) || node.kind == IR_TYPE_ANY) return true;
+        if (node.kind == IR_TYPE_NULLABLE && graph.nodes()[dynamic].kind == IR_TYPE_NULL) return true;
+        if (node.kind != IR_TYPE_UNION && node.kind != IR_TYPE_NULLABLE) return false;
+        return std::any_of(node.children.begin(), node.children.end(),
+            [&](auto child) { return matches_catch_type(child, dynamic); });
+    }
+    bool matches_failure(const ComponentTaskStore::Failure& failure,
+                         const VjCppScalarCfgTerminator& clause) const {
+        const auto& graph = shapes_->graph();
+        const auto expected = clause.result_type_index - 1;
+        if (clause.value) return clause.value == 1 && !failure.value;
+        if (failure.value) return matches_catch_type(expected, failure.value->shape_);
+        const auto nodes = graph.nodes();
+        const auto diagnostic = std::find_if(nodes.begin(), nodes.end(), [](const auto& node) {
+            return node.kind == IR_TYPE_STRING;
+        });
+        return diagnostic != nodes.end() && matches_catch_type(expected,
+            static_cast<std::uint32_t>(diagnostic - nodes.begin()));
+    }
+    bool publish_catch(Execution& cursor, ComponentValueAccess& access,
+                       const VjCppScalarCfgInstruction& instruction, std::string& error) {
+        const auto* destination = access.range(instruction.result, error);
+        if (!destination || !cursor.failure) { error = "catch has no admitted failure payload"; return false; }
+        auto& failure = *cursor.failure;
+        auto* heap = operations_owner_ ? operations_owner_->heap_.get() : nullptr;
+        const auto& graph = shapes_->graph();
+        const auto publish = [&](std::uint32_t dynamic, std::span<const std::uint64_t> words) {
+            if (graph.structurally_equivalent(destination->shape, dynamic))
+                return access.publish(instruction.result, words, error);
+            std::vector<std::uint64_t> converted(shapes_->layouts()[destination->shape].words);
+            const auto encode = [&](auto&& self, std::uint32_t expected, std::span<std::uint64_t> output) -> bool {
+                if (graph.structurally_equivalent(expected, dynamic)) {
+                    std::copy(words.begin(), words.end(), output.begin());
+                    return true;
+                }
+                const auto& node = graph.nodes()[expected];
+                if (node.kind == IR_TYPE_ANY && heap) {
+                    auto box = heap->make_any(*graph.identity(expected), *graph.identity(dynamic), words, error);
+                    if (!box) return false;
+                    output.front() = box->payload;
+                    return true;
+                }
+                if (node.kind == IR_TYPE_NULLABLE && graph.nodes()[dynamic].kind == IR_TYPE_NULL) return true;
+                if (node.kind == IR_TYPE_UNION || node.kind == IR_TYPE_NULLABLE) {
+                    for (std::size_t index = 0; index < node.children.size(); ++index) {
+                        const auto child = node.children[index];
+                        if (!matches_catch_type(child, dynamic)) continue;
+                        output.front() = node.kind == IR_TYPE_NULLABLE ? 1 : index;
+                        return self(self, child, output.subspan(shapes_->layouts()[expected].child_offsets[index],
+                            shapes_->layouts()[child].words));
+                    }
+                }
+                error = "caught value differs from its admitted binding type";
+                return false;
+            };
+            return encode(encode, destination->shape, converted) && access.publish(instruction.result, converted, error);
+        };
+        bool published = false;
+        if (failure.value) {
+            published = failure.value->borrow([&](auto words, std::string&) {
+                return publish(failure.value->shape_, words);
+            }, error);
+        } else if (heap) {
+            const auto diagnostic_root = static_cast<std::uint32_t>(instruction.immediate);
+            auto diagnostic = heap->make_string(diagnostic_root, failure.diagnostic, error);
+            published = diagnostic && publish(diagnostic_root - 1, std::span(&diagnostic->payload, 1));
+        } else {
+            error = "Task diagnostic catch requires its reference owner";
+        }
+        if (published) cursor.failure.reset();
+        return published;
     }
 public:
     bool reject_failed_producer(const Handle& handle,std::string diagnostic,std::string& error){return reject_failed_producer_impl(handle,&diagnostic,error);}
@@ -3231,7 +3362,9 @@ public:
             if(!state){record.phase=Phase::Failed;ready=ReadyAwait::Failed;return;}
             if(*state==ComponentTaskStore::State::Pending){ready=ReadyAwait::Pending;return;}
             if(*state!=ComponentTaskStore::State::Fulfilled){
-                if(*state==ComponentTaskStore::State::Rejected){auto diagnostic=task_owner_->diagnostic(task,error);if(diagnostic)error=diagnostic->empty()?"awaited Task was rejected":*diagnostic;}
+                if(*state==ComponentTaskStore::State::Rejected){
+                    if(receive_rejection(cursor,task,error)){ready=ReadyAwait::Completed;return;}
+                }
                 else error="awaited Task was cancelled";
                 record.phase=Phase::Failed;ready=ReadyAwait::Failed;return;
             }
@@ -3293,7 +3426,9 @@ public:
             const auto state=task_owner_->state(waiting.task,error);if(!state){fail_await();return false;}
             if(*state==ComponentTaskStore::State::Pending){error="Await completion Task is still pending";return false;}
             if(*state!=ComponentTaskStore::State::Fulfilled){
-                if(*state==ComponentTaskStore::State::Rejected){auto diagnostic=task_owner_->diagnostic(waiting.task,error);if(!diagnostic){fail_await();return false;}error=diagnostic->empty()?"awaited Task was rejected":*diagnostic;}
+                if(*state==ComponentTaskStore::State::Rejected){
+                    if(receive_rejection(cursor,waiting.task,error))return true;
+                }
                 else error="awaited Task was cancelled";
                 fail_await();return false;
             }
@@ -4864,13 +4999,14 @@ public:
                 :owner(value),previous(value.native_yield_signal_){owner.native_yield_signal_=signal;}
             ~YieldSignalScope(){owner.native_yield_signal_=previous;}
         } yield_scope(*this,yield_requested);
-        const bool resumed_return = record.execution && record.execution->returned &&
-            record.execution->pending && record.execution->pending->action==Action::Return;
+        const bool resumed_completion = record.execution && record.execution->pending &&
+            ((record.execution->returned && record.execution->pending->action==Action::Return) ||
+             record.execution->pending->action==Action::Raise);
         if(handle.slot_+1!=frames_.size() ||
            (record.phase!=Phase::Running && !(record.phase==Phase::Failed && record.execution &&
                record.execution->cleanup_cursor && record.execution->cleanup_cursor->active)) ||
-           !record.execution || ((!resumed_return) && (record.execution->returned || record.execution->pending)) || !quantum){error="execution advance requires its running deepest cursor and a quantum";return {};}
-        if (resumed_return) {
+           !record.execution || ((!resumed_completion) && (record.execution->returned || record.execution->pending)) || !quantum){error="execution advance requires its running deepest cursor and a quantum";return {};}
+        if (resumed_completion) {
             auto boundary=*record.execution->pending;
             boundary.steps=0;
             return boundary;
@@ -5626,7 +5762,7 @@ public:
                     cursor.instruction=plan.first_non_phi;cursor.entered=true;
                 }
                 if(cursor.instruction==block.first_instruction+block.instruction_count){const auto& term=block.terminator;
-                    if(term.kind==VJ_CPP_TERMINATOR_BRANCH){
+                    if(term.kind==VJ_CPP_TERMINATOR_BRANCH || term.kind==VJ_CPP_TERMINATOR_TRY){
                         if(!branch(term.first_block)){fail();return;}
                         continue;
                     }
@@ -5638,14 +5774,26 @@ public:
                     }
                     if(term.kind==VJ_CPP_TERMINATOR_SUSPEND){stop(Action::Await);return;}
                     if(term.kind==VJ_CPP_TERMINATOR_FAILURE){
-                        error="language throw";
-                        fail();
+                        if (!capture_failure(cursor, access, term.value, error)) { fail(); return; }
+                        stop(Action::Raise);
                         return;
+                    }
+                    if (term.kind == VJ_CPP_TERMINATOR_CATCH_MATCH) {
+                        if (!cursor.failure) { error = "catch dispatch has no admitted failure"; fail(); return; }
+                        if (!branch(matches_failure(*cursor.failure, term) ? term.first_block : term.second_block)) {
+                            fail(); return;
+                        }
+                        continue;
+                    }
+                    if (term.kind == VJ_CPP_TERMINATOR_RETHROW) {
+                        if (!cursor.failure) { error = "rethrow has no admitted failure"; fail(); return; }
+                        stop(Action::Raise); return;
                     }
                     auto returned=term.result_type==VJ_CPP_SCALAR_VOID?std::optional<std::uint32_t>{}:std::optional(term.value);
                     if(returned && !flags[*returned]){error="cursor Return input is uninitialized";fail();return;}
                     cursor.returned=true;
-                    if (cursor.cleanup_cursor && cursor.cleanup_cursor->active) {
+                    if (cursor.cleanup_cursor && cursor.cleanup_cursor->active &&
+                        term.kind != VJ_CPP_TERMINATOR_RETURN_FROM_CLEANUP) {
                         const auto identity=cursor.cleanup_cursor->site_identity;
                         const auto registration=cursor.cleanup_cursor->registration;
                         (void)complete_cleanup(handle,identity,registration,error);
@@ -5682,7 +5830,7 @@ public:
                     if(!operations_owner_->execute_admitted(operation,access,error,cursor.plan)){fail();return;}
                     ++cursor.instruction;continue;
                 }
-                if (op.opcode == VJ_CPP_OPCODE_REGISTER_CLEANUP) {
+                if (registers_checked_cleanup(op.opcode)) {
                     if (op.immediate < 0 || static_cast<std::uint64_t>(op.immediate) > UINT32_MAX ||
                         op.reserved2 == UINT32_MAX) {
                         error = "checked cleanup registration has invalid admitted block identity";
@@ -5697,14 +5845,24 @@ public:
                         error = "checked cleanup registration refers to an unadmitted block";
                         fail(); return;
                     }
+                    const auto scoped = op.opcode == VJ_CPP_OPCODE_REGISTER_SCOPE_CLEANUP;
                     if (!register_cleanup_in_turn(handle, ComponentCleanupStack::Region{
-                            op.reserved, cursor.function, body_block, op.reserved2, false}, error)) {
+                            op.reserved, cursor.function, body_block, op.reserved2, false, UINT64_MAX, scoped, op.right}, error)) {
                         fail(); return;
                     }
                     if(vj::runtime::startup_trace_process_enabled())
                         vj::runtime::startup_trace_process_metric("cpp.cleanup.register", op.reserved);
                     ++cursor.instruction;
                     continue;
+                }
+                if (op.opcode == VJ_CPP_OPCODE_CATCH_VALUE) {
+                    if (!publish_catch(cursor, access, op, error)) { fail(); return; }
+                    ++cursor.instruction;
+                    continue;
+                }
+                if (op.opcode == VJ_CPP_OPCODE_RUN_CLEANUP) {
+                    stop(Action::RunCleanup);
+                    return;
                 }
                 // Inline host implementations own host-call boundaries, not
                 // arbitrary checked operations. Direct calls have an
@@ -6014,6 +6172,17 @@ public:
             if(frame.producer && !sink(sink_context,std::span(&frame.producer->task,1),error))return false;
         for(const auto& frame : job.frames_){
             if(!frame.storage){error="job root frame has no storage owner";return false;}
+            if (frame.execution) {
+                const auto visit_failure = [&](const std::optional<ComponentTaskStore::Failure>& failure) {
+                    return !failure || !failure->value ||
+                        ComponentOwnedValue::enumerate(failure->value.get(), sink, sink_context, error);
+                };
+                if (!visit_failure(frame.execution->failure) ||
+                    (frame.execution->cleanup_cursor &&
+                    !visit_failure(frame.execution->cleanup_cursor->saved_failure))) return false;
+                for (const auto& cleanup : frame.execution->suspended_cleanups)
+                    if (!visit_failure(cleanup.saved_failure)) return false;
+            }
             bool accepted=true;
             frame.storage->with_words(frame.memory,[&](auto words){
             const auto& layout=*frame.layout;

@@ -90,6 +90,18 @@ template<class NominalMap>
         case T::HttpServerHandle: case T::DbDatabase: case T::DbTransaction: case T::CryptoSigningKey: case T::CryptoVerificationKey:
             valid = record(node, {{"token", T::Int}}); break;
         case T::HttpRouteIndex: valid = record(node, {{"routeCount", T::Int}}); break;
+        case T::RegExp: valid = record(node, {{"token", T::Int}}); break;
+        case T::RegExpMatch: valid = record(node, {{"text", T::String}, {"start", T::Int},
+            {"end", T::Int}, {"captures", T::RegExpCaptureArray}, {"codeUnits", T::NullableIntArray}}); break;
+        case T::RegExpCapture: valid = record(node, {{"name", T::String}, {"value", T::NullableString},
+            {"start", T::NullableInt}, {"end", T::NullableInt}, {"codeUnits", T::NullableIntArray}}); break;
+        case T::RegExpCompilation:
+            valid = node.is_variant && node.children.size() == 2 &&
+                node.field_names.size() == 2 && node.variant_tags.size() == 2 &&
+                node.field_names[0] == "Compiled" && node.field_names[1] == "Invalid" &&
+                matches(node.children[0], {"Compiled", T::RegExp}) &&
+                matches(node.children[1], {"Invalid", T::String});
+            break;
         case T::JsonField: valid = record(node, {{"key", T::String}, {"value", T::JsonValue}}); break;
         case T::DbSqlValue: valid = enumeration(node, false); break;
         case T::JsonValue: valid = enumeration(node, true); break;

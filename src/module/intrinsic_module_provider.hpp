@@ -62,6 +62,13 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func compileRoutes(methods: [string], patterns: [string]) -> RouteIndex { return _vjHttpRouteCompile(methods, patterns); }\n"
         "export func matchRoute(index: RouteIndex, method: string, path: string) -> int { return _vjHttpRouteMatch(index, method, path); }\n"
         "export func resolveRoute(index: RouteIndex, method: string, path: string) -> int { return _vjHttpRouteResolve(index, method, path); }\n";
+    static constexpr char regexp_source[] =
+        "import { RegExp, RegExpMatch, RegExpCompilation } from \"std.regexpTypes\";\n"
+        "export func compile(source: string, flags: string) -> RegExpCompilation { return _vjRegExpCompile(source, flags); }\n"
+        "export func exec(expression: RegExp, input: string) -> RegExpMatch? { return _vjRegExpExec(expression, input); }\n"
+        "export func lastIndex(expression: RegExp) -> int { return _vjRegExpLastIndex(expression); }\n"
+        "export func setLastIndex(expression: RegExp, index: int) -> void { _vjRegExpSetLastIndex(expression, index); }\n"
+        "export func source(expression: RegExp) -> string { return _vjRegExpSource(expression); }\n";
     static constexpr char datetime_source[] =
         "export func formatUtc(unixSeconds: int, format: string) -> string { return _vjDatetimeFormatUtc(unixSeconds, format); }\n"
         "export func parseUtc(value: string, format: string) -> int? { return _vjDatetimeParseUtc(value, format); }\n";
@@ -216,6 +223,13 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"matchRoute", VJCompilerHostIdentity::HttpRouteMatch},
         {"resolveRoute", VJCompilerHostIdentity::HttpRouteResolve},
     };
+    static constexpr VJIntrinsicFunction regexp_functions[] = {
+        {"compile", VJCompilerHostIdentity::RegExpCompile},
+        {"exec", VJCompilerHostIdentity::RegExpExec},
+        {"lastIndex", VJCompilerHostIdentity::RegExpLastIndex},
+        {"setLastIndex", VJCompilerHostIdentity::RegExpSetLastIndex},
+        {"source", VJCompilerHostIdentity::RegExpSource},
+    };
     static constexpr VJIntrinsicFunction markdown_functions[] = {
         {"renderHtml", VJCompilerHostIdentity::MarkdownRenderHtml},
     };
@@ -337,6 +351,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"intrinsic.url", "/__vj_intrinsic__/url.vj", "std.url", url_source, sizeof(url_source) - 1, url_functions, std::size(url_functions)},
         {"intrinsic.http", "/__vj_intrinsic__/http.vj", "std.http", http_source, sizeof(http_source) - 1, http_functions, std::size(http_functions)},
         {"intrinsic.httpRouter", "/__vj_intrinsic__/httpRouter.vj", "std.httpRouter", http_router_source, sizeof(http_router_source) - 1, http_router_functions, std::size(http_router_functions)},
+        {"intrinsic.regexp", "/__vj_intrinsic__/regexp.vj", "std.regexp", regexp_source, sizeof(regexp_source) - 1, regexp_functions, std::size(regexp_functions)},
         {"intrinsic.markdown", "/__vj_intrinsic__/markdown.vj", "std.markdown", markdown_source, sizeof(markdown_source) - 1, markdown_functions, std::size(markdown_functions)},
         {"intrinsic.datetime", "/__vj_intrinsic__/datetime.vj", "std.datetime", datetime_source, sizeof(datetime_source) - 1, datetime_functions, std::size(datetime_functions)},
         {"intrinsic.json", "/__vj_intrinsic__/json.vj", "std.json", json_source, sizeof(json_source) - 1, json_functions, std::size(json_functions)},

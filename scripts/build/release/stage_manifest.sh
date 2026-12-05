@@ -64,31 +64,9 @@ release_vendor_link_archives=()
 # entire source directory into a release: test fixtures and internal helpers
 # must remain available to repository tests without becoming public stdlib.
 release_public_stdlib=(std)
-release_public_stdlib_files=(
-    std/bytes.vj
-    std/clock.vj
-    std/crypto.vj
-    std/cryptoTypes.vj
-    std/datetime.vj
-    std/db.vj
-    std/dbTypes.vj
-    std/env.vj
-    std/fs.vj
-    std/fsTypes.vj
-    std/gc.vj
-    std/http.vj
-    std/httpRouter.vj
-    std/httpRouterTypes.vj
-    std/httpTypes.vj
-    std/https.vj
-    std/io.vj
-    std/json.vj
-    std/jsonValue.vj
-    std/markdown.vj
-    std/result.vj
-    std/string.vj
-    std/task.vj
-    std/url.vj
-)
+release_public_stdlib_files=()
+while IFS= read -r release_stdlib_file; do
+    release_public_stdlib_files+=("$release_stdlib_file")
+done < "$(dirname "${BASH_SOURCE[0]}")/public_stdlib.txt"
 release_documentation=(reference guides)
 release_metadata=(README.md LICENSE CHANGELOG.md VERSION VERSION-NOTES.md)

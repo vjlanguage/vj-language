@@ -481,6 +481,22 @@ public:
         return function < owned_.functions_.size() &&
             owned_.functions_[function].descriptor.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY;
     }
+    [[nodiscard]] bool deferred_body_may_create_closure(std::uint32_t function) const noexcept {
+        if (!lowering_context_) {
+            const auto location = locate_storage_function(function);
+            return location && location->source->program->deferred_body_may_create_closure(location->local);
+        }
+        const auto& context = *lowering_context_;
+        if (function < context.named_instances.size())
+            return !context.function_lambdas[context.named_instances[function]].empty();
+        const auto index = function - context.named_instances.size();
+        if (index >= context.lambdas.size()) return false;
+        const auto& lambda = context.lambdas[index];
+        // The lexical owner includes this lambda and every nested lambda.
+        // A singleton owner cannot produce another closure from this body.
+        const auto& identities = lambda.global ? context.global_lambdas : context.function_lambdas[lambda.owner];
+        return identities.size() > 1;
+    }
     [[nodiscard]] std::shared_ptr<const CheckedExecutableBodyResources::CandidateCaptures>
     capture_table_snapshot(const std::shared_ptr<ComponentCandidateMemory>& memory = {}) const {
         std::lock_guard guard(*materialized_body_mutex_);

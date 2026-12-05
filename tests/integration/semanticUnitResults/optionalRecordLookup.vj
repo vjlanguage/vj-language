@@ -1,0 +1,28 @@
+import io from "std.io"
+
+struct Resource { label: string }
+struct Scope { lookup: func(string) -> Resource? }
+
+func rootScope() -> Scope {
+    let resource = Resource { label: "root" }
+    return Scope { lookup: (name: string) => {
+        if name == "store" { return resource; }
+        return null
+    } }
+}
+
+func copyScope(parent: Scope) -> Scope {
+    return Scope { lookup: (name: string) => {
+        let found = parent.lookup(name)
+        let copy = found
+        return copy
+    } }
+}
+
+func main() -> int {
+    let scope = copyScope(rootScope())
+    let present = scope.lookup("store") ?? Resource { label: "incorrect" }
+    let absent = scope.lookup("unknown") ?? Resource { label: "missing" }
+    io.print(`OPTIONAL_LOOKUP_${present.label}_${absent.label}`)
+    return 0
+}

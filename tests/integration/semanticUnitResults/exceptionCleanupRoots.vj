@@ -1,0 +1,50 @@
+import clock from "std.clock"
+import io from "std.io"
+import strings from "std.string"
+
+struct Label { text: string }
+
+func crossTurn() -> int {
+    mut index = 0
+    while index < 70000 {
+        index = index + 1
+    }
+    return index
+}
+
+async func returnAfterCleanup(value: int) -> Label {
+    let result = Label { text: "return-" + strings.fromInt(value) }
+    try {
+        return result
+    } finally {
+        if crossTurn() != 70000 { throw "cleanup was interrupted"; }
+        await clock.sleep(1)
+    }
+}
+
+func failBeforeReplacement() -> void {
+    if crossTurn() != 70000 { throw "interrupted"; }
+    throw "failed before replacement"
+}
+
+async func main() -> int {
+    let retained = Label { text: "local-" + strings.fromInt(19) }
+    try {
+        let value = await returnAfterCleanup(42)
+        if value.text != "return-42" { return 1; }
+    } finally {
+        if crossTurn() != 70000 { throw "cleanup was interrupted"; }
+        await clock.sleep(1)
+    }
+    if retained.text != "local-19" { return 2; }
+    mut previous = Label { text: "old-" + strings.fromInt(42) }
+    try {
+        failBeforeReplacement()
+        previous = Label { text: "replacement" }
+        return 3
+    } catch (caught: string) {
+        if caught != "failed before replacement" || previous.text != "old-42" { return 4; }
+    }
+    io.print("EXCEPTION_CLEANUP_ROOTS_OK")
+    return 0
+}

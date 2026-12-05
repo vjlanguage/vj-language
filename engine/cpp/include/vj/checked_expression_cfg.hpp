@@ -345,6 +345,7 @@ private:
     struct Block {
         std::vector<VjCppScalarCfgInstruction, ComponentCandidateAllocator<VjCppScalarCfgInstruction>> instructions;
         VjCppScalarCfgTerminator terminator{};
+        std::uint32_t exception_handler = 0;
         explicit Block(const std::shared_ptr<ComponentCandidateMemory>& memory)
             : instructions(ComponentCandidateAllocator<VjCppScalarCfgInstruction>{memory}) {}
     };
@@ -355,6 +356,7 @@ private:
           locals_(resource_for(memory)), active_typed_expression_ids_(resource_for(memory)),
           fresh_owned_values_(resource_for(memory)), aggregate_parameter_slots_(resource_for(memory)),
           capture_slots_(resource_for(memory)), loops_(resource_for(memory)),
+          finally_sites_(resource_for(memory)),
           value_scalars_(resource_for(memory)) {
         blocks_.emplace_back(memory_);
     }
@@ -462,7 +464,7 @@ private:
                 }
             }
             const auto kind = blocks_[block_index].terminator.kind;
-            if (kind == VJ_CPP_TERMINATOR_SUSPEND || kind == VJ_CPP_TERMINATOR_FAILURE) { safe = false; }
+            if (kind == VJ_CPP_TERMINATOR_SUSPEND || kind >= VJ_CPP_TERMINATOR_FAILURE) { safe = false; }
             if (kind == VJ_CPP_TERMINATOR_RETURN && parameter_values.contains(blocks_[block_index].terminator.value)) { safe = false; }
         }
         if (!safe || matched.size() != parameter_slots.size() ||
@@ -500,10 +502,15 @@ private:
             };
             if (term.kind == VJ_CPP_TERMINATOR_BRANCH || term.kind == VJ_CPP_TERMINATOR_SUSPEND) {
                 if (!edge(term.first_block)) { fail("direct CFG initialization edge is invalid"); return false; }
-            } else if (term.kind == VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH) {
+            } else if (term.kind == VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH ||
+                       term.kind == VJ_CPP_TERMINATOR_TRY || term.kind == VJ_CPP_TERMINATOR_CATCH_MATCH) {
                 if (!edge(term.first_block) || !edge(term.second_block)) { fail("direct CFG initialization edge is invalid"); return false; }
-            } else if (term.kind != VJ_CPP_TERMINATOR_RETURN && term.kind != VJ_CPP_TERMINATOR_FAILURE) {
+            } else if (term.kind != VJ_CPP_TERMINATOR_RETURN && term.kind != VJ_CPP_TERMINATOR_FAILURE &&
+                       term.kind != VJ_CPP_TERMINATOR_RETHROW && term.kind != VJ_CPP_TERMINATOR_RETURN_FROM_CLEANUP) {
                 fail("direct CFG initialization terminator is invalid"); return false;
+            }
+            if (blocks_[block].exception_handler && !edge(blocks_[block].exception_handler - 1)) {
+                fail("direct CFG initialization handler is invalid"); return false;
             }
         }
         std::pmr::vector<uint8_t> reachable(blocks_.size(), 0, resource);
@@ -576,7 +583,7 @@ private:
             }
             tables_.blocks.push_back({id,
                 static_cast<uint32_t>(tables_.instructions.size()),
-                static_cast<uint32_t>(block.instructions.size()), block.terminator});
+                static_cast<uint32_t>(block.instructions.size()), block.terminator, block.exception_handler});
             tables_.instructions.insert(tables_.instructions.end(),
                 block.instructions.begin(), block.instructions.end());
         }
@@ -967,7 +974,7 @@ private:
                 active_ = *body;
                 terminated_ = false;
                 locals_ = loop_locals;
-                loops_.push_back({*latch, *exit});
+                loops_.push_back({*latch, *exit, finally_sites_.size()});
                 if (!statement(body_node, depth + 1, body_id)) return false;
                 if (!terminated_) jump(active_, *latch);
                 loops_.pop_back();
@@ -1097,7 +1104,7 @@ private:
                         if (!value) return false;
                         store(item_slot, VJ_CPP_SCALAR_INT, *value);
                     }
-                    loops_.push_back({*latch, *exit});
+                    loops_.push_back({*latch, *exit, finally_sites_.size()});
                     if (!statement(body_node, depth + 1, body_id)) return false;
                     if (!terminated_) jump(active_, *latch);
                     loops_.pop_back();
@@ -1208,7 +1215,7 @@ private:
                         *item_type, arguments, array_runtime_module), binding->type); if (!item) return false;
                     locals_.emplace(binding, item_slot); store(item_slot, *item_type, *item);
                 }
-                loops_.push_back({*latch, *exit});
+                loops_.push_back({*latch, *exit, finally_sites_.size()});
                 if (!statement(body_node, depth + 1, body_id)) return false;
                 if (!terminated_) jump(active_, *latch);
                 loops_.pop_back(); locals_ = outer_locals;
@@ -1253,7 +1260,7 @@ private:
                 if (!condition) return false;
                 blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH,
                     *condition, *body, *exit, VJ_CPP_SCALAR_VOID, 0};
-                loops_.push_back({*header, *exit});
+                loops_.push_back({*header, *exit, finally_sites_.size()});
                 active_ = *body;
                 terminated_ = false;
                 if (!statement(body_node, depth + 1, body_id)) return false;
@@ -1266,6 +1273,8 @@ private:
             case STMT_BREAK:
             case STMT_CONTINUE:
                 if (loops_.empty()) { fail("direct CFG loop control has no loop owner"); return false; }
+                for (auto index = finally_sites_.size(); index > loops_.back().finally_depth; --index)
+                    run_cleanup(finally_sites_[index - 1]);
                 jump(active_, statement_kind == STMT_BREAK ? loops_.back().exit : loops_.back().header);
                 terminated_ = true;
                 return true;
@@ -1283,9 +1292,11 @@ private:
                 const bool workflow_output = sealed_statement ? sealed_statement->return_is_workflow_output : returning->is_workflow_output;
                 const bool workflow_publish = sealed_statement ? sealed_statement->return_is_workflow_publish : returning->is_workflow_publish;
                 const bool workflow_artifact = sealed_statement ? sealed_statement->return_is_workflow_artifact : returning->is_workflow_artifact;
+                const auto return_kind = lowering_cleanup_ ? VJ_CPP_TERMINATOR_RETURN_FROM_CLEANUP : VJ_CPP_TERMINATOR_RETURN;
                 if (!return_value && result_type_ == VJ_CPP_SCALAR_VOID &&
                     !workflow_output && !workflow_publish && !workflow_artifact) {
-                    blocks_[active_].terminator = {VJ_CPP_TERMINATOR_RETURN, UINT32_MAX, 0, 0, VJ_CPP_SCALAR_VOID, 0};
+                    for (auto site = finally_sites_.rbegin(); site != finally_sites_.rend(); ++site) run_cleanup(*site);
+                    blocks_[active_].terminator = {static_cast<std::uint32_t>(return_kind), UINT32_MAX, 0, 0, VJ_CPP_SCALAR_VOID, 0};
                     terminated_ = true;
                     return true;
                 }
@@ -1300,8 +1311,110 @@ private:
                 if (!value) return false;
                 const auto copied = copy_local_value(completion_type_, *value, true);
                 if (!copied) return false;
-                blocks_[active_].terminator = {VJ_CPP_TERMINATOR_RETURN, *copied, 0, 0, result_type_, 0};
+                for (auto site = finally_sites_.rbegin(); site != finally_sites_.rend(); ++site) run_cleanup(*site);
+                blocks_[active_].terminator = {static_cast<std::uint32_t>(return_kind), *copied, 0, 0, result_type_, 0};
                 terminated_ = true;
+                return true;
+            }
+            case STMT_TRY: {
+                if (!sealed_statement || sealed_statement->child_statement_indices.size() !=
+                        1 + sealed_statement->catch_clauses.size() + sealed_statement->has_finally ||
+                    !type_identities_) {
+                    fail("direct CFG try lacks its checked handler topology"); return false;
+                }
+                std::optional<std::uint32_t> finally_site;
+                if (sealed_statement->has_finally) {
+                    finally_site = new_scope_cleanup(sealed_statement->child_statement_indices.back(), depth);
+                    if (!finally_site) return false;
+                    finally_sites_.push_back(*finally_site);
+                }
+                const auto protected_statement = sealed_statement->child_statement_indices.front();
+                const bool protected_defers = has_defer_in(protected_statement);
+                const auto diagnostic = type_identities_->find(resolve_type(sealed_statement->failure_diagnostic_type));
+                if (diagnostic == type_identities_->end()) {
+                    fail("direct CFG catch lacks its native diagnostic root"); return false;
+                }
+                const auto enclosing = exception_handler_;
+                const auto handler = new_block(), merge = new_block();
+                if (!handler || !merge) return false;
+                const auto handler_dispatch = protected_defers ? new_block() : handler;
+                if (!handler_dispatch) return false;
+                std::optional<std::uint32_t> protected_cleanup;
+                if (protected_defers) {
+                    protected_cleanup = new_scope_cleanup(std::nullopt, depth, *handler_dispatch + 1);
+                    if (!protected_cleanup) return false;
+                    finally_sites_.push_back(*protected_cleanup);
+                }
+                const auto finalizing_failure = finally_site && !sealed_statement->catch_clauses.empty()
+                    ? new_block() : handler;
+                if (!finalizing_failure) return false;
+                const auto outer_locals = locals_;
+                exception_handler_ = *handler + 1;
+                const auto body = new_block();
+                if (!body) return false;
+                blocks_[active_].terminator = {VJ_CPP_TERMINATOR_TRY, 0, *body, *handler, VJ_CPP_SCALAR_VOID, 0};
+                active_ = *body;
+                if (!statement(nullptr, depth + 1, protected_statement)) return false;
+                bool joins = !terminated_;
+                if (joins) {
+                    if (protected_cleanup) run_cleanup(finally_sites_.back());
+                    jump(active_, *merge);
+                }
+                if (protected_cleanup) finally_sites_.pop_back();
+                locals_ = outer_locals;
+                exception_handler_ = enclosing;
+                active_ = *handler;
+                if (protected_cleanup) {
+                    run_cleanup(*protected_cleanup);
+                    jump(active_, *handler_dispatch);
+                    active_ = *handler_dispatch;
+                }
+                for (std::size_t index = 0; index < sealed_statement->catch_clauses.size(); ++index) {
+                    const auto& clause = sealed_statement->catch_clauses[index];
+                    const auto type = type_identities_->find(resolve_type(clause.type));
+                    const auto scalar = value_type(clause.type);
+                    if (!clause.binding || type == type_identities_->end() || !scalar ||
+                        *scalar == VJ_CPP_SCALAR_VOID || next_local_ == UINT32_MAX) {
+                        fail("direct CFG catch lacks its canonical binding"); return false;
+                    }
+                    if (finally_site) exception_handler_ = *finalizing_failure + 1;
+                    const auto caught = new_block();
+                    exception_handler_ = enclosing;
+                    const auto next = finally_site && index + 1 == sealed_statement->catch_clauses.size()
+                        ? finalizing_failure : new_block();
+                    if (!caught || !next) return false;
+                    const std::uint32_t native = clause.native_type.empty() ? 0 :
+                        clause.native_type == "Error" || clause.native_type == "Exception" ||
+                        clause.native_type == "RuntimeError" ? 1 : 2;
+                    blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CATCH_MATCH,
+                        native, *caught, *next, VJ_CPP_SCALAR_VOID, type->second};
+                    active_ = *caught;
+                    terminated_ = false;
+                    VjCppScalarCfgInstruction input{};
+                    input.opcode = VJ_CPP_OPCODE_CATCH_VALUE;
+                    input.result_type = *scalar;
+                    input.immediate = diagnostic->second;
+                    const auto value = publish_owned_root(emit(input), type->second);
+                    if (!value) return false;
+                    const auto slot = next_local_++;
+                    locals_.emplace(clause.binding, slot);
+                    store(slot, *scalar, *value);
+                    if (finally_site) exception_handler_ = *finalizing_failure + 1;
+                    if (!statement(nullptr, depth + 1, sealed_statement->child_statement_indices[index + 1]))
+                        return false;
+                    exception_handler_ = enclosing;
+                    locals_ = outer_locals;
+                    if (!terminated_) { jump(active_, *merge); joins = true; }
+                    active_ = *next;
+                }
+                if (finally_site) run_cleanup(*finally_site);
+                blocks_[active_].terminator = {VJ_CPP_TERMINATOR_RETHROW, 0, 0, 0, VJ_CPP_SCALAR_VOID, 0};
+                active_ = *merge;
+                terminated_ = !joins;
+                if (finally_site) {
+                    finally_sites_.pop_back();
+                    if (joins) run_cleanup(*finally_site);
+                }
                 return true;
             }
             case STMT_THROW: {
@@ -1343,51 +1456,81 @@ private:
                     fail("direct CFG defer has no sealed cleanup region");
                     return false;
                 }
-                const auto child_id = sealed_statement->child_statement_indices.front();
-                const auto parent_block = active_;
-                const auto body_block = new_block();
-                if (!body_block) return false;
-                const auto saved_active = active_;
-                const auto saved_terminated = terminated_;
-                active_ = *body_block;
-                terminated_ = false;
-                if (!statement(nullptr, depth + 1, child_id)) return false;
-                // A cleanup block has no enclosing function result.  A body
-                // that reaches its end therefore returns void to the joined
-                // cleanup cursor; awaits and explicit failure keep their own
-                // authenticated terminator.
-                if (!terminated_) {
-                    blocks_[active_].terminator = {
-                        VJ_CPP_TERMINATOR_RETURN, UINT32_MAX, 0, 0,
-                        VJ_CPP_SCALAR_VOID, 0};
-                }
-                active_ = saved_active;
-                terminated_ = saved_terminated;
-                VjCppScalarCfgInstruction registration{};
-                registration.opcode = VJ_CPP_OPCODE_REGISTER_CLEANUP;
-                registration.result = UINT32_MAX;
-                registration.result_type = VJ_CPP_SCALAR_VOID;
                 const auto site = static_cast<std::uint32_t>(std::distance(
                     typed_body_->cleanup_regions.begin(), found));
-                registration.reserved = site;
-                registration.immediate = static_cast<std::int64_t>(*body_block);
-                registration.reserved2 = parent_block;
-                blocks_[active_].instructions.push_back(registration);
-                if (tables_.cleanup_regions.size() <= site) {
-                    tables_.cleanup_regions.resize(
-                        static_cast<std::size_t>(site) + 1,
-                        VjCppScalarCfgCleanupRegion{UINT32_MAX, UINT32_MAX, UINT32_MAX});
-                }
-                tables_.cleanup_regions[site] = {site, *body_block, parent_block};
-                return true;
+                return register_cleanup_body(sealed_statement->child_statement_indices.front(), site, depth);
             }
             default: fail("direct CFG statement kind is not implemented"); return false;
         }
+    }
+    bool has_defer_in(std::uint32_t statement) const {
+        return std::any_of(typed_body_->cleanup_regions.begin(), typed_body_->cleanup_regions.end(),
+            [&](const auto& region) {
+                auto parent = region.parent_statement_index;
+                while (parent != UINT32_MAX && parent != statement) parent = typed_body_->statements[parent].parent_index;
+                return parent == statement;
+            });
+    }
+    std::optional<std::uint32_t> new_scope_cleanup(std::optional<std::uint32_t> child, std::size_t depth,
+                                                   std::uint32_t exception_landing = 0) {
+        const auto next = typed_body_->cleanup_regions.size() + finally_count_++;
+        if (next >= UINT32_MAX) return fail("direct CFG scope cleanup site exceeds ABI limits");
+        const auto site = static_cast<std::uint32_t>(next);
+        return register_cleanup_body(child, site, depth, VJ_CPP_OPCODE_REGISTER_SCOPE_CLEANUP, exception_landing)
+            ? std::optional(site) : std::nullopt;
+    }
+    bool register_cleanup_body(std::optional<std::uint32_t> child, std::uint32_t site, std::size_t depth,
+                               std::uint32_t opcode = VJ_CPP_OPCODE_REGISTER_CLEANUP,
+                               std::uint32_t exception_landing = 0) {
+        const auto parent_block = active_;
+        const auto saved_terminated = terminated_;
+        const auto enclosing = exception_handler_;
+        const auto outer_locals = locals_;
+        const auto outer_sites = finally_sites_;
+        const auto was_lowering_cleanup = lowering_cleanup_;
+        finally_sites_.clear();
+        lowering_cleanup_ = true;
+        exception_handler_ = 0;
+        const auto body = new_block();
+        if (!body) return false;
+        active_ = *body;
+        terminated_ = false;
+        if (child && !statement(nullptr, depth + 1, *child)) return false;
+        if (!terminated_) blocks_[active_].terminator = {
+            VJ_CPP_TERMINATOR_RETURN, UINT32_MAX, 0, 0, VJ_CPP_SCALAR_VOID, 0};
+        active_ = parent_block;
+        terminated_ = saved_terminated;
+        exception_handler_ = enclosing;
+        locals_ = outer_locals;
+        finally_sites_ = outer_sites;
+        lowering_cleanup_ = was_lowering_cleanup;
+        VjCppScalarCfgInstruction registration{};
+        registration.opcode = opcode;
+        registration.result = UINT32_MAX;
+        registration.result_type = VJ_CPP_SCALAR_VOID;
+        registration.reserved = site;
+        registration.immediate = *body;
+        registration.reserved2 = parent_block;
+        registration.right = exception_landing;
+        blocks_[active_].instructions.push_back(registration);
+        if (tables_.cleanup_regions.size() <= site) tables_.cleanup_regions.resize(
+            static_cast<std::size_t>(site) + 1, {UINT32_MAX, UINT32_MAX, UINT32_MAX});
+        tables_.cleanup_regions[site] = {site, *body, parent_block};
+        return true;
+    }
+    void run_cleanup(std::uint32_t site) {
+        VjCppScalarCfgInstruction instruction{};
+        instruction.opcode = VJ_CPP_OPCODE_RUN_CLEANUP;
+        instruction.result = UINT32_MAX;
+        instruction.result_type = VJ_CPP_SCALAR_VOID;
+        instruction.immediate = site;
+        blocks_[active_].instructions.push_back(instruction);
     }
     std::optional<uint32_t> new_block() {
         if (blocks_.size() == UINT32_MAX) return fail("direct CFG block table exceeds ABI limits");
         const auto id = static_cast<uint32_t>(blocks_.size());
         blocks_.emplace_back(memory_);
+        blocks_.back().exception_handler = exception_handler_;
         return id;
     }
     const Symbol* array_append_loop_destination(std::size_t body_id,
@@ -1549,7 +1692,8 @@ private:
                 layouts_ && layouts_->contains(type))
             return VJ_CPP_SCALAR_NULLABLE_HANDLE;
         if (auto primitive = scalar(type)) return primitive;
-        if (!resolved->nullable && (inner->kind == TypeKind::TYPE_BYTES || inner->kind == TypeKind::TYPE_ANY)) return VJ_CPP_SCALAR_HANDLE;
+        if (!resolved->nullable && (inner->kind == TypeKind::TYPE_BYTES || inner->kind == TypeKind::TYPE_ANY ||
+            inner->kind == TypeKind::TYPE_UNION)) return VJ_CPP_SCALAR_HANDLE;
         if (!resolved->nullable && (inner->kind == TypeKind::TYPE_ARRAY || inner->kind == TypeKind::TYPE_STRUCT) && layouts_ && layouts_->contains(type))
             return VJ_CPP_SCALAR_HANDLE;
         return std::nullopt;
@@ -2415,82 +2559,14 @@ private:
     }
     std::optional<uint32_t> convert_checked_value(uint32_t value, const Type* input,
         const ASTCheckedConversion* final_record, const Symbol* storage) {
-        if (!final_record) return value;
-        std::array<const ASTCheckedConversion*, 64> records{};
-        size_t count = 0;
+        std::array<CheckedConversionRecord, 64> records;
+        size_t first = records.size();
         for (auto* record = final_record; record; record = record->previous) {
-            if (count == records.size()) return fail("direct CFG checked conversion chain exceeds limits");
-            records[count++] = record;
+            if (!first) return fail("direct CFG checked conversion chain exceeds limits");
+            records[--first] = {record->kind, record->source_type, record->target_type,
+                record->storage_binding};
         }
-        while (count) {
-            const auto& record = *records[--count];
-            if (!record.source_type || !record.target_type || !same_checked_type(input, record.source_type))
-                return fail("direct CFG checked conversion source mismatch");
-            const auto source = source_type(resolve_type(record.source_type));
-            const auto target = source_type(resolve_type(record.target_type));
-            if (!source || !target) return fail("direct CFG checked conversion type is unresolved");
-            const uint32_t arguments[]{value};
-            std::optional<uint32_t> converted;
-            if (record.kind == ASTCheckedConversionKind::Contextual &&
-                target->type->kind == TypeKind::TYPE_ANY && source->type->kind != TypeKind::TYPE_ANY) {
-                if (!type_identities_) return fail("direct CFG Any boxing lacks checked types");
-                const auto identity = type_identities_->find(resolve_type(record.source_type));
-                if (identity == type_identities_->end()) return fail("direct CFG Any boxing lacks a dynamic type identity");
-                if (value >= tables_.value_type_roots.size()) tables_.value_type_roots.resize(value + 1);
-                if (!tables_.value_type_roots[value]) tables_.value_type_roots[value] = identity->second;
-                converted = publish_checked_root(aggregate_call(static_cast<uint32_t>(AnyOperation::Box), identity->second,
-                    VJ_CPP_SCALAR_HANDLE, arguments, any_runtime_module), record.target_type);
-            } else if (source->type && target->type && source->type->kind == TypeKind::TYPE_INT &&
-                target->type->kind == TypeKind::TYPE_FLOAT &&
-                record.kind == ASTCheckedConversionKind::Contextual) {
-                VjCppScalarCfgInstruction cast{};
-                cast.opcode = VJ_CPP_OPCODE_INT_TO_FLOAT;
-                cast.result_type = VJ_CPP_SCALAR_FLOAT;
-                cast.left = value;
-                converted = emit(cast);
-            } else if (record.kind == ASTCheckedConversionKind::Contextual &&
-                same_representation(record.source_type, record.target_type)) {
-                converted = value;
-            } else if (record.kind == ASTCheckedConversionKind::FlowNarrowing) {
-                if (!storage || record.storage_binding != storage || !same_checked_type(storage->type, record.source_type) ||
-                    !source->nullable || target->nullable)
-                    return fail("direct CFG narrowing lacks matching checked storage evidence");
-                Type inner = *source->type;
-                inner.flags &= ~static_cast<uint32_t>(TypeFlags::TYPE_FLAG_NULLABLE);
-                if (!same_resolved_type(&inner, target->type)) return fail("direct CFG checked narrowing representation is unsupported");
-                const auto identity = optional_identity(record.source_type);
-                const auto result = value_type(record.target_type);
-                if (!identity || !result) return std::nullopt;
-                converted = aggregate_call(static_cast<uint32_t>(OptionalOperation::Unwrap), *identity,
-                    *result, arguments, optional_runtime_module);
-            } else if (record.kind == ASTCheckedConversionKind::Contextual && target->nullable) {
-                const auto identity = optional_identity(record.target_type);
-                if (!identity) return std::nullopt;
-                if (source->type->kind == TypeKind::TYPE_NULL) {
-                    // Canonical absence already has the optional representation.
-                    converted = publish_checked_root(value, record.target_type);
-                } else {
-                    Type inner = *target->type;
-                    inner.flags &= ~static_cast<uint32_t>(TypeFlags::TYPE_FLAG_NULLABLE);
-                    Type supplied = *source->type;
-                    supplied.flags &= ~static_cast<uint32_t>(TypeFlags::TYPE_FLAG_NULLABLE);
-                    if (!same_resolved_type(&inner, &supplied)) return fail("direct CFG checked injection representation is unsupported");
-                    if (source->nullable) {
-                        const auto source_identity = optional_identity(record.source_type);
-                        if (!source_identity || *source_identity != *identity)
-                            return fail("direct CFG checked optional identity mismatch");
-                        converted = value;
-                    } else {
-                        converted = aggregate_call(static_cast<uint32_t>(OptionalOperation::Wrap), *identity,
-                            VJ_CPP_SCALAR_NULLABLE_HANDLE, arguments, optional_runtime_module);
-                    }
-                }
-            } else return fail("direct CFG checked conversion representation is not implemented");
-            if (!converted) return std::nullopt;
-            value = *converted;
-            input = record.target_type;
-        }
-        return value;
+        return convert_checked_value(value, input, std::span(records).subspan(first), storage);
     }
     std::optional<uint32_t> convert_checked_value(uint32_t value, const Type* input,
         std::span<const CheckedConversionRecord> records, const Symbol* storage) {
@@ -2507,8 +2583,6 @@ private:
                 if (!type_identities_) return fail("direct CFG Any boxing lacks checked types");
                 const auto identity = type_identities_->find(resolve_type(record.source_type));
                 if (identity == type_identities_->end()) return fail("direct CFG Any boxing lacks a dynamic type identity");
-                if (value >= tables_.value_type_roots.size()) tables_.value_type_roots.resize(value + 1);
-                if (!tables_.value_type_roots[value]) tables_.value_type_roots[value] = identity->second;
                 converted = publish_checked_root(aggregate_call(static_cast<uint32_t>(AnyOperation::Box), identity->second,
                     VJ_CPP_SCALAR_HANDLE, arguments, any_runtime_module), record.target_type);
             } else if (source->type && target->type && source->type->kind == TypeKind::TYPE_INT &&
@@ -2554,6 +2628,8 @@ private:
                 }
             } else return fail("direct CFG checked conversion representation is not implemented");
             if (!converted) return std::nullopt;
+            if (*converted != value && !publish_checked_root(value, record.source_type))
+                return std::nullopt;
             value = *converted;
             input = record.target_type;
         }
@@ -4398,10 +4474,14 @@ private:
     uint32_t next_local_ = 0;
     const Type* completion_type_ = nullptr;
     uint32_t result_type_ = VJ_CPP_SCALAR_VOID;
-    struct Loop { uint32_t header, exit; };
+    struct Loop { uint32_t header, exit; std::size_t finally_depth; };
     std::pmr::vector<Loop> loops_;
+    std::pmr::vector<std::uint32_t> finally_sites_;
     bool terminated_ = false;
     uint32_t active_ = 0;
+    std::uint32_t exception_handler_ = 0;
+    std::uint32_t finally_count_ = 0;
+    bool lowering_cleanup_ = false;
     std::pmr::vector<uint32_t> value_scalars_;
 };
 

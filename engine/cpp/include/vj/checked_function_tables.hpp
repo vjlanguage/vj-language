@@ -34,7 +34,7 @@ private:
         for (const auto& block : blocks) {
             for (std::uint32_t offset = 0; offset < block.instruction_count; ++offset) {
                 const auto& instruction = instructions[block.first_instruction + offset];
-                if (instruction.opcode == VJ_CPP_OPCODE_REGISTER_CLEANUP)
+                if (registers_checked_cleanup(instruction.opcode))
                     required = std::max(required, static_cast<std::size_t>(instruction.reserved) + 1);
             }
         }
@@ -43,7 +43,7 @@ private:
         for (const auto& block : blocks) {
             for (std::uint32_t offset = 0; offset < block.instruction_count; ++offset) {
                 const auto& instruction = instructions[block.first_instruction + offset];
-                if (instruction.opcode != VJ_CPP_OPCODE_REGISTER_CLEANUP ||
+                if (!registers_checked_cleanup(instruction.opcode) ||
                     instruction.reserved >= output.size()) continue;
                 output[instruction.reserved] = {
                     instruction.reserved, static_cast<std::uint32_t>(instruction.immediate), instruction.reserved2};

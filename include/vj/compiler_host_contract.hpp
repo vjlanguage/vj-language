@@ -23,6 +23,7 @@ inline constexpr std::uint32_t vj_fs_async_host_module = 19;
 inline constexpr std::uint32_t vj_http_router_host_module = 21;
 inline constexpr std::uint32_t vj_gc_host_module = 22;
 inline constexpr std::uint32_t vj_https_host_module = 24;
+inline constexpr std::uint32_t vj_regexp_host_module = 26;
 inline constexpr std::uint32_t vj_core_host_module = 2;
 
 // Compiler capabilities carry exact module ownership. Names are not authority.
@@ -45,12 +46,15 @@ inline constexpr const char* vj_compiler_host_source_owner(std::uint32_t module)
     case vj_http_router_host_module: return "std.httpRouter";
     case vj_gc_host_module: return "std.gc";
     case vj_https_host_module: return "std.https";
+    case vj_regexp_host_module: return "std.regexp";
     default: return nullptr;
     }
 }
 
 // These result identities are shared by semantic publication and host binding.
-enum class VJCompilerHostType : std::uint32_t { String = 1, Bool = 2, Void = 3, NullableString = 4, Int = 5, StringArray = 6, StringPairArray = 7, Bytes = 8, NullableInt = 9, HttpServerConfig = 10, HttpRateLimitDecision = 11, HttpHeader = 12, HttpRequest = 13, HttpMultipartPart = 14, HttpResponse = 15, HttpResponseTask = 16, VoidTask = 17, HttpHandler = 18, FsMetadata = 19, DbDatabase = 20, DbTransaction = 21, DbSqlValue = 22, DbSqlValues = 23, DbRows = 24, DbNullableRows = 25, DbDatabaseTask = 26, DbTransactionTask = 27, DbRowsTask = 28, DbNullableRowsTask = 29, IntTask = 30, NullableIntTask = 31, CryptoSigningKey = 32, CryptoVerificationKey = 33, BoolTask = 34, Any = 35, JsonValue = 36, JsonField = 37, HttpRouteIndex = 38, Float = 39, HttpServerHandle = 40, HttpServerAddress = 41, NullableHttpServerAddress = 42, HttpShutdownResult = 43, TaskHttpServerHandle = 44, TaskHttpShutdownResult = 45 };
+enum class VJCompilerHostType : std::uint32_t { String = 1, Bool = 2, Void = 3, NullableString = 4, Int = 5, StringArray = 6, StringPairArray = 7, Bytes = 8, NullableInt = 9, HttpServerConfig = 10, HttpRateLimitDecision = 11, HttpHeader = 12, HttpRequest = 13, HttpMultipartPart = 14, HttpResponse = 15, HttpResponseTask = 16, VoidTask = 17, HttpHandler = 18, FsMetadata = 19, DbDatabase = 20, DbTransaction = 21, DbSqlValue = 22, DbSqlValues = 23, DbRows = 24, DbNullableRows = 25, DbDatabaseTask = 26, DbTransactionTask = 27, DbRowsTask = 28, DbNullableRowsTask = 29, IntTask = 30, NullableIntTask = 31, CryptoSigningKey = 32, CryptoVerificationKey = 33, BoolTask = 34, Any = 35, JsonValue = 36, JsonField = 37, HttpRouteIndex = 38, Float = 39, HttpServerHandle = 40, HttpServerAddress = 41, NullableHttpServerAddress = 42, HttpShutdownResult = 43, TaskHttpServerHandle = 44, TaskHttpShutdownResult = 45,
+    RegExp = 46, RegExpMatch = 47, NullableRegExpMatch = 48, RegExpCapture = 49,
+    RegExpCaptureArray = 50, RegExpCompilation = 51, IntArray = 52, NullableIntArray = 53 };
 // IDs are stable host ABI identities; compound shapes are edges rather than
 // independent rules in the semantic checker and execution binder.
 enum class VJCompilerHostTypeKind { String, Bool, Void, Int, Bytes, Array, Nullable, Nominal, Task, Function, Enum, Any, Float };
@@ -110,6 +114,14 @@ inline constexpr VJCompilerHostTypeNode vj_compiler_host_type_nodes[]{
     {VJCompilerHostTypeKind::Enum, {}, {}, "std.httpTypes", "ShutdownResult"},
     {VJCompilerHostTypeKind::Task, VJCompilerHostType::HttpServerHandle},
     {VJCompilerHostTypeKind::Task, VJCompilerHostType::HttpShutdownResult},
+    {VJCompilerHostTypeKind::Nominal, {}, {}, "std.regexpTypes", "RegExp", true},
+    {VJCompilerHostTypeKind::Nominal, {}, {}, "std.regexpTypes", "RegExpMatch"},
+    {VJCompilerHostTypeKind::Nullable, VJCompilerHostType::RegExpMatch},
+    {VJCompilerHostTypeKind::Nominal, {}, {}, "std.regexpTypes", "RegExpCapture"},
+    {VJCompilerHostTypeKind::Array, VJCompilerHostType::RegExpCapture},
+    {VJCompilerHostTypeKind::Enum, {}, {}, "std.regexpTypes", "RegExpCompilation"},
+    {VJCompilerHostTypeKind::Array, VJCompilerHostType::Int},
+    {VJCompilerHostTypeKind::Nullable, VJCompilerHostType::IntArray},
 };
 inline constexpr const VJCompilerHostTypeNode* vj_compiler_host_type_node(
     VJCompilerHostType identity) {
@@ -252,6 +264,16 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
             T::Int, {T::HttpRouteIndex, T::String, T::String}, P::SourceIntrinsic},
         {I::HttpRouteResolve, "_vjHttpRouteResolve", vj_http_router_host_module,
             T::Int, {T::HttpRouteIndex, T::String, T::String}, P::SourceIntrinsic},
+        {I::RegExpCompile, "_vjRegExpCompile", vj_regexp_host_module, T::RegExpCompilation,
+            {T::String, T::String}, P::SourceIntrinsic, 2, {T::RegExp}},
+        {I::RegExpExec, "_vjRegExpExec", vj_regexp_host_module, T::NullableRegExpMatch,
+            {T::RegExp, T::String}, P::SourceIntrinsic, 2, {T::RegExpCapture}},
+        {I::RegExpLastIndex, "_vjRegExpLastIndex", vj_regexp_host_module, T::Int,
+            {T::RegExp}, P::SourceIntrinsic},
+        {I::RegExpSetLastIndex, "_vjRegExpSetLastIndex", vj_regexp_host_module, T::Void,
+            {T::RegExp, T::Int}, P::SourceIntrinsic},
+        {I::RegExpSource, "_vjRegExpSource", vj_regexp_host_module, T::String,
+            {T::RegExp}, P::SourceIntrinsic},
         {I::FsEntryDirectory, "_vjFsEntryDirectory", vj_fs_host_module, T::String, {}, P::SourceIntrinsic},
         {I::FsCurrentDirectory, "_vjFsCurrentDirectory", vj_fs_host_module, T::String, {}, P::SourceIntrinsic},
         {I::FsAbsolutePath, "_vjFsAbsolutePath", vj_fs_host_module, T::String, {T::String}, P::SourceIntrinsic},

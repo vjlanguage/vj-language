@@ -46,11 +46,9 @@ class ContentInspection(ContentMetadata):
 # strategy names are focused-test evidence, not selectable production runtimes.
 SOLUTIONS = ("component-runtime",)
 TARGETS = ("linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-aarch64")
-STDLIB_FILES = (
-    "bytes.vj", "clock.vj", "crypto.vj", "cryptoTypes.vj", "datetime.vj",
-    "db.vj", "dbTypes.vj", "env.vj", "fs.vj", "fsTypes.vj", "http.vj",
-    "httpRouter.vj", "httpRouterTypes.vj", "httpTypes.vj", "https.vj", "io.vj",
-    "gc.vj", "json.vj", "jsonValue.vj", "markdown.vj", "result.vj", "string.vj", "task.vj", "url.vj",
+STDLIB_FILES = tuple(
+    entry.removeprefix("std/")
+    for entry in Path(__file__).with_name("public_stdlib.txt").read_text(encoding="utf-8").splitlines()
 )
 
 def content_contract(solution: str, target: str, layout: str) -> ContentContract:

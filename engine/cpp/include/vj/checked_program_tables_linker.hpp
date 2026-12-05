@@ -192,10 +192,19 @@ public:
             layout=*mapped;return true;
         };
         for (auto& instruction : function.instructions) {
+            if (instruction.opcode == VJ_CPP_OPCODE_CATCH_VALUE) {
+                auto diagnostic = static_cast<std::uint32_t>(instruction.immediate);
+                if (!relocate_word(diagnostic)) return false;
+                instruction.immediate = diagnostic;
+            }
             if ((instruction.opcode==VJ_CPP_OPCODE_RECORD_PRIMITIVE ||
                  instruction.opcode==VJ_CPP_OPCODE_ARRAY_PRIMITIVE) &&
                 !relocate_layout(instruction.local_slot)) return false;
             if (instruction.opcode!=VJ_CPP_OPCODE_CALL_HOST) continue;
+            if (instruction.host_module_index == any_runtime_module) {
+                if (!relocate_word(instruction.host_result_type_index)) return false;
+                continue;
+            }
             if (instruction.host_module_index==optional_runtime_module) {
                 if (instruction.host_result_type_index>6) {
                     auto layout=instruction.host_result_type_index-6;

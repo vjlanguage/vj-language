@@ -122,6 +122,10 @@ public:
                     const auto source = entry->result->root_source();
                     if (!enumerate_root_sources(&source, append, &pending, error)) return false;
                 }
+                if (entry->failure_value) {
+                    const auto source = entry->failure_value->root_source();
+                    if (!enumerate_root_sources(&source, append, &pending, error)) return false;
+                }
                 continue;
             }
             const auto* entry = heap.resolve(value, error); if (!entry) return false;

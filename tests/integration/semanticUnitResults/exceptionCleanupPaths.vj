@@ -1,0 +1,144 @@
+import io from "std.io"
+
+func earlyReturn(cleanup: func() -> void) -> int {
+    try {
+        return 42
+    } finally {
+        cleanup()
+    }
+}
+
+func replacementReturn() -> int {
+    try {
+        try {
+            return 1
+        } finally {
+            return 2
+        }
+    } finally {
+        return 3
+    }
+}
+
+func catchAfterCleanupReturn() -> int {
+    mut sequence = 0
+    try {
+        try {
+            try {
+                sequence = 0
+            } finally {
+                return 1
+            }
+        } finally {
+            throw "override"
+        }
+    } catch (caught: string) {
+        if caught != "override" { return -1; }
+        sequence = 1
+    } finally {
+        sequence = sequence * 10 + 2
+    }
+    return sequence
+}
+
+func catchAfterDeferredReturn() -> int {
+    try {
+        defer { throw "deferred"; }
+        try {
+            let noWork = 0
+        } finally {
+            return 1
+        }
+    } catch (caught: string) {
+        if caught == "deferred" { return 2; }
+    }
+    return 3
+}
+
+func main() -> int {
+    mut observed = 0
+    if earlyReturn(() => { observed = 1; }) != 42 || observed != 1 { return 1; }
+    try {
+        try {
+            try {
+                throw "boom"
+            } finally {
+                observed = observed + 1
+            }
+        } finally {
+            observed = observed + 10
+        }
+    } catch (caught: string) {
+        if caught != "boom" { return 2; }
+        observed = observed + 100
+    }
+    if observed != 112 { return 3; }
+    try {
+        try {
+            throw "body failure"
+        } finally {
+            throw "cleanup failure"
+        }
+    } catch (caught: string) {
+        if caught != "cleanup failure" { return 4; }
+    }
+    mut index = 0
+    while index < 4 {
+        index = index + 1
+        try {
+            if index == 1 { continue; }
+            if index == 3 { break; }
+            observed = observed + 1000
+        } finally {
+            observed = observed + 10
+        }
+    }
+    if index != 3 || observed != 1142 { return 5; }
+    mut sequence = 0
+    try {
+        try {
+            return 6
+        } finally {
+            throw "replacement"
+        }
+    } catch (caught: string) {
+        if caught != "replacement" { return 7; }
+        sequence = 1
+    } finally {
+        sequence = sequence * 10 + 2
+    }
+    if sequence != 12 || replacementReturn() != 3 { return 8; }
+    try {
+        sequence = 1
+    } finally {
+        try {
+            sequence = sequence * 10 + 2
+        } finally {
+            sequence = sequence * 10 + 3
+        }
+        sequence = sequence * 10 + 4
+    }
+    if sequence != 1234 { return 9; }
+    try {
+        try {
+            sequence = 1
+        } finally {
+            defer { throw "deferred failure"; }
+            throw "first cleanup failure"
+        }
+    } catch (caught: string) {
+        if caught != "deferred failure" { return 10; }
+        sequence = 2
+    }
+    if sequence != 2 { return 11; }
+    try {
+        defer { throw "try-local defer failure"; }
+        sequence = 3
+    } catch (caught: string) {
+        if caught != "try-local defer failure" { return 12; }
+        sequence = 4
+    }
+    if sequence != 4 || catchAfterCleanupReturn() != 12 || catchAfterDeferredReturn() != 2 { return 13; }
+    io.print("EXCEPTION_CLEANUP_PATHS_OK")
+    return 0
+}

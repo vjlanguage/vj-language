@@ -177,12 +177,14 @@ template<class ValueAllocator>
                 .result_type = static_cast<ScalarType>(block.terminator.result_type),
                 .result_type_index = block.terminator.result_type_index,
             },
+            .exception_handler = block.exception_handler,
         };
         copy.instructions.reserve(block.instruction_count);
         for (std::uint32_t offset = 0; offset < block.instruction_count; ++offset) {
             const auto& instruction = view->instructions[block.first_instruction + offset];
             const bool is_make_closure = instruction.opcode == VJ_CPP_OPCODE_MAKE_CLOSURE;
-            const bool is_register_cleanup = instruction.opcode == VJ_CPP_OPCODE_REGISTER_CLEANUP;
+            const bool is_register_cleanup = registers_checked_cleanup(instruction.opcode);
+            const bool is_run_cleanup = instruction.opcode == VJ_CPP_OPCODE_RUN_CLEANUP;
             if ((instruction.opcode != VJ_CPP_OPCODE_NOT_BOOL && instruction.opcode != VJ_CPP_OPCODE_EQUAL_BOOL &&
                 instruction.opcode != VJ_CPP_OPCODE_FLOAT_CONSTANT &&
                 instruction.opcode != VJ_CPP_OPCODE_ADD_FLOAT &&
@@ -193,8 +195,9 @@ template<class ValueAllocator>
                 instruction.opcode != VJ_CPP_OPCODE_LESS_THAN_FLOAT &&
                 instruction.opcode != VJ_CPP_OPCODE_EQUAL_FLOAT &&
                 instruction.opcode != VJ_CPP_OPCODE_INT_TO_FLOAT &&
-                !(allow_strings && instruction.opcode == VJ_CPP_OPCODE_TASK_CLOSE) &&
-                !is_register_cleanup &&
+                !(allow_strings && (instruction.opcode == VJ_CPP_OPCODE_TASK_CLOSE ||
+                    instruction.opcode == VJ_CPP_OPCODE_CATCH_VALUE)) &&
+                !is_register_cleanup && !is_run_cleanup &&
                 !(allow_strings && (instruction.opcode == VJ_CPP_OPCODE_RECORD_PRIMITIVE ||
                     instruction.opcode == VJ_CPP_OPCODE_ARRAY_PRIMITIVE)) && instruction.opcode > (allow_closures ? VJ_CPP_OPCODE_MAKE_CLOSURE :
                 allow_strings ? VJ_CPP_OPCODE_CALL_INDIRECT : VJ_CPP_OPCODE_HOST_FUNCTION_ID)) ||
@@ -209,6 +212,8 @@ template<class ValueAllocator>
                     instruction.reserved, instruction.reserved2, capture_count)) ||
                 (is_register_cleanup && (instruction.result != UINT32_MAX ||
                     instruction.result_type != VJ_CPP_SCALAR_VOID || instruction.reserved2 == UINT32_MAX ||
+                    (instruction.right && (instruction.opcode != VJ_CPP_OPCODE_REGISTER_SCOPE_CLEANUP ||
+                        instruction.right > topology->size())) ||
                     instruction.immediate < 0 || static_cast<std::uint64_t>(instruction.immediate) > UINT32_MAX ||
                     instruction.first_phi_input != 0 || instruction.phi_input_count != 0 ||
                     instruction.first_call_argument != 0 || instruction.call_argument_count != 0 ||
@@ -216,6 +221,10 @@ template<class ValueAllocator>
                     view->cleanup_regions[instruction.reserved].site_identity != instruction.reserved ||
                     view->cleanup_regions[instruction.reserved].body_block != static_cast<std::uint32_t>(instruction.immediate) ||
                     view->cleanup_regions[instruction.reserved].parent_block != instruction.reserved2)) ||
+                (is_run_cleanup && (instruction.result != UINT32_MAX ||
+                    instruction.result_type != VJ_CPP_SCALAR_VOID || instruction.immediate < 0 ||
+                    instruction.immediate >= view->cleanup_region_count || !view->cleanup_regions ||
+                    view->cleanup_regions[instruction.immediate].site_identity != instruction.immediate)) ||
                 !cfg_valid_slice(instruction.first_phi_input, instruction.phi_input_count,
                              view->phi_input_count) ||
                 !cfg_valid_slice(instruction.first_call_argument, instruction.call_argument_count,
@@ -230,7 +239,7 @@ template<class ValueAllocator>
                 (opcode == Opcode::CallDirect || opcode == Opcode::CallIndirect ||
                  opcode == Opcode::CallHost || is_aggregate_primitive(opcode) || opcode == Opcode::ResumeValue) &&
                 instruction.result_type == VJ_CPP_SCALAR_VOID;
-            const bool metadata_only = opcode == Opcode::RegisterCleanup;
+            const bool metadata_only = is_register_cleanup || is_run_cleanup;
             if (((is_store_local || is_store_global || is_void_result || metadata_only) &&
                  instruction.result != std::numeric_limits<std::uint32_t>::max()) ||
                 (!(is_store_local || is_store_global || is_void_result || metadata_only) &&
@@ -508,12 +517,14 @@ template<class ValueAllocator>
             term.result_type == ScalarType::Void;
         if ((term.kind == TerminatorKind::ConditionalBranch &&
              (term.value >= value_types.size() || value_types[term.value] != ScalarType::Bool)) ||
-            (term.kind != TerminatorKind::Suspend && term.result_type_index != 0) ||
+            (term.kind != TerminatorKind::Suspend && term.kind != TerminatorKind::CatchMatch && term.result_type_index != 0) ||
+            (term.kind == TerminatorKind::CatchMatch && (!term.result_type_index || term.value > 2)) ||
             (term.kind == TerminatorKind::Suspend &&
              (term.value >= value_types.size() || value_types[term.value] != ScalarType::Task ||
               term.first_block >= function.blocks.size() ||
               static_cast<std::uint32_t>(term.result_type) > VJ_CPP_SCALAR_NULLABLE_HANDLE)) ||
-            (term.kind == TerminatorKind::Return &&
+            (term.kind == TerminatorKind::ReturnFromCleanup && !cleanup_blocks[block.id]) ||
+            ((term.kind == TerminatorKind::Return || term.kind == TerminatorKind::ReturnFromCleanup) &&
              (cleanup_return ? false : function.result_type == ScalarType::Void
                   ? term.value != std::numeric_limits<std::uint32_t>::max()
                   : term.value >= value_types.size() ||

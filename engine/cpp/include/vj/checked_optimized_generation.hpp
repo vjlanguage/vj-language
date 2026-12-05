@@ -22,6 +22,7 @@ namespace vj::engine::cpp {
 // until its other program-bound owners have admitted the exact generation.
 class CheckedOptimizedGeneration final {
 public:
+    static constexpr std::size_t maximum_functions=65536;
     struct DerivationPhases final {
         double source_validation_ms=-1;
         double capture_ms=-1;
@@ -479,7 +480,6 @@ public:
         if(!original || !candidate || original->shapes().get()!=candidate->shapes().get()) {
             error="candidate closure map requires the original value authority";return {};
         }
-        constexpr std::size_t maximum_functions=65536;
         if(original->functions().size()>maximum_functions || candidate->functions().size()>maximum_functions){
             error="candidate closure map exceeds function budget";return {};
         }
@@ -500,9 +500,10 @@ public:
                 if(caller>=program.functions_.size()){
                     error="candidate closure caller is outside its function bindings";return false;
                 }
-                auto body=program.executable_body(caller);
+                const auto certificate=program.body_certificate(caller);
+                auto body=std::atomic_load_explicit(&certificate->body,std::memory_order_acquire);
                 if(!body && !program.materialize_deferred_body(caller,error))return false;
-                if(!body)body=program.executable_body(caller);
+                if(!body)body=std::atomic_load_explicit(&certificate->body,std::memory_order_acquire);
                 if(!body){error="candidate closure map has no admitted closure body";return false;}
                 for(std::uint32_t instruction=0;instruction<body->instructions.size();++instruction){
                     if(body->instructions[instruction].opcode!=VJ_CPP_OPCODE_MAKE_CLOSURE)continue;
@@ -521,28 +522,26 @@ public:
         std::pmr::vector<std::uint32_t> candidate_callers{resource};
         {
             DerivationTimer timer(phases?&phases->candidate_caller_index_ms:nullptr);
-            for(const auto& site:candidate->closure_sites()){
+            for(std::uint32_t caller=0;caller<candidate->functions_.size();++caller){
                 if(cancelled()){error="candidate closure map cancelled";return {};}
-                if(site.caller>=candidate->functions_.size()){
-                    error="candidate closure caller is outside its function bindings";return {};
-                }
-                candidate_callers.push_back(site.caller);
-            }
-            for(std::uint32_t caller=0;caller<candidate->call_site_instruction_kinds_.size();++caller){
-                const auto& kinds=candidate->call_site_instruction_kinds_[caller];
-                if(std::find(kinds.begin(),kinds.end(),std::uint8_t{2})!=kinds.end())
+                const auto certificate=candidate->body_certificate(caller);
+                const auto body=std::atomic_load_explicit(&certificate->body,std::memory_order_acquire);
+                // A deferred caller has no site slots until its component
+                // body is published. Include it from the checked source owner.
+                if(body ? std::ranges::any_of(body->instructions,[](const auto& instruction){
+                        return instruction.opcode==VJ_CPP_OPCODE_MAKE_CLOSURE;
+                    }) : candidate->source()->deferred_body_may_create_closure(caller))
                     candidate_callers.push_back(caller);
             }
-            std::ranges::sort(candidate_callers);
-            candidate_callers.erase(std::unique(candidate_callers.begin(),candidate_callers.end()),candidate_callers.end());
         }
         {
             DerivationTimer timer(phases?&phases->candidate_closure_plans_ms:nullptr);
             for(const auto caller:candidate_callers){
                 if(cancelled()){error="candidate closure map cancelled";return {};}
-                auto body=candidate->executable_body(caller);
+                const auto certificate=candidate->body_certificate(caller);
+                auto body=std::atomic_load_explicit(&certificate->body,std::memory_order_acquire);
                 if(!body && !candidate->materialize_deferred_body(caller,error))return {};
-                if(!body)body=candidate->executable_body(caller);
+                if(!body)body=std::atomic_load_explicit(&certificate->body,std::memory_order_acquire);
                 if(!body){error="candidate closure map has no admitted closure body";return {};}
                 for(std::uint32_t instruction=0;instruction<body->instructions.size();++instruction){
                     if(body->instructions[instruction].opcode!=VJ_CPP_OPCODE_MAKE_CLOSURE)continue;
@@ -952,7 +951,7 @@ public:
         std::shared_ptr<ComponentCandidateMemory> memory={},DerivationPhases* phases=nullptr) {
         error.clear();
         if(!original || cancellation.stop_requested()){error="optimized candidate cancelled or missing original";return {};}
-        if(original->functions().size()>65536){error="optimized candidate exceeds function budget";return {};}
+        if(original->functions().size()>maximum_functions){error="optimized candidate exceeds function budget";return {};}
         auto proof=DerivedCandidate::create(std::move(memory));
         proof->original_=std::move(original);
         const auto original_plan_epoch=proof->original_->candidate_plan_invalidation_epoch();

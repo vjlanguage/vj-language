@@ -69,7 +69,8 @@ private:
             f(x.result_type) && f(x.result_type_index);
     }
     template<class F> static bool fields(VjCppScalarCfgBlock& x, F&& f) {
-        return f(x.id) && f(x.first_instruction) && f(x.instruction_count) && fields(x.terminator, f);
+        return f(x.id) && f(x.first_instruction) && f(x.instruction_count) && fields(x.terminator, f) &&
+            f(x.exception_handler);
     }
     template<class F> static bool fields(VjCppScalarCfgFunctionView& x, F&& f) {
         return f(x.value_count) && f(x.local_count) && f(x.entry_block) &&
@@ -88,6 +89,7 @@ private:
         const Limits& limits;
         std::size_t offset = 0, string_bytes = 0;
         std::uint32_t rows = 0, values = 0, locals = 0;
+        bool has_exception_handlers = false;
         template<class T> bool number(T& out) {
             constexpr unsigned width = sizeof(T);
             static_assert(width == 4 || width == 8);
@@ -127,7 +129,13 @@ private:
             if (out) out->reserve(length);
             for (std::uint32_t i = 0; i < length; ++i) {
                 T value{};
-                if (!fields(value, [&](auto& field) { return number(field); })) return false;
+                if constexpr (std::is_same_v<T, VjCppScalarCfgBlock>) {
+                    if (!has_exception_handlers) {
+                        if (!number(value.id) || !number(value.first_instruction) ||
+                            !number(value.instruction_count) ||
+                            !fields(value.terminator, [&](auto& field) { return number(field); })) return false;
+                    } else if (!fields(value, [&](auto& field) { return number(field); })) return false;
+                } else if (!fields(value, [&](auto& field) { return number(field); })) return false;
                 if (out) out->push_back(value);
             }
             return true;
@@ -153,9 +161,10 @@ private:
         if (data.size() > limits.bytes) return reject();
         Reader r{data, limits};
         std::uint32_t magic, version, type_bytes, entry, functions;
-        if (!r.number(magic) || magic != 0x31545056 || !r.number(version) || version != 7 ||
+        if (!r.number(magic) || magic != 0x31545056 || !r.number(version) || (version != 7 && version != 8) ||
             !r.number(type_bytes) || type_bytes > limits.types.bytes || type_bytes > data.size() - r.offset)
             return reject();
+        r.has_exception_handlers = version >= 8;
         if (out) {
             auto types = CheckedTypeGraphCodec::decode(data.subspan(r.offset, type_bytes), limits.types, error, memory);
             if (!types) return false;
@@ -384,7 +393,7 @@ private:
             number(static_cast<std::uint32_t>(sorted.size()));
             for (const auto& [key, value] : sorted) { number(key); number(value); }
         };
-        number(std::uint32_t{0x31545056}); number(std::uint32_t{7});
+        number(std::uint32_t{0x31545056}); number(std::uint32_t{8});
         if (types->size() > UINT32_MAX) { error = "checked type section exceeds wire bounds"; return std::nullopt; }
         number(static_cast<std::uint32_t>(types->size())); raw(*types); number(tables.entry_);
         map(tables.host_nominals_); map(tables.host_signatures_);

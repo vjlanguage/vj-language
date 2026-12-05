@@ -13,6 +13,7 @@ class ValueConstruction;
 class ComponentOwnedValue final {
     friend class ValueConstruction;
     friend class ComponentTaskStore;
+    friend class ComponentJobFrames;
     friend class ComponentHttpValues;
     std::shared_ptr<const CheckedValueLayouts> layouts_;
     std::weak_ptr<const ComponentReferenceOwner> references_;

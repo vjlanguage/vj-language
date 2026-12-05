@@ -11,6 +11,7 @@
 #include "vj/url_runtime.hpp"
 
 #include "vj/component_json.hpp"
+#include "vj/component_regexp.hpp"
 #include "vj/component_value_access.hpp"
 #include "vj/component_filesystem_service.hpp"
 #include "vj/native_filesystem.hpp"
@@ -1064,6 +1065,26 @@ public:
                 Binding{std::move(parameters), *graph.identity(type.children[0]),
                     vj_http_router_host_module, identity == VJCompilerHostIdentity::HttpRouteCompile});
         }
+        for (const auto identity : {VJCompilerHostIdentity::RegExpCompile, VJCompilerHostIdentity::RegExpExec,
+                VJCompilerHostIdentity::RegExpLastIndex, VJCompilerHostIdentity::RegExpSetLastIndex,
+                VJCompilerHostIdentity::RegExpSource}) {
+            const auto ordinal = static_cast<unsigned>(identity);
+            const auto signature = source.host_signature({vj_regexp_host_module, ordinal});
+            if (!signature) continue;
+            const auto& type = graph.nodes()[*signature];
+            const auto* contract = vj_compiler_host_contract(identity);
+            if (type.kind != IR_TYPE_FUNCTION || type.children.size() != contract->arity + 1) {
+                error = "RegExp host requires its admitted signature";
+                return {};
+            }
+            std::vector<std::uint32_t> parameters;
+            for (std::size_t i = 1; i < type.children.size(); ++i)
+                parameters.push_back(*graph.identity(type.children[i]));
+            const bool allocates = identity != VJCompilerHostIdentity::RegExpLastIndex &&
+                identity != VJCompilerHostIdentity::RegExpSetLastIndex;
+            owner->bindings_.emplace(binding_key(vj_regexp_host_module, ordinal),
+                Binding{std::move(parameters), *graph.identity(type.children[0]), vj_regexp_host_module, allocates});
+        }
         for (auto identity : {VJCompilerHostIdentity::FsExistsAsync, VJCompilerHostIdentity::FsIsFileAsync,
                 VJCompilerHostIdentity::FsIsDirectoryAsync, VJCompilerHostIdentity::FsCreateDirectoryAsync,
                 VJCompilerHostIdentity::FsWriteBytesAsync, VJCompilerHostIdentity::FsWritePrivateBytesAsync,
@@ -1574,6 +1595,66 @@ public:
                 return false;
             }
             return publish(op.result, std::span<const std::uint64_t>{}, error);
+        }
+        if (host.module_index == vj_regexp_host_module) {
+            const auto read_scalar = [&](std::size_t index) -> std::optional<std::uint64_t> {
+                const auto slot = expected_body->call_arguments[op.first_call_argument + index].value;
+                const auto words = frame.read(slot, error);
+                if (!error.empty() || words.size() != 1) return {};
+                return words[0];
+            };
+            const auto read_string = [&](std::size_t index) -> std::optional<std::string_view> {
+                const auto value = read_scalar(index);
+                if (!value) return {};
+                return heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), *value}, error);
+            };
+            if (identity == VJCompilerHostIdentity::RegExpCompile) {
+                const auto source = read_string(0);
+                if (!source) return false;
+                const auto flags = read_string(1);
+                if (!flags) return false;
+                std::string compile_error;
+                auto expression = EcmascriptRegExp::compile(*source, *flags, compile_error);
+                const auto& graph = program_->shapes()->graph();
+                const auto& variant = graph.nodes()[binding.result_word - 1];
+                const auto alternative = expression ? 0u : 1u;
+                const auto word = *graph.identity(variant.children[alternative]);
+                const auto value = expression
+                    ? heap_->make_resource(word, std::make_shared<ComponentRegExpResource>(std::move(expression)), error)
+                    : heap_->make_string_owned(word, std::move(compile_error), error);
+                const auto tag = std::bit_cast<std::uint64_t>(variant.variant_tags[alternative]);
+                return value && publish(op.result, std::array{tag, value->payload}, error);
+            }
+            const auto handle = read_scalar(0);
+            if (!handle) return false;
+            const auto native = heap_->resource({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), *handle},
+                binding.parameters[0], error);
+            if (!native) return false;
+            const auto resource = std::dynamic_pointer_cast<ComponentRegExpResource>(native);
+            if (!resource) { error = "RegExp value has the wrong native kind"; return false; }
+            auto& expression = resource->expression();
+            if (identity == VJCompilerHostIdentity::RegExpLastIndex)
+                return publish(op.result, std::array{std::bit_cast<std::uint64_t>(expression.last_index())}, error);
+            if (identity == VJCompilerHostIdentity::RegExpSetLastIndex) {
+                const auto index = read_scalar(1);
+                if (!index) return false;
+                expression.set_last_index(std::bit_cast<std::int64_t>(*index));
+                return publish(op.result, std::span<const std::uint64_t>{}, error);
+            }
+            if (identity == VJCompilerHostIdentity::RegExpSource) {
+                const auto value = heap_->make_string(binding.result_word, expression.source(), error);
+                return value && publish(op.result, std::array{value->payload}, error);
+            }
+            const auto input = read_string(1);
+            if (!input) return false;
+            const auto match = expression.exec(*input, error);
+            if (!error.empty()) return false;
+            const auto output = prepare_regexp_match(*heap_, roots_, binding.result_word, expression, match, error);
+            if (!output || !output->borrow([&](auto words, std::string& detail) {
+                return publish(op.result, words, detail);
+            }, error)) return false;
+            if (expression.tracks_last_index()) expression.set_last_index(match ? match->spans.front()->end : 0);
+            return true;
         }
         if (host.module_index == vj_bytes_host_module) {
             const auto read_bytes = [&](std::size_t index) -> std::optional<std::span<const std::uint8_t>> {

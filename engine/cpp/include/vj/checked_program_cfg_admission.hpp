@@ -250,6 +250,24 @@ template <CfgAdmissionMode mode>
     for (std::size_t index = 0; index < functions.size(); ++index) {
         const auto& anchors = tables.functions_[index];
         const auto& function = functions[index];
+        const auto& graph = tables.checked_types_;
+        for (const auto& block : function.blocks) {
+            const auto& term = block.terminator;
+            if (term.kind == TerminatorKind::CatchMatch &&
+                (graph.identity(term.result_type_index - 1) != std::optional(term.result_type_index))) {
+                error = "catch dispatch lacks a canonical checked type"; return std::nullopt;
+            }
+            for (const auto& op : block.instructions) if (op.opcode == Opcode::CatchValue) {
+                const auto diagnostic = static_cast<std::uint32_t>(op.immediate);
+                if (op.immediate <= 0 || op.immediate > UINT32_MAX ||
+                    graph.identity(diagnostic - 1) != std::optional(diagnostic) ||
+                    graph.nodes()[diagnostic - 1].kind != IR_TYPE_STRING ||
+                    op.result_type == ScalarType::Void || op.result >= anchors.value_type_roots.size() ||
+                    !anchors.value_type_roots[op.result]) {
+                    error = "catch binding lacks an admitted payload or diagnostic shape"; return std::nullopt;
+                }
+            }
+        }
         for (std::size_t value = 0; value < anchors.value_type_roots.size(); ++value) {
             const auto identity = anchors.value_type_roots[value];
             if (identity && checked_type_storage(tables.checked_types_, identity - 1) !=

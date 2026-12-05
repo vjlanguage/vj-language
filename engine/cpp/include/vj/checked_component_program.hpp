@@ -1826,7 +1826,8 @@ private:
                     return false;
                 };
                 if (!validate_operand(instruction.left, "left") ||
-                    !validate_operand(instruction.right, "right")) return false;
+                    (instruction.opcode != VJ_CPP_OPCODE_REGISTER_SCOPE_CLEANUP &&
+                     !validate_operand(instruction.right, "right"))) return false;
             }
             for (const auto& block : body.blocks) {
                 const auto terminator = block.terminator.kind;
@@ -3988,6 +3989,10 @@ public:
         }
         {
             std::unique_lock guard(deferred_body_mutex_);
+            // The runtime's active lowering may be queued on this same pool.
+            if(CompilerPool::on_candidate_worker_task() && deferred_body_building_.contains(function)){
+                error=optional_body_deferred;return false;
+            }
             deferred_body_ready_.wait(guard, [&] {
                 return !deferred_body_building_.contains(function);
             });

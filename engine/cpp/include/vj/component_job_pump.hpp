@@ -433,7 +433,9 @@ public:
                         case ComponentJobFrames::Action::Effect: action=3; break;
                         case ComponentJobFrames::Action::ManagedCall:
                         case ComponentJobFrames::Action::IndirectCall: break;
-                        case ComponentJobFrames::Action::Continue: break;
+                        case ComponentJobFrames::Action::Continue:
+                        case ComponentJobFrames::Action::Raise:
+                        case ComponentJobFrames::Action::RunCleanup: break;
                     }
                     if (action!=UINT32_MAX) runtime_.cost_profile()->record_boundary_action(action,boundary.steps,boundary.function);
                 }

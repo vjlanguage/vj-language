@@ -16,6 +16,7 @@ class PackageSelectionTest(unittest.TestCase):
             for relative in (
                 "scripts/build/release/package_artifacts.sh",
                 "scripts/build/release/stage_manifest.sh",
+                "scripts/build/release/public_stdlib.txt",
                 "scripts/lib/artifacts/require_root.sh",
             ):
                 destination = root / relative

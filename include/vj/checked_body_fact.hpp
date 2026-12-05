@@ -61,6 +61,11 @@ struct CheckedFunctionEntry final {
 // Source pointers remain provenance during migration; child order and the
 // selected expression/declaration fields are sealed into the body product.
 struct CheckedStatementStructure final {
+    struct CatchClause final {
+        const Symbol* binding = nullptr;
+        const Type* type = nullptr;
+        std::string native_type;
+    };
     const ASTStmt* statement = nullptr;
     ASTStmtType kind = ASTStmtType::STMT_EMPTY;
     const ASTExpr* primary_expression = nullptr;
@@ -90,6 +95,9 @@ struct CheckedStatementStructure final {
     bool return_is_workflow_output = false;
     bool return_is_workflow_publish = false;
     bool return_is_workflow_artifact = false;
+    const Type* failure_diagnostic_type = nullptr;
+    std::vector<CatchClause> catch_clauses;
+    bool has_finally = false;
     std::vector<const ASTStmt*> children;
     std::vector<std::uint32_t> child_statement_indices;
 };

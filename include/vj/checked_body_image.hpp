@@ -108,16 +108,24 @@ VJ_BODY_RECORD(Pattern, VJ_BODY_PATTERN)
 VJ_BODY_RECORD(Host, VJ_BODY_HOST)
 #define VJ_BODY_LAMBDA(X) X(ExpressionRef, expression) X(std::uint64_t, source_offset)
 VJ_BODY_RECORD(Lambda, VJ_BODY_LAMBDA)
+#define VJ_BODY_CATCH(X) X(SymbolRef, binding) X(TypeRef, type) X(std::string, native_type)
+VJ_BODY_RECORD(Catch, VJ_BODY_CATCH)
+#define VJ_BODY_TRY(X) \
+    X(StatementRef, statement) X(TypeRef, diagnostic_type) X(bool, has_finally) X(std::vector<Catch>, clauses)
+VJ_BODY_RECORD(Try, VJ_BODY_TRY)
 #define VJ_BODY_IMAGE(X) \
     X(Universe, universe) X(Entry, entry) X(std::vector<Expression>, expressions) \
     X(std::vector<Statement>, statements) X(std::vector<Pattern>, patterns) \
     X(std::vector<CleanupRegion>, cleanup_regions) \
     X(std::vector<ExpressionRef>, expression_order) X(std::vector<TypeRef>, discovery_roots) \
     X(std::vector<SymbolRef>, discovery_bindings) X(std::vector<Host>, hosts) \
-    X(std::vector<ExpressionRef>, callable_uses) X(std::vector<Lambda>, lambdas)
+    X(std::vector<ExpressionRef>, callable_uses) X(std::vector<Lambda>, lambdas) \
+    X(std::vector<Try>, try_regions)
 VJ_BODY_RECORD(Image, VJ_BODY_IMAGE)
 
 #undef VJ_BODY_IMAGE
+#undef VJ_BODY_TRY
+#undef VJ_BODY_CATCH
 #undef VJ_BODY_LAMBDA
 #undef VJ_BODY_HOST
 #undef VJ_BODY_PATTERN

@@ -26,7 +26,7 @@ enum class Opcode : std::uint8_t {
     ResumeValue, CallIndirect, MakeClosure, NotBool, EqualBool, RecordPrimitive,
     ArrayPrimitive, FloatConstant, AddFloat, SubtractFloat, MultiplyFloat,
     DivideFloat, NegateFloat, LessThanFloat, EqualFloat,
-    IntToFloat, RegisterCleanup, TaskClose,
+    IntToFloat, RegisterCleanup, TaskClose, CatchValue, RunCleanup, RegisterScopeCleanup,
 };
 struct PhiInput { std::uint32_t predecessor; std::uint32_t value; };
 struct CallArgument { std::uint32_t value; };
@@ -43,7 +43,9 @@ struct Instruction {
     CandidateVector<CaptureSource> captures;
     CandidateVector<PhiInput> incoming;
 };
-enum class TerminatorKind : std::uint8_t { Branch, ConditionalBranch, Return, Suspend, Failure };
+enum class TerminatorKind : std::uint8_t {
+    Branch, ConditionalBranch, Return, Suspend, Failure, Try, CatchMatch, Rethrow, ReturnFromCleanup,
+};
 struct Terminator {
     TerminatorKind kind; std::uint32_t value = 0, first_block = 0, second_block = 0;
     ScalarType result_type = ScalarType::Void; std::uint32_t result_type_index = 0;
@@ -53,6 +55,7 @@ struct CfgBlock {
     std::uint32_t id;
     CandidateVector<Instruction> instructions;
     Terminator terminator;
+    std::uint32_t exception_handler = 0;
 };
 struct Parameter { std::uint32_t value; ScalarType type; std::uint32_t local_slot = 0; };
 struct Function {
@@ -85,7 +88,7 @@ using FunctionRows = Function::CandidateVector<Function>;
     for (const auto& source_block : source.blocks) {
         CfgBlock block{source_block.id,
             CfgBlock::CandidateVector<Instruction>{ComponentCandidateAllocator<Instruction>{memory}},
-            source_block.terminator};
+            source_block.terminator, source_block.exception_handler};
         block.instructions.reserve(source_block.instructions.size());
         for (const auto& source_instruction : source_block.instructions) {
             Instruction instruction{source_instruction.opcode, source_instruction.result,

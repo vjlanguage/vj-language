@@ -43,7 +43,7 @@ namespace vj::engine::cpp {
     enter(function.entry_block);
     while (!pending.empty()) {
         auto& frame = pending.back();
-        if (frame.second == 2) { pending.pop_back(); continue; }
+        if (frame.second == topology.successors(frame.first).size()) { pending.pop_back(); continue; }
         const auto next = topology.successors(frame.first)[frame.second++];
         if (next == absent || semi[next]) continue;
         parent[next] = frame.first; enter(next);
@@ -161,13 +161,14 @@ namespace vj::engine::cpp {
                 case Opcode::StringConstant:
                 case Opcode::FunctionId: case Opcode::HostFunctionId: case Opcode::LoadLocal:
                 case Opcode::LoadGlobal: case Opcode::ResumeValue: case Opcode::MakeClosure:
-                case Opcode::RegisterCleanup: break;
+                case Opcode::RegisterCleanup: case Opcode::RegisterScopeCleanup:
+                case Opcode::CatchValue: case Opcode::RunCleanup: break;
                 default: return reject();
             }
         }
         const auto& term = block.terminator;
         if ((term.kind == TerminatorKind::ConditionalBranch || term.kind == TerminatorKind::Suspend ||
-             term.kind == TerminatorKind::Failure ||
+             term.kind == TerminatorKind::Failure || term.kind == TerminatorKind::ReturnFromCleanup ||
              (term.kind == TerminatorKind::Return && function.result_type != ScalarType::Void)) &&
             !available(term.value, block.id, block.instructions.size())) return reject();
     }

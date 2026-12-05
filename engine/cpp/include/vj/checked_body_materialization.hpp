@@ -312,6 +312,14 @@ inline std::shared_ptr<const CheckedTypedBody> materialize_checked_package_body(
         indices(p.elements, out.variant_element_indices); indices(p.field_patterns, out.variant_field_pattern_indices);
         out.variant_field_names = p.field_names; body->patterns.push_back(std::move(out));
     }
+    for (const auto& region : image->try_regions) {
+        auto& structure = body->statement_structures[region.statement.value];
+        if (structure.kind != ASTStmtType::STMT_TRY) return fail("package try region has a different statement owner");
+        structure.failure_diagnostic_type = type(region.diagnostic_type);
+        structure.has_finally = region.has_finally;
+        for (const auto& clause : region.clauses)
+            structure.catch_clauses.push_back({symbol(clause.binding), type(clause.type), clause.native_type});
+    }
     indices(image->expression_order, body->expression_order_indices);
     for (const auto ref : image->discovery_roots) body->discovery_roots.push_back(type(ref));
     for (const auto ref : image->discovery_bindings) body->discovery_bindings.push_back(symbol(ref));

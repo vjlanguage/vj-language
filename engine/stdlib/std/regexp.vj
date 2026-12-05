@@ -1,0 +1,34 @@
+import { RegExp, RegExpMatch, RegExpCompilation } from "std.regexpTypes"
+export { RegExp, RegExpCapture, RegExpMatch } from "std.regexpTypes"
+import { compile as compileHost, exec as execHost, lastIndex as lastIndexHost,
+         setLastIndex as setLastIndexHost, source as sourceHost } from "intrinsic.regexp"
+
+/// Compile an ECMAScript pattern and flags. Invalid syntax throws a string.
+export func compile(source: string, flags: string) -> RegExp {
+    match compileHost(source, flags) {
+        RegExpCompilation::Compiled(expression) => { return expression; },
+        RegExpCompilation::Invalid(message) => { throw message; },
+    }
+}
+
+/// Match against the input. Global and sticky expressions update lastIndex.
+/// Positions are UTF-16 code unit offsets. When a match or capture splits a
+/// surrogate pair, codeUnits preserves the exact text and the display string
+/// uses U+FFFD for each isolated surrogate.
+export func exec(expression: RegExp, input: string) -> RegExpMatch? {
+    return execHost(expression, input)
+}
+
+/// Get the lastIndex shared by all references to this expression.
+export func lastIndex(expression: RegExp) -> int {
+    return lastIndexHost(expression)
+}
+
+export func setLastIndex(expression: RegExp, index: int) -> void {
+    setLastIndexHost(expression, index)
+}
+
+/// Return the escaped source used by the ECMAScript source property.
+export func source(expression: RegExp) -> string {
+    return sourceHost(expression)
+}

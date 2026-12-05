@@ -18,6 +18,11 @@ class ComponentTaskStore final : public std::enable_shared_from_this<ComponentTa
 public:
     enum class State { Pending, Fulfilled, Rejected, Cancelled };
     enum class FailureKind { None, Execution, OutOfMemory };
+    struct Failure final {
+        FailureKind kind = FailureKind::Execution;
+        std::string diagnostic;
+        std::shared_ptr<ComponentOwnedValue> value;
+    };
     // Logical creation provenance only. Physical retirement remains with the
     // producer/native owner; scopes contain no managed values or callbacks.
     class CancellationScope final {
@@ -83,6 +88,11 @@ public:
             error.clear();auto store=owner(error);
             return store && store->settle(task_,nullptr,State::Rejected,{},error,&diagnostic,FailureKind::Execution);
         }
+        bool reject_failure(Failure failure, std::string& error) {
+            error.clear(); auto store = owner(error);
+            return store && store->settle(task_, nullptr, State::Rejected, {}, error,
+                &failure.diagnostic, failure.kind, std::move(failure.value));
+        }
         bool reject_out_of_memory(std::string& error) {
             error.clear();auto store=owner(error);
             return store && store->settle(task_,nullptr,State::Rejected,{},error,nullptr,FailureKind::OutOfMemory);
@@ -100,6 +110,7 @@ private:
         State state = State::Pending;
         FailureKind failure = FailureKind::None;
         std::unique_ptr<ComponentOwnedValue> result;
+        std::shared_ptr<ComponentOwnedValue> failure_value;
         std::string diagnostic;
         std::vector<std::weak_ptr<ComponentReadyQueue::Token>> waiters;
         Entry(std::uint32_t shape, const Scope& scope) noexcept : shape(shape), scope(scope) {}
@@ -140,13 +151,18 @@ private:
         return &*slot.entry;
     }
     bool settle(VjValue task, ValueConstruction* value, State state,
-        std::string_view diagnostic, std::string& error,std::string* owned_diagnostic=nullptr,FailureKind failure=FailureKind::Execution) {
+        std::string_view diagnostic, std::string& error, std::string* owned_diagnostic=nullptr,
+        FailureKind failure=FailureKind::Execution, std::shared_ptr<ComponentOwnedValue> failure_value={}) {
         if (!enter(error)) return false;
         auto authority = references_.lock();
         if (!authority) { error = "Task reference authority has expired"; return false; }
         Busy guard(busy_);
         auto* entry = resolve(task, error); if (!entry) return false;
         if (entry->state != State::Pending) { error = "Task is already settled"; return false; }
+        if (failure_value && !failure_value->belongs_to(*shapes_, *authority,
+                *failure_value->layouts_->graph().identity(failure_value->shape_))) {
+            error = "Task rejection crosses canonical reference owners"; return false;
+        }
         if (state == State::Fulfilled) {
             const auto completion = *shapes_->graph().identity(shapes_->graph().nodes()[entry->shape].children[0]);
             if (!value || !value->belongs_to(*shapes_, *authority, completion)) {
@@ -170,6 +186,7 @@ private:
                 else{std::string pending(diagnostic);entry->diagnostic.swap(pending);}
             }
             entry->failure=failure;
+            entry->failure_value=std::move(failure_value);
         }
         entry->state = state;
         for (auto& waiter : entry->waiters) if (auto token = waiter.lock()) token->notify();
@@ -327,6 +344,12 @@ public:
     std::optional<FailureKind> failure_kind(VjValue task,std::string& error) const {
         error.clear();if(!enter(error))return {};const auto* entry=resolve(task,error);if(!entry)return {};
         return entry->failure;
+    }
+    std::optional<Failure> rejection(VjValue task, std::string& error) const {
+        error.clear(); if (!enter(error)) return {};
+        const auto* entry = resolve(task, error); if (!entry) return {};
+        if (entry->state != State::Rejected) { error = "Task does not have a rejection"; return {}; }
+        return Failure{entry->failure, entry->diagnostic, entry->failure_value};
     }
     std::optional<std::string> diagnostic(VjValue task, std::string& error) const {
         error.clear(); if (!enter(error)) return {}; const auto* entry = resolve(task, error);

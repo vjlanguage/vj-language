@@ -234,6 +234,17 @@ inline bool validate(const Image& image, const Schema& schema, std::string& erro
             (s.has_conditional_binding && s.conditional_binding.empty())) return fail("body image statement shape");
         for (auto r : s.children) if (r.empty()) return fail("body image absent child statement");
     }
+    std::uint32_t previous_try = UINT32_MAX;
+    for (const auto& region : image.try_regions) {
+        if (region.statement.empty() || region.diagnostic_type.empty() ||
+            (previous_try != UINT32_MAX && region.statement.value <= previous_try) ||
+            image.statements[region.statement.value].children.size() !=
+                1 + region.clauses.size() + region.has_finally)
+            return fail("body image try region shape");
+        for (const auto& clause : region.clauses)
+            if (clause.binding.empty() || clause.type.empty()) return fail("body image catch binding shape");
+        previous_try = region.statement.value;
+    }
     std::vector<std::uint32_t> cleanup_owners;
     cleanup_owners.reserve(image.cleanup_regions.size());
     for (const auto& region : image.cleanup_regions) {
@@ -322,7 +333,7 @@ inline std::optional<std::vector<std::uint8_t>> encode(const Image& image, const
     if (!validate(image, schema, error)) return std::nullopt;
     detail::Writer writer;
     for (auto c : detail::magic) writer.byte(c);
-    writer.field(std::uint32_t{4}); writer.field(image);
+    writer.field(std::uint32_t{5}); writer.field(image);
     if (!writer.good) { error = "body image wire size limit"; return std::nullopt; }
     return std::move(writer.bytes);
 }
@@ -338,7 +349,7 @@ inline std::optional<Image> read_image(Reader& reader, const Universe& expected,
     }
     std::uint32_t version = 0; reader.field(version);
     Image image; reader.field(image.universe);
-    if (!reader.good || (version != 1 && version != 2 && version != 3 && version != 4) || image.universe != expected) {
+    if (!reader.good || version < 1 || version > 5 || image.universe != expected) {
         error = "body image version or authenticated universe mismatch"; return std::nullopt;
     }
     reader.field(image.entry);
@@ -383,6 +394,11 @@ inline std::optional<Image> read_image(Reader& reader, const Universe& expected,
         reader.field(image.statements); reader.field(image.patterns); reader.field(image.cleanup_regions);
         reader.field(image.expression_order); reader.field(image.discovery_roots); reader.field(image.discovery_bindings);
         reader.field(image.hosts); reader.field(image.callable_uses); reader.field(image.lambdas);
+    } else if (version == 4) {
+        reader.field(image.expressions); reader.field(image.statements); reader.field(image.patterns);
+        reader.field(image.cleanup_regions); reader.field(image.expression_order); reader.field(image.discovery_roots);
+        reader.field(image.discovery_bindings); reader.field(image.hosts); reader.field(image.callable_uses);
+        reader.field(image.lambdas);
     } else {
         std::apply([&](auto& universe, auto& entry, auto&... members) {
             (void)universe; (void)entry; (reader.field(members), ...);
@@ -396,7 +412,7 @@ inline std::optional<Image> read_image(Reader& reader, const Universe& expected,
 }
 inline void write_image(Writer& writer, const Image& image) {
     for (auto c : magic) writer.byte(c);
-    writer.field(std::uint32_t{4}); writer.field(image);
+    writer.field(std::uint32_t{5}); writer.field(image);
 }
 } // namespace detail
 

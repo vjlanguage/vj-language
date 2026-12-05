@@ -24,6 +24,11 @@ CASES = {
     'importedNamespaceReceiver': 'IMPORTED_RECEIVER_6',
     'importedBodyTypeAnnotations': '1',
     'enumPayloadSealing': 'ENUM_PAYLOAD_52',
+    'optionalRecordStorage': 'OPTIONAL_RECORD_1236',
+    'optionalRecordLookup': 'OPTIONAL_LOOKUP_root_missing',
+    'taskRejectionCatch': 'TASK_REJECTION_CATCH_OK',
+    'exceptionCleanupPaths': 'EXCEPTION_CLEANUP_PATHS_OK',
+    'exceptionCleanupRoots': 'EXCEPTION_CLEANUP_ROOTS_OK',
     'repeatedDiscardInitializers': ['DISCARD_1', 'DISCARD_2', 'DISCARDS_DONE'],
     'siblingImplicitReceiver': 'SIBLING_RECEIVER_41',
     'receiverEvaluationOrder': ['RECEIVER_EVALUATED', 'ARGUMENT_EVALUATED', 'RECEIVER_ORDER_41'],
@@ -63,28 +68,23 @@ NEGATIVE_DIAGNOSTICS = {
 def negative_output_matches(name, stdout, stderr):
     """Require the owning semantic diagnostic and no user-visible effects."""
     return (NEGATIVE_DIAGNOSTICS[name] in stderr.lower()
-            and stdout.splitlines() == ['Phase 1: Parsing source file...'])
+            and stdout.splitlines() == [])
 
 
-def expected_output(label, marker, artifact, backend):
+def expected_output(label, marker, artifact):
     effects = [marker] if isinstance(marker, str) else marker
     if label == 'check':
-        return ['Phase 1: Parsing source file...']
-    if label == 'run-source':
-        return ['Phase 1: Parsing source file...',
-                'Phase 3: Executing checked source CFG with selected C++ backend...',
-                '  - C++ execution backend: ' + backend, *effects]
-    if label == 'run-artifact':
-        return ['=== VJ Run ===', '  Checked artifact: ' + str(artifact),
-                '  - C++ execution backend: ' + backend, *effects]
+        return []
+    if label in ('run-source', 'run-artifact'):
+        return effects
     if label == 'build':
-        return ['Phase 1: Parsing source file...', '=== Build Succeeded ===',
+        return ['=== Build Succeeded ===',
                 '  Checked program: ' + str(artifact)]
     raise ValueError('Unknown verification command')
 
 
-def output_matches(stdout, label, marker, artifact, backend):
-    return stdout.splitlines() == expected_output(label, marker, artifact, backend)
+def output_matches(stdout, label, marker, artifact):
+    return stdout.splitlines() == expected_output(label, marker, artifact)
 
 
 def command(argv, root, name, environment):
@@ -133,7 +133,6 @@ def main():
     environment = {key: value for key, value in os.environ.items() if key in ('HOME', 'USER', 'LOGNAME', 'TMPDIR')}
     environment['PATH'] = '/usr/bin:/bin:/usr/sbin:/sbin'
     info = json.loads(subprocess.check_output([str(args.vj), 'build-info'], env=environment, text=True))
-    backend = info['executionSolution']
     (args.evidence / 'build-info.json').write_text(json.dumps(info, indent=2) + '\n')
     results = []
     for name, marker in CASES.items():
@@ -156,7 +155,7 @@ def main():
             correct_exit = record.get('exitCode') == 0 if marker is not None else record.get('exitCode', 0) != 0
             passed = record['passed'] and correct_exit and 'FORBIDDEN_UNIT_EFFECT' not in stdout
             if marker is not None:
-                passed = passed and output_matches(stdout, label, marker, artifact, backend)
+                passed = passed and output_matches(stdout, label, marker, artifact)
                 if label == 'build' and passed:
                     artifact_sha = digest(artifact)
                     (root / 'artifact-identity.json').write_text(json.dumps({'path': str(artifact),

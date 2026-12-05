@@ -1,0 +1,60 @@
+import db from "std.db"
+import io from "std.io"
+import strings from "std.string"
+
+struct Failure { code: int, detail: string }
+
+func throwRecord() -> int {
+    throw Failure { code: 41, detail: "original" }
+}
+
+async func throwAfterDatabase(database: db.Database) -> int {
+    let _ = await db.execute(database, "CREATE TABLE items (value INTEGER)", [])
+    defer await db.execute(database, "INSERT INTO items VALUES (23)", [])
+    return throwRecord()
+}
+
+func caughtCall() -> int {
+    try {
+        return throwRecord()
+    } catch (wrong: string) {
+        return -1
+    } catch (caught: Failure) {
+        if caught.detail == "original" { return caught.code; }
+        return -2
+    }
+}
+
+async func main() -> int {
+    if caughtCall() != 41 { return 1; }
+    let database = await db.open("sqlite::memory:")
+    defer await db.close(database)
+    let rejected = throwAfterDatabase(database)
+    mut caughtCode = 0
+    try {
+        let _ = await rejected
+        return 2
+    } catch (caught: Failure) {
+        caughtCode = caught.code
+    }
+    if caughtCode != 41 { return 3; }
+    try {
+        let _ = await rejected
+        return 4
+    } catch (caught) {
+        let original = caught as Failure
+        if original.detail != "original" { return 5; }
+    }
+    mut nativeReason = ""
+    try {
+        let _ = await db.execute(database, "INSERT INTO missingTable VALUES (1)", [])
+        return 6
+    } catch (caught: string) {
+        nativeReason = caught
+    }
+    if !strings.contains(nativeReason, "missingTable") { return 7; }
+    let rows = await db.query(database, "SELECT value FROM items", [])
+    if rows.length != 1 { return 8; }
+    io.print("TASK_REJECTION_CATCH_OK")
+    return 0
+}

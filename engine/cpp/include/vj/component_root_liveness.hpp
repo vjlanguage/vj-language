@@ -85,9 +85,9 @@ struct ComponentRootLiveness final {
             case VJ_CPP_OPCODE_STRING_CONSTANT:
             case VJ_CPP_OPCODE_FUNCTION_ID:case VJ_CPP_OPCODE_HOST_FUNCTION_ID:case VJ_CPP_OPCODE_LOAD_GLOBAL:
             case VJ_CPP_OPCODE_RESUME_VALUE:case VJ_CPP_OPCODE_PHI:
-            case VJ_CPP_OPCODE_REGISTER_CLEANUP:
-                // Registration carries only authenticated control metadata;
-                // it defines and consumes no value or local slot.
+            case VJ_CPP_OPCODE_REGISTER_CLEANUP:case VJ_CPP_OPCODE_REGISTER_SCOPE_CLEANUP:
+            case VJ_CPP_OPCODE_RUN_CLEANUP:
+            case VJ_CPP_OPCODE_CATCH_VALUE:
                 break;
             default:error="component root dataflow encountered an unsupported admitted opcode";return false;
             }
@@ -95,7 +95,8 @@ struct ComponentRootLiveness final {
             return true;
         };
         const auto terminal=[&](const VjCppScalarCfgTerminator& term,auto&& use){
-            if((term.kind==VJ_CPP_TERMINATOR_RETURN || term.kind==VJ_CPP_TERMINATOR_FAILURE || term.kind==VJ_CPP_TERMINATOR_SUSPEND ||
+            if((term.kind==VJ_CPP_TERMINATOR_RETURN || term.kind==VJ_CPP_TERMINATOR_RETURN_FROM_CLEANUP ||
+                term.kind==VJ_CPP_TERMINATOR_FAILURE || term.kind==VJ_CPP_TERMINATOR_SUSPEND ||
                 term.kind==VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH) && term.value<values)use(term.value);
         };
         CandidateVector<RootLiveSet> uses{ComponentCandidateAllocator<RootLiveSet>{memory}},
@@ -139,6 +140,10 @@ struct ComponentRootLiveness final {
             for (const auto target : topology->successors(body.blocks[b].id))
                 if (target != CheckedCfgTopology::absent) visit(target);
         };
+        const auto exceptional_roots = [&](std::size_t block) -> const RootLiveSet* {
+            const auto target = body.blocks[block].exception_handler;
+            return target ? &in[topology->position(target - 1)] : nullptr;
+        };
         CandidateDeque<std::size_t> work{ComponentCandidateAllocator<std::size_t>{memory}};
         CandidateVector<std::uint8_t> queued(count, 0,
             ComponentCandidateAllocator<std::uint8_t>{memory});
@@ -158,6 +163,7 @@ struct ComponentRootLiveness final {
             });
             RootLiveSet input(width,local_slot(count * 4 + 2), memory);
             input.transfer(uses[b],next,defs[b]);
+            if (const auto* exceptional = exceptional_roots(b)) input.merge(*exceptional);
             if(input==in[b] && next==out[b]) continue;
             in[b].assign_from(input);
             out[b].assign_from(next);
@@ -183,7 +189,7 @@ struct ComponentRootLiveness final {
             for (const auto& block : body.blocks) {
                 for (std::uint32_t offset = 0; offset < block.instruction_count; ++offset) {
                     const auto& instruction = body.instructions[block.first_instruction + offset];
-                    if (instruction.opcode == VJ_CPP_OPCODE_REGISTER_CLEANUP)
+                    if (registers_checked_cleanup(instruction.opcode))
                         required = std::max(required, static_cast<std::size_t>(instruction.reserved) + 1);
                 }
             }
@@ -192,7 +198,7 @@ struct ComponentRootLiveness final {
             for (const auto& block : body.blocks) {
                 for (std::uint32_t offset = 0; offset < block.instruction_count; ++offset) {
                     const auto& instruction = body.instructions[block.first_instruction + offset];
-                    if (instruction.opcode != VJ_CPP_OPCODE_REGISTER_CLEANUP ||
+                    if (!registers_checked_cleanup(instruction.opcode) ||
                         instruction.reserved >= derived_cleanup_regions.size()) continue;
                     derived_cleanup_regions[instruction.reserved] = {
                         instruction.reserved, static_cast<std::uint32_t>(instruction.immediate),
@@ -280,11 +286,13 @@ struct ComponentRootLiveness final {
             live.assign_from(out[b]);
             terminal(block.terminator,[&](unsigned slot){if(tracked(slot))live[slot]=true;});
             points.back().assign_from(live);
+            const auto* exceptional = exceptional_roots(b);
             for(unsigned i=block.instruction_count;i-->0;){
                 const auto define=[&](unsigned slot){if(tracked(slot))live[slot]=false;};
                 const auto use=[&](unsigned slot){if(tracked(slot))live[slot]=true;};
                 if (!visit_facts(body.instructions[block.first_instruction+i],use,define)) return {};
-                    points[i].assign_from(live);
+                points[i].assign_from(live);
+                if (exceptional) points[i].merge(*exceptional);
             }
             std::size_t incoming_index = incoming_offsets[b];
             successors(b,[&](unsigned target){

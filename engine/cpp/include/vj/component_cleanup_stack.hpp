@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <new>
@@ -25,6 +26,8 @@ public:
         std::uint32_t parent_block = UINT32_MAX;
         bool asynchronous = false;
         std::uint64_t registration = UINT64_MAX;
+        bool lexical_scope = false;
+        std::uint32_t exception_landing = 0;
     };
 
     enum class State { Open, Unwinding, Settled, Failed };
@@ -35,6 +38,20 @@ private:
     bool cancellation_requested_ = false;
     bool cancellation_masked_ = false;
     std::uint64_t next_registration_ = 0;
+    struct Unwind final {
+        std::optional<std::size_t> scoped_floor;
+        std::uint64_t active_registration;
+        std::uint32_t exception_origin;
+        std::uint32_t exception_landing;
+    };
+    std::optional<Unwind> unwind_;
+    std::vector<Unwind> suspended_;
+
+    auto active_position() const noexcept {
+        return std::find_if(regions_.cbegin(), regions_.cend(), [&](const auto& region) {
+            return region.registration == unwind_->active_registration;
+        });
+    }
 
 public:
     [[nodiscard]] State state() const noexcept { return state_; }
@@ -45,9 +62,21 @@ public:
         return cancellation_masked_;
     }
     [[nodiscard]] bool empty() const noexcept { return regions_.empty(); }
+    [[nodiscard]] std::optional<std::uint32_t> innermost_scope() const noexcept {
+        const auto found = std::find_if(regions_.rbegin(), regions_.rend(),
+            [](const auto& region) { return region.lexical_scope; });
+        return found == regions_.rend() ? std::nullopt : std::optional(found->identity);
+    }
+    [[nodiscard]] std::uint32_t exception_origin() const noexcept {
+        return unwind_ ? unwind_->exception_origin : UINT32_MAX;
+    }
+    [[nodiscard]] std::uint32_t exception_landing() const noexcept {
+        return unwind_ ? unwind_->exception_landing : 0;
+    }
     [[nodiscard]] std::optional<Region> active_region() const noexcept {
-        if (state_ != State::Unwinding || regions_.empty()) return std::nullopt;
-        return regions_.back();
+        if (!unwind_) return std::nullopt;
+        const auto active = active_position();
+        return active == regions_.cend() ? std::nullopt : std::optional(*active);
     }
     template<class Visitor>
     void for_each_region(Visitor&& visitor) const {
@@ -56,7 +85,7 @@ public:
 
     bool register_region(Region region, std::string& error) {
         error.clear();
-        if (state_ != State::Open) {
+        if (state_ != State::Open && state_ != State::Unwinding) {
             error = "cleanup registration requires an open cleanup scope";
             return false;
         }
@@ -95,13 +124,32 @@ public:
     std::optional<Region> begin_unwind(std::string& error) {
         error.clear();
         if (state_ == State::Failed || state_ == State::Settled) return std::nullopt;
-        if (state_ == State::Open) state_ = State::Unwinding;
+        if (unwind_) return active_region();
         if (regions_.empty()) {
             state_ = State::Settled;
             return std::nullopt;
         }
         cancellation_masked_ = true;
+        state_ = State::Unwinding;
+        unwind_ = Unwind{std::nullopt, regions_.back().registration, regions_.back().parent_block, 0};
         return regions_.back();
+    }
+    std::optional<Region> begin_scoped_unwind(std::uint32_t site, std::string& error) {
+        error.clear();
+        if (state_ == State::Open || state_ == State::Unwinding) {
+            const auto floor = unwind_ ? static_cast<std::size_t>(active_position() - regions_.cbegin()) + 1 : 0;
+            for (auto index = regions_.size(); index > floor; --index) {
+                if (regions_[index - 1].identity != site) continue;
+                if (unwind_) suspended_.push_back(*unwind_);
+                const auto& scope = regions_[index - 1];
+                unwind_ = Unwind{index - 1, regions_.back().registration, scope.parent_block, scope.exception_landing};
+                state_ = State::Unwinding;
+                cancellation_masked_ = true;
+                return regions_.back();
+            }
+        }
+        error = "checked scope cleanup requires its active registration";
+        return std::nullopt;
     }
 
     // The caller must invoke this only after the returned region has reached a
@@ -110,22 +158,30 @@ public:
                                           std::uint64_t expected_registration,
                                           std::string& error) {
         error.clear();
-        if (state_ != State::Unwinding || regions_.empty()) {
+        if (state_ != State::Unwinding || !unwind_) {
             error = "cleanup completion has no active unwind region";
             return std::nullopt;
         }
-        if (regions_.back().identity != expected_identity ||
-            regions_.back().registration != expected_registration) {
+        const auto active = active_position();
+        if (active == regions_.cend() || active->identity != expected_identity ||
+            active->registration != expected_registration) {
             error = "cleanup completion does not match the active unwind region";
             return std::nullopt;
         }
-        regions_.pop_back();
-        if (regions_.empty()) {
-            state_ = State::Settled;
-            cancellation_masked_ = false;
+        regions_.erase(active);
+        if (regions_.size() > unwind_->scoped_floor.value_or(0)) {
+            unwind_->active_registration = regions_.back().registration;
+            return regions_.back();
+        }
+        if (!suspended_.empty()) {
+            unwind_ = suspended_.back();
+            suspended_.pop_back();
             return std::nullopt;
         }
-        return regions_.back();
+        state_ = unwind_->scoped_floor ? State::Open : State::Settled;
+        cancellation_masked_ = false;
+        unwind_.reset();
+        return std::nullopt;
     }
 
     bool fail(std::string& error) {
@@ -135,6 +191,8 @@ public:
             return false;
         }
         state_ = State::Failed;
+        unwind_.reset();
+        suspended_.clear();
         cancellation_masked_ = false;
         return true;
     }
@@ -145,6 +203,8 @@ public:
             return false;
         }
         regions_.clear();
+        unwind_.reset();
+        suspended_.clear();
         state_ = State::Failed;
         cancellation_masked_ = false;
         return true;

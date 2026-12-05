@@ -365,6 +365,7 @@ for target in "${targets[@]}"; do
         cp -R "docs/$document_dir" "$bundle_root/docs/$document_dir"
     done
     cp "${release_metadata[@]}" "$bundle_root/"
+    cp "$repo_root/src/vendor/quickjs-regexp/LICENSE" "$bundle_root/LICENSE.quickjs-regexp"
 
     if [[ "$target" == macos-* ]]; then
         codesign_identity="${VJ_RELEASE_CODESIGN_IDENTITY:--}"

@@ -506,7 +506,7 @@ struct CheckedTypeTransferResult {
         std::pmr::vector<std::uint8_t> ordinary_incoming(functions[f].blocks.size(), scratch);
         std::pmr::vector<bool> cleanup_blocks(functions[f].blocks.size(), false, scratch);
         for (const auto& registration_block : functions[f].blocks) for (const auto& instruction : registration_block.instructions) {
-            if (instruction.opcode != Opcode::RegisterCleanup || instruction.immediate < 0) continue;
+            if (!registers_checked_cleanup(static_cast<std::uint32_t>(instruction.opcode)) || instruction.immediate < 0) continue;
             const auto body_block = static_cast<std::uint64_t>(instruction.immediate);
             if (body_block >= cleanup_blocks.size())
                 return reject("checked cleanup region body block is outside type-transfer CFG");
@@ -756,7 +756,8 @@ struct CheckedTypeTransferResult {
             const bool cleanup_return =
                 block.terminator.kind == TerminatorKind::Return &&
                 block.terminator.value == UINT32_MAX && block.terminator.result_type == ScalarType::Void;
-            if (block.terminator.kind == TerminatorKind::Return && !cleanup_return && functions[f].result_type != ScalarType::Void &&
+            if ((block.terminator.kind == TerminatorKind::Return || block.terminator.kind == TerminatorKind::ReturnFromCleanup) &&
+                !cleanup_return && functions[f].result_type != ScalarType::Void &&
                 !bind(value(f, block.terminator.value), tables.function_results_[f])) return std::nullopt;
             if (block.terminator.kind == TerminatorKind::Failure &&
                 (block.terminator.value >= functions[f].value_types.size() ||

@@ -1,0 +1,96 @@
+import io from "std.io"
+import regexp from "std.regexp"
+import { RegExpMatch } from "std.regexpTypes"
+
+func matchOrFail(expression: regexp.RegExp, input: string) -> RegExpMatch {
+    let result = regexp.exec(expression, input)
+    if result == null { throw "expected a regular expression match"; }
+    return result ?? RegExpMatch { text: "", start: 0, end: 0, captures: [], codeUnits: null }
+}
+
+func main() -> int {
+    let backref = regexp.compile("(?<=/)(?<name>foo)(?=/)/\\k<name>/(bar)\\2", "d")
+    let matched = matchOrFail(backref, "/foo/foo/barbar")
+    assert(matched.text == "foo/foo/barbar" && matched.start == 1 && matched.end == 15, "match span")
+    assert(matched.captures.length == 2 && matched.captures[0].name == "name", "capture order")
+    assert((matched.captures[0].value ?? "") == "foo", "named backreference")
+    assert((matched.captures[1].value ?? "") == "bar", "numbered backreference")
+    assert((matched.captures[1].start ?? -1) == 9, "capture UTF-16 start")
+
+    let duplicate = regexp.compile("(?:(?<x>a)|(?<x>b))\\k<x>", "")
+    let second = matchOrFail(duplicate, "bb")
+    assert(second.captures[0].name == "x" && second.captures[0].value == null, "unmatched duplicate")
+    assert(second.captures[1].name == "x" && (second.captures[1].value ?? "") == "b", "matched duplicate")
+    mut alternatives = "(?:(?<x>a)|"
+    mut alternative = 0
+    while alternative < 255 {
+        alternatives = alternatives + "a|"
+        alternative = alternative + 1
+    }
+    let farAlternative = matchOrFail(regexp.compile(alternatives + "(?<x>b))", ""), "b")
+    assert((farAlternative.captures[1].value ?? "") == "b", "duplicate name across 257 alternatives")
+
+    mut sawOverlappingNames = false
+    try {
+        let overlapping = regexp.compile("(?:(?<x>a)|b)(?:(?<x>c)|d)", "")
+        io.print(regexp.source(overlapping))
+    } catch (diagnostic: string) {
+        sawOverlappingNames = diagnostic == "invalid regular expression: duplicate group name"
+    }
+    assert(sawOverlappingNames, "overlapping named captures rejected")
+
+    let backward = regexp.compile("(?:(?<x>a)|(?<=\\k<x>(?<x>b)))$", "")
+    assert(regexp.exec(backward, "b") == null, "lookbehind resolves the later duplicate name")
+    let backwardMatch = matchOrFail(backward, "bb")
+    assert((backwardMatch.captures[1].value ?? "") == "b", "backward duplicate-name match")
+
+    let unicodeSets = regexp.compile("[\\p{Script=Greek}&&\\p{Letter}]+", "giv")
+    let copied = unicodeSets
+    assert(matchOrFail(unicodeSets, "Α𐐀β").end == 1, "unicode sets intersection")
+    assert(matchOrFail(copied, "Α𐐀β").start == 3, "global cursor across aliases")
+    assert(regexp.exec(unicodeSets, "Α𐐀β") == null && regexp.lastIndex(copied) == 0, "global miss reset")
+    assert(matchOrFail(copied, "Α𐐀β").text == "Α", "match again after reset")
+
+    let sticky = regexp.compile("(.)", "y")
+    regexp.setLastIndex(sticky, 1)
+    let low = matchOrFail(sticky, "😀z")
+    let rawMatch = low.codeUnits ?? []
+    let rawCapture = low.captures[0].codeUnits ?? []
+    assert(low.start == 1 && low.end == 2 && regexp.lastIndex(sticky) == 2, "sticky UTF-16 offset")
+    assert(rawMatch.length == 1 && rawMatch[0] == 56832, "exact unmatched low surrogate in match")
+    assert(rawCapture.length == 1 && rawCapture[0] == 56832, "exact unmatched low surrogate in capture")
+    let full = matchOrFail(regexp.compile("(.)", "u"), "😀z")
+    assert(full.text == "😀" && full.end == 2 && full.codeUnits == null, "unicode scalar match")
+
+    mut manyPattern = ""
+    mut group = 0
+    while group < 299 {
+        manyPattern = manyPattern + "()"
+        group = group + 1
+    }
+    let many = matchOrFail(regexp.compile(manyPattern + "(?<last>a)\\300(b)?", ""), "aa")
+    assert(many.captures.length == 301 && many.captures[299].name == "last", "captures beyond 255")
+    assert((many.captures[0].value ?? "missing") == "", "participating empty capture")
+    assert(many.captures[300].value == null && many.captures[300].start == null, "nonparticipating capture")
+    assert(regexp.source(regexp.compile("/[/]\n", "")) == "\\/[/]\\n", "escaped source")
+    assert(regexp.source(regexp.compile("", "")) == "(?:)", "empty source")
+
+    mut sawInvalidSyntax = false
+    try {
+        let invalidExpression = regexp.compile("(", "")
+        io.print(regexp.source(invalidExpression))
+    } catch (diagnostic: string) {
+        sawInvalidSyntax = diagnostic != ""
+    }
+    assert(sawInvalidSyntax, "catchable invalid regular expression syntax")
+    mut sawInvalidFlags = false
+    try {
+        let invalidFlags = regexp.compile("a", "uv")
+        io.print(regexp.source(invalidFlags))
+    } catch (diagnostic: string) {
+        sawInvalidFlags = diagnostic == "invalid regular expression flags"
+    }
+    assert(sawInvalidFlags, "catchable invalid flags")
+    io.print("REGEXP_EXECUTION_PASS")
+    return 0
+}

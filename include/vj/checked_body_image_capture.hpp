@@ -146,6 +146,12 @@ inline std::optional<Image> capture(const CheckedTypedBody& body, const Referenc
         out.workflow_artifact = s.return_is_workflow_artifact;
         for (auto child : s.child_statement_indices) out.children.push_back({child});
         result.statements.push_back(std::move(out));
+        if (s.kind == ASTStmtType::STMT_TRY) {
+            Try region{{static_cast<std::uint32_t>(i)}, type(s.failure_diagnostic_type), s.has_finally, {}};
+            for (const auto& clause : s.catch_clauses)
+                region.clauses.push_back({symbol(clause.binding), type(clause.type), clause.native_type});
+            result.try_regions.push_back(std::move(region));
+        }
     }
     for (const auto& region : body.cleanup_regions) {
         if (region.statement_index >= result.statements.size() ||

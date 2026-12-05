@@ -5703,8 +5703,11 @@ static void finalize_checked_body_execution_metadata(CheckedBodySummary& summary
     add_root(result_type);
     for (size_t index = 0; index < formal_count; ++index)
         add_root(formals[index].type);
-    for (const auto& statement : summary.statement_structures)
+    for (const auto& statement : summary.statement_structures) {
         if (statement.conditional_binding) add_root(statement.conditional_binding->type);
+        add_root(statement.failure_diagnostic_type);
+        for (const auto& clause : statement.catch_clauses) add_root(clause.type);
+    }
     for (const auto& fact : summary.facts()) {
         if (fact.owner != owner) continue;
         if (fact.expression) {
@@ -11630,6 +11633,17 @@ bool type_check_stmt(TypeChecker* checker, const ASTStmt* stmt) {
                     case ASTStmtType::STMT_THROW:
                         structure.primary_expression = statement->as.throw_stmt.value;
                         break;
+                    case ASTStmtType::STMT_TRY: {
+                        const auto& guard = statement->as.try_catch;
+                        structure.children.push_back(guard.try_body);
+                        structure.catch_clauses.resize(guard.catch_count);
+                        for (size_t index = 0; index < guard.catch_count; ++index)
+                            structure.children.push_back(guard.catch_clauses[index].body);
+                        structure.has_finally = guard.finally_body != nullptr;
+                        if (guard.finally_body) structure.children.push_back(guard.finally_body);
+                        structure.failure_diagnostic_type = type_string(checker->types);
+                        break;
+                    }
                     case ASTStmtType::STMT_DEFER:
                         if (statement->as.defer_stmt.stmt) structure.children.push_back(statement->as.defer_stmt.stmt);
                         break;
@@ -11646,6 +11660,13 @@ bool type_check_stmt(TypeChecker* checker, const ASTStmt* stmt) {
         ~StatementPublication() {
             if (active && !checker->checked_statement_stack->empty())
                 checker->checked_statement_stack->pop_back();
+        }
+        void catch_binding(const ASTStmt* statement, size_t index, const Symbol* binding,
+                           const Type* type, std::string_view native_type) {
+            if (!active) return;
+            auto& summary = (*checker->checked_body_summaries)[checker->current_function_decl];
+            summary.statement_structures[summary.statement_ids.at(statement)].catch_clauses[index] =
+                {binding, type, std::string(native_type)};
         }
     } publication(checker, stmt);
 
@@ -11695,6 +11716,9 @@ bool type_check_stmt(TypeChecker* checker, const ASTStmt* stmt) {
             }
             for (size_t i = 0; i < stmt->as.try_catch.catch_count; i++) {
                 const ASTCatchClause* catch_clause = &stmt->as.try_catch.catch_clauses[i];
+                Type* exception_type = type_any(checker->types);
+                const Symbol* binding = nullptr;
+                std::string_view native_type;
 
                 // Enter a new scope for the catch clause
                 if (checker->symbols) {
@@ -11703,12 +11727,14 @@ bool type_check_stmt(TypeChecker* checker, const ASTStmt* stmt) {
 
                 // Register the exception variable in scope
                 if (catch_clause->var_name && catch_clause->var_name_length > 0) {
-                    Type* exception_type = type_any(checker->types);  // default to any
-
                     // If a type annotation is provided, resolve and validate it
                     if (catch_clause->type_expr ||
                         (catch_clause->type_name && catch_clause->type_name_length > 0)) {
-                        Type* declared_type = catch_clause->type_expr
+                        const bool builtin = is_builtin_exception_type_name(
+                            catch_clause->type_name, catch_clause->type_name_length) &&
+                            !symbol_table_lookup(checker->symbols, std::string(catch_clause->type_name,
+                                catch_clause->type_name_length).c_str());
+                        Type* declared_type = builtin ? nullptr : catch_clause->type_expr
                                                   ? type_checker_resolve_type_expr(
                                                         checker, catch_clause->type_expr)
                                                   : type_checker_resolve_type(
@@ -11716,14 +11742,8 @@ bool type_check_stmt(TypeChecker* checker, const ASTStmt* stmt) {
                                                         catch_clause->type_name_length);
                         if (declared_type && !type_is_error(declared_type)) {
                             exception_type = declared_type;
-                        } else if (is_builtin_exception_type_name(
-                                       catch_clause->type_name,
-                                       catch_clause->type_name_length)) {
-                            // Built-in exception names are runtime exception
-                            // identities, not ordinary user-declared value
-                            // types. Keep the binding dynamic while preserving
-                            // the name for handler dispatch.
-                            exception_type = type_any(checker->types);
+                        } else if (builtin) {
+                            native_type = {catch_clause->type_name, catch_clause->type_name_length};
                         } else {
                             // Unknown exception type
                             char type_buf[256];
@@ -11756,9 +11776,11 @@ bool type_check_stmt(TypeChecker* checker, const ASTStmt* stmt) {
                                                 SYMBOL_FLAG_INITIALIZED, sloc);
                         if (sym) {
                             symbol_set_type(sym, exception_type);
+                            binding = sym;
                         }
                     }
                 }
+                publication.catch_binding(stmt, i, binding, exception_type, native_type);
 
                 // Type-check the catch body
                 if (catch_clause->body) {

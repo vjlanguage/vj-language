@@ -64,6 +64,7 @@ inline auto prove_checked_direct_results(unsigned value_count,
         case VJ_CPP_OPCODE_FUNCTION_ID: case VJ_CPP_OPCODE_HOST_FUNCTION_ID:
         case VJ_CPP_OPCODE_RESUME_VALUE: case VJ_CPP_OPCODE_PHI:
         case VJ_CPP_OPCODE_MAKE_CLOSURE: case VJ_CPP_OPCODE_REGISTER_CLEANUP:
+        case VJ_CPP_OPCODE_REGISTER_SCOPE_CLEANUP:
             break;
         default:
             return eligible;
