@@ -237,12 +237,19 @@ private:
                     [&](auto effect,std::string& effect_error){return effect(effect_error);},detail);
             return runtime_.aggregate().execute(operation,access,detail,plan);
         },error,&settled_failure);
+        if(!completed && nested_bind_diagnostic())
+            std::fprintf(stderr,"[nested-bind] effect-failed slot=%zu failure=%u queued=%u detail=%s\n",id.slot(),static_cast<unsigned>(settled_failure),runtime_.scheduler().cleanup_requeued(id)?1U:0U,error.c_str());
         if(!completed && settled_failure!=ComponentTaskStore::FailureKind::None){
             // The scheduler has already settled and released this slot. The
             // terminal owner must still receive the original identity so an
             // HTTP request can be rejected in isolation instead of turning a
             // handler failure into a coordinator failure.
             publish_terminal(id,settled_failure,error);
+            settled=true;
+            return true;
+        }
+        if(!completed && runtime_.scheduler().cleanup_requeued(id)){
+            error.clear();
             settled=true;
             return true;
         }
@@ -409,6 +416,7 @@ public:
                         publish_terminal(*id,step->failure,error);
                         break;
                     }
+                    if(runtime_.scheduler().cleanup_requeued(*id))break;
                     return Turn::Complete;
                 }
                 const auto boundary=*step->boundary;

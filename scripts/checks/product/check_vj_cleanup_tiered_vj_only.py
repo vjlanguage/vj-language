@@ -123,7 +123,9 @@ def main() -> None:
                                 if not chunk:
                                     break
                                 response += chunk
-                            require(response.startswith(f"HTTP/1.1 {expected_status}\r\n".encode()),
+                            status_line = response.partition(b"\r\n")[0].split(b" ", 2)
+                            require(len(status_line) >= 2 and status_line[:2] ==
+                                    [b"HTTP/1.1", str(expected_status).encode()],
                                     f"{mode} response status was not validated: {response[:200]!r}")
                     end_deadline = time.monotonic() + 10
                     while cleanup_path.exists() or nested_cleanup_path.exists():
