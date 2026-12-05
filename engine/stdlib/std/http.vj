@@ -1,6 +1,6 @@
-import { ServerConfig, ServerHandle, ServerAddress, ShutdownResult, RateLimitDecision, Header, Request, MultipartPart, Response, Handler } from "std.httpTypes"
-export { ServerConfig, ServerAddress, ShutdownResult, RateLimitDecision, Header, Request, MultipartPart, Response, Handler } from "std.httpTypes"
-import { rateLimitConsume as rateLimitConsumeHost, serveHttp, listenHttp, serverAddress, closeServer, serverClosed } from "intrinsic.http"
+import { ServerConfig, ServerHandle, ServerAddress, ShutdownResult, RateLimitDecision, Header, Request, MultipartPart, Response, Handler, LiveHandler, ResponseHandle, TransferResult } from "std.httpTypes"
+export { ServerConfig, ServerAddress, ShutdownResult, RateLimitDecision, Header, Request, MultipartPart, Response, Handler, LiveHandler, ResponseHandle, TransferResult } from "std.httpTypes"
+import { rateLimitConsume as rateLimitConsumeHost, serveHttp, listenHttp, listenHttpNodeTargets, listenHttpLiveNodeTargets, liveWriteHead as writeHeadHost, liveWrite as writeHost, liveEnd as endHost, liveHeadersSent as headersSentHost, liveDestroy as destroyHost, liveSendFile as sendFileHost, liveSend as sendHost, serverAddress, closeServer, serverClosed } from "intrinsic.http"
 
 /// A bound listener with an application-owned lifetime.
 export struct Server {
@@ -29,6 +29,49 @@ impl Server {
 /// Resolve after the listener binds and return its independent server handle.
 export async func listen(config: ServerConfig, handler: Handler) -> Server {
     return Server { handle: await listenHttp(config, handler) }
+}
+
+/// Bind a listener that accepts Node-style origin-form targets, including raw brackets
+/// and incomplete percent escapes. The handler receives the raw path and query
+/// components. Absolute-form targets follow the usual origin-server rules.
+export async func listenNodeTargets(config: ServerConfig, handler: Handler) -> Server {
+    return Server { handle: await listenHttpNodeTargets(config, handler) }
+}
+
+/// Bind a Node-target listener whose handlers own each response exchange.
+export async func listenLiveNodeTargets(config: ServerConfig, handler: LiveHandler) -> Server {
+    return Server { handle: await listenHttpLiveNodeTargets(config, handler) }
+}
+
+/// Commit status and headers before writing the body.
+export func liveWriteHead(response: ResponseHandle, status: int, headers: [Header]) -> bool {
+    return writeHeadHost(response, status, headers)
+}
+
+/// Write body bytes and return the writable state after admission.
+export func liveWrite(response: ResponseHandle, bytes: Bytes) -> bool {
+    return writeHost(response, bytes)
+}
+
+export func liveEnd(response: ResponseHandle, bytes: Bytes) -> bool {
+    return endHost(response, bytes)
+}
+
+export func liveHeadersSent(response: ResponseHandle) -> bool {
+    return headersSentHost(response)
+}
+
+export func liveDestroy(response: ResponseHandle) -> void {
+    destroyHost(response)
+}
+
+export func liveSendFile(response: ResponseHandle, file: Response) -> Task<TransferResult> {
+    return sendFileHost(response, file)
+}
+
+/// Commit status, headers, and a complete body in one operation.
+export func liveSend(response: ResponseHandle, status: int, headers: [Header], bytes: Bytes) -> bool {
+    return sendHost(response, status, headers, bytes)
 }
 
 /// Bind a TCP address and dispatch each request to the supplied VJ handler.

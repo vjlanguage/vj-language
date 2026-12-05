@@ -87,7 +87,8 @@ template<class NominalMap>
             {"contentType", T::NullableString}, {"text", T::NullableString}, {"bytes", T::Bytes}}); break;
         case T::HttpResponse: valid = record(node, {{"status", T::Int}, {"headers", T::HttpHeader, true}, {"body", T::String}, {"filePath", T::String}, {"removeFileAfterOpen", T::Bool}}); break;
         case T::FsMetadata: valid = record(node, {{"isFile", T::Bool}, {"isDirectory", T::Bool}, {"length", T::Int}, {"modifiedUnixSeconds", T::NullableInt}}); break;
-        case T::HttpServerHandle: case T::DbDatabase: case T::DbTransaction: case T::CryptoSigningKey: case T::CryptoVerificationKey:
+        case T::HttpTransferResult: valid = record(node, {{"status", T::Int}, {"httpStatus", T::Int}, {"error", T::String}, {"headersSent", T::Bool}}); break;
+        case T::HttpResponseHandle: case T::HttpServerHandle: case T::DbDatabase: case T::DbTransaction: case T::CryptoSigningKey: case T::CryptoVerificationKey:
             valid = record(node, {{"token", T::Int}}); break;
         case T::HttpRouteIndex: valid = record(node, {{"routeCount", T::Int}}); break;
         case T::RegExp: valid = record(node, {{"token", T::Int}}); break;
@@ -102,6 +103,7 @@ template<class NominalMap>
                 matches(node.children[0], {"Compiled", T::RegExp}) &&
                 matches(node.children[1], {"Invalid", T::String});
             break;
+        case T::Inflation: valid = record(node, {{"status", T::Int}, {"bytes", T::Bytes}}); break;
         case T::JsonField: valid = record(node, {{"key", T::String}, {"value", T::JsonValue}}); break;
         case T::DbSqlValue: valid = enumeration(node, false); break;
         case T::JsonValue: valid = enumeration(node, true); break;

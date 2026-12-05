@@ -1,0 +1,6 @@
+#ifndef VJ_CPP_ENTITY_SHA1_CONFIG_H
+#define VJ_CPP_ENTITY_SHA1_CONFIG_H
+
+#define MBEDTLS_SHA1_C
+
+#endif

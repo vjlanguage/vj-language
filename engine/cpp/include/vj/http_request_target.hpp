@@ -8,6 +8,8 @@
 
 namespace vj::engine::cpp {
 
+enum class HttpRequestTargetMode { strict, nodeOriginForm };
+
 struct HttpRequestTargetView {
     std::string_view path;
     std::string_view query;
@@ -66,20 +68,30 @@ inline bool valid_uri_component(std::string_view value, bool query) noexcept {
 // Absolute-form authority is returned separately so the transport can replace
 // the received Host value, as required for origin servers by RFC 9112 §3.2.2.
 inline std::optional<HttpRequestTargetView> parse_http_request_target(
-    std::string_view target) noexcept {
+    std::string_view target, HttpRequestTargetMode mode = HttpRequestTargetMode::strict) noexcept {
     using namespace http_request_target_detail;
-    if (target.empty() || target.find('#') != std::string_view::npos) return std::nullopt;
+    if (target.empty()) return std::nullopt;
+    const auto fragment = target.find('#');
 
     if (target.front() == '/') {
+        if (mode == HttpRequestTargetMode::nodeOriginForm) {
+            for (const unsigned char byte : target)
+                if (byte < 0x21 || byte > 0x7e) return std::nullopt;
+            target = target.substr(0, fragment);
+        } else if (fragment != std::string_view::npos) {
+            return std::nullopt;
+        }
         const auto query_mark = target.find('?');
         const auto path = target.substr(0, query_mark);
         const auto query = query_mark == std::string_view::npos
             ? std::string_view{} : target.substr(query_mark + 1);
-        if (!valid_uri_component(path, false) || !valid_uri_component(query, true))
+        if (mode == HttpRequestTargetMode::strict &&
+            (!valid_uri_component(path, false) || !valid_uri_component(query, true)))
             return std::nullopt;
         return HttpRequestTargetView{path, query, {}, false};
     }
 
+    if (fragment != std::string_view::npos) return std::nullopt;
     std::size_t authority_start = 0;
     if (target.size() >= 7 && ascii_equal_ignore_case(target.substr(0, 7), "http://")) {
         authority_start = 7;

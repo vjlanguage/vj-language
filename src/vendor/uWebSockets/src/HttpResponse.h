@@ -74,9 +74,10 @@ private:
     }
 
     /* Called only once per request */
-    void writeMark() {
-        /* Date is always written */
-        writeHeader("Date", std::string_view(((LoopData *) us_loop_ext(us_socket_context_loop(SSL, (us_socket_context(SSL, (us_socket_t *) this)))))->date, 29));
+    void writeMark(bool automaticDate = true) {
+        if (automaticDate) {
+            writeHeader("Date", std::string_view(((LoopData *) us_loop_ext(us_socket_context_loop(SSL, (us_socket_context(SSL, (us_socket_t *) this)))))->date, 29));
+        }
 
         /* You can disable this altogether */
 #ifndef UWS_HTTPRESPONSE_NO_WRITEMARK
@@ -121,16 +122,16 @@ private:
 
             /* Do not allow sending 0 chunk here */
             if (data.length()) {
-                Super::write("\r\n", 2);
                 writeUnsignedHex((unsigned int) data.length());
                 Super::write("\r\n", 2);
 
                 /* Ignoring optional for now */
                 Super::write(data.data(), (int) data.length());
+                Super::write("\r\n", 2);
             }
 
             /* Terminating 0 chunk */
-            Super::write("\r\n0\r\n\r\n", 7);
+            Super::write("0\r\n\r\n", 5);
 
             httpResponseData->markDone();
 
@@ -153,24 +154,7 @@ private:
             Super::timeout(HTTP_TIMEOUT_S);
             return true;
         } else {
-            /* Write content-length on first call */
-            if (!(httpResponseData->state & HttpResponseData<SSL>::HTTP_END_CALLED)) {
-                /* Write mark, this propagates to WebSockets too */
-                writeMark();
-
-                /* WebSocket upgrades does not allow content-length */
-                if (allowContentLength) {
-                    /* Even zero is a valid content-length */
-                    Super::write("Content-Length: ", 16);
-                    writeUnsigned64(totalSize);
-                    Super::write("\r\n\r\n", 4);
-                } else {
-                    Super::write("\r\n", 2);
-                }
-
-                /* Mark end called */
-                httpResponseData->state |= HttpResponseData<SSL>::HTTP_END_CALLED;
-            }
+            beginFixed(allowContentLength ? std::optional<size_t>(totalSize) : std::nullopt);
 
             /* Even if we supply no new data to write, its failed boolean is useful to know
              * if it failed to drain any prior failed header writes */
@@ -222,6 +206,47 @@ private:
 public:
     // Read-only transport output ownership query for graceful drain.
     unsigned int pendingOutputBytes() { return Super::getBufferedAmount(); }
+
+    /* Drain accepted output from an onWritable handler before producing more chunks. */
+    bool flushPendingOutput() { return !Super::write(nullptr, 0, true).second; }
+
+    /* Emit known-length or bodyless framing without ending the response. */
+    void beginFixed(std::optional<size_t> length, bool closeConnection = false, bool automaticDate = true) {
+        writeStatus(HTTP_200_OK);
+        auto *data = getHttpResponseData();
+        if (data->state & HttpResponseData<SSL>::HTTP_END_CALLED) {
+            return;
+        }
+        if (closeConnection && !(data->state & HttpResponseData<SSL>::HTTP_CONNECTION_CLOSE)) {
+            writeHeader("Connection", "close");
+            data->state |= HttpResponseData<SSL>::HTTP_CONNECTION_CLOSE;
+        }
+        writeMark(automaticDate);
+        if (length) {
+            writeHeader("Content-Length", static_cast<uint64_t>(*length));
+        }
+        Super::write("\r\n", 2);
+        data->state |= HttpResponseData<SSL>::HTTP_END_CALLED;
+    }
+
+    /* Commit the framing before the first non-empty streaming chunk. */
+    void beginChunked(bool closeConnection = false, bool automaticDate = true, bool automaticTransferEncoding = true) {
+        writeStatus(HTTP_200_OK);
+        auto *data = getHttpResponseData();
+        if (data->state & HttpResponseData<SSL>::HTTP_WRITE_CALLED) {
+            return;
+        }
+        if (closeConnection && !(data->state & HttpResponseData<SSL>::HTTP_CONNECTION_CLOSE)) {
+            writeHeader("Connection", "close");
+            data->state |= HttpResponseData<SSL>::HTTP_CONNECTION_CLOSE;
+        }
+        writeMark(automaticDate);
+        if (automaticTransferEncoding) {
+            writeHeader("Transfer-Encoding", "chunked");
+        }
+        Super::write("\r\n", 2);
+        data->state |= HttpResponseData<SSL>::HTTP_WRITE_CALLED;
+    }
 
     /* If we have proxy support; returns the proxed source address as reported by the proxy. */
 #ifdef UWS_WITH_PROXY
@@ -466,21 +491,13 @@ public:
             return true;
         }
 
-        HttpResponseData<SSL> *httpResponseData = getHttpResponseData();
-
-        if (!(httpResponseData->state & HttpResponseData<SSL>::HTTP_WRITE_CALLED)) {
-            /* Write mark on first call to write */
-            writeMark();
-
-            writeHeader("Transfer-Encoding", "chunked");
-            httpResponseData->state |= HttpResponseData<SSL>::HTTP_WRITE_CALLED;
-        }
-
-        Super::write("\r\n", 2);
+        beginChunked();
         writeUnsignedHex((unsigned int) data.length());
         Super::write("\r\n", 2);
 
         auto [written, failed] = Super::write(data.data(), (int) data.length());
+        const bool trailerFailed = Super::write("\r\n", 2).second;
+        failed = failed || trailerFailed;
         if (failed) {
             Super::timeout(HTTP_TIMEOUT_S);
         }

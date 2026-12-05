@@ -48,9 +48,18 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func parseQueryPairs(query: string) -> [[string]] { return _vjUrlParseQueryPairs(query); }\n"
         "export func decodePathSegment(segment: string) -> string? { return _vjUrlDecodePathSegment(segment); }\n";
     static constexpr char http_source[] =
-        "import { RateLimitDecision, ServerConfig, Handler, ServerHandle, ServerAddress, ShutdownResult } from \"std.httpTypes\";\n"
+        "import { RateLimitDecision, ServerConfig, Handler, LiveHandler, ServerHandle, ServerAddress, ShutdownResult, ResponseHandle, TransferResult, Response, Header } from \"std.httpTypes\";\n"
         "export func serveHttp(config: ServerConfig, handler: Handler) -> Task<void> { return _vjHttpServe(config, handler); }\n"
         "export func listenHttp(config: ServerConfig, handler: Handler) -> Task<ServerHandle> { return _vjHttpListen(config, handler); }\n"
+        "export func listenHttpNodeTargets(config: ServerConfig, handler: Handler) -> Task<ServerHandle> { return _vjHttpListenNodeTargets(config, handler); }\n"
+        "export func listenHttpLiveNodeTargets(config: ServerConfig, handler: LiveHandler) -> Task<ServerHandle> { return _vjHttpListenLiveNodeTargets(config, handler); }\n"
+        "export func liveWriteHead(response: ResponseHandle, status: int, headers: [Header]) -> bool { return _vjHttpLiveWriteHead(response, status, headers); }\n"
+        "export func liveWrite(response: ResponseHandle, bytes: Bytes) -> bool { return _vjHttpLiveWrite(response, bytes); }\n"
+        "export func liveEnd(response: ResponseHandle, bytes: Bytes) -> bool { return _vjHttpLiveEnd(response, bytes); }\n"
+        "export func liveHeadersSent(response: ResponseHandle) -> bool { return _vjHttpLiveHeadersSent(response); }\n"
+        "export func liveDestroy(response: ResponseHandle) -> void { _vjHttpLiveDestroy(response); }\n"
+        "export func liveSendFile(response: ResponseHandle, file: Response) -> Task<TransferResult> { return _vjHttpLiveSendFile(response, file); }\n"
+        "export func liveSend(response: ResponseHandle, status: int, headers: [Header], bytes: Bytes) -> bool { return _vjHttpLiveSend(response, status, headers, bytes); }\n"
         "export func serverAddress(server: ServerHandle) -> ServerAddress? { return _vjHttpServerAddress(server); }\n"
         "export func closeServer(server: ServerHandle, deadlineMilliseconds: int) -> Task<ShutdownResult> { return _vjHttpServerClose(server, deadlineMilliseconds); }\n"
         "export func serverClosed(server: ServerHandle) -> Task<ShutdownResult> { return _vjHttpServerClosed(server); }\n"
@@ -108,6 +117,11 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func rootReturnedCount() -> int { return _gc_metric(20); }\n"
         "export func finalizersInvoked() -> int { return _gc_metric(21); }\n"
         "export func exportReport() -> string { return _gc_export_report(); }\n";
+    static constexpr char compression_source[] =
+        "import { Inflation } from \"std.compressionTypes\";\n"
+        "export func inflate(bytes: Bytes, encoding: string, limitBytes: int) -> Inflation { return _vjCompressionInflate(bytes, encoding, limitBytes); }\n";
+    static constexpr char encoding_source[] =
+        "export func decode(bytes: Bytes, charset: string) -> string? { return _vjEncodingDecode(bytes, charset); }\n";
     static constexpr char crypto_source[] =
         "import { SigningKey, VerificationKey } from \"std.cryptoTypes\";\n"
         "export func loadSigningKey(seedHex: string, publicKeyHex: string) -> SigningKey { return _vjCryptoLoadSigningKey(seedHex, publicKeyHex); }\n"
@@ -115,6 +129,8 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func signEd25519(key: SigningKey, message: string) -> string { return _vjCryptoSignEd25519(key, message); }\n"
         "export func verifyEd25519(key: VerificationKey, message: string, signature: string) -> bool { return _vjCryptoVerifyEd25519(key, message, signature); }\n"
         "export func hmacSha256(key: Bytes, message: Bytes) -> Bytes { return _vjCryptoHmacSha256(key, message); }\n"
+        "export func sha1Base64(message: string) -> string { return _vjCryptoSha1Base64(message); }\n"
+        "export func sha1Base64Bytes(message: Bytes) -> string { return _vjCryptoSha1Base64Bytes(message); }\n"
         "export func sha256Hex(message: string) -> string { return _vjCryptoSha256Hex(message); }\n"
         "export func randomToken(byteCount: int) -> string { return _vjCryptoRandomToken(byteCount); }\n"
         "export func uuid() -> string { return _vjCryptoUuid(); }\n"
@@ -213,6 +229,15 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
     static constexpr VJIntrinsicFunction http_functions[] = {
         {"serveHttp", VJCompilerHostIdentity::HttpServe},
         {"listenHttp", VJCompilerHostIdentity::HttpListen},
+        {"listenHttpNodeTargets", VJCompilerHostIdentity::HttpListenNodeTargets},
+        {"listenHttpLiveNodeTargets", VJCompilerHostIdentity::HttpListenLiveNodeTargets},
+        {"liveWriteHead", VJCompilerHostIdentity::HttpLiveWriteHead},
+        {"liveWrite", VJCompilerHostIdentity::HttpLiveWrite},
+        {"liveEnd", VJCompilerHostIdentity::HttpLiveEnd},
+        {"liveHeadersSent", VJCompilerHostIdentity::HttpLiveHeadersSent},
+        {"liveDestroy", VJCompilerHostIdentity::HttpLiveDestroy},
+        {"liveSendFile", VJCompilerHostIdentity::HttpLiveSendFile},
+        {"liveSend", VJCompilerHostIdentity::HttpLiveSend},
         {"serverAddress", VJCompilerHostIdentity::HttpServerAddress},
         {"closeServer", VJCompilerHostIdentity::HttpServerClose},
         {"serverClosed", VJCompilerHostIdentity::HttpServerClosed},
@@ -250,7 +275,15 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"monotonicMilliseconds", VJCompilerHostIdentity::ClockMonotonicMilliseconds},
         {"sleep", VJCompilerHostIdentity::ClockSleep},
     };
+    static constexpr VJIntrinsicFunction compression_functions[] = {
+        {"inflate", VJCompilerHostIdentity::CompressionInflate},
+    };
+    static constexpr VJIntrinsicFunction encoding_functions[] = {
+        {"decode", VJCompilerHostIdentity::EncodingDecode},
+    };
     static constexpr VJIntrinsicFunction crypto_functions[] = {
+        {"sha1Base64", VJCompilerHostIdentity::CryptoSha1Base64},
+        {"sha1Base64Bytes", VJCompilerHostIdentity::CryptoSha1Base64Bytes},
         {"loadSigningKey", VJCompilerHostIdentity::CryptoLoadSigningKey},
         {"loadVerificationKey", VJCompilerHostIdentity::CryptoLoadVerificationKey},
         {"signEd25519", VJCompilerHostIdentity::CryptoSignEd25519},
@@ -357,6 +390,8 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"intrinsic.json", "/__vj_intrinsic__/json.vj", "std.json", json_source, sizeof(json_source) - 1, json_functions, std::size(json_functions)},
         {"intrinsic.clock", "/__vj_intrinsic__/clock.vj", "std.clock", clock_source, sizeof(clock_source) - 1, clock_functions, std::size(clock_functions)},
         {"intrinsic.gc", "/__vj_intrinsic__/gc.vj", "std.gc", gc_source, sizeof(gc_source) - 1},
+        {"intrinsic.compression", "/__vj_intrinsic__/compression.vj", "std.compression", compression_source, sizeof(compression_source) - 1, compression_functions, std::size(compression_functions)},
+        {"intrinsic.encoding", "/__vj_intrinsic__/encoding.vj", "std.encoding", encoding_source, sizeof(encoding_source) - 1, encoding_functions, std::size(encoding_functions)},
         {"intrinsic.crypto", "/__vj_intrinsic__/crypto.vj", "std.crypto", crypto_source, sizeof(crypto_source) - 1, crypto_functions, std::size(crypto_functions)},
         {"intrinsic.db", "/__vj_intrinsic__/db.vj", "std.db", db_source, sizeof(db_source) - 1, db_functions, std::size(db_functions)},
         {"intrinsic.fsAsync", "/__vj_intrinsic__/fsAsync.vj", "std.fs", fs_async_source, sizeof(fs_async_source) - 1, fs_async_functions, std::size(fs_async_functions)},

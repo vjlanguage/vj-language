@@ -1,5 +1,6 @@
 #ifndef VJ_CPP_HTTP_RESPONSE_VALUES_HPP
 #define VJ_CPP_HTTP_RESPONSE_VALUES_HPP
+#include "vj/http_response_body.hpp"
 #include "vj/checked_aggregate_layouts.hpp"
 #include "vj/http_transport.hpp"
 #include "vj/checked_host_record.hpp"
@@ -90,8 +91,8 @@ public:
             const auto remove = values.inspect_record_field(response, response_layout_, response_fields_[4], error);
             if (!status || !headers || !body || !file || !remove) return std::nullopt;
             const auto number = std::bit_cast<std::int64_t>(status->payload);
-            if (status->tag != VJ_VALUE_INT || number < 200 || number > 599) {
-                error = "HTTP response final status is outside 200..599";
+            if (status->tag != VJ_VALUE_INT || !validHttpFinalStatus(number)) {
+                error = "HTTP response final status is outside 200..999";
                 return std::nullopt;
             }
             if (values.array_layout(*headers, error) != headers_layout_) {

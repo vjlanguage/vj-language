@@ -4,6 +4,7 @@
 #include "vj/utf8_scalars.hpp"
 #include "vj/crypto_sodium_init.hpp"
 #include <sodium.h>
+#include "vj/entity_sha1.hpp"
 #include <array>
 #include <bit>
 #include <cstdint>
@@ -80,7 +81,7 @@ inline VjStatus call_crypto_scalar(ValueStore& values, VJCompilerHostIdentity op
     }
     const bool decode=operation==I::CryptoBase64UrlDecode;
     const auto expected=decode?VJCompilerHostType::NullableString:VJCompilerHostType::String;
-    if ((operation!=I::CryptoSha256Hex && operation!=I::CryptoRandomToken &&
+    if ((operation!=I::CryptoSha1Base64 && operation!=I::CryptoSha1Base64Bytes && operation!=I::CryptoSha256Hex && operation!=I::CryptoRandomToken &&
          operation!=I::CryptoBase64UrlEncode && !decode) ||
         result_type!=static_cast<std::uint32_t>(expected) || arguments.size()!=1) {
         error="Crypto scalar signature mismatch";return VJ_STATUS_FAILED;
@@ -109,6 +110,20 @@ inline VjStatus call_crypto_scalar(ValueStore& values, VJCompilerHostIdentity op
                 text->size(),sodium_base64_VARIANT_URLSAFE_NO_PADDING);
             owned=values.make_string(std::string_view(encoded.data(),encoded.size()-1),error);
         }
+    } else if (operation == I::CryptoSha1Base64 || operation == I::CryptoSha1Base64Bytes) {
+        std::string_view message = "";
+        if (operation == I::CryptoSha1Base64) {
+            const auto text = values.string_view(arguments[0],error);
+            if (!text) return VJ_STATUS_FAILED;
+            message = *text;
+        } else {
+            const auto bytes = values.bytes_view(arguments[0],error);
+            if (!bytes) return VJ_STATUS_FAILED;
+            if (!bytes->empty()) message = {reinterpret_cast<const char*>(bytes->data()),bytes->size()};
+        }
+        const auto encoded = sha1Base64(message,error);
+        if (!encoded) return VJ_STATUS_FAILED;
+        owned = values.make_string(*encoded, error);
     } else if(operation==I::CryptoSha256Hex) {
         auto text=values.string_view(arguments[0],error);if(!text)return VJ_STATUS_FAILED;
         std::array<unsigned char,crypto_hash_sha256_BYTES> digest{};

@@ -19,6 +19,8 @@
 #include "vj/crypto_sodium_init.hpp"
 #include "vj/crypto_host.hpp"
 #include "vj/crypto_scalar_host.hpp"
+#include "vj/entity_decoding.hpp"
+#include "vj/text_decoding.hpp"
 #include "vj/crypto_uuid.hpp"
 #include "vj/http_rate_limit.hpp"
 #include "vj/component_http_server_registry.hpp"
@@ -267,6 +269,8 @@ public:
              identity == VJCompilerHostIdentity::CryptoSignEd25519 ||
              identity == VJCompilerHostIdentity::CryptoHmacSha256 ||
              identity == VJCompilerHostIdentity::CryptoSha256Hex ||
+             identity == VJCompilerHostIdentity::CryptoSha1Base64 ||
+             identity == VJCompilerHostIdentity::CryptoSha1Base64Bytes ||
              identity == VJCompilerHostIdentity::CryptoRandomToken ||
              identity == VJCompilerHostIdentity::CryptoBase64UrlEncode ||
              identity == VJCompilerHostIdentity::CryptoBase64UrlDecode ||
@@ -1220,7 +1224,8 @@ public:
         }
         for (auto identity : {VJCompilerHostIdentity::CryptoSignEd25519, VJCompilerHostIdentity::CryptoVerifyEd25519,
                               VJCompilerHostIdentity::CryptoHmacSha256, VJCompilerHostIdentity::CryptoSha256Hex, VJCompilerHostIdentity::CryptoRandomToken,
-                              VJCompilerHostIdentity::CryptoBase64UrlEncode, VJCompilerHostIdentity::CryptoBase64UrlDecode}) {
+                              VJCompilerHostIdentity::CryptoBase64UrlEncode, VJCompilerHostIdentity::CryptoBase64UrlDecode,
+                              VJCompilerHostIdentity::CryptoSha1Base64, VJCompilerHostIdentity::CryptoSha1Base64Bytes}) {
             const auto ordinal = static_cast<unsigned>(identity);
             const auto signature = source.host_signature({vj_crypto_host_module, ordinal});
             if (!signature) continue;
@@ -1232,6 +1237,23 @@ public:
             std::vector<unsigned> parameters; for (std::size_t i = 1; i < type.children.size(); ++i) parameters.push_back(*graph.identity(type.children[i]));
             owner->bindings_.emplace(binding_key(vj_crypto_host_module, ordinal),
                 Binding{std::move(parameters), *graph.identity(type.children[0]), vj_crypto_host_module, true});
+        }
+        for (const auto identity : {VJCompilerHostIdentity::CompressionInflate,
+                                    VJCompilerHostIdentity::EncodingDecode}) {
+            const auto* contract = vj_compiler_host_contract(identity);
+            const auto ordinal = static_cast<unsigned>(identity);
+            const auto signature = source.host_signature({contract->module, ordinal});
+            if (!signature) continue;
+            const auto& type = graph.nodes()[*signature];
+            if (type.kind != IR_TYPE_FUNCTION || type.children.size() != contract->arity + 1) {
+                error = "entity host requires its exact admitted signature";
+                return {};
+            }
+            std::vector<std::uint32_t> parameters;
+            for (std::size_t index = 1; index < type.children.size(); ++index)
+                parameters.push_back(*graph.identity(type.children[index]));
+            owner->bindings_.emplace(binding_key(contract->module, ordinal),
+                Binding{std::move(parameters), *graph.identity(type.children[0]), contract->module, true});
         }
         for (auto identity : {VJCompilerHostIdentity::DatetimeFormatUtc, VJCompilerHostIdentity::DatetimeParseUtc}) {
             const auto ordinal = static_cast<unsigned>(identity); const auto signature = source.host_signature({vj_datetime_host_module, ordinal});
@@ -1777,6 +1799,70 @@ public:
             const auto value = heap_->make_bytes(binding.result_word, tag, error);
             sodium_memzero(tag.data(), tag.size());
             return value && publish(op.result, std::array<std::uint64_t, 1>{value->payload}, error);
+        }
+        if (identity == VJCompilerHostIdentity::CryptoSha1Base64 || identity == VJCompilerHostIdentity::CryptoSha1Base64Bytes) {
+            const auto input = frame.read(expected_body->call_arguments[op.first_call_argument].value, error);
+            if (!error.empty() || input.size() != 1) return false;
+            const VjValue handle{VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input[0]};
+            std::string_view message = "";
+            if (identity == VJCompilerHostIdentity::CryptoSha1Base64) {
+                auto text = heap_->string(handle,error);
+                if (!text) return false;
+                message = *text;
+            } else {
+                auto bytes = heap_->bytes(handle,error);
+                if (!bytes) return false;
+                if (!bytes->empty()) message = {reinterpret_cast<const char*>(bytes->data()),bytes->size()};
+            }
+            const auto encoded = sha1Base64(message, error);
+            if (!encoded) return false;
+            const auto value = heap_->make_string(binding.result_word, *encoded, error);
+            return value && publish(op.result, std::array<std::uint64_t, 1>{value->payload}, error);
+        }
+        if (identity == VJCompilerHostIdentity::CompressionInflate || identity == VJCompilerHostIdentity::EncodingDecode) {
+            const auto input = frame.read(expected_body->call_arguments[op.first_call_argument].value, error);
+            if (!error.empty() || input.size() != 1) return false;
+            const auto bytes = heap_->bytes({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input[0]}, error);
+            if (!bytes) return false;
+            const auto labelInput = frame.read(expected_body->call_arguments[op.first_call_argument + 1].value, error);
+            if (!error.empty() || labelInput.size() != 1) return false;
+            const auto label = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), labelInput[0]}, error);
+            if (!label) return false;
+
+            const auto& shapes = *program_->shapes();
+            const auto shape = binding.result_word - 1;
+            const auto& node = shapes.graph().nodes()[shape];
+            const auto& layout = shapes.layouts()[shape];
+            std::vector<std::uint64_t> words(layout.words, 0);
+            if (identity == VJCompilerHostIdentity::EncodingDecode) {
+                const auto optional = component_optional_layout(shapes, shape, error);
+                if (!optional) return false;
+                const auto decoded = decodeEntityText(
+                    {reinterpret_cast<const char*>(bytes->data()), bytes->size()}, *label);
+                if (decoded) {
+                    const auto childWord = shapes.graph().identity(node.children[optional->child]);
+                    const auto value = heap_->make_string(*childWord, *decoded, error);
+                    if (!value) return false;
+                    words[0] = optional->present;
+                    words[optional->payload_offset] = value->payload;
+                }
+            } else {
+                const auto limitInput = frame.read(expected_body->call_arguments[op.first_call_argument + 2].value, error);
+                if (!error.empty() || limitInput.size() != 1) return false;
+                const auto inflated = inflateEntity(*bytes, *label, std::bit_cast<std::int64_t>(limitInput[0]));
+                for (std::size_t index = 0; index < node.field_names.size(); ++index) {
+                    const auto offset = layout.child_offsets[index];
+                    if (node.field_names[index] == "status") {
+                        words[offset] = static_cast<std::uint64_t>(inflated.status);
+                    } else {
+                        const auto childWord = shapes.graph().identity(node.children[index]);
+                        const auto value = heap_->make_bytes(*childWord, inflated.bytes, error);
+                        if (!value) return false;
+                        words[offset] = value->payload;
+                    }
+                }
+            }
+            return publish(op.result, words, error);
         }
         if (host.module_index == vj_crypto_host_module && identity == VJCompilerHostIdentity::CryptoSha256Hex) {
             const auto input = frame.read(expected_body->call_arguments[op.first_call_argument].value, error);

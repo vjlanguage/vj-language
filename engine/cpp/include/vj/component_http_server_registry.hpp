@@ -3,6 +3,7 @@
 #include "vj/component_service_task.hpp"
 #include "vj/checked_component_program.hpp"
 #include "vj/native_completion_inbox.hpp"
+#include "vj/http_request_target.hpp"
 #include <chrono>
 #include <array>
 #include <algorithm>
@@ -20,6 +21,7 @@ struct ComponentHttpServerGroup final {
     std::string host;
     unsigned requested_port = 0, port = 0;
     std::size_t body_limit = 0;
+    HttpRequestTargetMode targetMode = HttpRequestTargetMode::strict;
     std::vector<bool> bound, drained;
     std::vector<std::weak_ptr<NativeCompletionWake>> wakes;
     std::optional<std::chrono::steady_clock::time_point> deadline;

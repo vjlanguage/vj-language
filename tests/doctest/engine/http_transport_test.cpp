@@ -421,3 +421,277 @@ TEST_CASE("Client abort invalidates its response") {
 TEST_CASE("Slow readers receive the complete owned response") {
     test_slow_reader_receives_complete_owned_response();
 }
+
+TEST_CASE("Live response commits headers and sends ordered chunks on both owners") {
+    for (const bool reactor : {false, true}) {
+        HostLoop loop;
+        loop.retain_work();
+        std::string error;
+        std::unique_ptr<HttpTransport> transport;
+        unsigned terminalCount = 0;
+        std::uint64_t requestId = 0;
+        const auto request = [&](std::uint64_t id, HttpTransportRequest) {
+            requestId = id;
+            REQUIRE(transport->on_response_complete(id, [&](HttpTransportTerminal result) {
+                CHECK(result == HttpTransportTerminal::completed);
+                ++terminalCount;
+                loop.release_work();
+                transport->close();
+            }));
+            CHECK_FALSE(transport->headers_sent(id));
+            CHECK(transport->write(id, {}, "", error));
+            CHECK_FALSE(transport->headers_sent(id));
+            const HttpTransportResponseHead head{201, {{"X-Live", "yes"}, {"Connection", "close"}}};
+            REQUIRE(transport->write_head(id, head, error));
+            CHECK(transport->headers_sent(id));
+            CHECK_FALSE(transport->write_head(id, {500, {}}, error));
+            // Keep the response open after writeHead so the client can read
+            // the complete header section before any body operation.
+        };
+        auto aborted = [](auto) { CHECK(false); };
+        if (reactor) {
+            transport = HttpTransport::listen_on_reactor(loop, request, aborted,
+                [](std::string) { CHECK(false); }, "127.0.0.1", 0, 1024, error,
+                HttpRequestTargetMode::nodeOriginForm);
+        } else {
+            transport = std::make_unique<HttpTransport>(loop, request, aborted);
+            REQUIRE(transport->listen("127.0.0.1", 0, 1024, error));
+        }
+        REQUIRE(transport);
+        const auto port = transport->port();
+        std::string response;
+        std::thread client([&] {
+            const auto socket = connect_to(port);
+            send_all(socket, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            char buffer[8192];
+            while (!response.ends_with("\r\n\r\n")) {
+                const auto count = recv(socket, buffer, sizeof(buffer), 0);
+                REQUIRE(count > 0);
+                response.append(buffer, static_cast<std::size_t>(count));
+            }
+            CHECK(response.find("201 ") != std::string::npos);
+            CHECK(response.find("X-Live: yes\r\n") != std::string::npos);
+            CHECK(response.find("Transfer-Encoding: chunked\r\n") != std::string::npos);
+            loop.post([&] {
+                REQUIRE(transport->write(requestId, {}, "ab", error));
+                REQUIRE(transport->write(requestId, {}, "c", error));
+                REQUIRE(transport->end(requestId, {}, "def", error));
+                CHECK_FALSE(transport->end(requestId, {}, "again", error));
+            });
+            CHECK(receive(socket) == "2\r\nab\r\n1\r\nc\r\n3\r\ndef\r\n0\r\n\r\n");
+            ::close(socket);
+        });
+        loop.run();
+        client.join();
+        CHECK(terminalCount == 1);
+    }
+}
+
+TEST_CASE("Live chunk queue drains for a slow reader") {
+    constexpr std::size_t size = 8 * 1024 * 1024;
+    HostLoop loop;
+    std::string error;
+    bool backpressured = false;
+    unsigned terminalCount = 0;
+    HttpTransport transport(loop, [&](auto id, auto) {
+        REQUIRE(transport.on_response_complete(id, [&](HttpTransportTerminal result) {
+            CHECK(result == HttpTransportTerminal::completed);
+            ++terminalCount;
+            transport.drain([] {});
+        }));
+        backpressured = !transport.write(id, {200, {{"Connection", "close"}}},
+                                          std::string(size, 'x'), error);
+        CHECK(error.empty());
+        REQUIRE(transport.end(id, {}, "tail", error));
+    }, [](auto) { CHECK(false); });
+    REQUIRE(transport.listen("127.0.0.1", 0, 1024, error));
+    const auto port = transport.port();
+    std::thread client([&] {
+        const auto socket = connect_to(port);
+        send_all(socket, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        const auto response = receive(socket);
+        const auto delimiter = response.find("\r\n\r\n");
+        REQUIRE(delimiter != std::string::npos);
+        std::string_view wire(response);
+        wire.remove_prefix(delimiter + 4);
+        std::string decoded;
+        for (;;) {
+            const auto line = wire.find("\r\n");
+            REQUIRE(line != std::string_view::npos);
+            const auto count = std::stoul(std::string(wire.substr(0, line)), nullptr, 16);
+            wire.remove_prefix(line + 2);
+            REQUIRE(wire.size() >= count + 2);
+            REQUIRE(wire.substr(count, 2) == "\r\n");
+            decoded.append(wire.substr(0, count));
+            wire.remove_prefix(count + 2);
+            if (count == 0) break;
+        }
+        CHECK(wire.empty());
+        CHECK(decoded == std::string(size, 'x') + "tail");
+        ::close(socket);
+    });
+    transport.run();
+    client.join();
+    CHECK(backpressured);
+    CHECK(terminalCount == 1);
+}
+
+TEST_CASE("Live file callbacks distinguish missing, completed, failed and aborted transfers") {
+    const std::string body(16 * 1024 * 1024, 'f');
+    for (const auto expected : {HttpTransportFileResult::State::completed,
+                               HttpTransportFileResult::State::failed,
+                               HttpTransportFileResult::State::aborted}) {
+        CAPTURE(static_cast<int>(expected));
+        auto path = (std::filesystem::temp_directory_path() / "vj-live-http-file.XXXXXX").string();
+        const int fd = mkstemp(path.data());
+        REQUIRE(fd >= 0);
+        {
+            std::ofstream file(path, std::ios::binary);
+            file.write(body.data(), static_cast<std::streamsize>(body.size()));
+            REQUIRE(file);
+        }
+        HostLoop loop;
+        std::string error;
+        unsigned missingCount = 0, callbackCount = 0, terminalCount = 0;
+        HttpTransport transport(loop, [&](auto id, auto) {
+            REQUIRE(transport.on_response_complete(id, [&](HttpTransportTerminal result) {
+                const auto terminal = expected == HttpTransportFileResult::State::completed
+                    ? HttpTransportTerminal::completed : HttpTransportTerminal::aborted;
+                CHECK(result == terminal);
+                CHECK(callbackCount == 1);
+                ++terminalCount;
+                transport.drain([] {});
+            }));
+            REQUIRE(transport.send_file(id, {}, path + ".missing", [&, id](HttpTransportFileResult missing) {
+                CHECK(missing.state == HttpTransportFileResult::State::failed);
+                CHECK(missing.status == 404);
+                CHECK_FALSE(missing.headers_sent);
+                CHECK_FALSE(transport.headers_sent(id));
+                ++missingCount;
+                REQUIRE(transport.send_file(id, {200, {{"Connection", "close"}}}, path,
+                    [&](HttpTransportFileResult result) {
+                        ++callbackCount;
+                        CHECK(result.state == expected);
+                        CHECK(result.headers_sent);
+                    }, error));
+            }, error));
+        }, [](auto) {});
+        REQUIRE(transport.listen("127.0.0.1", 0, 1024, error));
+        const auto port = transport.port();
+        std::thread client([&] {
+            const auto socket = connect_to(port);
+            send_all(socket, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            char buffer[8192];
+            if (expected != HttpTransportFileResult::State::completed) {
+                REQUIRE(recv(socket, buffer, sizeof(buffer), 0) > 0);
+                if (expected == HttpTransportFileResult::State::failed)
+                    REQUIRE(ftruncate(fd, 0) == 0);
+                else
+                    ::shutdown(socket, SHUT_RDWR);
+            }
+            if (expected != HttpTransportFileResult::State::aborted) {
+                const auto response = receive(socket);
+                if (expected == HttpTransportFileResult::State::completed) {
+                    const auto delimiter = response.find("\r\n\r\n");
+                    REQUIRE(delimiter != std::string::npos);
+                    CHECK(response.substr(delimiter + 4) == body);
+                } else {
+                    CHECK(response.size() < body.size());
+                    CHECK(response.find("HTTP/1.1 500") == std::string::npos);
+                }
+            }
+            ::close(socket);
+        });
+        transport.run();
+        client.join();
+        ::close(fd);
+        CHECK(std::filesystem::remove(path));
+        CHECK(missingCount == 1);
+        CHECK(callbackCount == 1);
+        CHECK(terminalCount == 1);
+    }
+}
+
+TEST_CASE("Live fixed-length writes wait for end and late destroy closes a chunked response") {
+    for (const bool destroy : {false, true}) {
+        HostLoop loop;
+        std::string error;
+        unsigned terminals = 0;
+        HttpTransport transport(loop, [&](auto id, auto) {
+            REQUIRE(transport.on_response_complete(id, [&](HttpTransportTerminal result) {
+                CHECK(result == (destroy ? HttpTransportTerminal::aborted
+                                         : HttpTransportTerminal::completed));
+                ++terminals;
+                transport.drain([] {});
+            }));
+            if (destroy) {
+                REQUIRE(transport.write(id, {}, "partial", error));
+                loop.post([&, id] {
+                    REQUIRE(transport.destroy(id));
+                    CHECK_FALSE(transport.end(id, {}, "unexpected", error));
+                });
+            } else {
+                REQUIRE(transport.write_head(id,
+                    {200, {{"Content-Length", "7"}, {"Connection", "close"}}}, error));
+                REQUIRE(transport.write(id, {}, "content", error));
+                REQUIRE(transport.headers_sent(id));
+                loop.post([&, id] {
+                    CHECK(terminals == 0);
+                    REQUIRE(transport.end(id, {}, "", error));
+                });
+            }
+        }, [](auto) {});
+        REQUIRE(transport.listen("127.0.0.1", 0, 1024, error));
+        const auto port = transport.port();
+        std::thread client([&] {
+            const auto socket = connect_to(port);
+            send_all(socket, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            const auto response = receive(socket);
+            if (destroy) {
+                CHECK(response.ends_with("7\r\npartial\r\n"));
+                CHECK(response.find("HTTP/1.1 500") == std::string::npos);
+            } else {
+                CHECK(response.find("Content-Length: 7\r\n") != std::string::npos);
+                CHECK(response.find("Transfer-Encoding") == std::string::npos);
+                CHECK(response.ends_with("\r\n\r\ncontent"));
+            }
+            ::close(socket);
+        });
+        transport.run();
+        client.join();
+        CHECK(terminals == 1);
+    }
+}
+
+TEST_CASE("Buffered and live responses carry Node default status phrases") {
+    for (const bool live : {false, true}) {
+        for (const auto& [status, phrase] : std::vector<std::pair<unsigned, std::string>>{
+                 {200, "OK"}, {404, "Not Found"}, {418, "I'm a Teapot"},
+                 {600, "unknown"}, {999, "unknown"}}) {
+            HostLoop loop;
+            std::string error;
+            HttpTransport* owner = nullptr;
+            HttpTransport transport(loop, [&](auto id, auto) {
+                if (live) {
+                    REQUIRE_UNARY(owner->end(id, {status, {{"Connection", "close"}}}, "body", error));
+                } else {
+                    REQUIRE_UNARY(owner->respond(id, {status, {{"Connection", "close"}}, "body"}, error));
+                }
+                owner->close();
+            }, [](auto) {});
+            owner = &transport;
+            REQUIRE_UNARY(transport.listen("127.0.0.1", 0, 1024, error));
+            std::string response;
+            std::thread client([&] {
+                const auto socket = connect_to(transport.port());
+                send_all(socket, "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+                response = receive(socket);
+                ::close(socket);
+            });
+            transport.run();
+            client.join();
+            CHECK_UNARY(response.starts_with("HTTP/1.1 " + std::to_string(status) + " " + phrase + "\r\n"));
+        }
+    }
+}

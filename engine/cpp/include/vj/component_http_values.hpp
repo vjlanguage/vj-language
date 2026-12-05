@@ -1,4 +1,5 @@
 #pragma once
+#include "vj/http_response_body.hpp"
 #include "vj/http_request_body_limit.hpp"
 #include "vj/http_listen_host.hpp"
 #include "vj/checked_component_program.hpp"
@@ -29,6 +30,7 @@ class ComponentHttpValues final {
     Record<5> part_;
     Record<5> response_;
     Record<3> config_;
+    Record<4> transfer_;
     unsigned headers_=0,parts_=0;
     struct RequestTextEntry {
         ComponentHeap::StringView text;
@@ -311,6 +313,75 @@ public:
             return result;
         }catch(const std::bad_alloc&){error="HTTP listen configuration copy failed";return {};}
     }
+    bool bind_transfer(std::string& error) {
+        return select(VJCompilerHostType::HttpTransferResult,
+            std::array<std::string_view,4>{"status","httpStatus","error","headersSent"},transfer_,error);
+    }
+
+    std::unique_ptr<ValueConstruction> make_transfer(HttpTransportFileResult result, std::string& error) {
+        auto value = ValueConstruction::create(program_->shapes(),roots_,word(transfer_.node),error);
+        if (!value) return {};
+        using State = HttpTransportFileResult::State;
+        std::array<std::uint64_t,4> words{};
+        words[transfer_.offsets[0]] = result.state == State::completed ? 0 : result.state == State::failed ? 1 : 2;
+        words[transfer_.offsets[1]] = result.status;
+        words[transfer_.offsets[3]] = result.headers_sent;
+        if (!owned_text(transfer_,2,std::move(result.error),words,error) || !value->write({},words,error))
+            return {};
+        return value;
+    }
+
+    std::optional<HttpTransportResponseHead> read_head(
+        std::uint64_t status_word, std::uint64_t header_word, std::string& error) {
+        const auto status = std::bit_cast<std::int64_t>(status_word);
+        if (!validHttpFinalStatus(status)) { error = "HTTP final status is outside 200..999"; return {}; }
+        const auto headers = heap_->array_view(headers_,reference(header_word),error);
+        if (!headers) return {};
+        HttpTransportResponseHead head;
+        head.status = static_cast<unsigned>(status);
+        head.headers.reserve(headers->size());
+        const auto header_text = [&](VjValue field) -> std::optional<HttpTransportText> {
+            const auto text = heap_->string(field,error);
+            if (!text) return {};
+            if (text->size() >= sizeof(std::string)) {
+                const auto backing = heap_->string_info(field,error);
+                if (!backing) return {};
+                if (backing->covers_backing()) return HttpTransportText(backing->share_data(),text->size());
+            }
+            return HttpTransportText(*text);
+        };
+        for (std::size_t i = 0; i < headers->size(); ++i) {
+            const auto row = headers->get(i);
+            if (!row) { error = "HTTP response header index is out of bounds"; return {}; }
+            auto name = header_text(reference((*row)[header_.offsets[0]]));
+            if (!name) return {};
+            auto value = header_text(reference((*row)[header_.offsets[1]]));
+            if (!value) return {};
+            head.headers.emplace_back(std::move(*name),std::move(*value));
+        }
+        return head;
+    }
+
+    std::optional<HttpTransportResponse> read_response_words(
+        std::span<const std::uint64_t> words, std::string& error) {
+        auto head = read_head(words[response_.offsets[0]],words[response_.offsets[1]],error);
+        if (!head) return {};
+        const auto body = heap_->string_info(reference(words[response_.offsets[2]]),error);
+        if (!body) return {};
+        const auto file = heap_->string(reference(words[response_.offsets[3]]),error);
+        if (!file) return {};
+        return HttpTransportResponse{head->status,std::move(head->headers),
+            HttpTransportText(body->share_data(),body->text().size()),std::string(*file),
+            words[response_.offsets[4]] != 0};
+    }
+
+    std::optional<HttpTransportText> read_chunk(std::uint64_t payload, std::string& error) {
+        const auto bytes = heap_->bytes(reference(payload),error);
+        if (!bytes) return {};
+        return bytes->empty() ? HttpTransportText{} :
+            HttpTransportText(std::string(reinterpret_cast<const char*>(bytes->data()),bytes->size()));
+    }
+
     std::optional<HttpTransportResponse> read_response(ComponentTaskStore& tasks,VjValue task,std::string& error){
         if(!enter(error))return {};
         const auto& shapes=*program_->shapes();
@@ -325,32 +396,8 @@ public:
                    words.size()!=shapes.layouts()[response_.node].words){
                     detail="HTTP response Task result differs from the admitted Response shape";return false;
                 }
-                const auto status=std::bit_cast<std::int64_t>(words[response_.offsets[0]]);
-                if(status<200 || status>599){detail="HTTP final status is outside 200..599";return false;}
-                const auto body=heap_->string_info(reference(words[response_.offsets[2]]),detail);if(!body)return false;
-                const auto file=heap_->string(reference(words[response_.offsets[3]]),detail);if(!file)return false;
-                const auto headers=heap_->array_view(headers_,reference(words[response_.offsets[1]]),detail);
-                if(!headers)return false;
-                HttpTransportResponse response;response.status=static_cast<unsigned>(status);response.body=HttpTransportText(body->share_data(),body->text().size());response.file_path.assign(*file);
-                response.remove_file_after_open=words[response_.offsets[4]]!=0;response.headers.reserve(headers->size());
-                const auto header_text=[&](VjValue field)->std::optional<HttpTransportText>{
-                    const auto text=heap_->string(field,detail);
-                    if(!text)return {};
-                    if(text->size()>=sizeof(std::string)){
-                        const auto backing=heap_->string_info(field,detail);
-                        if(!backing)return {};
-                        if(backing->covers_backing())return HttpTransportText(backing->share_data(),text->size());
-                    }
-                    return HttpTransportText(*text);
-                };
-                for(std::size_t i=0;i<headers->size();++i){const auto row=headers->get(i);
-                    if(!row){detail="HTTP response header index is out of bounds";return false;}
-                    auto name=header_text(reference((*row)[header_.offsets[0]]));
-                    if(!name)return false;
-                    auto value=header_text(reference((*row)[header_.offsets[1]]));
-                    if(!value)return false;
-                    response.headers.emplace_back(std::move(*name),std::move(*value));}
-                result=std::move(response);return true;
+                result = read_response_words(words,detail);
+                return bool(result);
             },error))return {};
             return result;
         }catch(const std::bad_alloc&){error="HTTP response component copy failed";return {};}

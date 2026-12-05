@@ -1,10 +1,13 @@
 std/bytes.vj
 std/clock.vj
+std/compression.vj
+std/compressionTypes.vj
 std/crypto.vj
 std/cryptoTypes.vj
 std/datetime.vj
 std/db.vj
 std/dbTypes.vj
+std/encoding.vj
 std/env.vj
 std/fs.vj
 std/fsTypes.vj

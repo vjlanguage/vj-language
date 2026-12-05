@@ -77,8 +77,15 @@ TEST_CASE("HTTP response values enforce checked owner schemas") {
     const auto wrong_layout = *values.register_record_layout(same_shape, error);
     const auto wrong_record = *values.make_record(wrong_layout, fields, error);
     REQUIRE((!contract->read(values, wrong_record, error)));
-    REQUIRE((values.record_set(source, response_layout, 2, {VJ_VALUE_INT, 0, 199}, error)));
-    REQUIRE((!contract->read(values, source, error)));
+    for (const auto status : {600u, 799u, 999u}) {
+        REQUIRE((values.record_set(source, response_layout, 2, {VJ_VALUE_INT, 0, status}, error)));
+        const auto prepared = contract->read(values, source, error);
+        REQUIRE((prepared && prepared->status == status));
+    }
+    for (const auto status : {199u, 1000u}) {
+        REQUIRE((values.record_set(source, response_layout, 2, {VJ_VALUE_INT, 0, status}, error)));
+        REQUIRE((!contract->read(values, source, error)));
+    }
     REQUIRE((values.collect({}, error)));
     REQUIRE((!contract->read(values, source, error)));
 }

@@ -157,6 +157,7 @@ fn addCheckedHostLibraries(b: *std.Build, artifact: *std.Build.Step.Compile, tar
         "src/runtime/process_args_interop.cpp",
         "engine/cpp/src/native_https.cpp",
         "engine/cpp/src/ecmascript_regexp.cpp",
+        "engine/cpp/src/entity_sha1.cpp",
     }, .flags = cpp_flags });
     // Product and component builds consume one SQLite policy before the
     // amalgamation emits its compile-option table and global defaults.
@@ -193,19 +194,26 @@ fn addCheckedHostLibraries(b: *std.Build, artifact: *std.Build.Step.Compile, tar
         .skip_modern_uuid = true,
         .skip_mbedtls = true,
     });
+    artifact.root_module.addIncludePath(b.path("src/vendor/mbedtls/include"));
+    artifact.root_module.addIncludePath(b.path("src/vendor/mbedtls/library"));
+    const sha_flags = b.allocator.alloc([]const u8, c_flags.len + 1) catch @panic("oom");
+    @memcpy(sha_flags[0..c_flags.len], c_flags);
+    sha_flags[c_flags.len] = "-DMBEDTLS_CONFIG_FILE=\"vj/entity_sha1_config.h\"";
+    artifact.root_module.addCSourceFiles(.{ .files = &.{
+        "src/vendor/mbedtls/library/sha1.c",
+        "src/vendor/mbedtls/library/platform_util.c",
+    }, .flags = sha_flags });
     if (target.cpu.arch == .aarch64 and target.os.tag == .linux) {
         // The ELF producer digest keeps its SHA-256 contract while the
         // vendored implementation selects ARM crypto only when available.
         artifact.root_module.addCMacro("VJ_PRODUCER_FAST_SHA256", "1");
-        artifact.root_module.addIncludePath(b.path("src/vendor/mbedtls/include"));
-        artifact.root_module.addIncludePath(b.path("src/vendor/mbedtls/library"));
-        const sha_flags = b.allocator.alloc([]const u8, c_flags.len + 1) catch @panic("oom");
-        @memcpy(sha_flags[0..c_flags.len], c_flags);
-        sha_flags[c_flags.len] = "-DMBEDTLS_CONFIG_FILE=\"vj/producer_sha256_config.h\"";
-        artifact.root_module.addCSourceFiles(.{ .files = &.{
-            "src/vendor/mbedtls/library/sha256.c",
-            "src/vendor/mbedtls/library/platform_util.c",
-        }, .flags = sha_flags });
+        const producer_sha_flags = b.allocator.alloc([]const u8, c_flags.len + 1) catch @panic("oom");
+        @memcpy(producer_sha_flags[0..c_flags.len], c_flags);
+        producer_sha_flags[c_flags.len] = "-DMBEDTLS_CONFIG_FILE=\"vj/producer_sha256_config.h\"";
+        artifact.root_module.addCSourceFile(.{
+            .file = b.path("src/vendor/mbedtls/library/sha256.c"),
+            .flags = producer_sha_flags,
+        });
     }
     artifact.root_module.linkLibrary(net_backend_lib);
     artifact.root_module.linkLibrary(vj_libuv_lib);
@@ -2214,6 +2222,7 @@ pub fn addSteps(context: *const Context) Result {
         "include",
         "engine/cpp/include",
         "engine/include",
+        "third_party/vendor/simdutf",
         "src/vendor/uWebSockets/src",
         "src/vendor/uSockets/src",
         "third_party/vendor/libuv/include",
@@ -2230,6 +2239,7 @@ pub fn addSteps(context: *const Context) Result {
         "engine/cpp/src/host_loop.cpp",
         "engine/cpp/src/string_unicode.cpp",
         "engine/cpp/src/value_store.cpp",
+        "third_party/vendor/simdutf/simdutf.cpp",
         "src/semantic/type.cpp",
         "src/semantic/type_impl_interop.cpp",
         "src/utils/arena.cpp",

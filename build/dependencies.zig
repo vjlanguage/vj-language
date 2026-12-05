@@ -130,15 +130,40 @@ pub fn addNetworkBackend(context: *const Context) Result {
     // yyjson is owned and compiled by vj_core. The network backend only
     // consumes its headers; compiling a second copy here makes any executable
     // that links both libraries fail with duplicate yyjson symbols.
-    // net.replyGzip is a public runtime capability. Build its compressor from
-    // vendored zlib sources so release artifacts do not depend on host libz.
+    // HTTP encoding and decoding use vendored libraries in the native link payload.
+    net_backend_lib.root_module.addIncludePath(b.path("engine/cpp/include"));
+    net_backend_lib.root_module.addIncludePath(b.path("third_party/vendor/brotli/c/include"));
+    net_backend_lib.root_module.addCSourceFile(.{
+        .file = b.path("engine/cpp/src/entity_decoding.cpp"),
+        .flags = net_backend_cpp_flags,
+    });
     net_backend_lib.root_module.addCSourceFiles(.{
         .files = &.{
             "third_party/vendor/zlib/adler32.c",
             "third_party/vendor/zlib/crc32.c",
             "third_party/vendor/zlib/deflate.c",
+            "third_party/vendor/zlib/inffast.c",
+            "third_party/vendor/zlib/inflate.c",
+            "third_party/vendor/zlib/inftrees.c",
             "third_party/vendor/zlib/trees.c",
             "third_party/vendor/zlib/zutil.c",
+        },
+        .flags = net_backend_c_flags,
+    });
+    net_backend_lib.root_module.addCSourceFiles(.{
+        .files = &.{
+            "third_party/vendor/brotli/c/common/constants.c",
+            "third_party/vendor/brotli/c/common/context.c",
+            "third_party/vendor/brotli/c/common/dictionary.c",
+            "third_party/vendor/brotli/c/common/platform.c",
+            "third_party/vendor/brotli/c/common/shared_dictionary.c",
+            "third_party/vendor/brotli/c/common/transform.c",
+            "third_party/vendor/brotli/c/dec/bit_reader.c",
+            "third_party/vendor/brotli/c/dec/decode.c",
+            "third_party/vendor/brotli/c/dec/huffman.c",
+            "third_party/vendor/brotli/c/dec/prefix.c",
+            "third_party/vendor/brotli/c/dec/state.c",
+            "third_party/vendor/brotli/c/dec/static_init.c",
         },
         .flags = net_backend_c_flags,
     });

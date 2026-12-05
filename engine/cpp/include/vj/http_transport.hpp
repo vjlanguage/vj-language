@@ -1,9 +1,11 @@
 #ifndef VJ_CPP_HTTP_TRANSPORT_HPP
 #define VJ_CPP_HTTP_TRANSPORT_HPP
 #include "vj/host_loop.hpp"
+#include "vj/http_request_target.hpp"
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -47,17 +49,33 @@ struct HttpTransportResponse {
     std::string file_path;
     bool remove_file_after_open = false;
 };
+struct HttpTransportResponseHead {
+    unsigned status = 200;
+    std::vector<std::pair<HttpTransportText, HttpTransportText>> headers;
+    std::optional<std::size_t> content_length = std::nullopt;
+};
+enum class HttpTransportTerminal { completed, aborted };
+struct HttpTransportFileResult {
+    enum class State { completed, failed, aborted };
+    State state;
+    unsigned status;
+    std::string error;
+    bool headers_sent;
+};
 // One owner thread runs sockets and dispatches callbacks. Requests and pending
 // output own their bytes; no parser or response pointer crosses this boundary.
 class HttpTransport final {
 public:
     using RequestCallback = std::function<void(std::uint64_t, HttpTransportRequest)>;
     using AbortCallback = std::function<void(std::uint64_t)>;
-    HttpTransport(HostLoop& loop, RequestCallback request, AbortCallback aborted);
+    using ResponseCompletion = std::function<void(HttpTransportTerminal)>;
+    using FileCompletion = std::function<void(HttpTransportFileResult)>;
+    HttpTransport(HostLoop& loop, RequestCallback request, AbortCallback aborted,
+                  HttpRequestTargetMode targetMode = HttpRequestTargetMode::strict);
     static std::unique_ptr<HttpTransport> listen_on_reactor(
         HostLoop& loop, RequestCallback request, AbortCallback aborted,
         std::function<void(std::string)> failure, const std::string& host,
-        unsigned port, std::size_t body_limit, std::string& error);
+        unsigned port, std::size_t body_limit, std::string& error, HttpRequestTargetMode targetMode);
     ~HttpTransport();
     HttpTransport(const HttpTransport&) = delete;
     HttpTransport& operator=(const HttpTransport&) = delete;
@@ -75,6 +93,20 @@ public:
     unsigned port() const noexcept;
     void run();
     bool respond(std::uint64_t request, HttpTransportResponse response, std::string& error);
+    // Select live response operations before writing. Completion runs on the caller's owner loop.
+    bool on_response_complete(std::uint64_t request, ResponseCompletion callback);
+    bool write_head(std::uint64_t request, HttpTransportResponseHead head, std::string& error);
+    // False with an empty error means the chunk was accepted under backpressure.
+    bool write(std::uint64_t request, HttpTransportResponseHead head, HttpTransportText chunk,
+               std::string& error);
+    bool end(std::uint64_t request, HttpTransportResponseHead head, HttpTransportText chunk,
+             std::string& error);
+    bool headers_sent(std::uint64_t request) const;
+    bool destroy(std::uint64_t request);
+    // An admitted transfer invokes the callback once, including precommit file errors.
+    bool send_file(std::uint64_t request, HttpTransportResponseHead head, std::string path,
+                   FileCompletion callback, std::string& error, bool removeFileAfterOpen = false,
+                   bool* committed = nullptr);
     // Stop admission and retain admitted requests/output until completion.
     // Completion runs on the owner thread after response corks have flushed.
     void drain(std::function<void()> completed);

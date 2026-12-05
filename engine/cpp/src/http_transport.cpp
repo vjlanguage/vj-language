@@ -1,7 +1,7 @@
 #include "vj/http_transport.hpp"
+#include "vj/http_status_message.hpp"
 #include "vj/http_request_body_limit.hpp"
 #include "vj/http_request_framing.hpp"
-#include "vj/http_request_target.hpp"
 #include "vj/http_remote_address.hpp"
 #include "vj/http_response_headers.hpp"
 #include "vj/http_response_body.hpp"
@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <cstddef>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <atomic>
@@ -53,22 +54,55 @@ std::uint64_t profile_request_id_hash(std::string_view value) noexcept {
     }
     return hash;
 }
-bool identity_content_coding(std::string_view value) noexcept {
-    while (!value.empty() && (value.front() == ' ' || value.front() == '\t'))
-        value.remove_prefix(1);
-    while (!value.empty() && (value.back() == ' ' || value.back() == '\t'))
-        value.remove_suffix(1);
-    constexpr std::string_view identity = "identity";
-    if (value.size() != identity.size())
-        return false;
-    for (std::size_t i = 0; i < identity.size(); ++i) {
-        const auto ch = static_cast<unsigned char>(value[i]);
-        const auto lowered = ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch;
-        if (lowered != static_cast<unsigned char>(identity[i]))
+struct FileSlice {
+    std::size_t start = 0;
+    std::size_t length = 0;
+};
+
+std::optional<FileSlice> parseFileContentRange(std::string_view value,
+                                              std::size_t fileLength) noexcept {
+    const auto first = value.find_first_not_of(" \t");
+    if (first == std::string_view::npos)
+        return std::nullopt;
+    value = value.substr(first, value.find_last_not_of(" \t") - first + 1);
+    if (value.size() < 6 || !http_response_header_name_is(value.substr(0, 5), "bytes") ||
+        value[5] != ' ')
+        return std::nullopt;
+    value.remove_prefix(6);
+    auto cursor = value.data();
+    const auto limit = cursor + value.size();
+    const auto readNumber = [&](std::size_t& number, char separator) {
+        const auto result = std::from_chars(cursor, limit, number);
+        if (result.ec != std::errc{})
             return false;
-    }
-    return true;
+        cursor = result.ptr;
+        if (!separator)
+            return cursor == limit;
+        return cursor != limit && *cursor++ == separator;
+    };
+    std::size_t start = 0;
+    std::size_t end = 0;
+    std::size_t total = 0;
+    if (!readNumber(start, '-') || !readNumber(end, '/') || !readNumber(total, '\0') ||
+        total != fileLength || start > end || end >= total)
+        return std::nullopt;
+    return FileSlice{start, end - start + 1};
 }
+
+bool connectionRequestsClose(std::string_view value) {
+    while (!value.empty()) {
+        const auto comma = value.find(',');
+        const auto token = value.substr(0, comma);
+        const auto start = token.find_first_not_of(" \t");
+        if (start != std::string_view::npos &&
+            http_response_header_name_is(token.substr(start, token.find_last_not_of(" \t") - start + 1), "close"))
+            return true;
+        if (comma == std::string_view::npos) break;
+        value.remove_prefix(comma + 1);
+    }
+    return false;
+}
+
 void finish_bodyless_response(uWS::HttpResponse<false>* response,
                               std::optional<std::size_t> representation_length,
                               bool close = false) {
@@ -79,7 +113,7 @@ void finish_bodyless_response(uWS::HttpResponse<false>* response,
     response->endWithoutBody(representation_length, close);
 }
 }  // namespace
-struct HttpTransport::Impl {
+struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
     // Keep diagnostic resolution at one microsecond while avoiding the old
     // 4.095 ms ceiling, which made ordinary Blog API p99 values indistinguishable
     // from histogram saturation.  This state is allocated only when profiling
@@ -243,13 +277,27 @@ struct HttpTransport::Impl {
         }
     };
     std::unique_ptr<Profile> profile;
+    struct Stream {
+        ResponseCompletion completed;
+        FileCompletion fileCompleted;
+        std::deque<HttpTransportText> chunks;
+        std::size_t chunkOffset = 0;
+        std::size_t submittedBytes = 0;
+        std::optional<std::size_t> fixedLength;
+        std::optional<std::size_t> bodylessLength;
+        bool headersSent = false;
+        bool suppressBody = false;
+        bool ending = false;
+        bool waitingWritable = false;
+    };
     struct Connection {
         std::uint64_t id;
         uWS::HttpResponse<false>* response;
         HttpTransportRequest request;
         HttpTransportText output;
         std::unique_ptr<std::ifstream> file;
-        std::size_t file_length = 0;
+        std::unique_ptr<Stream> stream;
+        FileSlice fileSlice;
         std::uint64_t profile_request_id_hash = 0;
         std::chrono::steady_clock::time_point started{};
         std::chrono::steady_clock::time_point dispatched_at{};
@@ -259,6 +307,7 @@ struct HttpTransport::Impl {
         bool writing = false;
         bool response_completed = false;
         bool profile_recorded = false;
+        bool closeAfterResponse = false;
     };
     std::thread::id owner = std::this_thread::get_id();
     std::unique_ptr<uWS::App> app;
@@ -267,6 +316,8 @@ struct HttpTransport::Impl {
     std::function<void()> drain_complete;
     bool draining = false;
     bool drain_queued = false;
+    bool drain_post_handler = false;
+    std::size_t pendingStreamCallbacks = 0;
     RequestCallback request_callback;
     AbortCallback abort_callback;
     std::unordered_map<std::uint64_t, std::shared_ptr<Connection>> connections;
@@ -296,8 +347,23 @@ struct HttpTransport::Impl {
         drain_queued = true;
         loop->wake();
     }
+    void post_stream_callback(std::function<void()> callback) {
+        loop->retain_work();
+        ++pendingStreamCallbacks;
+        try {
+            loop->post([owner = shared_from_this(), callback = std::move(callback)] {
+                --owner->pendingStreamCallbacks;
+                owner->loop->release_work();
+                callback();
+            });
+        } catch (...) {
+            --pendingStreamCallbacks;
+            loop->release_work();
+            throw;
+        }
+    }
     void complete_drain() {
-        if (!draining || stopping || !connections.empty())
+        if (!draining || stopping || !connections.empty() || pendingStreamCallbacks)
             return;
         // The loop invokes persistent sources after socket callbacks uncork.
         // Native open/close filters establish the lifetime of every pointer.
@@ -329,7 +395,220 @@ struct HttpTransport::Impl {
         connection->response = nullptr;
         connection->file.reset();
         connections.erase(connection->id);
+        if (connection->stream) {
+            auto& stream = *connection->stream;
+            const bool complete = connection->response_completed;
+            notify_file(*connection, {complete ? HttpTransportFileResult::State::completed
+                                              : HttpTransportFileResult::State::aborted,
+                                     0, {}, stream.headersSent});
+            if (auto callback = std::exchange(stream.completed, {})) {
+                const auto result = complete ? HttpTransportTerminal::completed
+                                             : HttpTransportTerminal::aborted;
+                post_stream_callback([callback = std::move(callback), result] { callback(result); });
+            }
+        }
         finish_drain();
+    }
+    void notify_file(Connection& connection, HttpTransportFileResult result) {
+        if (auto callback = std::exchange(connection.stream->fileCompleted, {})) {
+            post_stream_callback([callback = std::move(callback), result = std::move(result)]() mutable {
+                callback(std::move(result));
+            });
+        }
+    }
+    std::shared_ptr<Connection> find_stream(std::uint64_t id, std::string& error) {
+        check_owner();
+        error.clear();
+        const auto found = connections.find(id);
+        if (stopping || found == connections.end() || !found->second->dispatched ||
+            !found->second->stream || found->second->stream->ending) {
+            error = "HTTP exchange is no longer writable";
+            return {};
+        }
+        return found->second;
+    }
+    static bool is_transfer_encoding(std::string_view name) {
+        return http_response_header_name_is(name, "transfer-encoding");
+    }
+    bool validate_head(HttpTransportResponseHead& head, std::string& error) {
+        for (auto it = head.headers.begin(); it != head.headers.end(); ++it) {
+            if (!http_response_header_name_is(it->first, "content-length"))
+                continue;
+            auto value = it->second.view();
+            const auto start = value.find_first_not_of(" \t");
+            if (start != std::string_view::npos)
+                value = value.substr(start, value.find_last_not_of(" \t") - start + 1);
+            std::size_t length = 0;
+            const auto parsed = std::from_chars(value.data(), value.data() + value.size(), length);
+            if (head.content_length || parsed.ec != std::errc{} ||
+                parsed.ptr != value.data() + value.size()) {
+                error = "invalid HTTP Content-Length";
+                return false;
+            }
+            head.content_length = length;
+            head.headers.erase(it);
+            break;
+        }
+        if (!validHttpFinalStatus(head.status) || !validate_http_response_headers(head.headers, true).valid) {
+            error = "invalid HTTP response status or headers";
+            return false;
+        }
+        for (auto& [name, field] : head.headers) {
+            const auto value = field.view();
+            if (is_transfer_encoding(name)) {
+                const auto first = value.find_first_not_of(" \t");
+                if (head.content_length || first == std::string_view::npos ||
+                    !http_response_header_name_is(
+                        value.substr(first, value.find_last_not_of(" \t") - first + 1), "chunked")) {
+                    error = "invalid HTTP Transfer-Encoding";
+                    return false;
+                }
+            }
+            if (std::all_of(value.begin(), value.end(), [](unsigned char byte) { return byte < 128; }))
+                continue;
+            std::string latin1;
+            latin1.reserve(value.size());
+            for (std::size_t index = 0; index < value.size();) {
+                std::int32_t scalar = 0;
+                const auto length = utf8proc_iterate(
+                    reinterpret_cast<const utf8proc_uint8_t*>(value.data() + index),
+                    static_cast<utf8proc_ssize_t>(std::min<std::size_t>(value.size() - index, 4)), &scalar);
+                if (length <= 0 || scalar > 255) {
+                    error = "HTTP response header value exceeds Latin-1";
+                    return false;
+                }
+                latin1.push_back(static_cast<char>(scalar));
+                index += static_cast<std::size_t>(length);
+            }
+            field = std::move(latin1);
+        }
+        return true;
+    }
+    void commit_head(Connection& connection, const HttpTransportResponseHead& head,
+                     std::optional<std::size_t> representationLength) {
+        auto& stream = *connection.stream;
+        const bool explicitTransferEncoding = std::any_of(head.headers.begin(), head.headers.end(),
+            [](const auto& field) { return is_transfer_encoding(field.first); });
+        const bool automaticDate = std::none_of(head.headers.begin(), head.headers.end(),
+            [](const auto& field) { return http_response_header_name_is(field.first, "date"); });
+        if (explicitTransferEncoding)
+            representationLength = std::nullopt;
+        else if (head.content_length)
+            representationLength = head.content_length;
+        const auto policy = http_response_body_policy(
+            head.status, connection.head, representationLength.value_or(0));
+        stream.suppressBody = policy.suppress_body;
+        stream.fixedLength = policy.suppress_body ? std::nullopt : representationLength;
+        stream.bodylessLength = connection.head && !representationLength &&
+            head.status != 205 ? std::nullopt : policy.content_length;
+        connection.closeAfterResponse = std::any_of(head.headers.begin(), head.headers.end(),
+            [](const auto& field) {
+                return http_response_header_name_is(field.first, "connection") &&
+                    connectionRequestsClose(field.second);
+            });
+        if (profile)
+            connection.response_ready_at = std::chrono::steady_clock::now();
+        auto* response = connection.response;
+        response->writeStatus(std::to_string(head.status) + " " + std::string(http_status_message(head.status)));
+        for (const auto& [name, value] : head.headers) {
+            if (connection.closeAfterResponse && http_response_header_name_is(name, "connection"))
+                continue;
+            if (is_transfer_encoding(name) && (head.status == 204 || head.status == 205 || head.status == 304))
+                continue;
+            response->writeHeader(name, value);
+        }
+        if (stream.suppressBody)
+            response->beginFixed(stream.bodylessLength, connection.closeAfterResponse, automaticDate);
+        else if (representationLength)
+            response->beginFixed(representationLength, connection.closeAfterResponse, automaticDate);
+        else
+            response->beginChunked(connection.closeAfterResponse, automaticDate, !explicitTransferEncoding);
+        stream.headersSent = true;
+    }
+    void complete_stream(const std::shared_ptr<Connection>& connection) {
+        connection->response_completed = true;
+        discard(connection);
+    }
+    bool pump_chunks(const std::shared_ptr<Connection>& connection) {
+        auto& stream = *connection->stream;
+        auto* response = connection->response;
+        if (!response->flushPendingOutput())
+            return false;
+        while (!stream.chunks.empty()) {
+            constexpr std::size_t maxChunk = 64 * 1024;
+            auto chunk = stream.chunks.front().view().substr(stream.chunkOffset, maxChunk);
+            bool writable = true;
+            if (stream.fixedLength) {
+                const auto offset = response->getWriteOffset();
+                // Reserve the last byte for end() so uWS cannot retire the
+                // request or parse its successor before the handler ends it.
+                const auto remaining = *stream.fixedLength - offset;
+                if (!stream.ending && remaining <= chunk.size()) {
+                    if (remaining == 1)
+                        return true;
+                    chunk = chunk.substr(0, remaining - 1);
+                }
+                const auto [accepted, done] = response->tryEnd(chunk, *stream.fixedLength);
+                if (done) {
+                    complete_stream(connection);
+                    return accepted;
+                }
+                stream.chunkOffset += response->getWriteOffset() - offset;
+                writable = accepted;
+            } else {
+                writable = response->write(chunk);
+                stream.chunkOffset += chunk.size();
+            }
+            if (stream.chunkOffset == stream.chunks.front().view().size()) {
+                stream.chunks.pop_front();
+                stream.chunkOffset = 0;
+            }
+            if (!writable)
+                return false;
+        }
+        if (stream.ending) {
+            response->end();
+            complete_stream(connection);
+        }
+        return true;
+    }
+    bool queue_chunk(const std::shared_ptr<Connection>& connection, HttpTransportText chunk,
+                     bool end) {
+        auto& stream = *connection->stream;
+        if (stream.fixedLength)
+            stream.submittedBytes += chunk.view().size();
+        if (!chunk.view().empty() && !stream.suppressBody)
+            stream.chunks.push_back(std::move(chunk));
+        stream.ending = end;
+        if (stream.waitingWritable)
+            return false;
+        if (pump_chunks(connection))
+            return true;
+        wait_stream_writable(connection);
+        return false;
+    }
+    void wait_stream_writable(const std::shared_ptr<Connection>& connection) {
+        connection->stream->waitingWritable = true;
+        connection->response->onWritable([this, connection](std::uint64_t offset) {
+            if (!connection->response->flushPendingOutput())
+                return false;
+            connection->response->onWritable(nullptr);
+            // End or close may retire the native socket. Do it after uWS's
+            // writable trampoline has released its response state.
+            loop->post([this, connection, offset] {
+                if (!connection->response)
+                    return;
+                connection->stream->waitingWritable = false;
+                bool accepted = false;
+                connection->response->cork([&] {
+                    accepted = connection->file || connection->writing
+                        ? write(connection, offset) : pump_chunks(connection);
+                });
+                if (!accepted && connection->response)
+                    wait_stream_writable(connection);
+            });
+            return true;
+        });
     }
     bool write(const std::shared_ptr<Connection>& connection, std::uint64_t offset) {
         if (!connection->response)
@@ -342,7 +621,7 @@ struct HttpTransport::Impl {
         }
         const auto [accepted, complete] = connection->response->tryEnd(
             connection->output.view().substr(static_cast<std::size_t>(offset)),
-            connection->output.view().size());
+            connection->output.view().size(), connection->closeAfterResponse);
         if (complete) {
             connection->response_completed = true;
             discard(connection);
@@ -350,23 +629,44 @@ struct HttpTransport::Impl {
         return accepted;
     }
     bool write_file(const std::shared_ptr<Connection>& connection, std::uint64_t offset) {
-        if (offset > connection->file_length) {
+        const auto [start, length] = connection->fileSlice;
+        const bool chunked = connection->stream && !connection->stream->fixedLength;
+        if (chunked)
+            offset = connection->stream->submittedBytes;
+        if (offset > length) {
             connection->response->close();
             return false;
         }
         std::array<char, 65536> chunk;
         auto& file = *connection->file;
-        file.seekg(static_cast<std::streamoff>(offset));
+        file.seekg(static_cast<std::streamoff>(start + static_cast<std::size_t>(offset)));
         for (;;) {
             const auto size =
-                std::min(chunk.size(), connection->file_length - static_cast<std::size_t>(offset));
+                std::min(chunk.size(), length - static_cast<std::size_t>(offset));
             if (!file ||
                 (size != 0 && !file.read(chunk.data(), static_cast<std::streamsize>(size)))) {
+                if (connection->stream)
+                    notify_file(*connection, {HttpTransportFileResult::State::failed, 500,
+                                              "HTTP file read failed", true});
                 connection->response->close();
                 return false;
             }
+            if (chunked) {
+                if (!size) {
+                    connection->response->end();
+                    connection->response_completed = true;
+                    discard(connection);
+                    return true;
+                }
+                const bool accepted = connection->response->write(std::string_view(chunk.data(), size));
+                offset += size;
+                connection->stream->submittedBytes = static_cast<std::size_t>(offset);
+                if (!accepted)
+                    return false;
+                continue;
+            }
             const auto [accepted, complete] = connection->response->tryEnd(
-                std::string_view(chunk.data(), size), connection->file_length);
+                std::string_view(chunk.data(), size), length, connection->closeAfterResponse);
             if (complete) {
                 connection->response_completed = true;
                 discard(connection);
@@ -393,7 +693,8 @@ struct HttpTransport::Impl {
         }
     }
 };
-HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallback aborted)
+HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallback aborted,
+                             HttpRequestTargetMode targetMode)
     : loop_(loop) {
     loop_.check_owner();
     if (!request)
@@ -424,7 +725,7 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
             }
         }
     });
-    owner->app->any("/*", [owner](auto* response, auto* request) {
+    owner->app->any("/*", [owner, targetMode](auto* response, auto* request) {
         std::shared_ptr<Impl::Connection> connection;
         try {
             if (owner->stopping || owner->draining ||
@@ -432,7 +733,7 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
                 response->writeStatus("503 Service Unavailable")->end("", true);
                 return;
             }
-            const auto request_target = parse_http_request_target(request->getFullUrl());
+            const auto request_target = parse_http_request_target(request->getFullUrl(), targetMode);
             if (!request_target) {
                 response->writeStatus("400 Bad Request")
                     ->writeHeader("Connection", "close")
@@ -444,26 +745,6 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
                 response->writeStatus("400 Bad Request")
                     ->writeHeader("Connection", "close")
                     ->end("invalid request framing", true);
-                return;
-            }
-            bool coding_seen = false, unsupported_coding = false;
-            for (const auto& [name, value] : *request) {
-                if (name != "content-encoding")
-                    continue;
-                if (coding_seen || !identity_content_coding(value))
-                    unsupported_coding = true;
-                coding_seen = true;
-            }
-            if (unsupported_coding) {
-                constexpr std::string_view body = "unsupported content encoding";
-                response->writeStatus("415 Unsupported Media Type")
-                    ->writeHeader("Accept-Encoding", "identity")
-                    ->writeHeader("Content-Type", "text/plain; charset=utf-8")
-                    ->writeHeader("Connection", "close");
-                if (request->getCaseSensitiveMethod() == "HEAD")
-                    finish_bodyless_response(response, body.size(), true);
-                else
-                    response->end(body, true);
                 return;
             }
             connection = std::make_shared<Impl::Connection>();
@@ -549,9 +830,10 @@ struct HttpTransport::Reactor : std::enable_shared_from_this<Reactor> {
     struct Abort { std::uint64_t id; };
     struct Response { std::uint64_t id; HttpTransportResponse value; };
     using Completion = std::function<void()>;
+    using StreamCommand = std::function<void(HttpTransport&)>;
     using Inbound = std::variant<Request, Abort, Completion>;
     struct ForceClose { Completion completed; };
-    using Outbound = std::variant<Response, Completion, ForceClose>;
+    using Outbound = std::variant<Response, Completion, ForceClose, StreamCommand>;
     static constexpr std::size_t mailbox_capacity = 65536;
 
     RequestCallback request;
@@ -630,7 +912,7 @@ struct HttpTransport::Reactor : std::enable_shared_from_this<Reactor> {
 
     bool send_to_reactor(Outbound message, std::string& error) {
         std::lock_guard lock(mutex);
-        if (!loop || !active) {
+        if (!loop || !active || stopping.load(std::memory_order_relaxed)) {
             error = "HTTP reactor is closed";
             return false;
         }
@@ -649,6 +931,32 @@ struct HttpTransport::Reactor : std::enable_shared_from_this<Reactor> {
         return true;
     }
 
+    template<class Operation>
+    bool stream_command(Operation operation, std::string& error) {
+        worker.check_owner();
+        using Result = std::pair<bool, std::string>;
+        auto task = std::make_shared<std::packaged_task<Result(HttpTransport&)>>(
+            [operation = std::move(operation)](HttpTransport& transport) mutable {
+                Result result;
+                result.first = operation(transport, result.second);
+                return result;
+            });
+        auto result = task->get_future();
+        if (!send_to_reactor(StreamCommand([task](HttpTransport& transport) {
+                (*task)(transport);
+            }), error))
+            return false;
+        task.reset();
+        try {
+            auto [accepted, detail] = result.get();
+            error = std::move(detail);
+            return accepted;
+        } catch (const std::exception& failure) {
+            error = failure.what();
+            return false;
+        }
+    }
+
     void receive_on_reactor(HttpTransport& target) {
         {
             std::lock_guard lock(mutex);
@@ -660,6 +968,8 @@ struct HttpTransport::Reactor : std::enable_shared_from_this<Reactor> {
                     std::string detail;
                     // A disconnect can retire the socket before its response arrives.
                     (void)target.respond(response->id, std::move(response->value), detail);
+                } else if (auto* command = std::get_if<StreamCommand>(&message)) {
+                    (*command)(target);
                 } else {
                     auto completed = std::holds_alternative<Completion>(message)
                         ? std::move(std::get<Completion>(message))
@@ -685,14 +995,14 @@ HttpTransport::HttpTransport(HostLoop& loop) : loop_(loop) {}
 std::unique_ptr<HttpTransport> HttpTransport::listen_on_reactor(
     HostLoop& loop, RequestCallback request, AbortCallback aborted,
     std::function<void(std::string)> failure, const std::string& host,
-    unsigned port, std::size_t body_limit, std::string& error) {
+    unsigned port, std::size_t body_limit, std::string& error, HttpRequestTargetMode targetMode) {
     auto owner = std::unique_ptr<HttpTransport>(new HttpTransport(loop));
     auto reactor = std::make_shared<Reactor>(loop, std::move(request), std::move(aborted));
     std::promise<unsigned> ready;
     auto opened = ready.get_future();
     auto* state = reactor.get();
     reactor->thread = std::thread(
-        [state, ready = std::move(ready), host, port, body_limit]() mutable {
+        [state, ready = std::move(ready), host, port, body_limit, targetMode]() mutable {
             bool published = false;
             try {
                 HostLoop reactor_loop;
@@ -706,7 +1016,7 @@ std::unique_ptr<HttpTransport> HttpTransport::listen_on_reactor(
                         } catch (const std::exception& failure) {
                             state->report_failure(failure.what());
                         }
-                    });
+                    }, targetMode);
                 std::string error;
                 if (!transport.listen(host, port, body_limit, error))
                     throw std::runtime_error(error);
@@ -720,6 +1030,7 @@ std::unique_ptr<HttpTransport> HttpTransport::listen_on_reactor(
                     ~Detach() {
                         std::lock_guard lock(state.mutex);
                         state.loop = nullptr;
+                        state.outbound.clear();
                         loop.unwatch(&state);
                     }
                 } detach{*state, reactor_loop};
@@ -776,6 +1087,8 @@ HttpTransport::~HttpTransport() {
     if (impl_->owner != std::this_thread::get_id())
         std::terminate();
     loop_.unwatch(impl_.get());
+    if (impl_->drain_post_handler)
+        impl_->app->getLoop()->removePostHandler(impl_.get());
     impl_->stopping = true;
     impl_->app->close();
     impl_->connections.clear();
@@ -884,6 +1197,7 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
     error.clear();
     const auto found = impl_->connections.find(id);
     if (found == impl_->connections.end() || !found->second->dispatched || found->second->writing ||
+        found->second->stream ||
         impl_->stopping) {
         error = "HTTP response refers to an absent or completed request";
         return false;
@@ -896,7 +1210,7 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
             500, {{"content-type", "application/json"}}, "{\"error\":\"internal_error\"}"};
         error.clear();
     };
-    if (response.status < 200 || response.status > 599)
+    if (!validHttpFinalStatus(response.status))
         reject_application_response("status");
     const auto header_validation = validate_http_response_headers(response.headers);
     if (!header_validation.valid) {
@@ -967,12 +1281,24 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
                         !file->seekg(0)) {
                         reject_application_response("file-inspection");
                     } else {
+                        const auto fileLength = static_cast<std::size_t>(length);
+                        std::optional<FileSlice> slice = FileSlice{0, fileLength};
+                        if (response.status == 206) {
+                            const auto range = std::find_if(
+                                response.headers.begin(), response.headers.end(), [](const auto& header) {
+                                    return http_response_header_name_is(header.first, "content-range");
+                                });
+                            slice = range == response.headers.end()
+                                ? std::nullopt : parseFileContentRange(range->second, fileLength);
+                        }
                         // A response that sends no content must not consume a one-shot file.
-                        if (response.remove_file_after_open && !response_content_suppressed &&
+                        if (!slice) {
+                            reject_application_response("file-content-range");
+                        } else if (response.remove_file_after_open && !response_content_suppressed &&
                             !std::filesystem::remove(path, file_error)) {
                             reject_application_response("file-cleanup");
                         } else {
-                            connection->file_length = static_cast<std::size_t>(length);
+                            connection->fileSlice = *slice;
                             connection->file = std::move(file);
                         }
                     }
@@ -980,7 +1306,7 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
             }
             if (response.file_path.empty()) {
                 connection->file.reset();
-                connection->file_length = 0;
+                connection->fileSlice = {};
             } else if (!connection->file) {
                 response.status = 404;
                 response.headers = {{"content-type", "text/plain; charset=utf-8"}};
@@ -988,19 +1314,26 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
             }
         }
     }
+    connection->closeAfterResponse = std::any_of(response.headers.begin(), response.headers.end(),
+        [](const auto& field) {
+            return http_response_header_name_is(field.first, "connection") &&
+                connectionRequestsClose(field.second);
+        });
     connection->output = std::move(response.body);
     connection->writing = true;
     const auto policy = http_response_body_policy(
         response.status, connection->head,
-        connection->file ? connection->file_length : connection->output.view().size());
+        connection->file ? connection->fileSlice.length : connection->output.view().size());
     connection->response->cork([&] {
-        const auto status_line = std::to_string(response.status) + " ";
+        const auto status_line = std::to_string(response.status) + " " + std::string(http_status_message(response.status));
         connection->response->writeStatus(status_line);
         for (const auto& [name, value] : response.headers) {
+            if (connection->closeAfterResponse && http_response_header_name_is(name, "connection"))
+                continue; // uWS emits Connection: close when finishing the response.
             connection->response->writeHeader(name, value);
         }
         if (policy.suppress_body) {
-            finish_bodyless_response(connection->response, policy.content_length);
+            finish_bodyless_response(connection->response, policy.content_length, connection->closeAfterResponse);
             return;
         }
         connection->response->onWritable([owner = impl_.get(), connection](std::uint64_t offset) {
@@ -1013,6 +1346,251 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
         impl_->discard(connection);
         return true;
     }
+    return true;
+}
+bool HttpTransport::on_response_complete(std::uint64_t id, ResponseCompletion callback) {
+    std::string error;
+    if (reactor_) {
+        return reactor_->stream_command(
+            [state = reactor_.get(), id, callback = std::move(callback)](
+                HttpTransport& target, std::string&) mutable {
+                return target.on_response_complete(id, [state, callback = std::move(callback)](
+                    HttpTransportTerminal result) mutable {
+                    try {
+                        state->send_to_worker(Reactor::Completion(
+                            [callback = std::move(callback), result] { callback(result); }));
+                    } catch (const std::exception& failure) { state->report_failure(failure.what()); }
+                });
+            }, error);
+    }
+    impl_->check_owner();
+    const auto found = impl_->connections.find(id);
+    if (!callback || impl_->stopping || found == impl_->connections.end() ||
+        !found->second->dispatched || found->second->writing || found->second->stream)
+        return false;
+    auto& stream = found->second->stream;
+    stream = std::make_unique<Impl::Stream>();
+    stream->completed = std::move(callback);
+    return true;
+}
+bool HttpTransport::headers_sent(std::uint64_t id) const {
+    if (reactor_) {
+        std::string error;
+        return reactor_->stream_command([id](HttpTransport& target, std::string&) {
+            return target.headers_sent(id);
+        }, error);
+    }
+    impl_->check_owner();
+    const auto found = impl_->connections.find(id);
+    return found != impl_->connections.end() && found->second->stream &&
+        found->second->stream->headersSent;
+}
+bool HttpTransport::write_head(std::uint64_t id, HttpTransportResponseHead head,
+                               std::string& error) {
+    if (reactor_) {
+        return reactor_->stream_command([id, head = std::move(head)](
+            HttpTransport& target, std::string& detail) mutable {
+            return target.write_head(id, std::move(head), detail);
+        }, error);
+    }
+    auto connection = impl_->find_stream(id, error);
+    if (!connection)
+        return false;
+    if (connection->stream->headersSent) {
+        error = "HTTP response headers have already been sent";
+        return false;
+    }
+    if (!impl_->validate_head(head, error))
+        return false;
+    connection->response->cork([&] { impl_->commit_head(*connection, head, std::nullopt); });
+    return true;
+}
+bool HttpTransport::write(std::uint64_t id, HttpTransportResponseHead head,
+                          HttpTransportText chunk, std::string& error) {
+    if (reactor_) {
+        return reactor_->stream_command([id, head = std::move(head), chunk = std::move(chunk)](
+            HttpTransport& target, std::string& detail) mutable {
+            return target.write(id, std::move(head), std::move(chunk), detail);
+        }, error);
+    }
+    auto connection = impl_->find_stream(id, error);
+    if (!connection)
+        return false;
+    if (chunk.view().empty())
+        return true;
+    if (!connection->stream->headersSent && !impl_->validate_head(head, error))
+        return false;
+    const auto& stream = *connection->stream;
+    const auto length = stream.headersSent ? stream.fixedLength : head.content_length;
+    const bool suppress = stream.headersSent ? stream.suppressBody :
+        http_response_body_policy(head.status, connection->head, 0).suppress_body;
+    if (!suppress && length && chunk.view().size() > *length - stream.submittedBytes) {
+        error = "HTTP body exceeds Content-Length";
+        if (stream.headersSent)
+            connection->response->close();
+        return false;
+    }
+    bool writable = false;
+    connection->response->cork([&] {
+        if (!connection->stream->headersSent)
+            impl_->commit_head(*connection, head, std::nullopt);
+        writable = impl_->queue_chunk(connection, std::move(chunk), false);
+    });
+    return writable;
+}
+bool HttpTransport::end(std::uint64_t id, HttpTransportResponseHead head,
+                        HttpTransportText chunk, std::string& error) {
+    if (reactor_) {
+        return reactor_->stream_command([id, head = std::move(head), chunk = std::move(chunk)](
+            HttpTransport& target, std::string& detail) mutable {
+            return target.end(id, std::move(head), std::move(chunk), detail);
+        }, error);
+    }
+    auto connection = impl_->find_stream(id, error);
+    if (!connection)
+        return false;
+    auto& stream = *connection->stream;
+    const bool direct = !stream.headersSent;
+    if (direct && !impl_->validate_head(head, error))
+        return false;
+    const auto length = direct ? head.content_length : stream.fixedLength;
+    const bool suppress = direct ? http_response_body_policy(head.status, connection->head, 0).suppress_body
+                                 : stream.suppressBody;
+    if (!suppress && length && chunk.view().size() != *length - stream.submittedBytes) {
+        error = "HTTP body does not match Content-Length";
+        if (!direct)
+            connection->response->close();
+        return false;
+    }
+    connection->response->cork([&] {
+        if (direct)
+            impl_->commit_head(*connection, head, chunk.view().size());
+        if (stream.suppressBody) {
+            stream.ending = true;
+            finish_bodyless_response(connection->response, stream.bodylessLength,
+                                     connection->closeAfterResponse);
+            impl_->complete_stream(connection);
+        } else if (direct && stream.fixedLength) {
+            stream.ending = true;
+            connection->writing = true;
+            connection->output = std::move(chunk);
+            if (!impl_->write(connection, 0) && connection->response)
+                impl_->wait_stream_writable(connection);
+        } else {
+            impl_->queue_chunk(connection, std::move(chunk), true);
+        }
+    });
+    return true;
+}
+bool HttpTransport::destroy(std::uint64_t id) {
+    if (reactor_) {
+        std::string error;
+        return reactor_->stream_command([id](HttpTransport& target, std::string&) {
+            return target.destroy(id);
+        }, error);
+    }
+    impl_->check_owner();
+    const auto found = impl_->connections.find(id);
+    if (found == impl_->connections.end() || !found->second->stream)
+        return false;
+    found->second->response->close();
+    return true;
+}
+bool HttpTransport::send_file(std::uint64_t id, HttpTransportResponseHead head, std::string path,
+                              FileCompletion callback, std::string& error,
+                              bool removeFileAfterOpen, bool* committed) {
+    if (committed)
+        *committed = false;
+    if (reactor_) {
+        auto result = std::make_shared<bool>(false);
+        const bool accepted = reactor_->stream_command(
+            [state = reactor_.get(), id, head = std::move(head),
+             path = std::move(path), callback = std::move(callback), removeFileAfterOpen, result](
+            HttpTransport& target, std::string& detail) mutable {
+            if (!callback) {
+                detail = "HTTP file transfer requires a completion callback";
+                return false;
+            }
+            return target.send_file(id, std::move(head), std::move(path),
+                [state, callback = std::move(callback)](HttpTransportFileResult result) mutable {
+                    try {
+                        state->send_to_worker(Reactor::Completion(
+                            [callback = std::move(callback), result = std::move(result)]() mutable {
+                                callback(std::move(result));
+                            }));
+                    } catch (const std::exception& failure) { state->report_failure(failure.what()); }
+                }, detail, removeFileAfterOpen, result.get());
+        }, error);
+        if (committed)
+            *committed = *result;
+        return accepted;
+    }
+    auto connection = impl_->find_stream(id, error);
+    if (!connection)
+        return false;
+    auto& stream = *connection->stream;
+    if (!callback || stream.headersSent) {
+        error = "HTTP file transfer requires an uncommitted response and completion callback";
+        return false;
+    }
+    if (!impl_->validate_head(head, error))
+        return false;
+    stream.fileCompleted = std::move(callback);
+    const auto fail = [&](unsigned status, const char* message) {
+        impl_->notify_file(*connection, {HttpTransportFileResult::State::failed, status, message, false});
+        return true;
+    };
+    if (path.empty() || path.find('\0') != std::string::npos)
+        return fail(400, "invalid HTTP file path");
+    std::error_code fileError;
+    if (!std::filesystem::is_regular_file(path, fileError)) {
+        if (!fileError || fileError == std::errc::no_such_file_or_directory ||
+            fileError == std::errc::permission_denied || fileError == std::errc::not_a_directory)
+            return fail(404, "HTTP file not found");
+        return fail(500, "HTTP file inspection failed");
+    }
+    errno = 0;
+    auto file = std::make_unique<std::ifstream>(path, std::ios::binary | std::ios::ate);
+    if (!*file) {
+        if (errno == ENOENT || errno == EACCES || errno == EPERM || errno == ENOTDIR)
+            return fail(404, "HTTP file not found");
+        return fail(500, "HTTP file open failed");
+    }
+    const auto size = file->tellg();
+    if (size < 0 || static_cast<std::uintmax_t>(size) > SIZE_MAX || !file->seekg(0))
+        return fail(500, "HTTP file inspection failed");
+    const auto length = static_cast<std::size_t>(size);
+    FileSlice slice{0, length};
+    if (head.status == 206) {
+        const auto range = std::find_if(head.headers.begin(), head.headers.end(), [](const auto& field) {
+            return http_response_header_name_is(field.first, "content-range");
+        });
+        const auto parsed = range == head.headers.end() ? std::nullopt
+            : parseFileContentRange(range->second, length);
+        if (!parsed)
+            return fail(500, "invalid HTTP file content range");
+        slice = *parsed;
+    }
+    if (head.content_length && *head.content_length != slice.length)
+        return fail(500, "HTTP file size does not match Content-Length");
+    if (removeFileAfterOpen && !http_response_body_policy(head.status, connection->head, length).suppress_body &&
+        !std::filesystem::remove(path, fileError))
+        return fail(500, "HTTP file cleanup failed");
+    stream.ending = true;
+    connection->file = std::move(file);
+    connection->fileSlice = slice;
+    connection->response->cork([&] {
+        impl_->commit_head(*connection, head, slice.length);
+        if (committed)
+            *committed = true;
+        if (stream.suppressBody) {
+            finish_bodyless_response(connection->response, stream.bodylessLength,
+                                     connection->closeAfterResponse);
+            impl_->complete_stream(connection);
+        } else if (!impl_->write_file(connection, 0) && connection->response) {
+            impl_->wait_stream_writable(connection);
+        }
+    });
     return true;
 }
 void HttpTransport::drain(std::function<void()> completed) {
@@ -1029,6 +1607,12 @@ void HttpTransport::drain(std::function<void()> completed) {
         throw std::logic_error("HTTP drain requires an open listener and completion callback");
     impl_->drain_complete = std::move(completed);
     impl_->draining = true;
+    // Once the last request ends, uWS may still own uncorked output. A
+    // writable event can drain it without calling any request callback.
+    impl_->app->getLoop()->addPostHandler(impl_.get(), [owner = impl_.get()](auto*) {
+        owner->complete_drain();
+    });
+    impl_->drain_post_handler = true;
     if (impl_->listener) {
         us_listen_socket_close(0, impl_->listener);
         impl_->listener = nullptr;
@@ -1052,7 +1636,7 @@ void HttpTransport::force_close(std::function<void()> completed) {
         owner->app->close();
         owner->connections.clear();
         owner->listening = false;
-        completed();
+        owner->post_stream_callback(std::move(completed));
     });
 }
 void HttpTransport::close() {

@@ -558,10 +558,7 @@ private:
     static ComponentCostProfile::Phase inline_host_phase(
         std::uint32_t module,std::uint32_t identity) noexcept {
         if(module==vj_http_host_module)
-            return (identity==static_cast<std::uint32_t>(VJCompilerHostIdentity::HttpServe) ||
-                    identity==static_cast<std::uint32_t>(VJCompilerHostIdentity::HttpListen) ||
-                    identity==static_cast<std::uint32_t>(VJCompilerHostIdentity::HttpServerClose) ||
-                    identity==static_cast<std::uint32_t>(VJCompilerHostIdentity::HttpServerClosed))
+            return vj_http_coordinator_operation(identity)
                 ? ComponentCostProfile::Phase::HttpOutput : ComponentCostProfile::Phase::HttpInput;
         if(module==vj_http_router_host_module)return ComponentCostProfile::Phase::HttpInput;
         if(module==vj_db_host_module)return ComponentCostProfile::Phase::Database;

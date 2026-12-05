@@ -24,6 +24,8 @@ inline constexpr std::uint32_t vj_http_router_host_module = 21;
 inline constexpr std::uint32_t vj_gc_host_module = 22;
 inline constexpr std::uint32_t vj_https_host_module = 24;
 inline constexpr std::uint32_t vj_regexp_host_module = 26;
+inline constexpr std::uint32_t vj_compression_host_module = 27;
+inline constexpr std::uint32_t vj_encoding_host_module = 28;
 inline constexpr std::uint32_t vj_core_host_module = 2;
 
 // Compiler capabilities carry exact module ownership. Names are not authority.
@@ -47,6 +49,8 @@ inline constexpr const char* vj_compiler_host_source_owner(std::uint32_t module)
     case vj_gc_host_module: return "std.gc";
     case vj_https_host_module: return "std.https";
     case vj_regexp_host_module: return "std.regexp";
+    case vj_compression_host_module: return "std.compression";
+    case vj_encoding_host_module: return "std.encoding";
     default: return nullptr;
     }
 }
@@ -54,7 +58,9 @@ inline constexpr const char* vj_compiler_host_source_owner(std::uint32_t module)
 // These result identities are shared by semantic publication and host binding.
 enum class VJCompilerHostType : std::uint32_t { String = 1, Bool = 2, Void = 3, NullableString = 4, Int = 5, StringArray = 6, StringPairArray = 7, Bytes = 8, NullableInt = 9, HttpServerConfig = 10, HttpRateLimitDecision = 11, HttpHeader = 12, HttpRequest = 13, HttpMultipartPart = 14, HttpResponse = 15, HttpResponseTask = 16, VoidTask = 17, HttpHandler = 18, FsMetadata = 19, DbDatabase = 20, DbTransaction = 21, DbSqlValue = 22, DbSqlValues = 23, DbRows = 24, DbNullableRows = 25, DbDatabaseTask = 26, DbTransactionTask = 27, DbRowsTask = 28, DbNullableRowsTask = 29, IntTask = 30, NullableIntTask = 31, CryptoSigningKey = 32, CryptoVerificationKey = 33, BoolTask = 34, Any = 35, JsonValue = 36, JsonField = 37, HttpRouteIndex = 38, Float = 39, HttpServerHandle = 40, HttpServerAddress = 41, NullableHttpServerAddress = 42, HttpShutdownResult = 43, TaskHttpServerHandle = 44, TaskHttpShutdownResult = 45,
     RegExp = 46, RegExpMatch = 47, NullableRegExpMatch = 48, RegExpCapture = 49,
-    RegExpCaptureArray = 50, RegExpCompilation = 51, IntArray = 52, NullableIntArray = 53 };
+    RegExpCaptureArray = 50, RegExpCompilation = 51, IntArray = 52, NullableIntArray = 53, Inflation = 54,
+    HttpResponseHandle = 55, HttpLiveHandler = 56, HttpHeaderArray = 57,
+    HttpTransferResult = 58, TaskHttpTransferResult = 59 };
 // IDs are stable host ABI identities; compound shapes are edges rather than
 // independent rules in the semantic checker and execution binder.
 enum class VJCompilerHostTypeKind { String, Bool, Void, Int, Bytes, Array, Nullable, Nominal, Task, Function, Enum, Any, Float };
@@ -122,6 +128,13 @@ inline constexpr VJCompilerHostTypeNode vj_compiler_host_type_nodes[]{
     {VJCompilerHostTypeKind::Enum, {}, {}, "std.regexpTypes", "RegExpCompilation"},
     {VJCompilerHostTypeKind::Array, VJCompilerHostType::Int},
     {VJCompilerHostTypeKind::Nullable, VJCompilerHostType::IntArray},
+    {VJCompilerHostTypeKind::Nominal, {}, {}, "std.compressionTypes", "Inflation"},
+    {VJCompilerHostTypeKind::Nominal, {}, {}, "std.httpTypes", "ResponseHandle"},
+    {VJCompilerHostTypeKind::Function, VJCompilerHostType::VoidTask,
+        {VJCompilerHostType::HttpRequest, VJCompilerHostType::HttpResponseHandle}},
+    {VJCompilerHostTypeKind::Array, VJCompilerHostType::HttpHeader},
+    {VJCompilerHostTypeKind::Nominal, {}, {}, "std.httpTypes", "TransferResult"},
+    {VJCompilerHostTypeKind::Task, VJCompilerHostType::HttpTransferResult},
 };
 inline constexpr const VJCompilerHostTypeNode* vj_compiler_host_type_node(
     VJCompilerHostType identity) {
@@ -189,6 +202,26 @@ namespace vj::semantic {
 Type* resolve_compiler_host_nominal_type(VJModuleLoader*, VJCompilerHostType);
 }
 
+inline constexpr bool vj_http_live_response_operation(std::uint32_t identity) noexcept {
+    return identity >= static_cast<std::uint32_t>(VJCompilerHostIdentity::HttpLiveWriteHead) &&
+        identity <= static_cast<std::uint32_t>(VJCompilerHostIdentity::HttpLiveSend);
+}
+
+inline constexpr bool vj_http_coordinator_operation(std::uint32_t identity) noexcept {
+    using I = VJCompilerHostIdentity;
+    switch (static_cast<I>(identity)) {
+    case I::HttpServe:
+    case I::HttpListen:
+    case I::HttpListenNodeTargets:
+    case I::HttpListenLiveNodeTargets:
+    case I::HttpServerClose:
+    case I::HttpServerClosed:
+        return true;
+    default:
+        return vj_http_live_response_operation(identity);
+    }
+}
+
 enum class VJCompilerHostPublication { CompilerPrivate, SourceIntrinsic, CorePrelude };
 
 struct VJCompilerHostContract {
@@ -252,6 +285,24 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
             {T::HttpServerConfig, T::HttpHandler}, P::SourceIntrinsic, 2, {T::HttpHeader, T::HttpMultipartPart}},
         {I::HttpListen, "_vjHttpListen", vj_http_host_module, T::TaskHttpServerHandle,
             {T::HttpServerConfig, T::HttpHandler}, P::SourceIntrinsic, 2, {T::HttpHeader, T::HttpMultipartPart}},
+        {I::HttpListenNodeTargets, "_vjHttpListenNodeTargets", vj_http_host_module, T::TaskHttpServerHandle,
+            {T::HttpServerConfig, T::HttpHandler}, P::SourceIntrinsic, 2, {T::HttpHeader, T::HttpMultipartPart}},
+        {I::HttpListenLiveNodeTargets, "_vjHttpListenLiveNodeTargets", vj_http_host_module, T::TaskHttpServerHandle,
+            {T::HttpServerConfig, T::HttpLiveHandler}, P::SourceIntrinsic, 2, {T::HttpHeader, T::HttpMultipartPart, T::HttpResponse}},
+        {I::HttpLiveWriteHead, "_vjHttpLiveWriteHead", vj_http_host_module, T::Bool,
+            {T::HttpResponseHandle, T::Int, T::HttpHeaderArray}, P::SourceIntrinsic},
+        {I::HttpLiveWrite, "_vjHttpLiveWrite", vj_http_host_module, T::Bool,
+            {T::HttpResponseHandle, T::Bytes}, P::SourceIntrinsic},
+        {I::HttpLiveEnd, "_vjHttpLiveEnd", vj_http_host_module, T::Bool,
+            {T::HttpResponseHandle, T::Bytes}, P::SourceIntrinsic},
+        {I::HttpLiveHeadersSent, "_vjHttpLiveHeadersSent", vj_http_host_module, T::Bool,
+            {T::HttpResponseHandle}, P::SourceIntrinsic},
+        {I::HttpLiveDestroy, "_vjHttpLiveDestroy", vj_http_host_module, T::Void,
+            {T::HttpResponseHandle}, P::SourceIntrinsic},
+        {I::HttpLiveSendFile, "_vjHttpLiveSendFile", vj_http_host_module, T::TaskHttpTransferResult,
+            {T::HttpResponseHandle, T::HttpResponse}, P::SourceIntrinsic},
+        {I::HttpLiveSend, "_vjHttpLiveSend", vj_http_host_module, T::Bool,
+            {T::HttpResponseHandle, T::Int, T::HttpHeaderArray, T::Bytes}, P::SourceIntrinsic},
         {I::HttpServerAddress, "_vjHttpServerAddress", vj_http_host_module, T::NullableHttpServerAddress,
             {T::HttpServerHandle}, P::SourceIntrinsic},
         {I::HttpServerClose, "_vjHttpServerClose", vj_http_host_module, T::TaskHttpShutdownResult,
@@ -321,6 +372,12 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
         {I::CryptoSignEd25519, "_vjCryptoSignEd25519", vj_crypto_host_module, T::String, {T::CryptoSigningKey, T::String}, P::SourceIntrinsic},
         {I::CryptoVerifyEd25519, "_vjCryptoVerifyEd25519", vj_crypto_host_module, T::Bool, {T::CryptoVerificationKey, T::String, T::String}, P::SourceIntrinsic},
         {I::CryptoHmacSha256, "_vjCryptoHmacSha256", vj_crypto_host_module, T::Bytes, {T::Bytes, T::Bytes}, P::SourceIntrinsic},
+        {I::CryptoSha1Base64, "_vjCryptoSha1Base64", vj_crypto_host_module, T::String, {T::String}, P::SourceIntrinsic},
+        {I::CryptoSha1Base64Bytes, "_vjCryptoSha1Base64Bytes", vj_crypto_host_module, T::String, {T::Bytes}, P::SourceIntrinsic},
+        {I::CompressionInflate, "_vjCompressionInflate", vj_compression_host_module, T::Inflation,
+            {T::Bytes, T::String, T::Int}, P::SourceIntrinsic},
+        {I::EncodingDecode, "_vjEncodingDecode", vj_encoding_host_module, T::NullableString,
+            {T::Bytes, T::String}, P::SourceIntrinsic},
         {I::CryptoSha256Hex, "_vjCryptoSha256Hex", vj_crypto_host_module, T::String, {T::String}, P::SourceIntrinsic},
         {I::CryptoRandomToken, "_vjCryptoRandomToken", vj_crypto_host_module, T::String, {T::Int}, P::SourceIntrinsic},
         {I::CryptoUuid, "_vjCryptoUuid", vj_crypto_host_module, T::String, {}, P::SourceIntrinsic},
@@ -342,6 +399,11 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
         {I::MarkdownRenderHtml, "_vjMarkdownRenderHtml", vj_markdown_host_module, T::String, {T::String}, P::SourceIntrinsic},
 
     };
+    static_assert([] {
+        for (const auto& contract : contracts)
+            if (contract.arity > contract.parameters.size()) return false;
+        return true;
+    }(), "host minimum arity exceeds its declared parameter list");
     return contracts;
 }
 inline const VJCompilerHostContract* vj_compiler_host_contract(VJCompilerHostIdentity identity) {

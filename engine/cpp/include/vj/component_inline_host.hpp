@@ -39,6 +39,8 @@ inline constexpr bool component_inline_host_module_supported(std::uint32_t modul
 
 inline constexpr bool component_inline_host_operation_supported(
     std::uint32_t module, std::uint32_t function, std::uint32_t opcode) noexcept {
+    if (module == vj_http_host_module && opcode == VJ_CPP_OPCODE_CALL_HOST &&
+        vj_http_coordinator_operation(function)) return false;
     return component_inline_host_module_supported(module) ||
         (module == vj_fs_async_host_module && opcode == VJ_CPP_OPCODE_CALL_HOST &&
          ((function >= static_cast<std::uint32_t>(VJCompilerHostIdentity::FsExistsAsync) &&

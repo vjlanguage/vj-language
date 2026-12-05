@@ -2,9 +2,14 @@
 #define VJ_CPP_HTTP_RESPONSE_BODY_HPP
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 
 namespace vj::engine::cpp {
+
+inline bool validHttpFinalStatus(std::int64_t status) noexcept {
+    return status >= 200 && status <= 999;
+}
 
 struct HttpResponseBodyPolicy {
     bool suppress_body = false;

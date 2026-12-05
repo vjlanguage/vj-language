@@ -164,10 +164,7 @@ private:
         ComponentCostProfile::Phase profile_phase=ComponentCostProfile::Phase::OtherHost;
         if (op.opcode==VJ_CPP_OPCODE_CALL_HOST &&
             op.host_module_index==vj_http_host_module &&
-            (op.host_function_ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::HttpServe) ||
-             op.host_function_ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::HttpListen) ||
-             op.host_function_ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::HttpServerClose) ||
-             op.host_function_ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::HttpServerClosed)))
+            vj_http_coordinator_operation(op.host_function_ordinal))
             profile_phase=ComponentCostProfile::Phase::HttpOutput;
         else if (op.opcode==VJ_CPP_OPCODE_CALL_HOST && op.host_module_index==vj_db_host_module)
             profile_phase=ComponentCostProfile::Phase::Database;
@@ -218,10 +215,7 @@ private:
             auto& access,std::string& detail){
             if(instruction.opcode==VJ_CPP_OPCODE_CALL_HOST &&
                 instruction.host_module_index==vj_http_host_module &&
-                (instruction.host_function_ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::HttpServe) ||
-                 instruction.host_function_ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::HttpListen) ||
-                 instruction.host_function_ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::HttpServerClose) ||
-                 instruction.host_function_ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::HttpServerClosed))){
+                vj_http_coordinator_operation(instruction.host_function_ordinal)){
                 if(!http_effect_){detail="HTTP effect has no replacement coordinator";return false;}
                 return http_effect_(id,boundary.function,instruction,admitted,access,detail);
             }

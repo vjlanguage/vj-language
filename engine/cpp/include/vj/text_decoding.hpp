@@ -2,6 +2,9 @@
 
 #include "simdutf.h"
 
+#include <array>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -52,6 +55,66 @@ inline std::string decode_utf8_replacement(std::string_view bytes,
     std::string result(utf8_length, '\0');
     const auto written = simdutf::convert_utf16_to_utf8(utf16.data(), utf16.size(), result.data());
     result.resize(written);
+    return result;
+}
+
+inline std::optional<std::string> decodeEntityText(std::string_view bytes, std::string_view charset) {
+    std::string normalized;
+    for (const unsigned char byte : charset) {
+        if (byte >= 'A' && byte <= 'Z') normalized.push_back(static_cast<char>(byte + 'a' - 'A'));
+        else if ((byte >= 'a' && byte <= 'z') || (byte >= '0' && byte <= '9'))
+            normalized.push_back(static_cast<char>(byte));
+    }
+    if (normalized == "utf8" || normalized == "unicode11utf8")
+        return decode_utf8_replacement(bytes, Utf8BomPolicy::RemoveInitial);
+    const bool utf16 = normalized == "utf16" || normalized == "utf16le" ||
+        normalized == "utf16be" || normalized == "ucs2" || normalized == "ucs2le";
+    const bool latin1 = normalized == "latin1" || normalized == "iso88591" || normalized == "binary";
+    const bool windows1252 = normalized == "windows1252" || normalized == "win1252" || normalized == "cp1252";
+    if (!utf16 && !latin1 && !windows1252) return std::nullopt;
+    if (latin1) return decode_latin1_text(bytes);
+
+    std::vector<char16_t> units;
+    if (utf16) {
+        bool bigEndian = normalized == "utf16be";
+        if (normalized == "utf16") {
+            if (bytes.starts_with("\xfe\xff")) bigEndian = true;
+            else if (!bytes.starts_with("\xff\xfe")) {
+                // Without a BOM, use the byte order indicated by ASCII-range
+                // code units, with little-endian as the default on a tie.
+                int asciiOrder = 0;
+                for (std::size_t i = 0; i + 1 < bytes.size() && i < 128; i += 2) {
+                    if (bytes[i] == 0 && static_cast<unsigned char>(bytes[i + 1]) < 0x80 && bytes[i + 1] != 0)
+                        ++asciiOrder;
+                    if (bytes[i + 1] == 0 && static_cast<unsigned char>(bytes[i]) < 0x80 && bytes[i] != 0)
+                        --asciiOrder;
+                }
+                bigEndian = asciiOrder > 0;
+            }
+        }
+        if (bytes.starts_with(bigEndian ? "\xfe\xff" : "\xff\xfe")) bytes.remove_prefix(2);
+        units.reserve((bytes.size() + 1) / 2);
+        for (std::size_t i = 0; i + 1 < bytes.size(); i += 2) {
+            const auto low = static_cast<unsigned char>(bytes[i + (bigEndian ? 1 : 0)]);
+            const auto high = static_cast<unsigned char>(bytes[i + (bigEndian ? 0 : 1)]);
+            units.push_back(static_cast<char16_t>(low | (high << 8)));
+        }
+        if (bytes.size() % 2 != 0) units.push_back(u'\ufffd');
+    } else {
+        constexpr std::array<char16_t, 32> windowsC1{
+            0x20ac, 0xfffd, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021,
+            0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0xfffd, 0x017d, 0xfffd,
+            0xfffd, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
+            0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0xfffd, 0x017e, 0x0178,
+        };
+        units.reserve(bytes.size());
+        for (const unsigned char byte : bytes)
+            units.push_back(byte >= 0x80 && byte < 0xa0 ? windowsC1[byte - 0x80] : byte);
+    }
+    if (units.empty()) return std::string{};
+    std::string result(units.size() * 3, '\0');
+    result.resize(simdutf::convert_utf16_to_utf8_with_replacement(
+        units.data(), units.size(), result.data()));
     return result;
 }
 

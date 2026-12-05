@@ -168,6 +168,7 @@ private:
         vj::cpp_runtime::HttpMultipartFramingLimits multipart_limits;
         std::size_t requests = 0;
         bool output_drained = false;
+        bool live = false;
     };
     struct Request {
         Listener* listener = nullptr;
@@ -182,6 +183,16 @@ private:
         bool completed=false;
         std::shared_ptr<std::vector<std::uint64_t>> synchronous_result;
         std::shared_ptr<ComponentReadyQueue::Token> task_notification;
+        std::uint64_t live_token = 0;
+        std::unique_ptr<ComponentServiceTask> file_task;
+        bool handler_done = false;
+        bool transport_done = false;
+        bool headers_sent = false;
+        bool ending = false;
+        bool file_failed_after_commit = false;
+        bool terminal_file_completion_delivered = false;
+        bool scope_abort_pending = false;
+        unsigned response_status = 200;
     };
     ComponentJobRuntime& runtime_;
     ComponentRuntimeGenerationOwner::Lease generation_;
@@ -212,6 +223,9 @@ private:
     };
     std::deque<RequestSlot> requests_;
     std::vector<std::size_t> scheduler_requests_;
+    std::unordered_map<std::uint64_t,std::size_t> live_requests_;
+    std::uint64_t next_live_token_ = 1;
+    std::shared_ptr<int> callback_lifetime_ = std::make_shared<int>(0);
     std::size_t free_request_=no_request_,request_count_=0,completed_count_=0;
     // A transport abort can be delivered while submit() is still moving a
     // scheduler submission into the request table. Keep that admission
@@ -287,6 +301,7 @@ private:
         const auto scheduler=slot.entry->scheduler_id.slot();
         if(scheduler_requests_[scheduler]==index)scheduler_requests_[scheduler]=no_request_;
         if(slot.entry->completed)--completed_count_;
+        if (slot.entry->live_token) live_requests_.erase(slot.entry->live_token);
         slot.entry.reset();
         slot.next_free=free_request_;
         free_request_=index;
@@ -295,7 +310,7 @@ private:
     }
     void clear_requests() noexcept {
         for (auto& listener : listeners_) if (listener) listener->requests = 0;
-        requests_.clear();scheduler_requests_.clear();
+        requests_.clear();scheduler_requests_.clear();live_requests_.clear();
         free_request_=no_request_;request_count_=completed_count_=0;
     }
     void mark_completed(Request& request) noexcept {
@@ -502,11 +517,203 @@ private:
         return true;
     }
 
+    Request* live_request(std::uint64_t token) noexcept {
+        const auto found = live_requests_.find(token);
+        return found == live_requests_.end() ? nullptr : request_at(found->second);
+    }
+
+    void finish_live_request(Request& request) {
+        if (request.handler_done && request.transport_done && !request.file_task &&
+            !request.scope_abort_pending &&
+            (!request.cancellation_started || !runtime_.scheduler().retains_scope(request.scope)))
+            mark_completed(request);
+    }
+
+    void settle_live_handler(Request& request, bool rejected = false) {
+        request.handler_done = true;
+        if (rejected && !request.transport_done && request.file_task) {
+            request.ending = true;
+            request.listener->transport->destroy(request.transport_id);
+        }
+        if (!request.transport_done && !request.ending && !request.file_task &&
+            (rejected || !request.headers_sent)) {
+            auto& transport = *request.listener->transport;
+            const auto id = request.transport_id;
+            std::string error;
+            request.ending = true;
+            if (request.headers_sent) {
+                transport.destroy(id);
+            } else if (transport.end(id,{500,{{"content-type","application/json"}}},
+                    HttpTransportText("{\"error\":\"internal_error\"}"),error)) {
+                request.headers_sent = true;
+                request.response_status = 500;
+            }
+        }
+        finish_live_request(request);
+    }
+
+    void complete_live_transport(std::uint64_t token,HttpTransportTerminal result) {
+        auto* request = live_request(token);
+        if (!request || request->transport_done) return;
+        request->transport_done = true;
+        if (result == HttpTransportTerminal::aborted && !request->file_failed_after_commit) {
+            if (request->file_task || request->terminal_file_completion_delivered) {
+                // The transfer result has an awaiting handler continuation.
+                // Invalidate the socket now and cancel the scope after delivery.
+                request->scope_abort_pending = true;
+            } else {
+                abort(*request->listener,request->transport_id);
+                request = live_request(token);
+                if (!request) return;
+            }
+        } else if (result == HttpTransportTerminal::completed) {
+            if (access_log_enabled_) {
+                std::fprintf(stdout,"%s %s %u req=%s\n",log_field(request->method).c_str(),
+                    log_field(request->path).c_str(),request->response_status,log_field(request->request_id).c_str());
+            }
+            observe_response_completion(request->transport_id);
+        }
+        finish_live_request(*request);
+        loop_.wake();
+    }
+
+    void complete_live_file(std::uint64_t token,HttpTransportFileResult result) {
+        auto* request = live_request(token);
+        if (!request || !request->file_task) return;
+        request->headers_sent = request->headers_sent || result.headers_sent;
+        // A committed file read failure closes the socket, but its awaiting
+        // handler still owns the transfer error and middleware continuation.
+        request->file_failed_after_commit =
+            result.state == HttpTransportFileResult::State::failed && result.headers_sent;
+        request->terminal_file_completion_delivered =
+            result.state != HttpTransportFileResult::State::failed || result.headers_sent;
+        request->ending = request->terminal_file_completion_delivered;
+        if (result.state == HttpTransportFileResult::State::completed)
+            result.status = request->response_status;
+        std::string error;
+        auto value = values_->make_transfer(std::move(result),error);
+        if (!value || !request->file_task->fulfill(*value,error)) { fail(error); return; }
+        request->file_task.reset();
+        if (request->handler_done) settle_live_handler(*request);
+        loop_.wake();
+    }
+
+    template<class Operands>
+    bool complete_live_response(VJCompilerHostIdentity identity,unsigned result,unsigned result_word,
+        const Operands& operands,ComponentValueAccess& frame,std::string& error) {
+        using I = VJCompilerHostIdentity;
+        const auto one = [&](std::size_t index) -> std::optional<std::uint64_t> {
+            std::optional<std::uint64_t> payload;
+            if (!frame.with_value(operands[index].value,[&](const auto& value) {
+                const auto words = value.words();
+                if (words.size() != 1) { error = "HTTP response operand is not one canonical word"; return false; }
+                payload = words.front();
+                return true;
+            },error)) return {};
+            return payload;
+        };
+        const auto token = one(0);
+        if (!token) return false;
+        auto* request = live_request(*token);
+        const auto scope = runtime_.tasks()->current_scope(error);
+        if (!error.empty()) return false;
+        if (request && request->scope != scope) request = nullptr;
+        const auto publish_bool = [&](bool value) {
+            return frame.publish(result,std::array<std::uint64_t,1>{value},error);
+        };
+        if (identity == I::HttpLiveHeadersSent)
+            return publish_bool(request && request->headers_sent);
+
+        auto* transport = request && !request->transport_done ? request->listener->transport.get() : nullptr;
+        if (identity == I::HttpLiveDestroy) {
+            if (transport) {
+                request->ending = true;
+                transport->destroy(request->transport_id);
+            }
+            return true;
+        }
+        if (identity == I::HttpLiveSendFile) {
+            if (!values_) { error = "HTTP file transfer requires its admitted listener"; return false; }
+            std::optional<HttpTransportResponse> file;
+            if (transport && !request->ending && !request->file_task &&
+                !frame.with_value(operands[1].value,[&](const auto& value) {
+                    file = values_->read_response_words(value.words(),error);
+                    return bool(file);
+                },error)) return false;
+            auto task = ComponentServiceTask::create(runtime_.program()->shapes(),runtime_.references(),
+                runtime_.roots(),runtime_.tasks(),result_word,error);
+            if (!task) return false;
+            const auto handle = task->task().payload;
+            std::string detail;
+            bool committed = false;
+            if (file && transport->send_file(request->transport_id,{file->status,std::move(file->headers)},
+                    std::move(file->file_path),
+                    [this,life=std::weak_ptr(callback_lifetime_),id=*token](auto transfer) {
+                        if (!life.expired()) complete_live_file(id,std::move(transfer));
+                    },detail,file->remove_file_after_open,&committed)) {
+                request->file_task = std::move(task);
+                request->response_status = file->status;
+                request->headers_sent = request->headers_sent || committed;
+            } else {
+                const auto state = transport ? HttpTransportFileResult::State::failed : HttpTransportFileResult::State::aborted;
+                auto value = values_->make_transfer({state,transport ? 500U : 0U,
+                    detail.empty() ? "HTTP exchange is no longer writable" : std::move(detail),
+                    request && request->headers_sent},error);
+                if (!value || !task->fulfill(*value,error)) return false;
+            }
+            return frame.publish(result,std::array<std::uint64_t,1>{handle},error);
+        }
+        if (!transport || request->ending || request->file_task) return publish_bool(false);
+        HttpTransportResponseHead head;
+        if (identity == I::HttpLiveWriteHead || identity == I::HttpLiveSend) {
+            const auto status = one(1);
+            if (!status) return false;
+            const auto headers = one(2);
+            if (!headers) return false;
+            auto decoded = values_->read_head(*status,*headers,error);
+            if (!decoded) return false;
+            head = std::move(*decoded);
+        }
+        const auto status = head.status;
+        const auto id = request->transport_id;
+        std::string detail;
+        bool accepted = false;
+        if (identity == I::HttpLiveWriteHead) {
+            accepted = transport->write_head(id,std::move(head),detail);
+        } else {
+            const auto bytes = one(identity == I::HttpLiveSend ? 3 : 1);
+            if (!bytes) return false;
+            auto chunk = values_->read_chunk(*bytes,error);
+            if (!chunk) return false;
+            if (identity == I::HttpLiveWrite) {
+                const bool commits = !chunk->view().empty();
+                accepted = transport->write(id,std::move(head),std::move(*chunk),detail);
+                if (!commits) return publish_bool(accepted);
+            } else
+                accepted = transport->end(id,std::move(head),std::move(*chunk),detail);
+        }
+        if (!detail.empty()) {
+            error = std::move(detail);
+            return false;
+        }
+        if (accepted || (identity == I::HttpLiveWrite && detail.empty())) {
+            if (!request->headers_sent) request->response_status = status;
+            request->headers_sent = true;
+            request->ending = identity == I::HttpLiveEnd || identity == I::HttpLiveSend;
+        }
+        return publish_bool(accepted);
+    }
+
     bool complete_http(ComponentJobScheduler::Id id,std::uint32_t function,
         const VjCppScalarCfgInstruction& op,const CheckedFunctionTables& body,
         ComponentValueAccess& frame,std::string& error){
         const auto identity = static_cast<VJCompilerHostIdentity>(op.host_function_ordinal);
-        const bool listening = identity == VJCompilerHostIdentity::HttpServe || identity == VJCompilerHostIdentity::HttpListen;
+        const bool live = identity == VJCompilerHostIdentity::HttpListenLiveNodeTargets;
+        const bool live_operation = vj_http_live_response_operation(op.host_function_ordinal);
+        const auto targetMode = live || identity == VJCompilerHostIdentity::HttpListenNodeTargets
+            ? HttpRequestTargetMode::nodeOriginForm : HttpRequestTargetMode::strict;
+        const bool listening = identity == VJCompilerHostIdentity::HttpServe ||
+            identity == VJCompilerHostIdentity::HttpListen || identity == VJCompilerHostIdentity::HttpListenNodeTargets || live;
         const auto signature = runtime_.program()->source()->host_signature({vj_http_host_module,op.host_function_ordinal});
         if (!signature || state_ == State::Failed || state_ == State::Closing ||
             (listening && (state_ == State::Draining || state_ == State::Closed || !worker_failure_.empty()))) {
@@ -516,7 +723,8 @@ private:
         const auto& type=graph.nodes()[*signature];
         const auto plan=runtime_.scheduler().plan_for_turn(id,error);
         if (type.kind != IR_TYPE_FUNCTION || type.children.size() != op.call_argument_count + 1 ||
-            op.result == UINT32_MAX || function >= runtime_.program()->functions().size() || !plan ||
+            (op.result == UINT32_MAX && identity != VJCompilerHostIdentity::HttpLiveDestroy) ||
+            function >= runtime_.program()->functions().size() || !plan ||
             plan->body_owner.get() != &body || !plan->frame || frame.layout().get() != plan->frame.get()) {
             error = "HTTP lifecycle effect lacks its checked body and signature"; return false;
         }
@@ -533,6 +741,7 @@ private:
         const auto operands = plan->operations[instruction].operands();
         if (operands.size() != op.call_argument_count) { error = "HTTP lifecycle operands differ from its signature"; return false; }
         const auto task_word = *graph.identity(type.children[0]);
+        if (live_operation) return complete_live_response(identity,op.result,task_word,operands,frame,error);
         const auto result_word = graph.identity(plan->frame->ranges().values[op.result].shape);
         if (!result_word || !graph.structurally_equivalent(*result_word-1, task_word-1)) {
             error = "HTTP lifecycle result differs from its admitted Task"; return false;
@@ -567,6 +776,7 @@ private:
         auto binding = values_->read_config(*config,error); if (!binding) return false;
         auto listener = std::make_unique<Listener>();
         auto* target = listener.get();
+        listener->live = live;
         listener->handler_signature = *graph.identity(type.children[2]);
         if (!frame.with_value(operands[1].value,[&](const auto& value) {
             if (value.words().size() != 1) { error = "HTTP handler is not one canonical function word"; return false; }
@@ -577,7 +787,9 @@ private:
         auto publication = ComponentServiceTask::create(runtime_.program()->shapes(),runtime_.references(),runtime_.roots(),runtime_.tasks(),task_word,error);
         if (!publication) return false;
         auto request = [this,target](auto id, auto value) { submit(*target,id,std::move(value)); };
-        auto aborted = [this,target](auto id) { abort(*target,id); };
+        // Live exchanges receive a deferred terminal notification. Socket
+        // closure from a host effect must not reenter scheduler cancellation.
+        auto aborted = [this,target](auto id) { if (!target->live) abort(*target,id); };
         bool opened = false;
         std::shared_ptr<ComponentHttpServerGroup> group;
         const auto scope = runtime_.tasks()->current_scope(error);
@@ -598,23 +810,24 @@ private:
                 group->host = binding->host;
                 group->requested_port = binding->port;
                 group->body_limit = binding->body_limit;
+                group->targetMode = targetMode;
                 shared.groups.push_back(group);
             } else group = shared.groups[ordinal];
         }
 #ifndef _WIN32
         if (handoff_mode_) {
-            listener->transport = std::make_unique<HttpTransport>(loop_,request,aborted);
+            listener->transport = std::make_unique<HttpTransport>(loop_,request,aborted,targetMode);
             opened = listener->transport->open_for_handoff(binding->body_limit,error);
             if (opened) handoff_endpoint_.emplace(binding->host,binding->port);
         } else
 #endif
         if (listen_on_owner_) {
-            listener->transport = std::make_unique<HttpTransport>(loop_,request,aborted);
+            listener->transport = std::make_unique<HttpTransport>(loop_,request,aborted,targetMode);
             if (group) {
                 std::lock_guard lock(group->mutex);
                 if (group->phase != ComponentHttpServerGroup::Phase::Binding ||
                     group->host != binding->host || group->requested_port != binding->port ||
-                    group->body_limit != binding->body_limit || group->bound[worker_index_]) {
+                    group->body_limit != binding->body_limit || group->targetMode != targetMode || group->bound[worker_index_]) {
                     error = "HTTP workers disagree on a replicated listener configuration"; return false;
                 }
                 group->wakes[worker_index_] = wake_;
@@ -630,7 +843,7 @@ private:
             } else opened = listener->transport->listen_exclusive(binding->host,binding->port,binding->body_limit,error);
         } else {
             listener->transport = HttpTransport::listen_on_reactor(loop_,request,aborted,
-                [this](std::string detail) { fail(detail); },binding->host,binding->port,binding->body_limit,error);
+                [this](std::string detail) { fail(detail); },binding->host,binding->port,binding->body_limit,error,targetMode);
             opened = bool(listener->transport);
         }
         if (!opened) return false;
@@ -696,8 +909,19 @@ private:
             const auto* input_owner = retained.get();
             pending_inputs_.push_back(std::move(retained));
             std::optional<ComponentJobScheduler::RootSubmission> submission;
-            submission=runtime_.scheduler().submit_callable(*listener.handler_plan,pending_inputs_.back(),
-                values_->request_word(),error,runtime_.tiers(),runtime_.operations());
+            const auto live_token = listener.live ? next_live_token_++ : 0;
+            if (listener.live) {
+                const std::array<std::uint64_t,1> handle{live_token};
+                pending_inputs_.back()->borrow([&](auto input,std::string& detail) {
+                    const std::array<std::span<const std::uint64_t>,2> arguments{input,handle};
+                    submission = runtime_.scheduler().submit_callable(*listener.handler_plan,arguments,
+                        detail,runtime_.tiers(),runtime_.operations());
+                    return bool(submission);
+                },error);
+            } else {
+                submission=runtime_.scheduler().submit_callable(*listener.handler_plan,pending_inputs_.back(),
+                    values_->request_word(),error,runtime_.tiers(),runtime_.operations());
+            }
             if(!submission){
                 pending_inputs_.pop_back();
                 if(error.empty())error="handler submission failed";else error="handler submission: "+error;
@@ -732,11 +956,22 @@ private:
             else free_request_=requests_[index].next_free;
             requests_[index].entry.emplace(std::move(pending));
             scheduler_requests_[scheduler]=index;
+            if (live_token) {
+                requests_[index].entry->live_token = live_token;
+                live_requests_.emplace(live_token,index);
+            }
             ++request_count_;
             ++listener.requests;
             runtime_.scheduler().bind_http_request_diagnostic(submission->id,id);
             pending_admissions_.erase(transport_key);
             guard.commit();
+            if (live_token && !listener.transport->on_response_complete(id,
+                [this,life=std::weak_ptr(callback_lifetime_),live_token](auto result) {
+                    if (!life.expired()) complete_live_transport(live_token,result);
+                })) {
+                complete_live_transport(live_token,HttpTransportTerminal::aborted);
+                return;
+            }
             if(vj::runtime::startup_trace_process_enabled())
                 vj::runtime::startup_trace_process_metric("cpp.http.request.admitted",id);
             if (request_admitted_hook_) request_admitted_hook_();
@@ -787,7 +1022,7 @@ private:
         if(request.task_notification && !request.task_notification->cancel(error)){fail(error);return;}
         runtime_.scheduler().retire_http_request_diagnostic(request.scheduler_id,id);
         request.task_notification.reset();
-        if (!runtime_.scheduler().retains_scope(request.scope)) mark_completed(request);
+        if (!request.live_token && !runtime_.scheduler().retains_scope(request.scope)) mark_completed(request);
         if(vj::runtime::startup_trace_process_enabled())
             vj::runtime::startup_trace_process_metric("cpp.http.request.aborted",id);
         loop_.wake();
@@ -828,6 +1063,10 @@ private:
             return false;
         }
         if(*state!=ComponentTaskStore::State::Fulfilled){error="HTTP handler Task was not fulfilled";return false;}
+        if (request.live_token) {
+            settle_live_handler(request);
+            return true;
+        }
         const bool profile = vj::runtime::runtime_diagnostic_config().http_profile_set && http_profile_samples_ < 64;
         using Clock=std::chrono::steady_clock;
         const auto profile_start = profile ? Clock::now() : Clock::time_point{};
@@ -860,6 +1099,10 @@ private:
     bool reject_request(std::size_t index,std::string& error){
         auto* request=request_at(index);
         if(!request){error="HTTP request identity is stale";return false;}
+        if (request->live_token) {
+            settle_live_handler(*request,true);
+            return true;
+        }
         const auto transport_id=request->transport_id;
         if(!request->listener->transport || !request->listener->transport->respond(transport_id,
             HttpTransportResponse{500,{{"content-type","application/json"}},
@@ -929,6 +1172,10 @@ private:
                     static_cast<unsigned long long>(found->transport_id),
                     log_field(pump_.terminal_error(),512).c_str());
             }
+            if (found->live_token) {
+                settle_live_handler(*found,true);
+                return;
+            }
             const auto transport_id=found->transport_id;
             const bool responded=found->listener->transport && found->listener->transport->respond(transport_id,
                 HttpTransportResponse{500,{{"content-type","application/json"}},
@@ -996,23 +1243,35 @@ private:
                 listener.output_drained = false;
                 for (auto& slot : requests_) {
                     if (!slot.entry || slot.entry->listener != &listener || slot.entry->cancellation_started) continue;
-                    const auto id = slot.entry->transport_id;
-                    abort(listener,id);
+                    auto& request = *slot.entry;
+                    if (request.file_task || (request.terminal_file_completion_delivered && !request.handler_done)) {
+                        request.scope_abort_pending = true;
+                        continue;
+                    }
+                    abort(listener,request.transport_id);
                     if (state_ == State::Failed) { error.assign(failure_.data(),failure_size_); return false; }
                 }
                 listener.transport->force_close([this, target = &listener] { target->output_drained = true; loop_.wake(); });
             }
         }
         for (auto& slot : requests_) {
-            if (!slot.entry || !slot.entry->cancellation_started || slot.entry->completed) continue;
+            if (!slot.entry || slot.entry->completed) continue;
             auto& request = *slot.entry;
-            if (runtime_.scheduler().retains_scope(request.scope)) continue;
+            if (request.scope_abort_pending && request.handler_done && request.transport_done && !request.file_task) {
+                request.scope_abort_pending = false;
+                abort(*request.listener,request.transport_id);
+                if (state_ == State::Failed) { error.assign(failure_.data(),failure_size_); return false; }
+            }
+            if (!request.cancellation_started || runtime_.scheduler().retains_scope(request.scope)) continue;
             if (request.task.tag != VJ_VALUE_INVALID) {
                 const auto state = runtime_.tasks()->state(request.task,error);
                 if (!state) return false;
                 if (*state == ComponentTaskStore::State::Pending) continue;
             }
-            mark_completed(request);
+            if (request.live_token) {
+                request.handler_done = true;
+                finish_live_request(request);
+            } else mark_completed(request);
         }
         reap_completed_requests();
         bool all_closed = true;
@@ -1184,9 +1443,16 @@ public:
         if(runtime.program()->source()->host_signature(
                 {vj_http_host_module,static_cast<unsigned>(VJCompilerHostIdentity::HttpServe)}) ||
            runtime.program()->source()->host_signature(
-                {vj_http_host_module,static_cast<unsigned>(VJCompilerHostIdentity::HttpListen)})) {
+                {vj_http_host_module,static_cast<unsigned>(VJCompilerHostIdentity::HttpListen)}) ||
+           runtime.program()->source()->host_signature(
+                {vj_http_host_module,static_cast<unsigned>(VJCompilerHostIdentity::HttpListenNodeTargets)}) ||
+           runtime.program()->source()->host_signature(
+                {vj_http_host_module,static_cast<unsigned>(VJCompilerHostIdentity::HttpListenLiveNodeTargets)})) {
             values_=ComponentHttpValues::bind(runtime.program(),runtime.heap(),runtime.references(),runtime.roots(),error);
             if(!values_)return;
+            if (runtime.program()->source()->host_signature(
+                {vj_http_host_module,static_cast<unsigned>(VJCompilerHostIdentity::HttpLiveSendFile)}) &&
+                !values_->bind_transfer(error)) return;
         }
         if(!runtime_.host().set_native_wakeup(wake_,error))return;
         loop_.watch_with_context(this,[this](const HostLoop::DrainContext& context){
@@ -1209,9 +1475,16 @@ private:
         if(runtime_.program()->source()->host_signature(
                 {vj_http_host_module,static_cast<unsigned>(VJCompilerHostIdentity::HttpServe)}) ||
            runtime_.program()->source()->host_signature(
-                {vj_http_host_module,static_cast<unsigned>(VJCompilerHostIdentity::HttpListen)})) {
+                {vj_http_host_module,static_cast<unsigned>(VJCompilerHostIdentity::HttpListen)}) ||
+           runtime_.program()->source()->host_signature(
+                {vj_http_host_module,static_cast<unsigned>(VJCompilerHostIdentity::HttpListenNodeTargets)}) ||
+           runtime_.program()->source()->host_signature(
+                {vj_http_host_module,static_cast<unsigned>(VJCompilerHostIdentity::HttpListenLiveNodeTargets)})) {
             values_=ComponentHttpValues::bind(runtime_.program(),runtime_.heap(),runtime_.references(),runtime_.roots(),error);
             if(!values_)return;
+            if (runtime_.program()->source()->host_signature(
+                {vj_http_host_module,static_cast<unsigned>(VJCompilerHostIdentity::HttpLiveSendFile)}) &&
+                !values_->bind_transfer(error)) return;
         }
         if(!runtime_.host().set_native_wakeup(wake_,error))return;
         loop_.watch_with_context(this,[this](const HostLoop::DrainContext& context){
@@ -1224,6 +1497,7 @@ public:
     ComponentHttpJobCoordinator& operator=(const ComponentHttpJobCoordinator&)=delete;
     ~ComponentHttpJobCoordinator(){
         if(thread_!=std::this_thread::get_id() || pumping_)std::terminate();
+        callback_lifetime_.reset();
         if (worker_listener_binding_ && state_ != State::Closed) {
             std::lock_guard lock(worker_listener_binding_->mutex);
             worker_listener_binding_->fail_locked("HTTP execution owner stopped before its listeners closed");

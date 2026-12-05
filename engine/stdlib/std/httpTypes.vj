@@ -73,3 +73,19 @@ export struct Response {
 
 /// A request handler that may suspend before returning a response.
 export type Handler = func(Request) -> Task<Response>
+
+/// Process-local capability for an admitted HTTP response exchange.
+export struct ResponseHandle {
+    token: int,
+}
+
+/// A live handler commits and ends the response through its handle.
+export type LiveHandler = func(Request, ResponseHandle) -> Task<void>
+
+/// File transfer outcome. Status is 0 for completion, 1 for failure, 2 for abort.
+export struct TransferResult {
+    status: int,
+    httpStatus: int,
+    error: string,
+    headersSent: bool,
+}

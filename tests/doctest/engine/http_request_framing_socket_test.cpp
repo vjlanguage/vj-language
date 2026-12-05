@@ -338,6 +338,27 @@ TEST_CASE("HTTP request-target owner rejects malformed absolute URI syntax") {
     CHECK_FALSE(parse_http_request_target("http://origin.example.test/path#fragment"));
 }
 
+TEST_CASE("Node origin-form admission preserves brackets and incomplete percent escapes") {
+    constexpr auto mode = HttpRequestTargetMode::nodeOriginForm;
+    constexpr std::string_view raw = "/escaped/(x)[y]+!/%ZZ?q[]=A%";
+    CHECK_FALSE(parse_http_request_target(raw));
+    const auto target = parse_http_request_target(raw, mode);
+    REQUIRE(target);
+    CHECK(target->path == "/escaped/(x)[y]+!/%ZZ");
+    CHECK(target->query == "q[]=A%");
+
+    const auto fragment = parse_http_request_target("/escaped?q=raw#fragment", mode);
+    REQUIRE(fragment);
+    CHECK(fragment->path == "/escaped");
+    CHECK(fragment->query == "q=raw");
+    CHECK_FALSE(parse_http_request_target("/escaped?q=raw#fragment"));
+
+    for (const auto rejected : {"/x y", "/x\ty", "/x\x01y", "/x\x7fy", "/x\x80y",
+                                "http://origin.example.test/path%q1"}) {
+        CHECK_FALSE(parse_http_request_target(rejected, mode));
+    }
+}
+
 TEST_CASE("HTTP request-target owner maps an empty absolute path to root") {
     const auto target = parse_http_request_target("http://origin.example.test?q=1");
     REQUIRE(target);

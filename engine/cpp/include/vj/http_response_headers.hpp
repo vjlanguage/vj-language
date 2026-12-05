@@ -70,10 +70,11 @@ inline bool valid_http_response_header_value(std::string_view value) noexcept {
     return true;
 }
 
-inline bool valid_http_response_header(std::string_view name, std::string_view value) noexcept {
+inline bool valid_http_response_header(std::string_view name, std::string_view value,
+                                       bool live = false) noexcept {
     if (name.empty() || http_response_header_name_is(name, "content-length") ||
-        http_response_header_name_is(name, "transfer-encoding") ||
-        http_response_header_name_is(name, "date")) {
+        (!live && (http_response_header_name_is(name, "transfer-encoding") ||
+                   http_response_header_name_is(name, "date")))) {
         return false;
     }
     for (const unsigned char byte : name) {
@@ -112,7 +113,8 @@ struct HttpResponseHeaderValidation {
 };
 
 template <class Headers>
-HttpResponseHeaderValidation validate_http_response_headers(const Headers& headers) {
+HttpResponseHeaderValidation validate_http_response_headers(const Headers& headers,
+                                                            bool live = false) {
     HttpResponseHeaderValidation result;
     using Name=std::pair<std::string_view,std::size_t>;
     std::array<Name,16> inline_names;
@@ -128,7 +130,7 @@ HttpResponseHeaderValidation validate_http_response_headers(const Headers& heade
     for (std::size_t index = 0; index < headers.size(); ++index) {
         const auto& [name, value] = headers[index];
         const auto common = common_http_response_header_bit(name);
-        if (!(common ? valid_http_response_header_value(value) : valid_http_response_header(name, value))) {
+        if (!(common ? valid_http_response_header_value(value) : valid_http_response_header(name, value, live))) {
             result.invalid_header_index = index;
             return result;
         }

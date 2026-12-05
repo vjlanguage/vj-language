@@ -240,8 +240,13 @@ std::optional<int> vj_cpp_product_run_process(
             vj_http_host_module, static_cast<unsigned>(VJCompilerHostIdentity::HttpServe)};
         const auto listen = VjHostFunctionId{
             vj_http_host_module, static_cast<unsigned>(VJCompilerHostIdentity::HttpListen)};
+        const auto listenNodeTargets = VjHostFunctionId{
+            vj_http_host_module, static_cast<unsigned>(VJCompilerHostIdentity::HttpListenNodeTargets)};
+        const auto listenLiveNodeTargets = VjHostFunctionId{
+            vj_http_host_module, static_cast<unsigned>(VJCompilerHostIdentity::HttpListenLiveNodeTargets)};
         // Entries without an admitted listener capability execute once.
-        if (worker_count > 1 && (source.host_signature(serve) || source.host_signature(listen))) {
+        if (worker_count > 1 && (source.host_signature(serve) || source.host_signature(listen) ||
+                                 source.host_signature(listenNodeTargets) || source.host_signature(listenLiveNodeTargets))) {
             std::string error;
             constexpr std::size_t connection_queue_capacity = 256;
             const VjCppStartupTraceEventFn worker_trace = vj::runtime::startup_trace_process_enabled()

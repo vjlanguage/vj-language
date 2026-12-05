@@ -1,0 +1,18 @@
+import { fromString, len } from "std.bytes"
+import { inflate, Inflation } from "std.compression"
+import { sha1Base64 } from "std.crypto"
+import { decode } from "std.encoding"
+
+func main() -> int {
+    let source = fromString("﻿café")
+    let unchanged: Inflation = inflate(source, "identity", 8)
+    if unchanged.status != 0 || len(unchanged.bytes) != 8 { return 1 }
+    if decode(unchanged.bytes, "UTF-8") != "café" { return 2 }
+    if decode(source, "unknown") != null { return 3 }
+    if inflate(source, "identity", 7).status != 413 { return 4 }
+    if inflate(source, "gzip", 10).status != 400 { return 5 }
+    if inflate(source, "unknown", 10).status != 415 { return 6 }
+    if sha1Base64("") != "2jmj7l5rSw0yVb/vlWAYkK/YBwk" { return 7 }
+    if sha1Base64("hello") != "qvTGHdzF6KLavt4PO0gs2a6pQ00" { return 8 }
+    return 0
+}
