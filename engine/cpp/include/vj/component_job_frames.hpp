@@ -223,7 +223,7 @@ private:
         std::exception_ptr* exception = nullptr;
         std::uint32_t function = UINT32_MAX;
         ComponentCostProfile* profile = nullptr;
-        const ComponentNativeCursor* cursor = nullptr;
+        ComponentNativeCursor* cursor = nullptr;
         ComponentJobFrames* frames = nullptr;
         Handle caller;
         std::uint64_t* remaining = nullptr;
@@ -377,6 +377,8 @@ private:
                 const auto status = context.frames->run_native_direct_call(
                     context.caller, instruction, target, *context.remaining,
                     *context.access, *context.error, resolved_target);
+                if (status == ComponentNativeHelperStatus::Activation && context.cursor)
+                    context.cursor->instruction = instruction + 1;
                 return status;
             } catch (...) {
                 if (context.exception) *context.exception = std::current_exception();
@@ -390,8 +392,11 @@ private:
             if (!context.frames || !context.access || !context.error)
                 return ComponentNativeHelperStatus::Handoff;
             try {
-                return context.frames->run_native_indirect_call(
+                const auto status = context.frames->run_native_indirect_call(
                     context.caller, instruction, *context.access, *context.error);
+                if (status == ComponentNativeHelperStatus::Activation && context.cursor)
+                    context.cursor->instruction = instruction + 1;
+                return status;
             } catch (...) {
                 if (context.exception) *context.exception = std::current_exception();
                 return ComponentNativeHelperStatus::Exception;
@@ -550,7 +555,10 @@ private:
     static ComponentCostProfile::Phase inline_host_phase(
         std::uint32_t module,std::uint32_t identity) noexcept {
         if(module==vj_http_host_module)
-            return identity==static_cast<std::uint32_t>(VJCompilerHostIdentity::HttpServe)
+            return (identity==static_cast<std::uint32_t>(VJCompilerHostIdentity::HttpServe) ||
+                    identity==static_cast<std::uint32_t>(VJCompilerHostIdentity::HttpListen) ||
+                    identity==static_cast<std::uint32_t>(VJCompilerHostIdentity::HttpServerClose) ||
+                    identity==static_cast<std::uint32_t>(VJCompilerHostIdentity::HttpServerClosed))
                 ? ComponentCostProfile::Phase::HttpOutput : ComponentCostProfile::Phase::HttpInput;
         if(module==vj_http_router_host_module)return ComponentCostProfile::Phase::HttpInput;
         if(module==vj_db_host_module)return ComponentCostProfile::Phase::Database;
@@ -4211,6 +4219,10 @@ public:
             &ComponentCostProfile::record_tier_promotion_event_callback,cost_profile_);
         execution.block=cursor.block;execution.instruction=cursor.instruction;
         execution.predecessor=cursor.predecessor;execution.entered=cursor.entered!=0;
+        if (control.exit == ComponentNativeExit::Continue &&
+            child_record.phase == Phase::Calling && execution.pending &&
+            frames_.back().incoming && frames_.back().incoming->direct_result)
+            execution.instruction = execution.pending->instruction;
         if(machine_exception){child_record.phase=Phase::Failed;std::rethrow_exception(machine_exception);}
         if(!accepted){
             error += " [native_function=" + std::to_string(target) +

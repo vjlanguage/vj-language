@@ -238,9 +238,10 @@ std::optional<int> vj_cpp_product_run_process(
         const auto worker_count = static_cast<std::size_t>(workers[0] - '0');
         const auto serve = VjHostFunctionId{
             vj_http_host_module, static_cast<unsigned>(VJCompilerHostIdentity::HttpServe)};
-        // Without the checked serve capability, the entry cannot publish a
-        // listener. Run it once through the ordinary process owner.
-        if (worker_count > 1 && source.host_signature(serve)) {
+        const auto listen = VjHostFunctionId{
+            vj_http_host_module, static_cast<unsigned>(VJCompilerHostIdentity::HttpListen)};
+        // Entries without an admitted listener capability execute once.
+        if (worker_count > 1 && (source.host_signature(serve) || source.host_signature(listen))) {
             std::string error;
             constexpr std::size_t connection_queue_capacity = 256;
             const VjCppStartupTraceEventFn worker_trace = vj::runtime::startup_trace_process_enabled()

@@ -34,6 +34,7 @@ public:
         Id id;
         VjValue task{};
         std::shared_ptr<std::vector<std::uint64_t>> synchronous_result;
+        ComponentTaskStore::Scope scope;
     };
     // Immutable admission for a repeatedly invoked product callable.
     struct CallablePlan {
@@ -545,7 +546,7 @@ private:
             }
             slot.root=*root;slot.job_generation=generation;slot.job=std::move(job);slot.phase=Phase::Ready;state_->enqueue(id->slot_);
             retained=true;
-            return RootSubmission{*id,task,std::move(synchronous_result)};
+            return RootSubmission{*id,task,std::move(synchronous_result),slot.scope};
         }catch(const std::exception& exception){
             if(error.empty())error=exception.what();
             if(!retained)state_->release(id->slot_);
@@ -896,6 +897,21 @@ public:
         if(target->closure_code || target->signature!=signature){error="root callable function does not match its admitted handler signature";return {};}
         return submit_root_impl(function,arguments,std::move(tiers),std::move(operations),{},target->target->asynchronous(),error,{},generation);
     }
+    bool retains_scope(const ComponentTaskStore::Scope& scope) const noexcept {
+        for (const auto& slot : state_->slots)
+            if (slot.scope == scope && slot.phase != Phase::Free && slot.phase != Phase::Retired) return true;
+        return false;
+    }
+    bool cancel_scope(const ComponentTaskStore::Scope& scope, std::string& error) {
+        error.clear(); if (!state_->enter(error)) return false;
+        for (std::size_t i = 0; i < state_->slots.size(); ++i) {
+            const auto& slot = state_->slots[i];
+            if (slot.scope == scope && slot.phase != Phase::Free && slot.phase != Phase::Retired)
+                return cancel(Id(state_->identity.id(), i, slot.generation), error);
+        }
+        if (state_->inline_host && !state_->inline_host->cancel_scope(scope, error)) return false;
+        return state_->tasks->cancel_execution(scope, error);
+    }
     bool cleanup_requeued(Id id) const noexcept {
         return id.owner_==state_->identity.id() && id.slot_<state_->slots.size() &&
             state_->slots[id.slot_].generation==id.generation_ &&
@@ -1021,11 +1037,11 @@ private:
                 if(slot.pending_cancellation && !slot.job->frames_.empty()){
                     const auto current=active(slot);
                     auto& current_frame=slot.job->frames_[current.slot_];
-                    const bool cleanup_owned_child = current_frame.incoming &&
-                        current_frame.incoming->parent.slot_ < slot.job->frames_.size() &&
-                        slot.job->frames_[current_frame.incoming->parent.slot_].execution &&
-                        slot.job->frames_[current_frame.incoming->parent.slot_].execution->cleanup_cursor;
-                    if(current_frame.execution && !current_frame.execution->cleanup.empty() &&
+                    const bool cleanup_owned_child = std::any_of(slot.job->frames_.begin(),
+                        slot.job->frames_.begin()+current.slot_,[](const auto& frame){
+                            return frame.execution && frame.execution->cleanup_cursor && frame.execution->cleanup_cursor->active;
+                        });
+                    if(!cleanup_owned_child && current_frame.execution && !current_frame.execution->cleanup.empty() &&
                        !current_frame.execution->cleanup_cursor){
                         current_frame.phase=ComponentJobFrames::Phase::Running;
                         if(!slot.job->begin_cleanup(current,error)){
@@ -1073,9 +1089,16 @@ private:
                             if(!kind)return {};
                             return Step{{},*kind};
                         }
-                        if(state_->inline_host && !state_->inline_host->cancel_scope(slot.scope,error))return {};
+                        const bool final_scope_owner = std::none_of(state_->slots.begin(),state_->slots.end(),[&](const auto& candidate){
+                            return &candidate != &slot && candidate.scope == slot.scope &&
+                                candidate.phase != Phase::Free && candidate.phase != Phase::Retired;
+                        });
+                        // Joined owners may still be awaiting their cleanup.
+                        // Keep the shared scope and its native effects live
+                        // until the final owner has completed that unwind.
+                        if(final_scope_owner && state_->inline_host && !state_->inline_host->cancel_scope(slot.scope,error))return {};
                         if(!slot.job->cancel_producer(*slot.root,error))return {};
-                        if(!state_->tasks->cancel_execution(slot.scope,error))return {};
+                        if(final_scope_owner && !state_->tasks->cancel_execution(slot.scope,error))return {};
                         if(!slot.job->pop(*slot.root,error))return {};
                         slot.pending_cancellation=false;
                         const auto scope=slot.scope;
@@ -1554,9 +1577,10 @@ private:
                     slot.await_suspended_at_valid=state_->cost_profile && state_->cost_profile->enabled() &&
                         slot.request_identity.has_value();
                     if(slot.await_suspended_at_valid)slot.await_suspended_at=std::chrono::steady_clock::now();
-                    const auto& awaiting_execution=*slot.job->frames_[current.slot_].execution;
-                    if(slot.pending_cancellation &&
-                       !(awaiting_execution.cleanup_cursor && awaiting_execution.cleanup_cursor->active)){
+                    const bool cleanup_await=std::any_of(slot.job->frames_.begin(),slot.job->frames_.end(),[](const auto& frame){
+                        return frame.execution && frame.execution->cleanup_cursor && frame.execution->cleanup_cursor->active;
+                    });
+                    if(slot.pending_cancellation && !cleanup_await){
                         if(!slot.job->cancel_await(current,error))return {};
                         slot.wait.reset();
                         slot.phase=Phase::Ready;
@@ -1941,9 +1965,9 @@ public:
                    !candidate.job || !candidate.root)continue;
                 if(candidate.phase==Phase::Waiting){
                     const auto waiting_handle=active(candidate);
-                    const auto& waiting_frame=candidate.job->frames_[waiting_handle.slot_];
-                    const bool cleanup_await=waiting_frame.execution && waiting_frame.execution->cleanup_cursor &&
-                        waiting_frame.execution->cleanup_cursor->active;
+                    const bool cleanup_await=std::any_of(candidate.job->frames_.begin(),candidate.job->frames_.end(),[](const auto& frame){
+                        return frame.execution && frame.execution->cleanup_cursor && frame.execution->cleanup_cursor->active;
+                    });
                     // A cleanup body owns its Await until the host effect has
                     // reconciled. Cancelling that token here would strand the
                     // joined cleanup cursor and lose the side effect it must

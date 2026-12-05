@@ -78,6 +78,7 @@ public:
     // Stop admission and retain admitted requests/output until completion.
     // Completion runs on the owner thread after response corks have flushed.
     void drain(std::function<void()> completed);
+    void force_close(std::function<void()> completed);
     void close();
 private:
     struct Impl;

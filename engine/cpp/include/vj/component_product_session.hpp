@@ -278,7 +278,7 @@ public:
     using HttpReady = std::function<void(HttpWorkerReady)>;
     std::optional<ComponentProductResult> execute_http_worker(
         const HttpReady& ready, std::string& error,
-        std::shared_ptr<HttpWorkerListenerBinding> listener_binding) {
+        std::shared_ptr<HttpWorkerListenerBinding> listener_binding,std::size_t worker_index=0) {
         if (!owner(error)) return {};
         if (phase_ != Phase::New || !ready) {
             error = "HTTP worker requires a new product session and readiness callback";
@@ -289,7 +289,7 @@ public:
                 return coordinator.start(function, detail, true, true, std::move(listener_binding),
                     [&](unsigned port) {
                         ready({port, [&coordinator] { coordinator.request_worker_drain(); }});
-                    });
+                    },worker_index);
             });
     }
 #endif

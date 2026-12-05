@@ -1,6 +1,35 @@
-import { ServerConfig, RateLimitDecision, Header, Request, MultipartPart, Response, Handler } from "std.httpTypes"
-export { ServerConfig, RateLimitDecision, Header, Request, MultipartPart, Response, Handler } from "std.httpTypes"
-import { rateLimitConsume as rateLimitConsumeHost, serveHttp } from "intrinsic.http"
+import { ServerConfig, ServerHandle, ServerAddress, ShutdownResult, RateLimitDecision, Header, Request, MultipartPart, Response, Handler } from "std.httpTypes"
+export { ServerConfig, ServerAddress, ShutdownResult, RateLimitDecision, Header, Request, MultipartPart, Response, Handler } from "std.httpTypes"
+import { rateLimitConsume as rateLimitConsumeHost, serveHttp, listenHttp, serverAddress, closeServer, serverClosed } from "intrinsic.http"
+
+/// A bound listener with an application-owned lifetime.
+export struct Server {
+    handle: ServerHandle,
+}
+
+impl Server {
+    func address() -> ServerAddress? {
+        return serverAddress(self.handle)
+    }
+
+    func close() -> Task<ShutdownResult> {
+        return closeServer(self.handle, -1)
+    }
+
+    func closeWithin(milliseconds: int) -> Task<ShutdownResult> {
+        if milliseconds < 0 { throw "HTTP shutdown deadline must not be negative"; }
+        return closeServer(self.handle, milliseconds)
+    }
+
+    func closed() -> Task<ShutdownResult> {
+        return serverClosed(self.handle)
+    }
+}
+
+/// Resolve after the listener binds and return its independent server handle.
+export async func listen(config: ServerConfig, handler: Handler) -> Server {
+    return Server { handle: await listenHttp(config, handler) }
+}
 
 /// Bind a TCP address and dispatch each request to the supplied VJ handler.
 export func serve(config: ServerConfig, handler: Handler) -> Task<void> {

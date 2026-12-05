@@ -48,8 +48,12 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func parseQueryPairs(query: string) -> [[string]] { return _vjUrlParseQueryPairs(query); }\n"
         "export func decodePathSegment(segment: string) -> string? { return _vjUrlDecodePathSegment(segment); }\n";
     static constexpr char http_source[] =
-        "import { RateLimitDecision, ServerConfig, Handler } from \"std.httpTypes\";\n"
+        "import { RateLimitDecision, ServerConfig, Handler, ServerHandle, ServerAddress, ShutdownResult } from \"std.httpTypes\";\n"
         "export func serveHttp(config: ServerConfig, handler: Handler) -> Task<void> { return _vjHttpServe(config, handler); }\n"
+        "export func listenHttp(config: ServerConfig, handler: Handler) -> Task<ServerHandle> { return _vjHttpListen(config, handler); }\n"
+        "export func serverAddress(server: ServerHandle) -> ServerAddress? { return _vjHttpServerAddress(server); }\n"
+        "export func closeServer(server: ServerHandle, deadlineMilliseconds: int) -> Task<ShutdownResult> { return _vjHttpServerClose(server, deadlineMilliseconds); }\n"
+        "export func serverClosed(server: ServerHandle) -> Task<ShutdownResult> { return _vjHttpServerClosed(server); }\n"
         "export func rateLimitConsume(scope: string, remoteAddress: string, windowMilliseconds: int, maximum: int) -> RateLimitDecision { return _vjHttpRateLimitConsume(scope, remoteAddress, windowMilliseconds, maximum); }\n";
     static constexpr char markdown_source[] =
         "export func renderHtml(source: string) -> string { return _vjMarkdownRenderHtml(source); }\n";
@@ -201,6 +205,10 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
     };
     static constexpr VJIntrinsicFunction http_functions[] = {
         {"serveHttp", VJCompilerHostIdentity::HttpServe},
+        {"listenHttp", VJCompilerHostIdentity::HttpListen},
+        {"serverAddress", VJCompilerHostIdentity::HttpServerAddress},
+        {"closeServer", VJCompilerHostIdentity::HttpServerClose},
+        {"serverClosed", VJCompilerHostIdentity::HttpServerClosed},
         {"rateLimitConsume", VJCompilerHostIdentity::HttpRateLimitConsume},
     };
     static constexpr VJIntrinsicFunction http_router_functions[] = {

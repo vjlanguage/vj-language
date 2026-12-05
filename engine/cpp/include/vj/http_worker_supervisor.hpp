@@ -23,7 +23,8 @@ inline bool run_http_workers(std::size_t worker_count, std::size_t queue_capacit
 
     using Ready = ComponentProductSession::HttpWorkerReady;
     HostLoop control;
-    std::atomic<bool> worker_exited{false};
+    std::atomic<bool> worker_exited{false}, worker_failed{false};
+    std::atomic<std::size_t> workers_finished{0};
     std::vector<std::string> worker_errors(worker_count);
     std::vector<std::jthread> workers;
     workers.reserve(worker_count);
@@ -46,7 +47,7 @@ inline bool run_http_workers(std::size_t worker_count, std::size_t queue_capacit
             bounded_native_worker_count(SqliteWorkerQueue::maximum_worker_count, worker_count),
             queue_capacity * worker_count);
         auto rate_limits = std::make_shared<SharedHttpRateLimits>();
-        auto listener_binding = std::make_shared<HttpWorkerListenerBinding>();
+        auto listener_binding = std::make_shared<HttpWorkerListenerBinding>(worker_count);
         std::vector<std::future<Ready>> ready;
         ready.reserve(worker_count);
         for (std::size_t index = 0; index < worker_count; ++index) {
@@ -62,7 +63,7 @@ inline bool run_http_workers(std::size_t worker_count, std::size_t queue_capacit
                         result = session->execute_http_worker([&](Ready worker) {
                             drain.emplace(stop, worker.request_drain);
                             publication.set_value(std::move(worker));
-                        }, detail, listener_binding);
+                        }, detail, listener_binding,index);
                         if (result && detail.empty()) {
                             const auto status = result->scalar(detail);
                             if (status && status->kind != ComponentProductResult::Scalar::Kind::Void &&
@@ -80,23 +81,30 @@ inline bool run_http_workers(std::size_t worker_count, std::size_t queue_capacit
                 } catch (...) {
                     detail = "HTTP execution worker failed";
                 }
+                if (!detail.empty()) {
+                    worker_failed.store(true,std::memory_order_release);
+                    std::lock_guard lock(listener_binding->mutex);
+                    listener_binding->fail_locked(detail);
+                }
+                workers_finished.fetch_add(1,std::memory_order_release);
                 worker_exited.store(true, std::memory_order_release);
                 control.wake();
             });
         }
 
         const auto port = ready.front().get().port;
-        if (!port) throw std::runtime_error("HTTP worker reported an invalid listener port");
         for (std::size_t index = 1; index < ready.size(); ++index) {
             auto worker = ready[index].get();
             if (worker.port != port)
                 throw std::runtime_error("HTTP workers disagree on the reuse-port listener");
         }
-        if (worker_exited.load(std::memory_order_acquire)) {
-            error = "HTTP execution worker exited during listener startup";
-        } else if (!shutdown->requested()) {
+        if (worker_failed.load(std::memory_order_acquire)) {
+            error = "HTTP execution worker failed during listener startup";
+        } else if (!shutdown->requested() && workers_finished.load(std::memory_order_acquire) != worker_count) {
             control.watch(&worker_exited, [&] {
-                if (worker_exited.load(std::memory_order_acquire)) stop_workers();
+                if (worker_exited.exchange(false,std::memory_order_acq_rel) &&
+                    (worker_failed.load(std::memory_order_acquire) ||
+                     workers_finished.load(std::memory_order_acquire) == worker_count)) stop_workers();
             });
             struct Unwatch {
                 HostLoop& loop;
@@ -105,10 +113,12 @@ inline bool run_http_workers(std::size_t worker_count, std::size_t queue_capacit
             } unwatch{control, &worker_exited};
             control.retain_work();
             control_has_work = true;
-            if (listening) listening(port);
+            if (port && listening) listening(port);
+            if (worker_failed.load(std::memory_order_acquire) ||
+                workers_finished.load(std::memory_order_acquire) == worker_count) stop_workers();
             control.run();
             if (shutdown->failed()) error = "HTTP process signal reader failed";
-            else if (!shutdown->requested()) error = "HTTP execution worker exited before shutdown";
+            else if (worker_failed.load(std::memory_order_acquire)) error = "HTTP execution worker failed";
         }
         stop_workers();
         workers.clear();

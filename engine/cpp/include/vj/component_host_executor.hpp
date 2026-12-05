@@ -20,6 +20,7 @@
 #include "vj/crypto_scalar_host.hpp"
 #include "vj/crypto_uuid.hpp"
 #include "vj/http_rate_limit.hpp"
+#include "vj/component_http_server_registry.hpp"
 #include "vj/http_route_index_values.hpp"
 #include "vj/component_database_service.hpp"
 #include "vj/component_bcrypt_service.hpp"
@@ -82,6 +83,7 @@ class ComponentHostExecutor final : public ComponentInlineHost {
     std::unique_ptr<ComponentBcryptService> bcrypt_;
     std::unique_ptr<ComponentProcessEnvironment> environment_;
     std::unique_ptr<ComponentTimerService> timers_;
+    std::shared_ptr<ComponentHttpServerRegistry> http_servers_;
     HttpRateLimitStore rate_limits_;
     std::shared_ptr<SharedHttpRateLimits> shared_rate_limits_;
     const bool profile_rate_limit_ = vj::runtime::runtime_diagnostic_config().http_profile_set;
@@ -150,6 +152,10 @@ class ComponentHostExecutor final : public ComponentInlineHost {
         std::shared_ptr<ConstructionRoots> roots)
         : program_(std::move(program)), heap_(std::move(heap)), references_(std::move(references)), roots_(std::move(roots)) {}
 public:
+    std::shared_ptr<ComponentHttpServerRegistry> http_servers() {
+        if (!http_servers_) http_servers_ = std::make_shared<ComponentHttpServerRegistry>(program_, heap_, references_, roots_, tasks_);
+        return http_servers_;
+    }
     void set_request_diagnostic_id(std::uint64_t request) noexcept override {
         if (thread_ != current_thread_id() || busy_) std::terminate();
         diagnostic_request_id_ = request;
@@ -1029,6 +1035,16 @@ public:
             owner->bindings_.emplace(binding_key(vj_http_host_module, static_cast<unsigned>(VJCompilerHostIdentity::HttpRateLimitConsume)),
                 Binding{std::move(parameters),owner->rate_limit_result_word_,vj_http_host_module,false});
         }
+        if (const auto signature = source.host_signature({vj_http_host_module,
+                static_cast<unsigned>(VJCompilerHostIdentity::HttpServerAddress)})) {
+            const auto& type = graph.nodes()[*signature];
+            if (type.kind != IR_TYPE_FUNCTION || type.children.size() != 2) {
+                error = "HTTP address requires its admitted capability signature"; return {};
+            }
+            owner->bindings_.emplace(binding_key(vj_http_host_module,
+                static_cast<unsigned>(VJCompilerHostIdentity::HttpServerAddress)),
+                Binding{{*graph.identity(type.children[1])}, *graph.identity(type.children[0]), vj_http_host_module, true});
+        }
         for (const auto identity : {VJCompilerHostIdentity::HttpRouteCompile,
                 VJCompilerHostIdentity::HttpRouteMatch, VJCompilerHostIdentity::HttpRouteResolve}) {
             const auto ordinal = static_cast<unsigned>(identity);
@@ -1900,6 +1916,15 @@ public:
                 return publish(op.result, words, error);
             }
             error="filesystem operation returned an unsupported native result";return false;
+        }
+        if (host.module_index == vj_http_host_module && identity == VJCompilerHostIdentity::HttpServerAddress) {
+            const auto input = frame.read(expected_body->call_arguments[op.first_call_argument].value, error);
+            if (!error.empty()) return false;
+            const auto registry = http_servers();
+            const auto server = registry->read(input, error);
+            auto output = server ? ValueConstruction::create(program_->shapes(), roots_, binding.result_word, error) : nullptr;
+            if (!output || !registry->address(server, binding.result_word, *output, error)) return false;
+            return output->borrow([&](auto words, std::string& detail) { return publish(op.result, words, detail); }, error);
         }
         if(host.module_index==vj_http_host_module && identity==VJCompilerHostIdentity::HttpRateLimitConsume){
             if(binding.parameters.size()!=4 || binding.result_word!=rate_limit_result_word_){

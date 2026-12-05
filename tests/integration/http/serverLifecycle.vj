@@ -1,0 +1,144 @@
+import bytes from "std.bytes"
+import clock from "std.clock"
+import db from "std.db"
+import { Database } from "std.db"
+import env from "std.env"
+import fs from "std.fs"
+import http from "std.http"
+import { Request, Response, Server, ServerAddress, ServerConfig, ShutdownResult } from "std.http"
+import io from "std.io"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+
+func reply(status: int, body: string) -> Response {
+    return Response { status: status, headers: [], body: body, filePath: "", removeFileAfterOpen: false }
+}
+
+func reportResult(label: string, result: ShutdownResult) -> void {
+    match result {
+        ShutdownResult::Drained => { io.print(`${label}:Drained`); },
+        ShutdownResult::DeadlineExceeded => { io.print(`${label}:DeadlineExceeded`); },
+    }
+}
+
+func reportAddress(label: string, server: Server) -> void {
+    let address = server.address() ?? ServerAddress { host: "", port: 0 }
+    if address.port == 0 { throw "listener returned without an address"; }
+    io.print(`ready:${label}:${address.host}:${address.port}`)
+}
+
+async func writeWithCleanup(database: Database) -> Response {
+    defer {
+        await clock.sleep(10)
+        let _ = await fs.writeBytesAsync(env.get("HTTP_LIFECYCLE_CLEANUP"), bytes.fromString("request-cleanup"))
+        io.print("request-cleanup")
+    }
+    io.print("write-admitted")
+    await clock.sleep(400)
+    let _ = await db.execute(database, "INSERT INTO writes DEFAULT VALUES", [])
+    io.print("write-committed")
+    return reply(201, "saved")
+}
+
+async func dispatch(database: Database, servers: [Server], label: string, request: Request) -> Response {
+    if request.path == "/spawn" {
+        let mut children: [Server] = []
+        let child = await http.listen(ServerConfig { host: "127.0.0.1", port: 0, maxRequestBodyBytes: 1024 },
+            (incoming: Request) => dispatch(database, children, "C", incoming))
+        children.append(child)
+        let address = child.address() ?? ServerAddress { host: "", port: 0 }
+        return reply(201, `${address.port}`)
+    }
+    if request.path == "/overlap" {
+        io.print(`overlap-admitted:${label}`)
+        while !fs.exists(env.get("HTTP_LIFECYCLE_OVERLAP_RELEASE")) {
+            await clock.sleep(10)
+        }
+        return reply(200, label)
+    }
+    if request.path == "/stop" {
+        let _ = servers[0].close()
+        return reply(202, "stopping")
+    }
+    if request.path == "/deadline" {
+        let _ = servers[0].closeWithin(50)
+        return reply(202, "deadline")
+    }
+    if request.path == "/observe" {
+        defer { io.print("observer-settled"); }
+        io.print("observer-admitted")
+        let _ = await servers[0].closed()
+        return reply(200, "observed")
+    }
+    if request.path == "/write" {
+        if env.get("HTTP_LIFECYCLE_MODE") == "childDeadline" {
+            let pending = writeWithCleanup(database)
+            await clock.sleep(400)
+            return await pending
+        }
+        return await writeWithCleanup(database)
+    }
+    return reply(200, label)
+}
+
+async func capturedReply(label: string, _request: Request) -> Response {
+    return reply(200, label)
+}
+
+async func main() -> int {
+    let mode = env.get("HTTP_LIFECYCLE_MODE")
+    if mode == "return" {
+        let label = "A"
+        let server = await http.listen(ServerConfig { host: "127.0.0.1", port: 0, maxRequestBodyBytes: 1024 },
+            (request: Request) => capturedReply(label, request))
+        reportAddress("A", server)
+        io.print("source-continued")
+        return 0
+    }
+    let database = await db.open(`sqlite:${env.get("HTTP_LIFECYCLE_DATABASE")}`)
+    defer {
+        await db.close(database)
+        io.print("storage-stopped")
+    }
+    let _ = await db.execute(database, "CREATE TABLE IF NOT EXISTS writes (id INTEGER PRIMARY KEY)", [])
+    let mut servers: [Server] = []
+    let first = await http.listen(ServerConfig { host: "127.0.0.1", port: 0, maxRequestBodyBytes: 1024 },
+        (request: Request) => dispatch(database, servers, "A", request))
+    servers.append(first)
+    reportAddress("A", first)
+    io.print("source-continued")
+    if mode == "bind" {
+        defer {
+            reportResult("first-cleanup", await first.close())
+            io.print("first-server-stopped")
+        }
+        io.print("bind-first-owned")
+        while !fs.exists(env.get("HTTP_LIFECYCLE_BIND_RELEASE")) {
+            await clock.sleep(10)
+        }
+        let port = match json.parseValue(env.get("HTTP_LIFECYCLE_BLOCKED_PORT")) { JsonValue::Integer(value) => value, _ => 0 }
+        let second = await http.listen(ServerConfig { host: "127.0.0.1", port: port, maxRequestBodyBytes: 1024 },
+            (request: Request) => dispatch(database, servers, "B", request))
+        reportAddress("unexpected", second)
+        return 1
+    }
+    if mode == "dual" {
+        let mut others: [Server] = []
+        let second = await http.listen(ServerConfig { host: "127.0.0.1", port: 0, maxRequestBodyBytes: 1024 },
+            (request: Request) => dispatch(database, others, "B", request))
+        others.append(second)
+        reportAddress("B", second)
+        reportResult("first", await first.closed())
+        if first.address() != null { throw "closed listener retained address"; }
+        io.print("first-address-cleared")
+        io.print("source-after-first-close")
+        reportResult("first-again", await first.close())
+        reportResult("second", await second.closed())
+        return 0
+    }
+    reportResult("closed", await first.closed())
+    reportResult("closed-again", await first.close())
+    if first.address() != null { throw "closed listener retained address"; }
+    io.print("address-cleared")
+    return 0
+}

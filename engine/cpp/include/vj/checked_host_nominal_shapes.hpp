@@ -67,6 +67,16 @@ template<class NominalMap>
         bool valid = false;
         switch (static_cast<T>(identity)) {
         case T::HttpServerConfig: valid = record(node, {{"host", T::String}, {"port", T::Int}, {"maxRequestBodyBytes", T::Int}}); break;
+        case T::HttpServerAddress: valid = record(node, {{"host", T::String}, {"port", T::Int}}); break;
+        case T::HttpShutdownResult: {
+            valid = node.is_variant && node.children.size() == 2 &&
+                node.field_names.size() == 2 && node.variant_tags.size() == 2 &&
+                node.field_names[0] == "Drained" && node.variant_tags[0] == 0 &&
+                node.field_names[1] == "DeadlineExceeded" && node.variant_tags[1] == 1 &&
+                nodes[node.children[0]].kind == IR_TYPE_VOID &&
+                nodes[node.children[1]].kind == IR_TYPE_VOID;
+            break;
+        }
         case T::HttpRateLimitDecision: valid = record(node, {{"allowed", T::Bool}, {"remaining", T::Int}, {"retryAfterMilliseconds", T::Int}}); break;
         case T::HttpHeader: valid = record(node, {{"name", T::String}, {"value", T::String}}); break;
         case T::HttpRequest: valid = record(node, {{"method", T::String}, {"path", T::String}, {"query", T::String},
@@ -77,7 +87,7 @@ template<class NominalMap>
             {"contentType", T::NullableString}, {"text", T::NullableString}, {"bytes", T::Bytes}}); break;
         case T::HttpResponse: valid = record(node, {{"status", T::Int}, {"headers", T::HttpHeader, true}, {"body", T::String}, {"filePath", T::String}, {"removeFileAfterOpen", T::Bool}}); break;
         case T::FsMetadata: valid = record(node, {{"isFile", T::Bool}, {"isDirectory", T::Bool}, {"length", T::Int}, {"modifiedUnixSeconds", T::NullableInt}}); break;
-        case T::DbDatabase: case T::DbTransaction: case T::CryptoSigningKey: case T::CryptoVerificationKey:
+        case T::HttpServerHandle: case T::DbDatabase: case T::DbTransaction: case T::CryptoSigningKey: case T::CryptoVerificationKey:
             valid = record(node, {{"token", T::Int}}); break;
         case T::HttpRouteIndex: valid = record(node, {{"routeCount", T::Int}}); break;
         case T::JsonField: valid = record(node, {{"key", T::String}, {"value", T::JsonValue}}); break;

@@ -50,7 +50,7 @@ inline constexpr const char* vj_compiler_host_source_owner(std::uint32_t module)
 }
 
 // These result identities are shared by semantic publication and host binding.
-enum class VJCompilerHostType : std::uint32_t { String = 1, Bool = 2, Void = 3, NullableString = 4, Int = 5, StringArray = 6, StringPairArray = 7, Bytes = 8, NullableInt = 9, HttpServerConfig = 10, HttpRateLimitDecision = 11, HttpHeader = 12, HttpRequest = 13, HttpMultipartPart = 14, HttpResponse = 15, HttpResponseTask = 16, VoidTask = 17, HttpHandler = 18, FsMetadata = 19, DbDatabase = 20, DbTransaction = 21, DbSqlValue = 22, DbSqlValues = 23, DbRows = 24, DbNullableRows = 25, DbDatabaseTask = 26, DbTransactionTask = 27, DbRowsTask = 28, DbNullableRowsTask = 29, IntTask = 30, NullableIntTask = 31, CryptoSigningKey = 32, CryptoVerificationKey = 33, BoolTask = 34, Any = 35, JsonValue = 36, JsonField = 37, HttpRouteIndex = 38, Float = 39 };
+enum class VJCompilerHostType : std::uint32_t { String = 1, Bool = 2, Void = 3, NullableString = 4, Int = 5, StringArray = 6, StringPairArray = 7, Bytes = 8, NullableInt = 9, HttpServerConfig = 10, HttpRateLimitDecision = 11, HttpHeader = 12, HttpRequest = 13, HttpMultipartPart = 14, HttpResponse = 15, HttpResponseTask = 16, VoidTask = 17, HttpHandler = 18, FsMetadata = 19, DbDatabase = 20, DbTransaction = 21, DbSqlValue = 22, DbSqlValues = 23, DbRows = 24, DbNullableRows = 25, DbDatabaseTask = 26, DbTransactionTask = 27, DbRowsTask = 28, DbNullableRowsTask = 29, IntTask = 30, NullableIntTask = 31, CryptoSigningKey = 32, CryptoVerificationKey = 33, BoolTask = 34, Any = 35, JsonValue = 36, JsonField = 37, HttpRouteIndex = 38, Float = 39, HttpServerHandle = 40, HttpServerAddress = 41, NullableHttpServerAddress = 42, HttpShutdownResult = 43, TaskHttpServerHandle = 44, TaskHttpShutdownResult = 45 };
 // IDs are stable host ABI identities; compound shapes are edges rather than
 // independent rules in the semantic checker and execution binder.
 enum class VJCompilerHostTypeKind { String, Bool, Void, Int, Bytes, Array, Nullable, Nominal, Task, Function, Enum, Any, Float };
@@ -104,6 +104,12 @@ inline constexpr VJCompilerHostTypeNode vj_compiler_host_type_nodes[]{
     {VJCompilerHostTypeKind::Nominal, {}, {}, "std.jsonValue", "JsonField"},
     {VJCompilerHostTypeKind::Nominal, {}, {}, "std.httpRouterTypes", "RouteIndex", true},
     {VJCompilerHostTypeKind::Float},
+    {VJCompilerHostTypeKind::Nominal, {}, {}, "std.httpTypes", "ServerHandle", true},
+    {VJCompilerHostTypeKind::Nominal, {}, {}, "std.httpTypes", "ServerAddress"},
+    {VJCompilerHostTypeKind::Nullable, VJCompilerHostType::HttpServerAddress},
+    {VJCompilerHostTypeKind::Enum, {}, {}, "std.httpTypes", "ShutdownResult"},
+    {VJCompilerHostTypeKind::Task, VJCompilerHostType::HttpServerHandle},
+    {VJCompilerHostTypeKind::Task, VJCompilerHostType::HttpShutdownResult},
 };
 inline constexpr const VJCompilerHostTypeNode* vj_compiler_host_type_node(
     VJCompilerHostType identity) {
@@ -232,6 +238,14 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
         {I::HttpRateLimitConsume, "_vjHttpRateLimitConsume", vj_http_host_module, T::HttpRateLimitDecision, {T::String, T::String, T::Int, T::Int}, P::SourceIntrinsic},
         {I::HttpServe, "_vjHttpServe", vj_http_host_module, T::VoidTask,
             {T::HttpServerConfig, T::HttpHandler}, P::SourceIntrinsic, 2, {T::HttpHeader, T::HttpMultipartPart}},
+        {I::HttpListen, "_vjHttpListen", vj_http_host_module, T::TaskHttpServerHandle,
+            {T::HttpServerConfig, T::HttpHandler}, P::SourceIntrinsic, 2, {T::HttpHeader, T::HttpMultipartPart}},
+        {I::HttpServerAddress, "_vjHttpServerAddress", vj_http_host_module, T::NullableHttpServerAddress,
+            {T::HttpServerHandle}, P::SourceIntrinsic},
+        {I::HttpServerClose, "_vjHttpServerClose", vj_http_host_module, T::TaskHttpShutdownResult,
+            {T::HttpServerHandle, T::Int}, P::SourceIntrinsic},
+        {I::HttpServerClosed, "_vjHttpServerClosed", vj_http_host_module, T::TaskHttpShutdownResult,
+            {T::HttpServerHandle}, P::SourceIntrinsic},
         {I::HttpRouteCompile, "_vjHttpRouteCompile", vj_http_router_host_module,
             T::HttpRouteIndex, {T::StringArray, T::StringArray}, P::SourceIntrinsic},
         {I::HttpRouteMatch, "_vjHttpRouteMatch", vj_http_router_host_module,

@@ -118,6 +118,10 @@ enum class VJCompilerHostIdentity : std::uint32_t {
     StringIntegerToString = 110,
     StringFloatToString = 112,
     TemplateBytesLength = 113,
+    HttpListen = 114,
+    HttpServerAddress = 115,
+    HttpServerClose = 116,
+    HttpServerClosed = 117,
     HttpRouteResolve = 111,
     HttpsTransfer = 105,
 

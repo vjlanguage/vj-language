@@ -550,7 +550,8 @@ struct HttpTransport::Reactor : std::enable_shared_from_this<Reactor> {
     struct Response { std::uint64_t id; HttpTransportResponse value; };
     using Completion = std::function<void()>;
     using Inbound = std::variant<Request, Abort, Completion>;
-    using Outbound = std::variant<Response, Completion>;
+    struct ForceClose { Completion completed; };
+    using Outbound = std::variant<Response, Completion, ForceClose>;
     static constexpr std::size_t mailbox_capacity = 65536;
 
     RequestCallback request;
@@ -660,13 +661,15 @@ struct HttpTransport::Reactor : std::enable_shared_from_this<Reactor> {
                     // A disconnect can retire the socket before its response arrives.
                     (void)target.respond(response->id, std::move(response->value), detail);
                 } else {
-                    target.drain([this, completed = std::move(std::get<Completion>(message))]() mutable {
-                        try {
-                            send_to_worker(std::move(completed));
-                        } catch (const std::exception& exception) {
-                            report_failure(exception.what());
-                        }
-                    });
+                    auto completed = std::holds_alternative<Completion>(message)
+                        ? std::move(std::get<Completion>(message))
+                        : std::move(std::get<ForceClose>(message).completed);
+                    auto notify = [this, completed = std::move(completed)]() mutable {
+                        try { send_to_worker(std::move(completed)); }
+                        catch (const std::exception& exception) { report_failure(exception.what()); }
+                    };
+                    if (std::holds_alternative<Completion>(message)) target.drain(std::move(notify));
+                    else target.force_close(std::move(notify));
                 }
             }
         } catch (const std::exception& exception) {
@@ -1032,6 +1035,25 @@ void HttpTransport::drain(std::function<void()> completed) {
     }
     impl_->listening = false;
     impl_->finish_drain();
+}
+void HttpTransport::force_close(std::function<void()> completed) {
+    if (!completed) throw std::invalid_argument("HTTP forced close requires completion");
+    if (reactor_) {
+        std::string error;
+        if (!reactor_->send_to_reactor(Reactor::ForceClose{std::move(completed)}, error))
+            throw std::runtime_error(error);
+        return;
+    }
+    impl_->check_owner();
+    if (impl_->stopping) { completed(); return; }
+    impl_->stopping = true;
+    impl_->drain_complete = {};
+    loop_.post([owner = impl_, completed = std::move(completed)]() mutable {
+        owner->app->close();
+        owner->connections.clear();
+        owner->listening = false;
+        completed();
+    });
 }
 void HttpTransport::close() {
     if (reactor_) {

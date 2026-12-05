@@ -8,6 +8,23 @@ export struct ServerConfig {
     maxRequestBodyBytes: int,
 }
 
+/// Opaque process-local capability for one HTTP listener.
+export struct ServerHandle {
+    token: int,
+}
+
+/// The actual bound endpoint of an open listener.
+export struct ServerAddress {
+    host: string,
+    port: int,
+}
+
+/// The completed shutdown policy shared by all listener observers.
+export enum ShutdownResult {
+    Drained,
+    DeadlineExceeded,
+}
+
 /// Atomic result of consuming one request from a fixed-window limit.
 export struct RateLimitDecision {
     allowed: bool,
