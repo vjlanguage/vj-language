@@ -1,9 +1,16 @@
 import string from "std.string";
-func stateResult(status: string, publishedAt: string, message: string) -> object {
-    return { status: status, published_at: publishedAt, message: message };
+
+export struct NormalizedPostState {
+    status: string,
+    publishedAt: string,
+    message: string,
 }
 
-export func normalize(status: string, publishedAt: string) -> object {
+func stateResult(status: string, publishedAt: string, message: string) -> NormalizedPostState {
+    return NormalizedPostState { status: status, publishedAt: publishedAt, message: message };
+}
+
+export func normalize(status: string, publishedAt: string) -> NormalizedPostState {
     let normalizedStatus = string.trim(status);
     let normalizedPublishedAt = string.trim(publishedAt);
 

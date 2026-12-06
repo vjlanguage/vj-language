@@ -1,9 +1,36 @@
 import string from "std.string";
-import json from "std.json";
 import markdown from "vjblog/src/services/markdown";
 import mediaRepo from "vjblog/src/db/repositories/media";
 import postsRepo from "vjblog/src/db/repositories/posts";
 import postStates from "vjblog/src/domain/postStates";
+import { NormalizedPostState } from "vjblog/src/domain/postStates";
+
+export struct PostFormRecord {
+    title: string,
+    slug: string,
+    excerpt: string,
+    bodySource: string,
+    status: string,
+    coverMediaId: int,
+    seoTitle: string,
+    seoDescription: string,
+    publishedAt: string,
+    bodyMediaExistingIdsState: string,
+    stateMessage: string,
+    bodyHtml: string?,
+    inlineUploadError: string?,
+    inlineBodyUploadError: string?,
+}
+
+export struct PostValidationError {
+    statusCode: int,
+    message: string,
+}
+
+export struct RevisionAuthor {
+    username: string?,
+    displayName: string?,
+}
 
 export func parseInt(value: string) -> int {
     let trimmed = string.trim(value);
@@ -48,78 +75,80 @@ func parseOptionalMediaId(value: string) -> int {
     return parseInt(trimmed);
 }
 
+func persistedMediaId(value: int) -> int {
+    if value < 0 { return 0; }
+    return value;
+}
+
 func bodyMediaState(value: string) -> string {
     let trimmed = string.trim(value);
     if string.len(trimmed) == 0 { return ""; }
     return `ids:${trimmed}`;
 }
 
-export func buildPostFormRecord(title: string, slugValue: string, excerpt: string, bodySource: string, statusValue: string, coverMediaId: string, seoTitle: string, seoDescription: string, publishedAt: string, _coverAlt: string, _bodyAlt: string, bodyMediaIds: string) -> object {
+export func buildPostFormRecord(title: string, slugValue: string, excerpt: string, bodySource: string, statusValue: string, coverMediaId: string, seoTitle: string, seoDescription: string, publishedAt: string, _coverAlt: string, _bodyAlt: string, bodyMediaIds: string) -> PostFormRecord {
     mut finalSlug = string.trim(slugValue);
     if string.len(finalSlug) == 0 { finalSlug = slugify(title); } else { finalSlug = slugify(finalSlug); }
     mut normalizedStatus = statusValue;
     if !validStatus(normalizedStatus) { normalizedStatus = "draft"; }
-    let normalizedState = postStates.normalize(normalizedStatus, string.trim(publishedAt));
+    let normalizedState: NormalizedPostState = postStates.normalize(normalizedStatus, string.trim(publishedAt));
     mut finalExcerpt = excerpt;
     if string.len(string.trim(finalExcerpt)) == 0 { finalExcerpt = markdown.excerptFromBodySource(bodySource); }
-    return { title: string.trim(title), slug: finalSlug, excerpt: finalExcerpt, body_source: bodySource, status: normalizedState.status, cover_media_id: string.str(parseOptionalMediaId(coverMediaId)), seo_title: seoTitle, seo_description: seoDescription, published_at: normalizedState.published_at, body_media_existing_ids_state: bodyMediaState(bodyMediaIds), state_message: normalizedState.message };
+    return PostFormRecord {
+        title: string.trim(title),
+        slug: finalSlug,
+        excerpt: finalExcerpt,
+        bodySource: bodySource,
+        status: normalizedState.status,
+        coverMediaId: parseOptionalMediaId(coverMediaId),
+        seoTitle: seoTitle,
+        seoDescription: seoDescription,
+        publishedAt: normalizedState.publishedAt,
+        bodyMediaExistingIdsState: bodyMediaState(bodyMediaIds),
+        stateMessage: normalizedState.message,
+        bodyHtml: null,
+        inlineUploadError: null,
+        inlineBodyUploadError: null,
+    };
 }
 
-func recordString(record: object, key: string) -> string {
-    if key == "title" { return record.title ?? ""; }
-    if key == "slug" { return record.slug ?? ""; }
-    if key == "excerpt" { return record.excerpt ?? ""; }
-    if key == "body_source" { return record.body_source ?? ""; }
-    if key == "body_html" { return record.body_html ?? ""; }
-    if key == "status" { return record.status ?? ""; }
-    if key == "cover_media_id" { return record.cover_media_id ?? ""; }
-    if key == "seo_title" { return record.seo_title ?? ""; }
-    if key == "seo_description" { return record.seo_description ?? ""; }
-    if key == "published_at" { return record.published_at ?? ""; }
-    if key == "state_message" { return record.state_message ?? ""; }
-    if key == "inline_upload_error" { return record.inline_upload_error ?? ""; }
-    if key == "inline_body_upload_error" { return record.inline_body_upload_error ?? ""; }
-    return "";
-}
-
-func recordInt(record: object, key: string) -> int {
-    let value = recordString(record, key);
-    if string.len(value) == 0 { return 0; }
-    let parsed = parseInt(value);
-    if parsed < 0 { return 0; }
-    return parsed;
-}
-
-func renderedBody(record: object) -> string {
-    let html = recordString(record, "body_html");
+func renderedBody(record: PostFormRecord) -> string {
+    let html = record.bodyHtml ?? "";
     if string.len(html) > 0 { return html; }
-    return markdown.renderBodyHtml(recordString(record, "body_source"));
+    return markdown.renderBodyHtml(record.bodySource);
 }
 
-func validation(status: int, message: string) -> object { return { status_code: string.str(status), message: message }; }
+func validation(statusCode: int, message: string) -> PostValidationError {
+    return PostValidationError { statusCode: statusCode, message: message };
+}
 
-export func validatePostPersistForm(dbUrl: string, form: object, excludeId: int) -> object? {
-    if string.len(recordString(form, "inline_upload_error")) > 0 { return validation(400, recordString(form, "inline_upload_error")); }
-    if string.len(recordString(form, "inline_body_upload_error")) > 0 { return validation(400, recordString(form, "inline_body_upload_error")); }
-    let title = recordString(form, "title");
-    let slug = recordString(form, "slug");
-    if string.len(title) == 0 || string.len(slug) == 0 { return validation(400, "Title and slug are required."); }
-    let coverId = parseOptionalMediaId(recordString(form, "cover_media_id"));
-    if coverId < 0 { return validation(400, "Cover media id must be a positive integer."); }
-    if coverId > 0 && mediaRepo.findById(dbUrl, coverId) == null { return validation(404, "Cover media id does not exist in the media library."); }
-    if string.len(recordString(form, "state_message")) > 0 { return validation(400, recordString(form, "state_message")); }
-    if postsRepo.slugExists(dbUrl, slug, excludeId) { return validation(409, "Slug is already in use. Choose another."); }
+export func validatePostPersistForm(dbUrl: string, form: PostFormRecord, excludeId: int) -> PostValidationError? {
+    let uploadError = form.inlineUploadError ?? "";
+    if string.len(uploadError) > 0 { return validation(400, uploadError); }
+    let bodyUploadError = form.inlineBodyUploadError ?? "";
+    if string.len(bodyUploadError) > 0 { return validation(400, bodyUploadError); }
+    if string.len(form.title) == 0 || string.len(form.slug) == 0 {
+        return validation(400, "Title and slug are required.");
+    }
+    if form.coverMediaId < 0 { return validation(400, "Cover media id must be a positive integer."); }
+    if form.coverMediaId > 0 && mediaRepo.findById(dbUrl, form.coverMediaId) == null {
+        return validation(404, "Cover media id does not exist in the media library.");
+    }
+    if string.len(form.stateMessage) > 0 { return validation(400, form.stateMessage); }
+    if postsRepo.slugExists(dbUrl, form.slug, excludeId) {
+        return validation(409, "Slug is already in use. Choose another.");
+    }
     return null;
 }
 
-export func createPostFromRecord(dbUrl: string, record: object) -> int {
-    return postsRepo.createPostWithCoverMediaId(dbUrl, recordString(record, "title"), recordString(record, "slug"), recordString(record, "excerpt"), recordString(record, "body_source"), renderedBody(record), recordString(record, "status"), recordInt(record, "cover_media_id"), recordString(record, "seo_title"), recordString(record, "seo_description"), recordString(record, "published_at"));
+export func createPostFromRecord(dbUrl: string, record: PostFormRecord) -> int {
+    return postsRepo.createPostWithCoverMediaId(dbUrl, record.title, record.slug, record.excerpt, record.bodySource, renderedBody(record), record.status, persistedMediaId(record.coverMediaId), record.seoTitle, record.seoDescription, record.publishedAt);
 }
 
-export func updatePostFromRecord(dbUrl: string, postId: int, record: object) -> bool {
-    return postsRepo.updatePostWithCoverMediaId(dbUrl, postId, recordString(record, "title"), recordString(record, "slug"), recordString(record, "excerpt"), recordString(record, "body_source"), renderedBody(record), recordString(record, "status"), recordInt(record, "cover_media_id"), recordString(record, "seo_title"), recordString(record, "seo_description"), recordString(record, "published_at"));
+export func updatePostFromRecord(dbUrl: string, postId: int, record: PostFormRecord) -> bool {
+    return postsRepo.updatePostWithCoverMediaId(dbUrl, postId, record.title, record.slug, record.excerpt, record.bodySource, renderedBody(record), record.status, persistedMediaId(record.coverMediaId), record.seoTitle, record.seoDescription, record.publishedAt);
 }
 
-export func createRevisionFromRecord(dbUrl: string, postId: int, record: object, categoryIds: string, tagIds: string, editorId: int, editorUser: object) -> bool {
-    return postsRepo.createRevision(dbUrl, postId, recordString(record, "title"), recordString(record, "slug"), recordString(record, "excerpt"), recordString(record, "body_source"), renderedBody(record), recordString(record, "status"), recordInt(record, "cover_media_id"), recordString(record, "seo_title"), recordString(record, "seo_description"), recordString(record, "published_at"), categoryIds, tagIds, editorId, editorUser.username ?? "", editorUser.display_name ?? "");
+export func createRevisionFromRecord(dbUrl: string, postId: int, record: PostFormRecord, categoryIds: string, tagIds: string, editorId: int, editorUser: RevisionAuthor) -> bool {
+    return postsRepo.createRevision(dbUrl, postId, record.title, record.slug, record.excerpt, record.bodySource, renderedBody(record), record.status, persistedMediaId(record.coverMediaId), record.seoTitle, record.seoDescription, record.publishedAt, categoryIds, tagIds, editorId, editorUser.username ?? "", editorUser.displayName ?? "");
 }

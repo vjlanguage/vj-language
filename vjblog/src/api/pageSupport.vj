@@ -2,6 +2,24 @@ import string from "std.string";
 import markdown from "vjblog/src/services/markdown";
 import pages from "vjblog/src/db/repositories/pages";
 
+export struct StaticPageFormRecord {
+    title: string,
+    slug: string,
+    excerpt: string,
+    bodySource: string,
+    status: string,
+    showInNav: bool,
+    navOrder: int,
+    navLabel: string,
+    coverMediaId: int,
+    seoTitle: string,
+    seoDescription: string,
+    bodyMediaExistingIdsState: string,
+    bodyHtml: string?,
+    inlineUploadError: string?,
+    inlineBodyUploadError: string?,
+}
+
 export func parseInt(value: string) -> int {
     let trimmed = string.trim(value);
     if string.len(trimmed) == 0 { return 0; }
@@ -23,77 +41,83 @@ func safeStatus(value: string) -> string {
     return "draft";
 }
 
-func safeShowInNav(value: string) -> string {
-    if value == "1" { return "1"; }
-    return "0";
-}
-func safeNavOrder(value: string) -> string {
-    let parsed = parseInt(value);
-    if parsed < 0 { return "0"; }
-    return string.str(parsed);
+func safeShowInNav(value: string) -> bool {
+    return value == "1";
 }
 
-export func buildStaticPageFormRecord(title: string, slug: string, excerpt: string, bodySource: string, status: string, showInNav: string, navOrder: string, navLabel: string, coverMediaId: string, seoTitle: string, seoDescription: string, _coverAlt: string, _bodyAlt: string, bodyMediaIds: string) -> object {
+func safeNavOrder(value: string) -> int {
+    let parsed = parseInt(value);
+    if parsed < 0 { return 0; }
+    return parsed;
+}
+
+func showInNavValue(value: bool) -> int {
+    if value { return 1; }
+    return 0;
+}
+
+export func buildStaticPageFormRecord(title: string, slug: string, excerpt: string, bodySource: string, status: string, showInNav: string, navOrder: string, navLabel: string, coverMediaId: string, seoTitle: string, seoDescription: string, _coverAlt: string, _bodyAlt: string, bodyMediaIds: string) -> StaticPageFormRecord {
     mut mediaState = "";
     if string.len(string.trim(bodyMediaIds)) > 0 { mediaState = `ids:${string.trim(bodyMediaIds)}`; }
-    return { title: string.trim(title), slug: string.trim(slug), excerpt: excerpt, body_source: bodySource, status: safeStatus(status), show_in_nav: safeShowInNav(showInNav), nav_order: safeNavOrder(navOrder), nav_label: string.trim(navLabel), cover_media_id: string.str(parseInt(coverMediaId)), seo_title: seoTitle, seo_description: seoDescription, body_media_existing_ids_state: mediaState };
+    return StaticPageFormRecord {
+        title: string.trim(title),
+        slug: string.trim(slug),
+        excerpt: excerpt,
+        bodySource: bodySource,
+        status: safeStatus(status),
+        showInNav: safeShowInNav(showInNav),
+        navOrder: safeNavOrder(navOrder),
+        navLabel: string.trim(navLabel),
+        coverMediaId: parseInt(coverMediaId),
+        seoTitle: seoTitle,
+        seoDescription: seoDescription,
+        bodyMediaExistingIdsState: mediaState,
+        bodyHtml: null,
+        inlineUploadError: null,
+        inlineBodyUploadError: null,
+    };
 }
 
-func value(record: object, key: string) -> string {
-    if key == "title" { return record.title ?? ""; }
-    if key == "slug" { return record.slug ?? ""; }
-    if key == "excerpt" { return record.excerpt ?? ""; }
-    if key == "body_source" { return record.body_source ?? ""; }
-    if key == "body_html" { return record.body_html ?? ""; }
-    if key == "status" { return record.status ?? ""; }
-    if key == "show_in_nav" { return record.show_in_nav ?? ""; }
-    if key == "nav_order" { return record.nav_order ?? ""; }
-    if key == "nav_label" { return record.nav_label ?? ""; }
-    if key == "cover_media_id" { return record.cover_media_id ?? ""; }
-    if key == "seo_title" { return record.seo_title ?? ""; }
-    if key == "seo_description" { return record.seo_description ?? ""; }
-    if key == "inline_upload_error" { return record.inline_upload_error ?? ""; }
-    if key == "inline_body_upload_error" { return record.inline_body_upload_error ?? ""; }
-    return "";
-}
-
-func intValue(record: object, key: string) -> int { return parseInt(value(record, key)); }
-func bodyHtml(record: object) -> string {
-    let html = value(record, "body_html");
+func bodyHtml(record: StaticPageFormRecord) -> string {
+    let html = record.bodyHtml ?? "";
     if string.len(html) > 0 { return html; }
-    return markdown.renderBodyHtml(value(record, "body_source"));
+    return markdown.renderBodyHtml(record.bodySource);
 }
 
-export func validateStaticPagePersistForm(dbUrl: string, form: object, excludeId: int) -> string {
-    if string.len(value(form, "inline_upload_error")) > 0 { return value(form, "inline_upload_error"); }
-    if string.len(value(form, "inline_body_upload_error")) > 0 { return value(form, "inline_body_upload_error"); }
-    if string.len(value(form, "title")) == 0 { return "Title is required."; }
-    if string.len(value(form, "slug")) == 0 { return "Slug is required."; }
-    if pages.slugExists(dbUrl, value(form, "slug"), excludeId) { return "Slug already in use."; }
+export func validateStaticPagePersistForm(dbUrl: string, form: StaticPageFormRecord, excludeId: int) -> string {
+    let uploadError = form.inlineUploadError ?? "";
+    if string.len(uploadError) > 0 { return uploadError; }
+    let bodyUploadError = form.inlineBodyUploadError ?? "";
+    if string.len(bodyUploadError) > 0 { return bodyUploadError; }
+    if string.len(form.title) == 0 { return "Title is required."; }
+    if string.len(form.slug) == 0 { return "Slug is required."; }
+    if pages.slugExists(dbUrl, form.slug, excludeId) { return "Slug already in use."; }
     return "";
 }
 
-export async func validateStaticPagePersistFormAsync(dbUrl: string, form: object, excludeId: int) -> any {
-    if string.len(value(form, "inline_upload_error")) > 0 { return value(form, "inline_upload_error"); }
-    if string.len(value(form, "inline_body_upload_error")) > 0 { return value(form, "inline_body_upload_error"); }
-    if string.len(value(form, "title")) == 0 { return "Title is required."; }
-    if string.len(value(form, "slug")) == 0 { return "Slug is required."; }
-    if await pages.slugExistsAsync(dbUrl, value(form, "slug"), excludeId) { return "Slug already in use."; }
+export async func validateStaticPagePersistFormAsync(dbUrl: string, form: StaticPageFormRecord, excludeId: int) -> string {
+    let uploadError = form.inlineUploadError ?? "";
+    if string.len(uploadError) > 0 { return uploadError; }
+    let bodyUploadError = form.inlineBodyUploadError ?? "";
+    if string.len(bodyUploadError) > 0 { return bodyUploadError; }
+    if string.len(form.title) == 0 { return "Title is required."; }
+    if string.len(form.slug) == 0 { return "Slug is required."; }
+    if await pages.slugExistsAsync(dbUrl, form.slug, excludeId) { return "Slug already in use."; }
     return "";
 }
 
-export func createPageFromRecord(dbUrl: string, record: object) -> int {
-    return pages.createPage(dbUrl, value(record, "title"), value(record, "slug"), value(record, "excerpt"), value(record, "body_source"), bodyHtml(record), value(record, "status"), intValue(record, "show_in_nav"), intValue(record, "nav_order"), value(record, "nav_label"), intValue(record, "cover_media_id"), value(record, "seo_title"), value(record, "seo_description"));
+export func createPageFromRecord(dbUrl: string, record: StaticPageFormRecord) -> int {
+    return pages.createPage(dbUrl, record.title, record.slug, record.excerpt, record.bodySource, bodyHtml(record), record.status, showInNavValue(record.showInNav), record.navOrder, record.navLabel, record.coverMediaId, record.seoTitle, record.seoDescription);
 }
 
-export async func createPageFromRecordAsync(dbUrl: string, record: object) -> any {
-    return await pages.createPageAsync(dbUrl, value(record, "title"), value(record, "slug"), value(record, "excerpt"), value(record, "body_source"), bodyHtml(record), value(record, "status"), intValue(record, "show_in_nav"), intValue(record, "nav_order"), value(record, "nav_label"), intValue(record, "cover_media_id"), value(record, "seo_title"), value(record, "seo_description"));
+export async func createPageFromRecordAsync(dbUrl: string, record: StaticPageFormRecord) -> int {
+    return await pages.createPageAsync(dbUrl, record.title, record.slug, record.excerpt, record.bodySource, bodyHtml(record), record.status, showInNavValue(record.showInNav), record.navOrder, record.navLabel, record.coverMediaId, record.seoTitle, record.seoDescription);
 }
 
-export func updatePageFromRecord(dbUrl: string, pageId: int, record: object) -> bool {
-    return pages.updatePage(dbUrl, pageId, value(record, "title"), value(record, "slug"), value(record, "excerpt"), value(record, "body_source"), bodyHtml(record), value(record, "status"), intValue(record, "show_in_nav"), intValue(record, "nav_order"), value(record, "nav_label"), intValue(record, "cover_media_id"), value(record, "seo_title"), value(record, "seo_description"));
+export func updatePageFromRecord(dbUrl: string, pageId: int, record: StaticPageFormRecord) -> bool {
+    return pages.updatePage(dbUrl, pageId, record.title, record.slug, record.excerpt, record.bodySource, bodyHtml(record), record.status, showInNavValue(record.showInNav), record.navOrder, record.navLabel, record.coverMediaId, record.seoTitle, record.seoDescription);
 }
 
-export async func updatePageFromRecordAsync(dbUrl: string, pageId: int, record: object) -> any {
-    return await pages.updatePageAsync(dbUrl, pageId, value(record, "title"), value(record, "slug"), value(record, "excerpt"), value(record, "body_source"), bodyHtml(record), value(record, "status"), intValue(record, "show_in_nav"), intValue(record, "nav_order"), value(record, "nav_label"), intValue(record, "cover_media_id"), value(record, "seo_title"), value(record, "seo_description"));
+export async func updatePageFromRecordAsync(dbUrl: string, pageId: int, record: StaticPageFormRecord) -> bool {
+    return await pages.updatePageAsync(dbUrl, pageId, record.title, record.slug, record.excerpt, record.bodySource, bodyHtml(record), record.status, showInNavValue(record.showInNav), record.navOrder, record.navLabel, record.coverMediaId, record.seoTitle, record.seoDescription);
 }
