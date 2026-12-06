@@ -150,6 +150,9 @@ fn focusedDoctestRun(
 
 fn addCheckedHostLibraries(b: *std.Build, artifact: *std.Build.Step.Compile, target: std.Target, cpp_flags: []const []const u8, c_flags: []const []const u8, use_libsodium: bool, net_backend_lib: *std.Build.Step.Compile, vj_libuv_lib: *std.Build.Step.Compile) void {
     compiler_core.addMacOSFrameworkSearchPath(b, artifact.root_module, target);
+    if (target.os.tag == .linux and target.abi == .musl) {
+        artifact.root_module.addCMacro("VJ_NATIVE_LINUX_MUSL", "1");
+    }
     // The checked engine owns its native libraries directly. None of these
     // providers may pull in the retired VM, GC, or native-network bridge.
     artifact.root_module.addCSourceFiles(.{ .files = &.{
@@ -224,6 +227,7 @@ fn addCheckedExecutionSources(
     artifact: *std.Build.Step.Compile,
     cpp_engine_flags: []const []const u8,
     cpp_http_flags: []const []const u8,
+    disableIcelake: bool,
 ) void {
     for ([_][]const u8{
         "include",
@@ -239,6 +243,11 @@ fn addCheckedExecutionSources(
         "third_party/vendor/libbcrypt",
     }) |path| artifact.root_module.addIncludePath(b.path(path));
     artifact.root_module.addIncludePath(.{ .cwd_relative = artifact_layout.dependencyPath(b, "libsodium", "include") });
+    const simdutf_flags = if (disableIcelake)
+        std.mem.concat(b.allocator, []const u8, &.{ cpp_engine_flags, &.{"-DSIMDUTF_IMPLEMENTATION_ICELAKE=0"} }) catch
+            @panic("failed to allocate simdutf compile flags")
+    else
+        cpp_engine_flags;
     artifact.root_module.addCSourceFiles(.{
         .files = &.{
             "engine/cpp/src/string_unicode.cpp",
@@ -248,9 +257,12 @@ fn addCheckedExecutionSources(
             "engine/cpp/src/component_json.cpp",
             "engine/cpp/src/cpp_product_artifact_reader.cpp",
             "engine/cpp/src/markdown_host.cpp",
-            "third_party/vendor/simdutf/simdutf.cpp",
         },
         .flags = cpp_engine_flags,
+    });
+    artifact.root_module.addCSourceFile(.{
+        .file = b.path("third_party/vendor/simdutf/simdutf.cpp"),
+        .flags = simdutf_flags,
     });
     artifact.root_module.addCSourceFiles(.{
         .files = &.{ "engine/cpp/src/http_transport.cpp", "engine/cpp/src/host_loop.cpp", "engine/cpp/src/cpp_product_runner.cpp" },
@@ -314,8 +326,11 @@ pub fn addSteps(context: *const Context) Result {
     compiler_core.addCompilerCoreParseSupport(b, vj_core, cpp_flags, true, true, true, true, true);
     compiler_core.addCompilerCoreLlstarGrammar(b, vj_core, cpp_flags, true, true);
     for (platform.getPlatformLibs(target.result)) |lib| vj_core.root_module.linkSystemLibrary(lib, .{});
+    const dynamic_musl_cli = target.result.os.tag == .linux and target.result.abi == .musl;
+    const cli_linkage = if (dynamic_musl_cli) "dynamic" else "static";
     const exe = b.addExecutable(.{
         .name = "vj",
+        .linkage = if (dynamic_musl_cli) .dynamic else .static,
         // Account heavyweight C++ frontends in Zig's memory scheduler. A
         // zero claim allows these independent compile steps to exhaust RAM.
         .max_rss = 4 * 1024 * 1024 * 1024,
@@ -346,13 +361,15 @@ pub fn addSteps(context: *const Context) Result {
     if (!use_utf8proc) @panic("C++ product String semantics require utf8proc");
     const cpp_http_flags = std.mem.concat(b.allocator, []const u8, &.{ cpp_engine_flags, &.{ "-DLIBUS_NO_SSL", "-DUWS_NO_ZLIB" } }) catch
         @panic("failed to allocate C++ HTTP transport flags");
-    addCheckedExecutionSources(b, exe, cpp_engine_flags, cpp_http_flags);
+    const disableIcelake = target.result.os.tag == .linux and
+        target.result.abi == .musl and target.result.cpu.arch == .x86_64;
+    addCheckedExecutionSources(b, exe, cpp_engine_flags, cpp_http_flags, disableIcelake);
     exe.root_module.addCMacro("VJ_CPP_PRODUCT_EXECUTION", "1");
     // These facts belong to the compiled CLI, independent of its path.
     exe.root_module.addCMacro("VJ_CPP_BUILD_TARGET", b.fmt("\"{s}\"", .{artifact_layout.targetName(target.result)}));
     exe.root_module.addCMacro("VJ_CPP_BUILD_TRIPLE", b.fmt("\"{s}\"", .{target.result.zigTriple(b.allocator) catch @panic("target triple unavailable")}));
     exe.root_module.addCMacro("VJ_CPP_BUILD_OPTIMIZATION", b.fmt("\"{s}\"", .{@tagName(optimize)}));
-    exe.root_module.addCMacro("VJ_CPP_BUILD_LINKAGE", "\"static\"");
+    exe.root_module.addCMacro("VJ_CPP_BUILD_LINKAGE", b.fmt("\"{s}\"", .{cli_linkage}));
     exe.root_module.addCMacro("VJ_CPP_BUILD_SANITIZER", if (use_asan and use_ubsan) "\"asan,ubsan\"" else if (use_asan) "\"asan\"" else if (use_ubsan) "\"ubsan\"" else if (use_tsan) "\"tsan\"" else "\"none\"");
     exe.root_module.addCMacro("VJ_CPP_BUILD_LLVM", if (llvm_available) "true" else "false");
     exe.root_module.addCMacro(
@@ -412,7 +429,7 @@ pub fn addSteps(context: *const Context) Result {
         });
         configureRuntimeSanitizer(runner.root_module, use_asan, use_ubsan, use_tsan);
         compiler_core.configureCmarkGfmHeaders(b, runner);
-        addCheckedExecutionSources(b, runner, cpp_engine_flags, cpp_http_flags);
+        addCheckedExecutionSources(b, runner, cpp_engine_flags, cpp_http_flags, disableIcelake);
         runner.root_module.addCMacro("VJ_CHECKED_ARTIFACT_RUNNER", "1");
         runner.root_module.addCSourceFile(.{
             .file = b.path("src/runtime/startup_trace.cpp"),
@@ -442,6 +459,7 @@ pub fn addSteps(context: *const Context) Result {
             .flags = cpp_engine_flags,
         });
     }
+    var checked_runner_install_step: ?*std.Build.Step = null;
     if (checked_runner) |runner| {
         // The native emitter uses the compiler's type graph. Deployment
         // accepts checked programs and executes them through typed slots.
@@ -682,6 +700,7 @@ pub fn addSteps(context: *const Context) Result {
         const install_runner = b.addInstallFile(executable.output, destination);
         const runner_step = b.step("vj-run", "Install the checked-program deployment runner paired to this compiler");
         runner_step.dependOn(&install_runner.step);
+        checked_runner_install_step = runner_step;
     }
     // Product compilation is independent of the host-linker regression suite.
     // The complete product-test step retains that suite as an explicit gate.
@@ -801,18 +820,21 @@ pub fn addSteps(context: *const Context) Result {
     {
         const expected_identity = b.fmt(
             "{{\"schema\":\"vj-build-info/v1\",\"executionSolution\":\"{s}\",\"startupPolicy\":\"{s}\",\"buildConfiguration\":{{\"target\":\"{s}\",\"targetTriple\":\"{s}\",\"optimization\":\"{s}\",\"linkage\":\"{s}\",\"sanitizer\":\"{s}\",\"llvmAvailable\":{s}}}}}",
-            .{ "component-runtime", "component", artifact_layout.targetName(target.result), target.result.zigTriple(b.allocator) catch @panic("target triple unavailable"), @tagName(optimize), "static", if (use_asan and use_ubsan) "asan,ubsan" else if (use_asan) "asan" else if (use_ubsan) "ubsan" else if (use_tsan) "tsan" else "none", if (llvm_available) "true" else "false" },
+            .{ "component-runtime", "component", artifact_layout.targetName(target.result), target.result.zigTriple(b.allocator) catch @panic("target triple unavailable"), @tagName(optimize), cli_linkage, if (use_asan and use_ubsan) "asan,ubsan" else if (use_asan) "asan" else if (use_ubsan) "ubsan" else if (use_tsan) "tsan" else "none", if (llvm_available) "true" else "false" },
         );
         const receipt = b.addSystemCommand(&.{ "python3", "scripts/build/release/cpp_release_inputs.py", "write-build-receipt", "--root", content_root, "--layout", if (release_subpath != null) "release" else "installed", "--expected", expected_identity });
         receipt.setCwd(b.path("."));
         // Depend on the installed selected files, not the aggregate CLI step,
         // which itself admits this receipt. This keeps the graph acyclic.
         for (build_cli_step.dependencies.items) |dependency| receipt.step.dependOn(dependency);
+        if (release_subpath != null) {
+            if (checked_runner_install_step) |runner_step| receipt.step.dependOn(runner_step);
+        }
         build_cli_step.dependOn(&receipt.step);
         b.getInstallStep().dependOn(&receipt.step);
     }
 
-    const install_vj_release_step = b.step("install-vj-release", "Install vj executable below the isolated artifact prefix");
+    const install_vj_release_step = b.step("install-vj-release", "Install the VJ release executables below the isolated artifact prefix");
     install_vj_release_step.dependOn(b.getInstallStep());
 
     // The component scheduler tests are part of the maintained replacement

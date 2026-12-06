@@ -25,6 +25,8 @@ fi
 case "$target" in
     linux-x86_64) expected_os=Linux; expected_arch=x86_64; target_triple=x86_64-linux-gnu; linker_name=ld.lld ;;
     linux-aarch64) expected_os=Linux; expected_arch=aarch64; target_triple=aarch64-linux-gnu; linker_name=ld.lld ;;
+    linux-musl-x86_64) expected_os=Linux; expected_arch=x86_64; target_triple=x86_64-linux-musl; linker_name=ld.lld ;;
+    linux-musl-aarch64) expected_os=Linux; expected_arch=aarch64; target_triple=aarch64-linux-musl; linker_name=ld.lld ;;
     macos-x86_64) expected_os=Darwin; expected_arch=x86_64; target_triple=x86_64-macos; linker_name=ld64.lld ;;
     macos-aarch64) expected_os=Darwin; expected_arch=arm64; target_triple=aarch64-macos; linker_name=ld64.lld ;;
     *) echo "unsupported release target: $target" >&2; exit 64 ;;
@@ -32,6 +34,10 @@ esac
 
 if [ "$(uname -s)" != "$expected_os" ] || [ "$(uname -m)" != "$expected_arch" ]; then
     echo "bundled linker for $target must be staged on a matching native runner" >&2
+    exit 1
+fi
+if [[ "$target" == linux-musl-* ]] && [ ! -e "/lib/ld-musl-$expected_arch.so.1" ]; then
+    echo "bundled linker for $target must be staged on a musl Linux runner" >&2
     exit 1
 fi
 
@@ -51,7 +57,7 @@ stage_linux_linker_sysroot() {
     mkdir -p "$sysroot_lib"
     command -v "$cc_bin" >/dev/null
     command -v "$cxx_bin" >/dev/null
-    command -v ldconfig >/dev/null
+    if [[ "$target" != linux-musl-* ]]; then command -v ldconfig >/dev/null; fi
 
     stage_compiler_file() {
         local tool="$1"
@@ -103,7 +109,16 @@ stage_linux_linker_sysroot() {
     rm -rf "$zig_runtime_root"
     stage_compiler_file "$cc_bin" libgcc.a
     stage_compiler_file "$cc_bin" libgcc_eh.a
-    stage_compiler_file "$cc_bin" libc_nonshared.a
+    if [[ "$target" == linux-musl-* ]]; then
+        for library in libc.so libc.a libm.a libdl.a libpthread.a librt.a libutil.a libresolv.a libz.so; do
+            stage_compiler_file "$cc_bin" "$library"
+        done
+        for library in libm libdl libpthread librt libutil libresolv; do
+            ln -sf libc.so "$sysroot_lib/$library.so"
+        done
+    else
+        stage_compiler_file "$cc_bin" libc_nonshared.a
+    fi
 
     local vendor_root="${VJ_ARTIFACT_ROOT:?VJ_ARTIFACT_ROOT must name the isolated product namespace}/vendor/$target"
     for vendor_archive in \
@@ -120,12 +135,14 @@ stage_linux_linker_sysroot() {
         cp -L "$vendor_root/$source_rel" "$sysroot_lib/$staged_name"
     done
 
-    stage_runtime_library libc.so.6 libc.so
-    stage_runtime_library libm.so.6 libm.so
-    stage_runtime_library libdl.so.2 libdl.so
-    stage_runtime_library libpthread.so.0 libpthread.so
-    stage_runtime_library librt.so.1 librt.so
-    stage_runtime_library libz.so.1 libz.so
+    if [[ "$target" != linux-musl-* ]]; then
+        stage_runtime_library libc.so.6 libc.so
+        stage_runtime_library libm.so.6 libm.so
+        stage_runtime_library libdl.so.2 libdl.so
+        stage_runtime_library libpthread.so.0 libpthread.so
+        stage_runtime_library librt.so.1 librt.so
+        stage_runtime_library libz.so.1 libz.so
+    fi
 }
 
 if [ "$expected_os" = "Linux" ]; then

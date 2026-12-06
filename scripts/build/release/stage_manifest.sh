@@ -2,17 +2,17 @@
 # Canonical, checked-in content contract for every formal VJ release stage.
 
 # All targets which the formal production release supports.
-release_targets=(linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64)
+release_targets=(linux-x86_64 linux-aarch64 linux-musl-x86_64 linux-musl-aarch64 macos-x86_64 macos-aarch64)
 
 # Candidate delivery follows the active migration acceptance scope: Linux and
 # macOS arm64. The package channel selects this explicit set; never infer a
 # target set from whichever stage directories happen to exist on the host.
-release_candidate_targets=(linux-x86_64 linux-aarch64 macos-aarch64)
-release_production_targets=(linux-x86_64 linux-aarch64 macos-aarch64)
-# Formal release bundles expose the one supported product entrypoint. Auxiliary
-# tools remain on their explicit maintainer/developer install lanes and must not
-# become hidden release dependencies.
+release_candidate_targets=(linux-x86_64 linux-aarch64 linux-musl-x86_64 linux-musl-aarch64 macos-aarch64)
+release_production_targets=(linux-x86_64 linux-aarch64 linux-musl-x86_64 linux-musl-aarch64 macos-aarch64)
+# Formal release bundles expose vj as their product entrypoint. The paired
+# runner is a private runtime file required by `vj build --emit executable`.
 release_tools=(vj)
+release_private_runtime_files=(bin/vj-run)
 # Public lib/ contains only native build inputs still required by vj build.
 # libnet_backend.a is private to libexec/vj-linker/sysroot/lib and is never a
 # release runtime library after MOD-004.

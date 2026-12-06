@@ -29,11 +29,10 @@ REQUIRED_RELEASE_LINES = (
     "release/SHA256SUMS \\",
     "release/vj-<release-identity>-linux-x86_64.tar.gz \\",
     "release/vj-<release-identity>-linux-aarch64.tar.gz \\",
-    "release/vj-<release-identity>-macos-x86_64.tar.gz \\",
-    "release/vj-<release-identity>-macos-aarch64.tar.gz \\",
-    "release/vj-<release-identity>-windows-x86_64.zip",
+    "release/vj-<release-identity>-linux-musl-x86_64.tar.gz \\",
+    "release/vj-<release-identity>-linux-musl-aarch64.tar.gz \\",
+    "release/vj-<release-identity>-macos-aarch64.tar.gz",
     'release_id="vj-${{ github.ref_name }}-${{ matrix.target }}"',
-    'zip -r "${release_id}.zip" "${release_id}"',
     'tar -czvf "release/${release_id}.tar.gz" -C release "${release_id}"',
 )
 

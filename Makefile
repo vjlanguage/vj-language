@@ -133,6 +133,14 @@ release-linux-arm:
 	@echo "Building vjlanguage for Linux ARM64..."
 	@$(VJ_BUILD) release-linux-aarch64
 
+release-linux-musl:
+	@echo "Building vjlanguage for Linux musl x86_64..."
+	@$(VJ_BUILD) release-linux-musl-x86_64
+
+release-linux-musl-arm:
+	@echo "Building vjlanguage for Linux musl ARM64..."
+	@$(VJ_BUILD) release-linux-musl-aarch64
+
 release-macos:
 	@echo "Building vjlanguage for macOS x86_64..."
 	@$(VJ_BUILD) release-macos-x86_64
@@ -2037,9 +2045,11 @@ help:
 	@echo "  VJ_STRIP=false   - Keep debug symbols in an optimized build"
 	@echo ""
 	@echo "Cross-Platform Builds:"
-	@echo "  make release-all       - Build all four Linux/macOS release targets"
+	@echo "  make release-all       - Build all Linux/macOS release targets"
 	@echo "  make release-linux     - Build Linux x86_64"
 	@echo "  make release-linux-arm - Build Linux ARM64"
+	@echo "  make release-linux-musl - Build Linux musl x86_64"
+	@echo "  make release-linux-musl-arm - Build Linux musl ARM64"
 	@echo "  make release-macos     - Build macOS x86_64"
 	@echo "  make release-macos-arm - Build macOS ARM64"
 	@echo "  make platform-info     - Show available targets"

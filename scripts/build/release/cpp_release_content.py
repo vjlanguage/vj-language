@@ -45,7 +45,8 @@ class ContentInspection(ContentMetadata):
 # The release contract has one maintained product owner. Historical C++
 # strategy names are focused-test evidence, not selectable production runtimes.
 SOLUTIONS = ("component-runtime",)
-TARGETS = ("linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-aarch64")
+TARGETS = ("linux-x86_64", "linux-aarch64", "linux-musl-x86_64", "linux-musl-aarch64",
+           "macos-x86_64", "macos-aarch64")
 STDLIB_FILES = tuple(
     entry.removeprefix("std/")
     for entry in Path(__file__).with_name("public_stdlib.txt").read_text(encoding="utf-8").splitlines()
@@ -58,6 +59,9 @@ def content_contract(solution: str, target: str, layout: str) -> ContentContract
         raise ValueError("layout must be installed or release")
     files: list[FileDeclaration] = [{"source": "bin/vj", "destination": "bin/vj",
                                     "role": "executable"}]
+    if layout == "release":
+        files.append({"source": "bin/vj-run", "destination": "bin/vj-run",
+                      "role": "executable"})
     files.extend({"source": f"cpp-runtime/stdlib/std/{name}",
                   "destination": f"cpp-runtime/stdlib/std/{name}", "role": "stdlib"}
                  for name in STDLIB_FILES)

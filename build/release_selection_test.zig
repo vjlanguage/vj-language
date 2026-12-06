@@ -15,9 +15,12 @@ pub fn build(b: *std.Build) void {
     release.addSteps(&.{ .base = &base });
 
     const targets = [_]release.CrossTarget{
-        .{ .name = "linux-x86_64", .triple = "x86_64-linux-gnu.2.35", .arch = .x86_64, .os = .linux },
-        .{ .name = "linux-aarch64", .triple = "aarch64-linux-gnu.2.35", .arch = .aarch64, .os = .linux },
-        .{ .name = "macos-aarch64", .triple = "aarch64-macos.11.0.0", .arch = .aarch64, .os = .macos },
+        .{ .name = "linux-x86_64", .triple = "x86_64-linux-gnu.2.35", .arch = .x86_64, .os = .linux, .candidate = true },
+        .{ .name = "linux-aarch64", .triple = "aarch64-linux-gnu.2.35", .arch = .aarch64, .os = .linux, .candidate = true },
+        .{ .name = "linux-musl-x86_64", .triple = "x86_64-linux-musl", .arch = .x86_64, .os = .linux, .candidate = true },
+        .{ .name = "linux-musl-aarch64", .triple = "aarch64-linux-musl", .arch = .aarch64, .os = .linux, .candidate = true },
+        .{ .name = "macos-x86_64", .triple = "x86_64-macos.10.15.0", .arch = .x86_64, .os = .macos, .candidate = false },
+        .{ .name = "macos-aarch64", .triple = "aarch64-macos.11.0.0", .arch = .aarch64, .os = .macos, .candidate = true },
     };
     const all = b.top_level_steps.get("release-all").?.step;
     const candidate = b.top_level_steps.get("candidate-release-matrix").?.step;
@@ -42,7 +45,7 @@ pub fn build(b: *std.Build) void {
         // The exact Zig-generated argv also contains toolchain-owned arguments
         // that vary across Zig releases. Required product-owned arguments above
         // are the stable contract; retired strategy selectors must not return.
-        const enabled = target.result.os.tag == ct.os;
+        const enabled = ct.candidate;
         var candidate_linked = false;
         for (candidate.dependencies.items) |dependency| {
             if (dependency == &child.step) candidate_linked = true;

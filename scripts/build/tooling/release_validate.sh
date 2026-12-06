@@ -53,13 +53,25 @@ case "${host_os}:${host_arch}" in
         release_exe_name="vj"
         ;;
     Linux:x86_64)
-        release_target="release-linux-x86_64"
-        release_subpath="linux-x86_64"
+        if ldd --version 2>&1 | grep -qi musl; then
+            release_target="release-linux-musl-x86_64"
+            release_subpath="linux-musl-x86_64"
+            release_zig_target="x86_64-linux-musl"
+        else
+            release_target="release-linux-x86_64"
+            release_subpath="linux-x86_64"
+        fi
         release_exe_name="vj"
         ;;
     Linux:arm64|Linux:aarch64)
-        release_target="release-linux-aarch64"
-        release_subpath="linux-aarch64"
+        if ldd --version 2>&1 | grep -qi musl; then
+            release_target="release-linux-musl-aarch64"
+            release_subpath="linux-musl-aarch64"
+            release_zig_target="aarch64-linux-musl"
+        else
+            release_target="release-linux-aarch64"
+            release_subpath="linux-aarch64"
+        fi
         release_exe_name="vj"
         ;;
     *)
@@ -187,8 +199,23 @@ case "${host_os}" in
     *) echo "unsupported native network backend layout: ${host_os}" >&2; exit 1 ;;
 esac
 release_network_backend="${release_root}/lib/${release_network_backend_name}"
-if [[ -f "${release_root}/CPP-BUILD.json" ]] && grep -Fq '"linkage": "static"' "${release_root}/CPP-BUILD.json"; then
+release_linkage=""
+release_target=""
+if [[ -f "${release_root}/CPP-BUILD.json" ]]; then
+    read -r release_target release_linkage < <(python3 - "${release_root}/CPP-BUILD.json" <<'PY'
+import json
+import sys
+
+identity = json.load(open(sys.argv[1], encoding="utf-8"))["identity"]
+configuration = identity["buildConfiguration"]
+print(configuration["target"], configuration["linkage"])
+PY
+    )
+fi
+if [[ "${release_linkage}" == "static" ]]; then
     echo "native release artifact uses the self-contained static runtime; no network backend dylib/so is staged"
+elif [[ "${release_target}" == linux-musl-* ]]; then
+    echo "native musl CLI uses a dynamic musl runtime with bundled unwind support; no network backend dylib/so is staged"
 else
     if [[ ! -f "${release_network_backend}" ]]; then
         echo "native dynamic release artifact is missing ${release_network_backend}" >&2

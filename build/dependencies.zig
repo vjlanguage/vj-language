@@ -101,6 +101,9 @@ pub fn addNetworkBackend(context: *const Context) Result {
     };
     net_backend_lib.root_module.link_libc = true;
     net_backend_lib.root_module.link_libcpp = true;
+    if (target.result.os.tag == .macos) {
+        net_backend_lib.root_module.linkSystemLibrary("iconv", .{});
+    }
     net_backend_lib.root_module.addIncludePath(b.path("src"));
     net_backend_lib.root_module.addIncludePath(b.path("include"));
     net_backend_lib.root_module.addIncludePath(b.path("src/vendor/uWebSockets/src"));
@@ -113,6 +116,7 @@ pub fn addNetworkBackend(context: *const Context) Result {
     net_backend_lib.root_module.addIncludePath(b.path("src/vendor/mbedtls/library"));
     net_backend_lib.root_module.addIncludePath(b.path("src/stdlib"));
     net_backend_lib.root_module.addIncludePath(b.path("third_party/vendor/zlib"));
+    net_backend_lib.root_module.addIncludePath(b.path("src/vendor/zstd/lib"));
     if (use_mimalloc) {
         const mimalloc_include = "src/vendor/mimalloc/include";
         net_backend_lib.root_module.addCMacro("VJ_USE_MIMALLOC", "1");
@@ -136,6 +140,23 @@ pub fn addNetworkBackend(context: *const Context) Result {
     net_backend_lib.root_module.addCSourceFile(.{
         .file = b.path("engine/cpp/src/entity_decoding.cpp"),
         .flags = net_backend_cpp_flags,
+    });
+    net_backend_lib.root_module.addCSourceFiles(.{
+        .files = &.{
+            "src/vendor/zstd/lib/common/debug.c",
+            "src/vendor/zstd/lib/common/entropy_common.c",
+            "src/vendor/zstd/lib/common/error_private.c",
+            "src/vendor/zstd/lib/common/fse_decompress.c",
+            "src/vendor/zstd/lib/common/pool.c",
+            "src/vendor/zstd/lib/common/threading.c",
+            "src/vendor/zstd/lib/common/xxhash.c",
+            "src/vendor/zstd/lib/common/zstd_common.c",
+            "src/vendor/zstd/lib/decompress/huf_decompress.c",
+            "src/vendor/zstd/lib/decompress/zstd_ddict.c",
+            "src/vendor/zstd/lib/decompress/zstd_decompress.c",
+            "src/vendor/zstd/lib/decompress/zstd_decompress_block.c",
+        },
+        .flags = net_backend_c_flags,
     });
     net_backend_lib.root_module.addCSourceFiles(.{
         .files = &.{

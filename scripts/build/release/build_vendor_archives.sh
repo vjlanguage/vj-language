@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Build target-matched static vendor archives for published VJ releases.
 #
-# Usage: scripts/build/release/build_vendor_archives.sh <macos-aarch64|macos-x86_64|linux-x86_64|linux-aarch64|windows-x86_64>
+# Usage: scripts/build/release/build_vendor_archives.sh <macos-aarch64|macos-x86_64|linux-x86_64|linux-aarch64|linux-musl-x86_64|linux-musl-aarch64|windows-x86_64>
 
 set -euo pipefail
 
 source "$(cd "$(dirname "$0")" && pwd)/../../lib/artifacts/require_root.sh"
 
 if [ "$#" -ne 1 ]; then
-    echo "usage: $0 <macos-aarch64|macos-x86_64|linux-x86_64|linux-aarch64|windows-x86_64>" >&2
+    echo "usage: $0 <macos-aarch64|macos-x86_64|linux-x86_64|linux-aarch64|linux-musl-x86_64|linux-musl-aarch64|windows-x86_64>" >&2
     exit 64
 fi
 
@@ -40,6 +40,20 @@ case "$target_name" in
         ;;
     linux-aarch64)
         target_triple="aarch64-linux-gnu"
+        macos_deployment_target=""
+        cmake_system="Linux"
+        cmake_processor="aarch64"
+        cmake_architecture=""
+        ;;
+    linux-musl-x86_64)
+        target_triple="x86_64-linux-musl"
+        macos_deployment_target=""
+        cmake_system="Linux"
+        cmake_processor="x86_64"
+        cmake_architecture=""
+        ;;
+    linux-musl-aarch64)
+        target_triple="aarch64-linux-musl"
         macos_deployment_target=""
         cmake_system="Linux"
         cmake_processor="aarch64"
@@ -176,10 +190,13 @@ exec "$zig_bin" cc -target $target_triple "\$@"
 EOF
     cat > "$tool_dir/cxx" <<EOF
 #!/usr/bin/env bash
-if [ "$target_name" = "linux-aarch64" ]; then
+if [ "$target_name" = "linux-aarch64" ] || [ "$target_name" = "linux-musl-aarch64" ]; then
     filtered=()
     for arg in "\$@"; do
         case "\$arg" in
+            -mcpu=armv8)
+                filtered+=("-mcpu=generic")
+                ;;
             -march=armv8-a+crypto|-march=armv8-a)
                 filtered+=("-mcpu=generic+crypto")
                 ;;

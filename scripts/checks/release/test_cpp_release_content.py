@@ -32,7 +32,8 @@ class ContentContractTest(unittest.TestCase):
                         files = contract["files"]
                         providers = [r for r in files if r["role"] == "compiler-provider"]
                         self.assertEqual(providers, [])
-                        self.assertEqual(len(files), 1 + len(content.STDLIB_FILES) + len(providers))
+                        expected_executables = 2 if layout == "release" else 1
+                        self.assertEqual(len(files), expected_executables + len(content.STDLIB_FILES) + len(providers))
                         self.assertEqual(len({r["destination"] for r in files}), len(files))
                         with tempfile.TemporaryDirectory() as temporary:
                             root = Path(temporary)

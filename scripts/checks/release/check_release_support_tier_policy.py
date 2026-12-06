@@ -22,6 +22,8 @@ import sys
 EXPECTED_CROSS_TARGETS: tuple[tuple[str, str, str, str], ...] = (
     ("linux-x86_64", "x86_64-linux-gnu", "linux", "x86_64"),
     ("linux-aarch64", "aarch64-linux-gnu", "linux", "aarch64"),
+    ("linux-musl-x86_64", "x86_64-linux-musl", "linux", "x86_64"),
+    ("linux-musl-aarch64", "aarch64-linux-musl", "linux", "aarch64"),
     ("macos-x86_64", "x86_64-macos-none", "macos", "x86_64"),
     ("macos-aarch64", "aarch64-macos-none", "macos", "aarch64"),
 )

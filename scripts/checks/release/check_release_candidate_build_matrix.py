@@ -24,7 +24,7 @@ REQUIRED_RELEASE_LINES = (
     "1. `make check-release-candidate-build-matrix`",
     "2. `zig build candidate-release-matrix`",
     "3. Inside that owner lane, `release-macos-aarch64` is the only current Darwin arm64 candidate target; `release-macos-x86_64` is deferred to the later physical Intel/manual-runner acceptance lane and is not part of the current candidate matrix.",
-    "4. `release-linux-x86_64`, `release-linux-aarch64`, and `release-windows-x86_64` stay outside this current-host candidate matrix because `Current Validation-Host Support Tier Classification` marks them `unsupported` on `Darwin arm64` until matching host or external toolchain evidence exists.",
+    "4. `release-linux-x86_64`, `release-linux-aarch64`, `release-linux-musl-x86_64`, `release-linux-musl-aarch64`, and `release-windows-x86_64` stay outside this current-host candidate matrix because `Current Validation-Host Support Tier Classification` marks them `unsupported` on `Darwin arm64` until matching host or external toolchain evidence exists.",
     "Do not silently widen this owner back to `release-all`; that aggregate wrapper remains the full shipped target inventory, while this candidate child only reruns the current validation-host candidate matrix for the active maintainer machine.",
     "The focused proof for this checklist child is `make check-release-candidate-build-matrix`; keep that checker aligned to this owner block, the contributor guidance, the pre-tag command sequence, the release procedure build step, and the `build.zig` `candidate-release-matrix` step whenever the current validation-host candidate matrix changes.",
     "Treat `Release Verification Ownership`, `Current Validation-Host Support Tier Classification`, `Canonical Release Validation Entry Point`, and `Release Host Prerequisites` as downstream consumers of this owner. This section fixes which release-wrapper commands count as the current candidate build-matrix rerun on this host; it does not replace the separate native-host `make release-validate` smoke/runtime lane or the broader public GA target inventory.",
@@ -33,7 +33,7 @@ REQUIRED_RELEASE_LINES = (
 
 REQUIRED_CONTRIBUTING_LINES = (
     "- Run `make check-release-candidate-build-matrix` after editing Stage 9 release-governance docs, the release-procedure build-matrix command block, contributor-facing wording about which release wrappers count as current candidate-matrix proof, or the `build.zig` `candidate-release-matrix` step.",
-    "- Treat `docs/project/RELEASE.md#stage-9-candidate-release-build-matrix` as the canonical owner for the Stage 9 child `rerun declared release build matrix on the candidate`: rerun `make check-release-candidate-build-matrix` plus `zig build candidate-release-matrix` on the same candidate commit, keep that lane limited to the current three-target candidate scope, keep macOS x86_64 deferred to physical Intel/manual-runner acceptance, and do not silently fall back to `release-all` or claim unsupported cross-target evidence on the wrong host.",
+    "- Treat `docs/project/RELEASE.md#stage-9-candidate-release-build-matrix` as the canonical owner for the Stage 9 child `rerun declared release build matrix on the candidate`: rerun `make check-release-candidate-build-matrix` plus `zig build candidate-release-matrix` on the same candidate commit, keep that lane limited to candidate targets on the current host OS family, keep macOS x86_64 deferred to physical Intel/manual-runner acceptance, and do not silently fall back to `release-all` or claim unsupported cross-target evidence on the wrong host.",
 )
 
 REQUIRED_MAKE_LINES = (
@@ -46,7 +46,7 @@ REQUIRED_MAKE_LINES = (
 REQUIRED_BUILD_LINES = (
     'const candidate_release_matrix_step = b.step(\n        "candidate-release-matrix",',
     "const same_host_os_family = context.base.target.result.os.tag == ct.os;",
-    "const candidate_target_enabled = same_host_os_family and\n                !(ct.os == .macos and ct.arch == .x86_64);",
+    "const candidate_target_enabled = ct.candidate and same_host_os_family and\n                !(ct.os == .macos and ct.arch == .x86_64);",
     "if (candidate_target_enabled) {",
     "candidate_release_matrix_step.dependOn(&release_cmd.step);",
 )

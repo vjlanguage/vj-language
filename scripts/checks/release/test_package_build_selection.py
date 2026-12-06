@@ -67,7 +67,9 @@ class PackageSelectionTest(unittest.TestCase):
             with self.subTest(channel=channel):
                 result, calls, _ = self.invoke(channel, [])
                 self.assertNotEqual(result.returncode, 0)
-                steps = (["release-linux-x86_64", "release-linux-aarch64", "release-macos-aarch64"]
+                steps = (["release-linux-x86_64", "release-linux-aarch64",
+                          "release-linux-musl-x86_64", "release-linux-musl-aarch64",
+                          "release-macos-aarch64"]
                          if channel == "candidate" else ["release-all"])
                 self.assertEqual(calls, [[step] for step in steps])
 

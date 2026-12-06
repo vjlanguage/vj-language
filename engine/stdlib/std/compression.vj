@@ -2,7 +2,7 @@ import { inflate as hostInflate } from "intrinsic.compression"
 import { Inflation } from "std.compressionTypes"
 export { Inflation } from "std.compressionTypes"
 
-/// Inflate gzip, zlib-wrapped deflate, Brotli, or identity data up to the byte limit.
+/// Inflate gzip, zlib-wrapped deflate, Brotli, Zstandard, or identity data up to the byte limit.
 /// Status is 0 on success, 400 for invalid input, 413 over the limit, or 415 for an unknown encoding.
 export func inflate(bytes: Bytes, encoding: string, limitBytes: int) -> Inflation {
     return hostInflate(bytes, encoding, limitBytes)

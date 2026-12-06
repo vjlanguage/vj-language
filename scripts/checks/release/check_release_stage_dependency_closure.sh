@@ -9,6 +9,9 @@ if [ "$#" -ne 1 ]; then
 fi
 
 stage_root="$(cd "$1" && pwd -P)"
+bundle_name="$(basename "$stage_root")"
+musl_stage=false
+case "$bundle_name" in *-linux-musl-x86_64|*-linux-musl-aarch64) musl_stage=true ;; esac
 test -d "$stage_root/bin"
 test -d "$stage_root/lib"
 test -d "$stage_root/libexec/vj-linker/bin"
@@ -108,16 +111,27 @@ elif command -v ldd >/dev/null; then
     # Expand optional globs to zero entries instead of testing a literal *.so*.
     shopt -s nullglob
     linux_link_sysroot="$stage_root/libexec/vj-linker/sysroot/lib"
-    for required_input in crt1.o Scrt1.o crti.o crtbegin.o crtbeginS.o crtend.o crtendS.o crtn.o \
-        libc++.a libc++abi.a libunwind.a libgcc.a libgcc_eh.a libc_nonshared.a \
+    required_inputs=(crt1.o Scrt1.o crti.o crtbegin.o crtbeginS.o crtend.o crtendS.o crtn.o \
+        libc++.a libc++abi.a libunwind.a libgcc.a libgcc_eh.a \
         libsodium.a libcmark-gfm-extensions.a libcmark-gfm.a libzstd.a \
-        libc.so libm.so libdl.so libpthread.so librt.so libz.so; do
+        libc.so libm.so libdl.so libpthread.so librt.so libz.so)
+    if [ "$musl_stage" = true ]; then
+        required_inputs+=(libc.a libm.a libdl.a libpthread.a librt.a libutil.a libresolv.a)
+    else
+        required_inputs+=(libc_nonshared.a)
+    fi
+    for required_input in "${required_inputs[@]}"; do
         test -f "$linux_link_sysroot/$required_input"
     done
 
+    linux_has_shared_dependencies() {
+        readelf -W -d "$1" 2>/dev/null | grep -q '(NEEDED)'
+    }
+
     linux_is_baseline_system_dependency() {
         case "$(basename "$1")" in
-            ld-linux-*.so*|libc.so.6|libm.so.6|libdl.so.2|librt.so.1|libpthread.so.0|libutil.so.1|libresolv.so.2)
+            ld-linux-*.so*|libc.so.6|libm.so.6|libdl.so.2|librt.so.1|libpthread.so.0|libutil.so.1|libresolv.so.2|\
+            ld-musl-*.so*|libc.musl-*.so*|libc.so|libm.so|libdl.so|librt.so|libpthread.so|libutil.so|libresolv.so)
                 return 0
                 ;;
             *)
@@ -128,6 +142,9 @@ elif command -v ldd >/dev/null; then
 
     check_linux_dependency_origins() {
         local artifact="$1"
+        if ! linux_has_shared_dependencies "$artifact"; then
+            return 0
+        fi
         while IFS= read -r dependency_path; do
             dependency_path="$(realpath "$dependency_path")"
             case "$dependency_path" in
@@ -151,6 +168,9 @@ elif command -v ldd >/dev/null; then
     test -x "$stage_root/libexec/vj-linker/bin/ld.lld"
     for artifact in "$stage_root"/bin/* "$stage_root"/lib/*.so* "$stage_root"/libexec/vj-linker/bin/ld.lld "$stage_root"/libexec/vj-linker/lib/*.so*; do
         test -f "$artifact"
+        if ! linux_has_shared_dependencies "$artifact"; then
+            continue
+        fi
         dependencies="$(ldd "$artifact")"
         case "$dependencies" in
             *"not found"*|*"/home/runner/"*|*"/usr/local/"*|*"/opt/"*)
@@ -164,7 +184,9 @@ elif command -v ldd >/dev/null; then
         check_linux_dependency_origins "$artifact"
     done
     for artifact in "$stage_root"/bin/*; do
-        readelf -d "$artifact" | grep -F '$ORIGIN/../lib' >/dev/null
+        if linux_has_shared_dependencies "$artifact"; then
+            readelf -d "$artifact" | grep -F '$ORIGIN/../lib' >/dev/null
+        fi
     done
     for artifact in "$stage_root"/lib/*.so*; do
         if ldd "$artifact" | awk -v stage_root="$stage_root" '/=> \// && index($3, stage_root "/") == 1 { found = 1 } END { exit(found ? 0 : 1) }'; then

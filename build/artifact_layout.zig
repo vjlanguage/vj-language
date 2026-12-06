@@ -12,8 +12,16 @@ pub fn targetName(target: std.Target) []const u8 {
             else => @panic("target has no isolated vendor namespace"),
         },
         .linux => switch (target.cpu.arch) {
-            .x86_64 => "linux-x86_64",
-            .aarch64 => "linux-aarch64",
+            .x86_64 => switch (target.abi) {
+                .gnu => "linux-x86_64",
+                .musl => "linux-musl-x86_64",
+                else => @panic("target has no isolated vendor namespace"),
+            },
+            .aarch64 => switch (target.abi) {
+                .gnu => "linux-aarch64",
+                .musl => "linux-musl-aarch64",
+                else => @panic("target has no isolated vendor namespace"),
+            },
             else => @panic("target has no isolated vendor namespace"),
         },
         .windows => switch (target.cpu.arch) {
@@ -50,7 +58,10 @@ pub fn isolateDefaultPrefix(
     const triple = target.result.zigTriple(b.allocator) catch
         @panic("unable to resolve target triple for artifact layout");
     const codegen = if (llvm_available) "llvm" else "no-llvm";
-    const linkage = "static";
+    const linkage = if (target.result.os.tag == .linux and target.result.abi == .musl)
+        "dynamic"
+    else
+        "static";
     const sanitizer = if (use_asan) "asan" else if (use_ubsan) "ubsan" else if (use_tsan) "tsan" else "none";
     const variant = b.fmt("{s}-{s}-{s}-{s}-{s}-{s}-{s}", .{
         @tagName(optimize),

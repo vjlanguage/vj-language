@@ -191,7 +191,9 @@ pub fn addInfoStep(b: *std.Build) void {
         \\  zig build release-macos-aarch64   - Build macOS ARM64 release
         \\  zig build release-linux-x86_64    - Build Linux x86_64 release
         \\  zig build release-linux-aarch64   - Build Linux ARM64 release
-        \\  zig build release-all             - Build all four Linux/macOS release targets
+        \\  zig build release-linux-musl-x86_64 - Build Linux musl x86_64 release
+        \\  zig build release-linux-musl-aarch64 - Build Linux musl ARM64 release
+        \\  zig build release-all             - Build all Linux/macOS release targets
         \\
         \\Examples:
         \\  zig build -Dtarget=x86_64-linux-gnu
@@ -279,7 +281,11 @@ pub fn buildCppDirectCodeOwner(
         "-stdlib=libc++ -D_LIBCPP_ABI_VERSION=1 -D__GLIBC_USE_ISOC23=0"
     else
         "-stdlib=libc++ -D_LIBCPP_ABI_VERSION=1";
-    const cxx_flags = b.fmt("{s} -DVJ_DIRECT_INPUT_C0=0x{s} -DVJ_DIRECT_INPUT_C1=0x{s} -DVJ_DIRECT_INPUT_C2=0x{s} -DVJ_DIRECT_INPUT_C3=0x{s} -DVJ_DIRECT_INPUT_N0=0x{s} -DVJ_DIRECT_INPUT_N1=0x{s} -DVJ_DIRECT_INPUT_N2=0x{s} -DVJ_DIRECT_INPUT_N3=0x{s}", .{ base_cxx_flags, identity[0..16], identity[16..32], identity[32..48], identity[48..64], identity[65..81], identity[81..97], identity[97..113], identity[113..129] });
+    const zig_target_flags = if (use_zig_cxx)
+        b.fmt("-target {s} ", .{target.zigTriple(b.allocator) catch @panic("direct-code target triple resolution failed")})
+    else
+        "";
+    const cxx_flags = b.fmt("{s}{s} -DVJ_DIRECT_INPUT_C0=0x{s} -DVJ_DIRECT_INPUT_C1=0x{s} -DVJ_DIRECT_INPUT_C2=0x{s} -DVJ_DIRECT_INPUT_C3=0x{s} -DVJ_DIRECT_INPUT_N0=0x{s} -DVJ_DIRECT_INPUT_N1=0x{s} -DVJ_DIRECT_INPUT_N2=0x{s} -DVJ_DIRECT_INPUT_N3=0x{s}", .{ zig_target_flags, base_cxx_flags, identity[0..16], identity[16..32], identity[32..48], identity[48..64], identity[65..81], identity[81..97], identity[97..113], identity[113..129] });
     configure.addArgs(&.{ "-B", directory, b.fmt("-DCMAKE_CXX_COMPILER={s}", .{cxx_compiler}), b.fmt("-DCMAKE_CXX_FLAGS={s}", .{cxx_flags}) });
     if (b.graph.environ_map.get("VJ_DIRECT_AR")) |ar| {
         configure.addArg(b.fmt("-DCMAKE_AR={s}", .{ar}));

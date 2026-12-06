@@ -163,7 +163,8 @@ deduplicate_linker_runtime() {
 
 linux_is_baseline_system_dependency() {
     case "$(basename "$1")" in
-        ld-linux-*.so*|libc.so.6|libm.so.6|libdl.so.2|librt.so.1|libpthread.so.0|libutil.so.1|libresolv.so.2)
+        ld-linux-*.so*|libc.so.6|libm.so.6|libdl.so.2|librt.so.1|libpthread.so.0|libutil.so.1|libresolv.so.2|\
+        ld-musl-*.so*|libc.musl-*.so*|libc.so|libm.so|libdl.so|librt.so|libpthread.so|libutil.so|libresolv.so)
             return 0
             ;;
         *)
@@ -274,6 +275,16 @@ stage_llvm_runtime() {
         while IFS= read -r dynamic_library; do
             patchelf --set-rpath '$ORIGIN:$ORIGIN/../../../lib' "$dynamic_library"
         done < <(find "$linker_root/lib" -type f \( -name '*.so' -o -name '*.so.*' \) -print)
+        if [[ "$target" == linux-musl-* ]] && readelf -d "$bundle_root/bin/vj" | grep -q '(NEEDED).*\[libc\.so\]'; then
+            local unwind_runtime="$linker_root/lib/libgcc_s.so.1"
+            if [ ! -f "$unwind_runtime" ]; then
+                echo "musl release is missing libgcc_s.so.1 required by AOT" >&2
+                exit 1
+            fi
+            cp -L "$unwind_runtime" "$bundle_root/lib/libgcc_s.so.1"
+            patchelf --set-rpath '$ORIGIN/../lib' "$bundle_root/bin/vj"
+            deduplicate_linker_runtime "$bundle_root"
+        fi
     fi
 }
 
@@ -288,6 +299,12 @@ for target in "${targets[@]}"; do
     for tool in "${release_tools[@]}"; do
         if [ ! -f "$raw_root/bin/$tool" ]; then
             echo "release target $target is missing tool $raw_root/bin/$tool" >&2
+            exit 1
+        fi
+    done
+    for runtime_file in "${release_private_runtime_files[@]}"; do
+        if [ ! -x "$raw_root/$runtime_file" ]; then
+            echo "release target $target is missing executable runtime file $raw_root/$runtime_file" >&2
             exit 1
         fi
     done
@@ -329,6 +346,9 @@ for target in "${targets[@]}"; do
     mkdir -p "$bundle_root/bin" "$bundle_root/lib/vj" "$bundle_root/libexec" "$bundle_root/stdlib" "$bundle_root/docs" "$bundle_root/include/vj"
     for tool in "${release_tools[@]}"; do
         cp "$raw_root/bin/$tool" "$bundle_root/bin/$tool"
+    done
+    for runtime_file in "${release_private_runtime_files[@]}"; do
+        cp "$raw_root/$runtime_file" "$bundle_root/$runtime_file"
     done
     # Native introspection registration emitted by `vj build` includes the
     # public C++ runtime type contract. Keep the checked-in header surface
@@ -383,6 +403,9 @@ for target in "${targets[@]}"; do
         for tool in "${release_tools[@]}"; do
             codesign --force --sign "$codesign_identity" "$bundle_root/bin/$tool"
         done
+        for runtime_file in "${release_private_runtime_files[@]}"; do
+            codesign --force --sign "$codesign_identity" "$bundle_root/$runtime_file"
+        done
         codesign --force --sign "$codesign_identity" "$bundle_root/libexec/vj-linker/bin/ld64.lld"
         while IFS= read -r dynamic_library; do
             codesign --verify --strict "$dynamic_library"
@@ -392,6 +415,9 @@ for target in "${targets[@]}"; do
         done < <(find "$bundle_root/libexec/vj-linker/lib" -type f -name '*.dylib' -print)
         for tool in "${release_tools[@]}"; do
             codesign --verify --strict "$bundle_root/bin/$tool"
+        done
+        for runtime_file in "${release_private_runtime_files[@]}"; do
+            codesign --verify --strict "$bundle_root/$runtime_file"
         done
         codesign --verify --strict "$bundle_root/libexec/vj-linker/bin/ld64.lld"
         if [ "$require_developer_id" = "1" ]; then
@@ -416,6 +442,9 @@ for target in "${targets[@]}"; do
         "$bundle_root" "$bundle_root/RUNTIME-DEPENDENCIES.txt"
     python3 "$repo_root/scripts/checks/release/check_release_cli_module_boundary.py" "$bundle_root"
     python3 "$repo_root/scripts/checks/release/check_release_linker_runtime_dedup.py" "$bundle_root"
+    if [[ "$target" == linux-musl-* ]]; then
+        bash "$repo_root/scripts/checks/release/check_release_linux_musl_abi.sh" "$bundle_root" "$target"
+    fi
     bash "$repo_root/scripts/build/tooling/write_optional_module_manifest.sh" \
         "$bundle_root" ${optional_backend_libraries[@]+"${optional_backend_libraries[@]}"}
     (

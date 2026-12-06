@@ -17,9 +17,8 @@ import sys
 REQUIRED_RELEASE_LINES: tuple[str, ...] = (
     "## Release Archive And Bundle Naming",
     "Each published release asset must package exactly one target-specific bundle for one shipped `release-*` artifact.",
-    "The canonical published release identity is `vj-<version>-<target>`, where `<version>` is the exact release tag string such as `v0.2.0` or `v0.2.0-rc.1`, and `<target>` is one of `linux-x86_64`, `linux-aarch64`, `windows-x86_64`, `macos-x86_64`, or `macos-aarch64`.",
-    "Non-Windows published release assets must use `<release-identity>.tar.gz`.",
-    "The Windows published release asset must use `<release-identity>.zip`.",
+    "The canonical published release identity is `vj-<version>-<target>`, where `<version>` is the exact release tag string such as `v0.2.0` or `v0.2.0-rc.1`, and `<target>` is one of `linux-x86_64`, `linux-aarch64`, `linux-musl-x86_64`, `linux-musl-aarch64`, `macos-x86_64`, or `macos-aarch64`.",
+    "Published release assets use `<release-identity>.tar.gz`.",
     "The archive root directory inside each published release asset must be the same `<release-identity>/` directory.",
     "When staging local release assets before upload, place them at `release/<release-identity>.<ext>` so the staged filename matches the published GitHub release asset name exactly.",
     "Run `make check-release-archive-naming` after editing this section, release-upload examples, checksum examples, or bundle-publication assumptions so shipped archive naming stays locked to one contract.",
@@ -82,14 +81,14 @@ def main() -> int:
     dynamic_release_lines = (
         f"release/vj-{version}-linux-x86_64.tar.gz",
         f"release/vj-{version}-linux-aarch64.tar.gz",
-        f"release/vj-{version}-macos-x86_64.tar.gz",
+        f"release/vj-{version}-linux-musl-x86_64.tar.gz",
+        f"release/vj-{version}-linux-musl-aarch64.tar.gz",
         f"release/vj-{version}-macos-aarch64.tar.gz",
-        f"release/vj-{version}-windows-x86_64.zip",
         f"abc123... vj-{version}-linux-x86_64.tar.gz",
         f"def456... vj-{version}-linux-aarch64.tar.gz",
-        f"ghi789... vj-{version}-macos-x86_64.tar.gz",
-        f"jkl012... vj-{version}-macos-aarch64.tar.gz",
-        f"mno345... vj-{version}-windows-x86_64.zip",
+        f"ghi789... vj-{version}-linux-musl-x86_64.tar.gz",
+        f"jkl012... vj-{version}-linux-musl-aarch64.tar.gz",
+        f"mno345... vj-{version}-macos-aarch64.tar.gz",
     )
 
     for line in dynamic_release_lines:

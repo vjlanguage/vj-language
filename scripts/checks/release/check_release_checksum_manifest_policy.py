@@ -19,18 +19,18 @@ REQUIRED_RELEASE_LINES: tuple[str, ...] = (
     "## Checksums",
     "The canonical published checksum manifest filename is `SHA256SUMS`.",
     "Publish exactly one `SHA256SUMS` file beside the staged or uploaded `vj-<version>-<target>.<ext>` release assets for that release version; do not rename it per target, per platform, or per archive extension.",
-    "`SHA256SUMS` covers only the published target-specific archives that belong to that release publication set: `vj-<version>-<target>.tar.gz` for non-Windows targets and `vj-<version>-<target>.zip` for Windows.",
+    "`SHA256SUMS` covers only the five published target-specific `.tar.gz` archives in the current release publication set: glibc Linux x86_64 and ARM64, musl Linux x86_64 and ARM64, and macOS ARM64.",
     "Do not add unpacked `<release-identity>/` bundle contents, standalone `CHANGELOG.md` / `VERSION` / `VERSION-NOTES.md` files, unpublished staging helpers, or auxiliary-tool binaries to the published `SHA256SUMS` contract for this item.",
     "Run `make check-release-checksum-manifest` after editing this section, release-upload checksum examples, or published-asset-scope assumptions so the `SHA256SUMS` owner contract stays locked to the real shipped archive set.",
-    "Before upload, run the checksum generation and verification commands only against the canonical staged release asset set in `release/`: the four non-Windows `vj-<version>-<target>.tar.gz` archives plus the one Windows `vj-<version>-<target>.zip` archive that will be published for that release.",
+    "Before upload, run the checksum generation and verification commands only against the five canonical `.tar.gz` archives that will be published for that release.",
     "For this Stage 9 checksum contract, verification covers only those published archives named in `SHA256SUMS`.",
     "Do not treat unpacked `<release-identity>/` bundle payload verification as part of `shasum -a 256 -c SHA256SUMS`; if maintainers inspect extracted bundle contents locally, that is a separate spot check outside the published checksum-manifest contract for this item.",
     "RELEASE_VERSION=<release-identity>",
     '  "vj-${RELEASE_VERSION}-linux-x86_64.tar.gz" \\',
     '  "vj-${RELEASE_VERSION}-linux-aarch64.tar.gz" \\',
-    '  "vj-${RELEASE_VERSION}-macos-x86_64.tar.gz" \\',
-    '  "vj-${RELEASE_VERSION}-macos-aarch64.tar.gz" \\',
-    '  "vj-${RELEASE_VERSION}-windows-x86_64.zip" > SHA256SUMS',
+    '  "vj-${RELEASE_VERSION}-linux-musl-x86_64.tar.gz" \\',
+    '  "vj-${RELEASE_VERSION}-linux-musl-aarch64.tar.gz" \\',
+    '  "vj-${RELEASE_VERSION}-macos-aarch64.tar.gz" > SHA256SUMS',
     "shasum -a 256 -c SHA256SUMS",
     "release/SHA256SUMS \\",
 )
@@ -84,9 +84,9 @@ def main() -> int:
     dynamic_release_lines = (
         f"abc123... vj-{version}-linux-x86_64.tar.gz",
         f"def456... vj-{version}-linux-aarch64.tar.gz",
-        f"ghi789... vj-{version}-macos-x86_64.tar.gz",
-        f"jkl012... vj-{version}-macos-aarch64.tar.gz",
-        f"mno345... vj-{version}-windows-x86_64.zip",
+        f"ghi789... vj-{version}-linux-musl-x86_64.tar.gz",
+        f"jkl012... vj-{version}-linux-musl-aarch64.tar.gz",
+        f"mno345... vj-{version}-macos-aarch64.tar.gz",
     )
 
     for line in dynamic_release_lines:

@@ -29,6 +29,8 @@ REQUIRED_RELEASE_LINES: tuple[str, ...] = (
     "| --- | --- | --- | --- |",
     "| `document the shipped `--version` smoke command for each release artifact` | `release-linux-x86_64` | `zig-out/linux-x86_64/bin/vj` | `zig-out/linux-x86_64/bin/vj --version` |",
     "| `document the shipped `--version` smoke command for each release artifact` | `release-linux-aarch64` | `zig-out/linux-aarch64/bin/vj` | `zig-out/linux-aarch64/bin/vj --version` |",
+    "| `document the shipped `--version` smoke command for each release artifact` | `release-linux-musl-x86_64` | `zig-out/linux-musl-x86_64/bin/vj` | `zig-out/linux-musl-x86_64/bin/vj --version` |",
+    "| `document the shipped `--version` smoke command for each release artifact` | `release-linux-musl-aarch64` | `zig-out/linux-musl-aarch64/bin/vj` | `zig-out/linux-musl-aarch64/bin/vj --version` |",
     "| `document the shipped `--version` smoke command for each release artifact` | `release-macos-x86_64` | `zig-out/macos-x86_64/bin/vj` | `zig-out/macos-x86_64/bin/vj --version` |",
     "| `document the shipped `--version` smoke command for each release artifact` | `release-macos-aarch64` | `zig-out/macos-aarch64/bin/vj` | `zig-out/macos-aarch64/bin/vj --version` |",
     "Run `make check-release-smoke-version` after editing this table, the release output layout, or the `install-vj-release` wrapper so shipped version-smoke ownership stays tied to the real artifacts.",

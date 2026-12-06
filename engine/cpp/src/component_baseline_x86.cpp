@@ -195,8 +195,6 @@ class X86ComponentEmitter final {
         const auto offset = static_cast<std::int32_t>(value * sizeof(std::uint64_t));
         check(a_.mov(r8, qword_ptr(frame_, offsetof(ComponentNativeFrame, borrowed_values))));
         check(a_.test(r8, r8)); check(a_.jz(owned));
-        check(a_.mov(r9, qword_ptr(r8, offset)));
-        check(a_.test(r9, r9)); check(a_.jz(owned));
         check(a_.mov(qword_ptr(r8, offset), 0));
         bind(owned);
     }

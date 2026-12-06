@@ -48,15 +48,25 @@ case "${host_os}:${host_arch}" in
         release_exe_name="vj"
         ;;
     Linux:x86_64)
-        release_subpath="linux-x86_64"
-        release_binary="zig-out/linux-x86_64/vj"
-        release_stdlib_dir="zig-out/linux-x86_64/stdlib"
+        if ldd --version 2>&1 | grep -qi musl; then
+            release_subpath="linux-musl-x86_64"
+            release_zig_target="x86_64-linux-musl"
+        else
+            release_subpath="linux-x86_64"
+        fi
+        release_binary="zig-out/${release_subpath}/vj"
+        release_stdlib_dir="zig-out/${release_subpath}/stdlib"
         release_exe_name="vj"
         ;;
     Linux:arm64|Linux:aarch64)
-        release_subpath="linux-aarch64"
-        release_binary="zig-out/linux-aarch64/vj"
-        release_stdlib_dir="zig-out/linux-aarch64/stdlib"
+        if ldd --version 2>&1 | grep -qi musl; then
+            release_subpath="linux-musl-aarch64"
+            release_zig_target="aarch64-linux-musl"
+        else
+            release_subpath="linux-aarch64"
+        fi
+        release_binary="zig-out/${release_subpath}/vj"
+        release_stdlib_dir="zig-out/${release_subpath}/stdlib"
         release_exe_name="vj"
         ;;
     *)

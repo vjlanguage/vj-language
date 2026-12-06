@@ -30,10 +30,14 @@ collect_artifacts() {
         if command -v otool >/dev/null; then
             otool -L "$artifact" | awk 'NR > 1 { print "dependency " $1 }'
         elif command -v ldd >/dev/null; then
-            ldd "$artifact" \
-                | sed -E 's/ \(0x[[:xdigit:]]+\)//g' \
-                | sed "s#${stage_root}#<bundle>#g" \
-                | sed 's/^/dependency /'
+            if ! readelf -W -d "$artifact" 2>/dev/null | grep -q '(NEEDED)'; then
+                printf 'dependency none (no shared-library inputs)\n'
+            else
+                ldd "$artifact" \
+                    | sed -E 's/ \(0x[[:xdigit:]]+\)//g' \
+                    | sed "s#${stage_root}#<bundle>#g" \
+                    | sed 's/^/dependency /'
+            fi
         else
             echo "need otool or ldd to write release dependency inventory" >&2
             exit 1

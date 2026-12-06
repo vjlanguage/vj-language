@@ -26,6 +26,7 @@ test -n "$bundle_name"
 tar -C "$smoke_root" -xzf "$archive_path"
 bundle_root="$smoke_root/$bundle_name"
 test -x "$bundle_root/bin/vj"
+test -x "$bundle_root/bin/vj-run"
 if [ ! -f "$bundle_root/VERSION" ]; then
     echo "clean-host archive smoke is missing VERSION" >&2
     exit 1
@@ -41,7 +42,7 @@ smoke_home="$smoke_root/home"
 mkdir -p "$smoke_home"
 run_release_tool() {
     /usr/bin/env -i HOME="$smoke_home" PATH=/nonexistent VJ_CACHE="$smoke_root/cache" \
-        VJ_USE_SYSTEM_LINKER=1 VJ_ZIG=/nonexistent/zig \
+        VJ_ZIG=/nonexistent/zig \
         ZIG_GLOBAL_CACHE_DIR=/nonexistent/zig-cache "$@"
 }
 
@@ -67,7 +68,16 @@ EOF
     run_release_tool "$bundle_root/bin/vj" build app.vj -o native-app >/dev/null
     test -f native-app
     run_release_tool "$bundle_root/bin/vj" run native-app >/dev/null
-
+    case "$bundle_name" in
+        *-linux-*)
+            run_release_tool "$bundle_root/bin/vj" build app.vj --emit executable -o native-executable >/dev/null
+            test -x native-executable
+            run_release_tool ./native-executable >/dev/null
+            run_release_tool "$bundle_root/bin/vj" build app.vj --emit executable --aot -o native-aot-executable >/dev/null
+            test -x native-aot-executable
+            run_release_tool ./native-aot-executable >/dev/null
+            ;;
+    esac
 )
 
 echo "release archive clean-host smoke passed: $archive_path"

@@ -518,9 +518,15 @@ static bool build_elf_command(NativeLinker* linker, const LLDConfig* config, // 
 #if defined(__aarch64__)
         is_aarch64 = is_aarch64 || platform == NATIVE_PLATFORM_HOST;
 #endif
+#if defined(VJ_NATIVE_LINUX_MUSL)
+        arg_array_add(args, is_aarch64
+            ? "--dynamic-linker=/lib/ld-musl-aarch64.so.1"
+            : "--dynamic-linker=/lib/ld-musl-x86_64.so.1");
+#else
         arg_array_add(args, is_aarch64
             ? "--dynamic-linker=/lib/ld-linux-aarch64.so.1"
             : "--dynamic-linker=/lib64/ld-linux-x86-64.so.2");
+#endif
         #endif
     }
     
@@ -598,7 +604,9 @@ static bool build_elf_command(NativeLinker* linker, const LLDConfig* config, // 
             "libunwind.a",
             "libgcc.a",
             "libgcc_eh.a",
+#if !defined(VJ_NATIVE_LINUX_MUSL)
             "libc_nonshared.a",
+#endif
         };
         for (const char* archive : compiler_runtime_archives) {
             char archive_path[PATH_MAX];

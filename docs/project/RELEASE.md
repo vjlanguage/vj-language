@@ -352,9 +352,9 @@ Treat `include/vj/version.hpp` as the canonical owner for the exact current rele
 
 `CHANGELOG.md` must carry the matching current release heading `## [v1.0.0-beta.1] - 2026-08-23` instead of leaving that identity only under `Unreleased`.
 
-`VERSION` must contain exactly `v1.0.0-beta.1`, and `VERSION-NOTES.md` must name that same release identity at the top of the file.
+`VERSION` must contain exactly `v1.0.0-rc.1`, and `VERSION-NOTES.md` must name that same release identity at the top of the file.
 
-Published artifact naming must reuse that same release tag through the canonical `vj-<version>-<target>` identity, so `v1.0.0-beta.1` maps to staged or uploaded assets like `vj-v1.0.0-beta.1-macos-aarch64.tar.gz`.
+Published artifact naming must reuse that same release tag through the canonical `vj-<version>-<target>` identity, so `v1.0.0-rc.1` maps to staged or uploaded assets like `vj-v1.0.0-rc.1-macos-aarch64.tar.gz`.
 
 Run `make check-release-identity` after editing `include/vj/version.hpp`, `CHANGELOG.md`, `VERSION`, `VERSION-NOTES.md`, or release-identity wording so tag/changelog/artifact naming stay on one owner contract.
 
@@ -2148,7 +2148,7 @@ On the current `Darwin arm64` validation host, the declared candidate release bu
 1. `make check-release-candidate-build-matrix`
 2. `zig build candidate-release-matrix`
 3. Inside that owner lane, `release-macos-aarch64` is the only current Darwin arm64 candidate target; `release-macos-x86_64` is deferred to the later physical Intel/manual-runner acceptance lane and is not part of the current candidate matrix.
-4. `release-linux-x86_64`, `release-linux-aarch64`, and `release-windows-x86_64` stay outside this current-host candidate matrix because `Current Validation-Host Support Tier Classification` marks them `unsupported` on `Darwin arm64` until matching host or external toolchain evidence exists.
+4. `release-linux-x86_64`, `release-linux-aarch64`, `release-linux-musl-x86_64`, `release-linux-musl-aarch64`, and `release-windows-x86_64` stay outside this current-host candidate matrix because `Current Validation-Host Support Tier Classification` marks them `unsupported` on `Darwin arm64` until matching host or external toolchain evidence exists.
 
 Do not silently widen this owner back to `release-all`; that aggregate wrapper remains the full shipped target inventory, while this candidate child only reruns the current validation-host candidate matrix for the active maintainer machine.
 
@@ -2687,13 +2687,16 @@ The GA release line supports the following platform matrix:
 
 | Platform | Release target | Zig target triple |
 | --- | --- | --- |
-| Linux x86_64 | `release-linux-x86_64` | `x86_64-linux-gnu.2.35` |
-| Linux ARM64 | `release-linux-aarch64` | `aarch64-linux-gnu.2.35` |
+| Linux x86_64 glibc | `release-linux-x86_64` | `x86_64-linux-gnu.2.35` |
+| Linux ARM64 glibc | `release-linux-aarch64` | `aarch64-linux-gnu.2.35` |
+| Linux musl x86_64 | `release-linux-musl-x86_64` | `x86_64-linux-musl` |
+| Linux musl ARM64 | `release-linux-musl-aarch64` | `aarch64-linux-musl` |
 | macOS x86_64 | `release-macos-x86_64` | `x86_64-macos.10.15.0` |
 | macOS ARM64 | `release-macos-aarch64` | `aarch64-macos.11.0.0` |
 
 This section is the canonical public support list for shipped `release-*` artifacts.
 This matrix defines the supported GA targets for the release line. Artifact naming and directory layout are tracked separately.
+For the exact Linux musl runtime requirements, installation steps, qualified distribution versions, and current evidence boundaries, see the [Linux musl support guide](../guides/linux-musl-support.md).
 Buildable targets that are not listed in the matrix above must be documented as non-matrix targets, not as GA-supported release artifacts.
 That includes ad-hoc `zig build -Dtarget=...` outputs, WebAssembly/WASI workflows, and other runtime or experimental targets that can be built in this repository but are not shipped through the GA `release-*` matrix.
 If a target is buildable but not in the matrix, docs may describe it as implementation coverage, experimental validation, or local buildability only; they must not present it as a shipped GA support promise until it is added to the matrix above.
@@ -2709,6 +2712,8 @@ All release-line targets build the same canonical `src/main.cpp`-backed `vj` exe
 | `release-all` | `make release-all` | aggregate of all GA release triples | loops over every cross-target and runs `zig build -Doptimize=ReleaseFast -Drelease_subpath=<target-name> [-Dtarget=<triple>] install-vj-release` | `zig-out/<target-name>/` per target | `vj` or `vj.exe` per target OS | `src/main.cpp` |
 | `release-linux-x86_64` | `make release-linux` | `x86_64-linux-gnu.2.35` | `zig build -Doptimize=ReleaseFast -Drelease_subpath=linux-x86_64 -Dtarget=x86_64-linux-gnu.2.35 install-vj-release` | `zig-out/linux-x86_64/` | `zig-out/linux-x86_64/bin/vj` | `src/main.cpp` |
 | `release-linux-aarch64` | `make release-linux-arm` | `aarch64-linux-gnu.2.35` | `zig build -Doptimize=ReleaseFast -Drelease_subpath=linux-aarch64 -Dtarget=aarch64-linux-gnu.2.35 install-vj-release` | `zig-out/linux-aarch64/` | `zig-out/linux-aarch64/bin/vj` | `src/main.cpp` |
+| `release-linux-musl-x86_64` | `make release-linux-musl` | `x86_64-linux-musl` | `zig build -Doptimize=ReleaseFast -Drelease_subpath=linux-musl-x86_64 -Dtarget=x86_64-linux-musl install-vj-release` | `zig-out/linux-musl-x86_64/` | `zig-out/linux-musl-x86_64/bin/vj` | `src/main.cpp` |
+| `release-linux-musl-aarch64` | `make release-linux-musl-arm` | `aarch64-linux-musl` | `zig build -Doptimize=ReleaseFast -Drelease_subpath=linux-musl-aarch64 -Dtarget=aarch64-linux-musl install-vj-release` | `zig-out/linux-musl-aarch64/` | `zig-out/linux-musl-aarch64/bin/vj` | `src/main.cpp` |
 | `release-macos-x86_64` | `make release-macos` | `x86_64-macos.10.15.0` | `zig build -Doptimize=ReleaseFast -Drelease_subpath=macos-x86_64 -Dtarget=x86_64-macos.10.15.0 install-vj-release` | `zig-out/macos-x86_64/` | `zig-out/macos-x86_64/bin/vj` | `src/main.cpp` |
 | `release-macos-aarch64` | `make release-macos-arm` | `aarch64-macos.11.0.0` | native host and cross-host runs use `zig build -Doptimize=ReleaseFast -Drelease_subpath=macos-aarch64 -Dtarget=aarch64-macos.11.0.0 install-vj-release` | `zig-out/macos-aarch64/` | `zig-out/macos-aarch64/bin/vj` | `src/main.cpp` |
 
@@ -2723,6 +2728,8 @@ Only the target triple and output subpath are allowed to differ across Linux and
 | --- | --- |
 | `release-linux-x86_64` | `make release-linux` delegates to `zig build release-linux-x86_64`, which is created from the `cross_targets` loop and runs `install-vj-release` for the `src/main.cpp`-backed `vj` executable. |
 | `release-linux-aarch64` | `make release-linux-arm` delegates to `zig build release-linux-aarch64`, which is created from the same `cross_targets` loop and runs `install-vj-release` for the `src/main.cpp`-backed `vj` executable. |
+| `release-linux-musl-x86_64` | `make release-linux-musl` delegates to `zig build release-linux-musl-x86_64`, which is created from the same `cross_targets` loop and runs `install-vj-release` for the `src/main.cpp`-backed `vj` executable. |
+| `release-linux-musl-aarch64` | `make release-linux-musl-arm` delegates to `zig build release-linux-musl-aarch64`, which is created from the same `cross_targets` loop and runs `install-vj-release` for the `src/main.cpp`-backed `vj` executable. |
 | `release-macos-x86_64` | `make release-macos` delegates to `zig build release-macos-x86_64`, which is created from the same `cross_targets` loop and runs `install-vj-release` for the `src/main.cpp`-backed `vj` executable. |
 | `release-macos-aarch64` | `make release-macos-arm` delegates to `zig build release-macos-aarch64`, which is created from the same `cross_targets` loop and runs `install-vj-release` for the `src/main.cpp`-backed `vj` executable. |
 
@@ -4106,10 +4113,9 @@ Run `make check-release-aux-tools-stage9-disposition` after editing this section
 
 Each published release asset must package exactly one target-specific bundle for one shipped `release-*` artifact.
 
-The canonical published release identity is `vj-<version>-<target>`, where `<version>` is the exact release tag string such as `v0.2.0` or `v0.2.0-rc.1`, and `<target>` is one of `linux-x86_64`, `linux-aarch64`, `windows-x86_64`, `macos-x86_64`, or `macos-aarch64`.
+The canonical published release identity is `vj-<version>-<target>`, where `<version>` is the exact release tag string such as `v0.2.0` or `v0.2.0-rc.1`, and `<target>` is one of `linux-x86_64`, `linux-aarch64`, `linux-musl-x86_64`, `linux-musl-aarch64`, `macos-x86_64`, or `macos-aarch64`.
 
-Non-Windows published release assets must use `<release-identity>.tar.gz`.
-The Windows published release asset must use `<release-identity>.zip`.
+Published release assets use `<release-identity>.tar.gz`.
 
 The archive root directory inside each published release asset must be the same `<release-identity>/` directory.
 Do not publish a flat archive, a root named only by platform, or a root that drops the exact release version.
@@ -4118,21 +4124,21 @@ When staging local release assets before upload, place them at `release/<release
 
 This archive/bundle naming contract packages the shipped `zig-out/<target>/vj[.exe]` artifact path as release publication output; later checksum manifests, package-manager formulas, and release-upload steps must reuse the same `<release-identity>` stem instead of inventing a second archive name.
 
-Current release-family examples for `v1.0.0-beta.1`:
+Current release-family examples for `v1.0.0-rc.1`:
 
-- `release/vj-v1.0.0-beta.1-linux-x86_64.tar.gz`
-- `release/vj-v1.0.0-beta.1-linux-aarch64.tar.gz`
-- `release/vj-v1.0.0-beta.1-macos-x86_64.tar.gz`
-- `release/vj-v1.0.0-beta.1-macos-aarch64.tar.gz`
-- `release/vj-v1.0.0-beta.1-windows-x86_64.zip`
+- `release/vj-v1.0.0-rc.1-linux-x86_64.tar.gz`
+- `release/vj-v1.0.0-rc.1-linux-aarch64.tar.gz`
+- `release/vj-v1.0.0-rc.1-linux-musl-x86_64.tar.gz`
+- `release/vj-v1.0.0-rc.1-linux-musl-aarch64.tar.gz`
+- `release/vj-v1.0.0-rc.1-macos-aarch64.tar.gz`
 
 Run `make check-release-archive-naming` after editing this section, release-upload examples, checksum examples, or bundle-publication assumptions so shipped archive naming stays locked to one contract.
 
 ## Release Verification Ownership
 
-Support scope and verification scope are separate. The GA matrix above stays unchanged, but the current validation host does not natively verify every target.
+Support scope and verification scope are separate. The GA matrix above defines the shipped targets, while the current validation host does not natively verify every target.
 
-Native-host-verified means the maintainer host OS/arch already matches the release target OS/arch. Every release wrapper passes its full target triple, including macOS deployment versions and the Linux glibc baseline.
+Native-host-verified means the maintainer host OS/arch already matches the release target OS/arch. Every release wrapper passes its full target triple, including macOS deployment versions and the Linux libc ABI target.
 
 Cross-built on the host SDK family means the maintainer host OS family matches but the CPU arch differs, so the artifact is still not native-host verification evidence even if it can reuse the same SDK family.
 
@@ -4144,7 +4150,7 @@ Current validation host: `Darwin arm64`.
 | --- | --- | --- |
 | Native-host-verified | Host `os/arch` matches target `os/arch`; macOS wrapper pins the declared deployment target with `-Dtarget=<triple>` | `release-macos-aarch64` |
 | Cross-built on host SDK family | Host `os` matches target `os` but `arch` differs; artifact is packaging evidence only and still needs a matching native host for runtime proof | `release-macos-x86_64` |
-| Cross-target requiring external SDK/toolchains | Host `os` differs from target `os`; wrapper adds `-Dtarget=<triple>` and the artifact needs target-specific SDK/toolchain-backed validation | `release-linux-x86_64`, `release-linux-aarch64` |
+| Cross-target requiring external SDK/toolchains | Host `os` differs from target `os`; wrapper adds `-Dtarget=<triple>` and the artifact needs target-specific SDK/toolchain-backed validation | `release-linux-x86_64`, `release-linux-aarch64`, `release-linux-musl-x86_64`, `release-linux-musl-aarch64` |
 
 Run `make check-release-target-verification` after editing this section, the host-classification policy, or `build.zig` release-wrapper logic so native-vs-cross validation evidence stays explicit.
 
@@ -4184,6 +4190,8 @@ This table applies the support-tier definitions above to every currently shipped
 | --- | --- | --- |
 | `release-linux-x86_64` | `unsupported` | `Darwin arm64` has a different target OS family, so this host cannot validate first-class runtime proof without target-specific host/toolchain evidence. |
 | `release-linux-aarch64` | `unsupported` | `Darwin arm64` has a different target OS family, so this host cannot validate first-class runtime proof without target-specific host/toolchain evidence. |
+| `release-linux-musl-x86_64` | `unsupported` | `Darwin arm64` has a different target OS family, so this host cannot validate first-class runtime proof without target-specific host/toolchain evidence. |
+| `release-linux-musl-aarch64` | `unsupported` | `Darwin arm64` has a different target OS family, so this host cannot validate first-class runtime proof without target-specific host/toolchain evidence. |
 | `release-windows-x86_64` | `unsupported` | `Darwin arm64` has a different target OS family, so this host cannot validate first-class runtime proof without target-specific host/toolchain evidence. |
 | `release-macos-x86_64` | `best-effort` | `Darwin arm64` has the target OS family but not the target arch, so the current host can only cross-build packaging evidence on the same SDK family. |
 | `release-macos-aarch64` | `first-class` | `Darwin arm64` matches the target `os/arch`, so the same host can carry packaging, smoke, and runtime proof. |
@@ -4269,6 +4277,7 @@ For any Linux or Windows packaging claim made from a maintainer host whose OS fa
 
 - The host must provide a target-family SDK/toolchain path that Zig can actually resolve for the requested `-Dtarget=<triple>` release wrapper, because `release-linux-x86_64`, `release-linux-aarch64`, and `release-windows-x86_64` do not reuse the current `Darwin arm64` host SDK family the way the macOS lanes do.
 - Linux-target packaging claims must provide the target Linux libc/sysroot inputs for the exact release triple being built (`x86_64-linux-gnu` or `aarch64-linux-gnu`), including the target-family headers, startup objects, and linker-visible runtime libraries that Zig's C/C++ link step consumes for the `src/main.cpp`-backed `vj` binary.
+- Linux musl releases must be built and staged on a musl Linux host so the bundled linker and runtime dependencies come from a matching musl environment; the target sysroot, startup objects, loader, and shared-library closure must match `x86_64-linux-musl` or `aarch64-linux-musl`.
 - Windows-target packaging claims must provide a Windows GNU target toolchain path for `x86_64-windows-gnu`, including the MinGW-w64 or equivalent Windows import libraries, startup objects, and PE/COFF linker-visible runtime inputs that Zig delegates to for the shipped `vj.exe` artifact.
 - These non-matching-host Linux/Windows builds remain packaging-only evidence even after the target SDK/toolchain is present; they do not become native-host smoke or runtime proof until a matching Linux or Windows host reruns the same `release-*` target and records the shipped smoke/runtime evidence on that native host.
 
@@ -4284,16 +4293,22 @@ Treat `vj run examples/tutorial/13BasicModuleImportSmoke.vj` as the canonical ba
 | --- | --- | --- | --- |
 | `document the shipped `--version` smoke command for each release artifact` | `release-linux-x86_64` | `zig-out/linux-x86_64/bin/vj` | `zig-out/linux-x86_64/bin/vj --version` |
 | `document the shipped `--version` smoke command for each release artifact` | `release-linux-aarch64` | `zig-out/linux-aarch64/bin/vj` | `zig-out/linux-aarch64/bin/vj --version` |
+| `document the shipped `--version` smoke command for each release artifact` | `release-linux-musl-x86_64` | `zig-out/linux-musl-x86_64/bin/vj` | `zig-out/linux-musl-x86_64/bin/vj --version` |
+| `document the shipped `--version` smoke command for each release artifact` | `release-linux-musl-aarch64` | `zig-out/linux-musl-aarch64/bin/vj` | `zig-out/linux-musl-aarch64/bin/vj --version` |
 | `document the shipped `--version` smoke command for each release artifact` | `release-windows-x86_64` | `zig-out/windows-x86_64/bin/vj.exe` | `zig-out/windows-x86_64/bin/vj.exe --version` |
 | `document the shipped `--version` smoke command for each release artifact` | `release-macos-x86_64` | `zig-out/macos-x86_64/bin/vj` | `zig-out/macos-x86_64/bin/vj --version` |
 | `document the shipped `--version` smoke command for each release artifact` | `release-macos-aarch64` | `zig-out/macos-aarch64/bin/vj` | `zig-out/macos-aarch64/bin/vj --version` |
 | `document the shipped hello-world compile/run smoke command for each release artifact` | `release-linux-x86_64` | `zig-out/linux-x86_64/bin/vj` | `zig-out/linux-x86_64/bin/vj run examples/tutorial/01HelloWorld.vj` |
 | `document the shipped hello-world compile/run smoke command for each release artifact` | `release-linux-aarch64` | `zig-out/linux-aarch64/bin/vj` | `zig-out/linux-aarch64/bin/vj run examples/tutorial/01HelloWorld.vj` |
+| `document the shipped hello-world compile/run smoke command for each release artifact` | `release-linux-musl-x86_64` | `zig-out/linux-musl-x86_64/bin/vj` | `zig-out/linux-musl-x86_64/bin/vj run examples/tutorial/01HelloWorld.vj` |
+| `document the shipped hello-world compile/run smoke command for each release artifact` | `release-linux-musl-aarch64` | `zig-out/linux-musl-aarch64/bin/vj` | `zig-out/linux-musl-aarch64/bin/vj run examples/tutorial/01HelloWorld.vj` |
 | `document the shipped hello-world compile/run smoke command for each release artifact` | `release-windows-x86_64` | `zig-out/windows-x86_64/bin/vj.exe` | `zig-out/windows-x86_64/bin/vj.exe run examples/tutorial/01HelloWorld.vj` |
 | `document the shipped hello-world compile/run smoke command for each release artifact` | `release-macos-x86_64` | `zig-out/macos-x86_64/bin/vj` | `zig-out/macos-x86_64/bin/vj run examples/tutorial/01HelloWorld.vj` |
 | `document the shipped hello-world compile/run smoke command for each release artifact` | `release-macos-aarch64` | `zig-out/macos-aarch64/bin/vj` | `zig-out/macos-aarch64/bin/vj run examples/tutorial/01HelloWorld.vj` |
 | `document the shipped basic module import smoke command for each release artifact` | `release-linux-x86_64` | `zig-out/linux-x86_64/bin/vj` | `zig-out/linux-x86_64/bin/vj run examples/tutorial/13BasicModuleImportSmoke.vj` |
 | `document the shipped basic module import smoke command for each release artifact` | `release-linux-aarch64` | `zig-out/linux-aarch64/bin/vj` | `zig-out/linux-aarch64/bin/vj run examples/tutorial/13BasicModuleImportSmoke.vj` |
+| `document the shipped basic module import smoke command for each release artifact` | `release-linux-musl-x86_64` | `zig-out/linux-musl-x86_64/bin/vj` | `zig-out/linux-musl-x86_64/bin/vj run examples/tutorial/13BasicModuleImportSmoke.vj` |
+| `document the shipped basic module import smoke command for each release artifact` | `release-linux-musl-aarch64` | `zig-out/linux-musl-aarch64/bin/vj` | `zig-out/linux-musl-aarch64/bin/vj run examples/tutorial/13BasicModuleImportSmoke.vj` |
 | `document the shipped basic module import smoke command for each release artifact` | `release-windows-x86_64` | `zig-out/windows-x86_64/bin/vj.exe` | `zig-out/windows-x86_64/bin/vj.exe run examples/tutorial/13BasicModuleImportSmoke.vj` |
 | `document the shipped basic module import smoke command for each release artifact` | `release-macos-x86_64` | `zig-out/macos-x86_64/bin/vj` | `zig-out/macos-x86_64/bin/vj run examples/tutorial/13BasicModuleImportSmoke.vj` |
 | `document the shipped basic module import smoke command for each release artifact` | `release-macos-aarch64` | `zig-out/macos-aarch64/bin/vj` | `zig-out/macos-aarch64/bin/vj run examples/tutorial/13BasicModuleImportSmoke.vj` |
@@ -4990,9 +5005,9 @@ gh release create <release-identity> \
   release/SHA256SUMS \
   release/vj-<release-identity>-linux-x86_64.tar.gz \
   release/vj-<release-identity>-linux-aarch64.tar.gz \
-  release/vj-<release-identity>-macos-x86_64.tar.gz \
-  release/vj-<release-identity>-macos-aarch64.tar.gz \
-  release/vj-<release-identity>-windows-x86_64.zip
+  release/vj-<release-identity>-linux-musl-x86_64.tar.gz \
+  release/vj-<release-identity>-linux-musl-aarch64.tar.gz \
+  release/vj-<release-identity>-macos-aarch64.tar.gz
 ```
 
 ### Step 8: Merge Back to Main
@@ -5235,10 +5250,10 @@ Each release includes SHA256 checksums:
 
 The canonical published checksum manifest filename is `SHA256SUMS`.
 Publish exactly one `SHA256SUMS` file beside the staged or uploaded `vj-<version>-<target>.<ext>` release assets for that release version; do not rename it per target, per platform, or per archive extension.
-`SHA256SUMS` covers only the published target-specific archives that belong to that release publication set: `vj-<version>-<target>.tar.gz` for non-Windows targets and `vj-<version>-<target>.zip` for Windows.
+`SHA256SUMS` covers only the five published target-specific `.tar.gz` archives in the current release publication set: glibc Linux x86_64 and ARM64, musl Linux x86_64 and ARM64, and macOS ARM64.
 Do not add unpacked `<release-identity>/` bundle contents, standalone `CHANGELOG.md` / `VERSION` / `VERSION-NOTES.md` files, unpublished staging helpers, or auxiliary-tool binaries to the published `SHA256SUMS` contract for this item.
 Run `make check-release-checksum-manifest` after editing this section, release-upload checksum examples, or published-asset-scope assumptions so the `SHA256SUMS` owner contract stays locked to the real shipped archive set.
-Before upload, run the checksum generation and verification commands only against the canonical staged release asset set in `release/`: the four non-Windows `vj-<version>-<target>.tar.gz` archives plus the one Windows `vj-<version>-<target>.zip` archive that will be published for that release.
+Before upload, run the checksum generation and verification commands only against the five canonical `.tar.gz` archives that will be published for that release.
 For this Stage 9 checksum contract, verification covers only those published archives named in `SHA256SUMS`.
 Do not treat unpacked `<release-identity>/` bundle payload verification as part of `shasum -a 256 -c SHA256SUMS`; if maintainers inspect extracted bundle contents locally, that is a separate spot check outside the published checksum-manifest contract for this item.
 
@@ -5249,9 +5264,9 @@ cd release
 shasum -a 256 \
   "vj-${RELEASE_VERSION}-linux-x86_64.tar.gz" \
   "vj-${RELEASE_VERSION}-linux-aarch64.tar.gz" \
-  "vj-${RELEASE_VERSION}-macos-x86_64.tar.gz" \
-  "vj-${RELEASE_VERSION}-macos-aarch64.tar.gz" \
-  "vj-${RELEASE_VERSION}-windows-x86_64.zip" > SHA256SUMS
+  "vj-${RELEASE_VERSION}-linux-musl-x86_64.tar.gz" \
+  "vj-${RELEASE_VERSION}-linux-musl-aarch64.tar.gz" \
+  "vj-${RELEASE_VERSION}-macos-aarch64.tar.gz" > SHA256SUMS
 
 # Verify the same staged upload set before publish
 shasum -a 256 -c SHA256SUMS
@@ -5259,11 +5274,11 @@ shasum -a 256 -c SHA256SUMS
 
 Contents of `SHA256SUMS`:
 ```
-abc123... vj-v1.0.0-beta.1-linux-x86_64.tar.gz
-def456... vj-v1.0.0-beta.1-linux-aarch64.tar.gz
-ghi789... vj-v1.0.0-beta.1-macos-x86_64.tar.gz
-jkl012... vj-v1.0.0-beta.1-macos-aarch64.tar.gz
-mno345... vj-v1.0.0-beta.1-windows-x86_64.zip
+abc123... vj-v1.0.0-rc.1-linux-x86_64.tar.gz
+def456... vj-v1.0.0-rc.1-linux-aarch64.tar.gz
+ghi789... vj-v1.0.0-rc.1-linux-musl-x86_64.tar.gz
+jkl012... vj-v1.0.0-rc.1-linux-musl-aarch64.tar.gz
+mno345... vj-v1.0.0-rc.1-macos-aarch64.tar.gz
 ```
 
 ## Reproducibility Expectations

@@ -30,17 +30,27 @@ test -d "$stage_root/docs" || fail "missing docs directory"
 for tool in "${release_tools[@]}"; do
     test -x "$stage_root/bin/$tool" || fail "missing executable bin/$tool"
 done
+for runtime_file in "${release_private_runtime_files[@]}"; do
+    test -x "$stage_root/$runtime_file" || fail "missing executable $runtime_file"
+done
 for entry in "$stage_root"/bin/*; do
     test -f "$entry" || fail "unexpected non-file bin entry $entry"
     tool_name="$(basename "$entry")"
     case " ${release_tools[*]} " in
         *" $tool_name "*) ;;
-        *) fail "undeclared executable bin/$tool_name" ;;
+        *)
+            case " ${release_private_runtime_files[*]} " in
+                *" bin/$tool_name "*) ;;
+                *) fail "undeclared executable bin/$tool_name" ;;
+            esac
+            ;;
     esac
 done
 
 bundle_name="$(basename "$stage_root")"
 case "$bundle_name" in
+    *-linux-musl-x86_64) release_target="linux-musl-x86_64" ;;
+    *-linux-musl-aarch64) release_target="linux-musl-aarch64" ;;
     *-linux-x86_64) release_target="linux-x86_64" ;;
     *-linux-aarch64) release_target="linux-aarch64" ;;
     *-macos-x86_64) release_target="macos-x86_64" ;;

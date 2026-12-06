@@ -12,6 +12,13 @@
 #if defined(__APPLE__) || defined(__linux__)
 #include <dlfcn.h>
 #endif
+#if defined(__linux__)
+#include <features.h>
+#endif
+#if defined(__linux__) && !defined(__GLIBC__)
+extern "C" void __register_frame(void*);
+extern "C" void __deregister_frame(void*);
+#endif
 
 namespace vj::engine::cpp {
 namespace {
@@ -38,7 +45,6 @@ void complete_record(Bytes& bytes, std::size_t begin) {
     std::fputs("direct code allocation release violated ownership\n", stderr);
     std::abort();
 }
-
 bool build_unwind(Bytes& bytes,
                   std::vector<std::size_t, ComponentCandidateAllocator<std::size_t>>& fdes,
                   std::span<const DirectFunctionRange> functions,
@@ -369,6 +375,10 @@ std::unique_ptr<DirectCodeMemory> DirectCodeMemory::create(std::string& error,
     auto runtime_owner = candidate_memory;
     auto runtime = component_candidate_make_shared<DirectCodeAllocation::Runtime>(
         runtime_owner, std::move(candidate_memory));
+#if defined(__linux__) && !defined(__GLIBC__)
+    runtime->register_frame = &__register_frame;
+    runtime->deregister_frame = &__deregister_frame;
+#else
     runtime->register_frame = reinterpret_cast<DirectCodeAllocation::Runtime::Register>(dlsym(RTLD_DEFAULT, "__register_frame"));
     runtime->deregister_frame = reinterpret_cast<DirectCodeAllocation::Runtime::Register>(dlsym(RTLD_DEFAULT, "__deregister_frame"));
 #if defined(__linux__)
@@ -381,6 +391,7 @@ std::unique_ptr<DirectCodeMemory> DirectCodeMemory::create(std::string& error,
                 dlsym(runtime->unwind_handle, "__deregister_frame"));
         }
     }
+#endif
 #endif
     if (!runtime->register_frame || !runtime->deregister_frame) {
         if (runtime->unwind_handle) {

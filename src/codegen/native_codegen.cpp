@@ -220,7 +220,11 @@ static LLVMBackendConfig to_llvm_config(const NativeCompileOptions* opts) {
     switch (opts->platform) {
         case NATIVE_PLATFORM_LINUX_X64:
             c = llvm_backend_config_for_target(LLVM_TARGET_X86_64);
+#if defined(VJ_NATIVE_LINUX_MUSL)
+            c.target_triple = "x86_64-unknown-linux-musl";
+#else
             c.target_triple = "x86_64-unknown-linux-gnu";
+#endif
             break;
         case NATIVE_PLATFORM_MACOS_X64:
             c = llvm_backend_config_for_target(LLVM_TARGET_X86_64);
@@ -233,7 +237,11 @@ static LLVMBackendConfig to_llvm_config(const NativeCompileOptions* opts) {
             break;
         case NATIVE_PLATFORM_LINUX_ARM64:
             c = llvm_backend_config_for_target(LLVM_TARGET_AARCH64);
+#if defined(VJ_NATIVE_LINUX_MUSL)
+            c.target_triple = "aarch64-unknown-linux-musl";
+#else
             c.target_triple = "aarch64-unknown-linux-gnu";
+#endif
             break;
         case NATIVE_PLATFORM_MACOS_ARM64:
             c = llvm_backend_config_for_target(LLVM_TARGET_AARCH64);
@@ -258,10 +266,18 @@ static LLVMBackendConfig to_llvm_config(const NativeCompileOptions* opts) {
             c.target_cpu = "core2";
 #elif defined(__linux__) && (defined(__aarch64__) || defined(__arm64__))
             c = llvm_backend_config_for_target(LLVM_TARGET_AARCH64);
+#if defined(VJ_NATIVE_LINUX_MUSL)
+            c.target_triple = "aarch64-unknown-linux-musl";
+#else
             c.target_triple = "aarch64-unknown-linux-gnu";
+#endif
 #elif defined(__linux__) && defined(__x86_64__)
             c = llvm_backend_config_for_target(LLVM_TARGET_X86_64);
+#if defined(VJ_NATIVE_LINUX_MUSL)
+            c.target_triple = "x86_64-unknown-linux-musl";
+#else
             c.target_triple = "x86_64-unknown-linux-gnu";
+#endif
 #else
             c = llvm_backend_config_for_target(LLVM_TARGET_HOST);
             c.target_triple = nullptr; // Auto-detect

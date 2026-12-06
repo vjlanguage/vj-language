@@ -72,6 +72,15 @@ Load command 2
                 runtime.native_target("linux-aarch64")
                 with self.assertRaises(ValueError):
                     runtime.native_target("macos-aarch64")
+        with tempfile.TemporaryDirectory() as temporary:
+            musl_lib = Path(temporary)
+            (musl_lib / "ld-musl-x86_64.so.1").touch()
+            with patch.object(runtime, "LINUX_LIB_DIR", musl_lib), \
+                 patch.object(runtime.platform, "system", return_value="Linux"), \
+                 patch.object(runtime.platform, "machine", return_value="x86_64"):
+                runtime.native_target("linux-musl-x86_64")
+                with self.assertRaises(ValueError):
+                    runtime.native_target("linux-x86_64")
         with patch.object(runtime.platform, "system", return_value="Linux"), \
              patch.object(runtime.platform, "machine", return_value="x86_64"):
             runtime.native_target("linux-x86_64")

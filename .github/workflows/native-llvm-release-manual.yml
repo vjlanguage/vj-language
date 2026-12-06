@@ -44,7 +44,7 @@ jobs:
       - id: targets
         shell: bash
         run: |
-          echo 'matrix={"include":[{"target":"macos-aarch64","runner":"macos-14","arch":"arm64","zig_target":"aarch64-macos.11.0.0"},{"target":"linux-x86_64","runner":"ubuntu-22.04","arch":"x86_64","zig_target":"x86_64-linux-gnu.2.35"},{"target":"linux-aarch64","runner":"ubuntu-22.04-arm","arch":"aarch64","zig_target":"aarch64-linux-gnu.2.35"}]}' >> "$GITHUB_OUTPUT"
+          echo 'matrix={"include":[{"target":"macos-aarch64","runner":"macos-14","arch":"arm64","zig_target":"aarch64-macos.11.0.0"},{"target":"linux-x86_64","runner":"ubuntu-22.04","arch":"x86_64","zig_target":"x86_64-linux-gnu.2.35"},{"target":"linux-aarch64","runner":"ubuntu-22.04-arm","arch":"aarch64","zig_target":"aarch64-linux-gnu.2.35"},{"target":"linux-musl-x86_64","runner":"ubuntu-24.04","arch":"x86_64","zig_target":"x86_64-linux-musl","container_platform":"linux/amd64"},{"target":"linux-musl-aarch64","runner":"ubuntu-24.04-arm","arch":"aarch64","zig_target":"aarch64-linux-musl","container_platform":"linux/arm64"}]}' >> "$GITHUB_OUTPUT"
   build:
     needs: prepare-release-matrix
     name: ${{ matrix.target }}
@@ -64,7 +64,7 @@ jobs:
         with:
           version: 0.16.0
       - name: Install LLVM (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !startsWith(matrix.target, 'linux-musl-')
         run: |
           curl --fail --location --retry 3 --output /tmp/llvm.sh https://apt.llvm.org/llvm.sh
           chmod 755 /tmp/llvm.sh
@@ -90,7 +90,7 @@ jobs:
           /usr/bin/vtool -show-build "$linker" | grep -E '^[[:space:]]*minos 11\.0([.]0)?$'
           echo "VJ_LLD_BINDIR=$(dirname "$linker")" >> "$GITHUB_ENV"
       - name: Verify native runner and LLVM (Unix)
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && !startsWith(matrix.target, 'linux-musl-')
         shell: bash
         env:
           EXPECTED_ARCH: ${{ matrix.arch }}
@@ -117,6 +117,7 @@ jobs:
             x86_64) [[ "$host_target" == x86_64-* || "$host_target" == amd64-* ]] ;;
           esac
       - name: Build mandatory native LLVM release
+        if: !startsWith(matrix.target, 'linux-musl-')
         shell: bash
         env:
           VJ_NATIVE_PIPELINE_JOBS: '8'
@@ -130,7 +131,32 @@ jobs:
           test "${#candidates[@]}" -eq 1
           test -x "${candidates[0]}"
           echo "VJ_ARTIFACT_ROOT=${candidates[0]%/"$RELEASE_TARGET"/bin/vj}" >> "$GITHUB_ENV"
+      - name: Build and stage musl release in Alpine
+        if: startsWith(matrix.target, 'linux-musl-')
+        shell: bash
+        env:
+          RELEASE_TARGET: ${{ matrix.target }}
+          ZIG_TARGET: ${{ matrix.zig_target }}
+          EXPECTED_ARCH: ${{ matrix.arch }}
+          CONTAINER_PLATFORM: ${{ matrix.container_platform }}
+        run: |
+          docker run --init --rm --platform "$CONTAINER_PLATFORM" \
+            -e RELEASE_TARGET -e ZIG_TARGET -e EXPECTED_ARCH \
+            -v "$PWD:/workspace" -w /workspace alpine:3.24.4 sh -ec '
+              apk add --no-cache bash build-base cmake file git linux-headers llvm-dev lld22 patchelf perl procps py3-yaml python3 rsync tar zig zlib-dev
+              case "$(uname -m)" in x86_64|aarch64) actual_arch="$(uname -m)" ;; *) exit 1 ;; esac
+              test "$actual_arch" = "$EXPECTED_ARCH"
+              export LLVM_CONFIG=/usr/bin/llvm-config VJ_LLD_BINDIR=/usr/bin VJ_NATIVE_PIPELINE_JOBS=4
+              zig version
+              llvm-config --version
+              test -x /usr/bin/ld.lld
+              scripts/maintenance/vj_build.sh install-vj-release -Doptimize=ReleaseFast -Dtarget="$ZIG_TARGET" -Drelease_subpath="$RELEASE_TARGET"
+              release_version="$(tr -d "\r\n" < VERSION)"
+              VJ_RELEASE_STAGE_DIR="dist/$release_version/stage" bash scripts/build/release/stage_artifacts.sh "$RELEASE_TARGET"
+              find zig-out/targets -path "*/$RELEASE_TARGET/bin/vj" -type f -print -quit | grep .
+            '
       - name: Stage formal target release
+        if: !startsWith(matrix.target, 'linux-musl-')
         shell: bash
         run: |
           release_version="$(tr -d '\r\n' < VERSION)"
@@ -154,23 +180,51 @@ jobs:
           release_version="$(tr -d '\r\n' < VERSION)"
           bundle_name="vj-$release_version-${{ matrix.target }}"
           transport="dist/$release_version/ci-native-${{ matrix.target }}-stage.tar.gz"
-          extracted_root="$(mktemp -d)"
-          trap 'rm -rf "$extracted_root"' EXIT
-          tar -C "$extracted_root" -xzf "$transport"
-          bundle_root="$extracted_root/$bundle_name"
-          bash scripts/checks/release/check_release_stage_dependency_closure.sh "$bundle_root"
-          bash scripts/checks/release/check_release_stage_dependency_inventory.sh "$bundle_root"
-          bash scripts/checks/release/check_release_dependency_closure_rejection.sh "$bundle_root"
-          if [[ "${{ matrix.target }}" == linux-* ]]; then
-            bash scripts/checks/release/check_release_linux_glibc_baseline.sh "$bundle_root" "${{ matrix.target }}"
+          if [[ "${{ matrix.target }}" == linux-musl-* ]]; then
+            docker run --init --rm --platform "${{ matrix.container_platform }}" \
+              -e RELEASE_VERSION="$release_version" -e RELEASE_TARGET="${{ matrix.target }}" \
+              -v "$PWD:/workspace" -w /workspace alpine:3.24.4 sh -ec '
+                apk add --no-cache bash binutils file patchelf py3-yaml python3 tar
+                extracted_root="$(mktemp -d)"
+                trap "rm -rf \"$extracted_root\"" EXIT
+                transport="dist/$RELEASE_VERSION/ci-native-$RELEASE_TARGET-stage.tar.gz"
+                tar -C "$extracted_root" -xzf "$transport"
+                bundle_root="$extracted_root/vj-$RELEASE_VERSION-$RELEASE_TARGET"
+                bash scripts/checks/release/check_release_stage_dependency_closure.sh "$bundle_root"
+                bash scripts/checks/release/check_release_stage_dependency_inventory.sh "$bundle_root"
+                bash scripts/checks/release/check_release_dependency_closure_rejection.sh "$bundle_root"
+                bash scripts/checks/release/check_release_linux_musl_abi.sh "$bundle_root" "$RELEASE_TARGET"
+                bash scripts/checks/release/check_release_stage_tool_smoke.sh "$bundle_root"
+                case "$RELEASE_TARGET" in *-aarch64)
+                  bash scripts/checks/release/check_release_installed_task_close.sh "$bundle_root" namespace
+                  bash scripts/checks/release/check_release_installed_task_close.sh "$bundle_root" named
+                  python3 scripts/checks/release/check_release_installed_import_diagnostic.py "$bundle_root" unexported-subpath
+                  python3 scripts/checks/release/check_release_installed_import_diagnostic.py "$bundle_root" undeclared-dependency
+                esac
+              '
+          else
+            extracted_root="$(mktemp -d)"
+            trap 'rm -rf "$extracted_root"' EXIT
+            tar -C "$extracted_root" -xzf "$transport"
+            bundle_root="$extracted_root/$bundle_name"
+            bash scripts/checks/release/check_release_stage_dependency_closure.sh "$bundle_root"
+            bash scripts/checks/release/check_release_stage_dependency_inventory.sh "$bundle_root"
+            bash scripts/checks/release/check_release_dependency_closure_rejection.sh "$bundle_root"
+            if [[ "${{ matrix.target }}" == linux-* ]]; then
+              bash scripts/checks/release/check_release_linux_glibc_baseline.sh "$bundle_root" "${{ matrix.target }}"
+            fi
+            bash scripts/checks/release/check_release_stage_tool_smoke.sh "$bundle_root"
           fi
-          bash scripts/checks/release/check_release_stage_tool_smoke.sh "$bundle_root"
-          if [[ "$bundle_name" == *-aarch64 ]]; then
+          if [[ "$bundle_name" == *-aarch64 && "${{ matrix.target }}" != linux-musl-* ]]; then
+            extracted_root="$(mktemp -d)"
+            trap 'rm -rf "$extracted_root"' EXIT
+            tar -C "$extracted_root" -xzf "$transport"
+            bundle_root="$extracted_root/$bundle_name"
             bash scripts/checks/release/check_release_installed_task_close.sh "$bundle_root" namespace
             bash scripts/checks/release/check_release_installed_task_close.sh "$bundle_root" named
           fi
       - name: Check installed package import diagnostics
-        if: endsWith(matrix.target, '-aarch64')
+        if: endsWith(matrix.target, '-aarch64') && !startsWith(matrix.target, 'linux-musl-')
         shell: bash
         run: |
           release_version="$(tr -d '\r\n' < VERSION)"

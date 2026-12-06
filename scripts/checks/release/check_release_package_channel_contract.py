@@ -68,13 +68,13 @@ def main() -> int:
     require(
         MANIFEST,
         manifest,
-        "release_candidate_targets=(linux-x86_64 linux-aarch64 macos-aarch64)",
+        "release_candidate_targets=(linux-x86_64 linux-aarch64 linux-musl-x86_64 linux-musl-aarch64 macos-aarch64)",
         failures,
     )
     require(
         MANIFEST,
         manifest,
-        "release_production_targets=(linux-x86_64 linux-aarch64 macos-aarch64)",
+        "release_production_targets=(linux-x86_64 linux-aarch64 linux-musl-x86_64 linux-musl-aarch64 macos-aarch64)",
         failures,
     )
     for expected in (
@@ -88,7 +88,7 @@ def main() -> int:
         require(PACKAGE, package, expected, failures)
     matrices = re.findall(r"echo 'matrix=(\{[^\n]+\})' >> ", workflow)
     if len(matrices) != 1:
-        failures.append("release workflow must declare one shared three-target matrix")
+        failures.append("release workflow must declare one shared five-target matrix")
     else:
         linux_triples = dict(re.findall(
             r'\.name = "(linux-[^"]+)", \.triple = "([^"]+)"', BUILD_TARGETS.read_text(),
@@ -101,6 +101,8 @@ def main() -> int:
             "macos-aarch64": "macos-14",
             "linux-x86_64": "ubuntu-22.04",
             "linux-aarch64": "ubuntu-22.04-arm",
+            "linux-musl-x86_64": "ubuntu-24.04",
+            "linux-musl-aarch64": "ubuntu-24.04-arm",
         }
         rows = json.loads(matrices[0])["include"]
         observed = {row["target"]: (row["runner"], row["zig_target"]) for row in rows}

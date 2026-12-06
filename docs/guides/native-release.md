@@ -72,9 +72,10 @@ archive, extracts that archive into a fresh directory, and then verifies:
 
 - `bin/vj` is the sole stable primary CLI and owns the unified checked-program runtime.
 - Every extracted archive must preserve successful `vj --version`, `vj --help`, `vj run <program.vj>`, and `vj build <program.vj> -o <output>` behavior. The build output is a checked `VJCP` program package and is executed with `vj run <output>`; an unknown command must still fail.
+- Linux archives also support `vj build <program.vj> --emit executable -o <output>` and the same command with `--aot`. The private `bin/vj-run` runtime and bundled LLD make both outputs runnable without Zig, LLVM, or a system compiler.
 - The first line of `vj --version` must identify the release declared by the archive's `VERSION` file.
 - Run `make check-release-vj-cli-contract` after editing `src/main.cpp`, the `vj` release wiring in `build.zig`, or portable CLI contract wording.
-- The GA archive gate covers the shipped `vj` command, ordinary source execution, and checked `VJCP` build/run. Workflow-control and optional network-plugin selectors are not part of this package contract; they must not be represented as shipped archive capabilities until they have a current unified-runtime implementation and dedicated evidence.
+- The GA archive gate covers the shipped `vj` command, ordinary source execution, checked `VJCP` build/run, and Linux standalone executable build/run with and without `--aot`. Workflow-control and optional network-plugin selectors are not part of this package contract; they must not be represented as shipped archive capabilities until they have a current unified-runtime implementation and dedicated evidence.
 
 The final package job only combines these already verified target stages. It
 does not rebuild, restage, or execute a macOS artifact on Linux.

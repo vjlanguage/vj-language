@@ -21,7 +21,7 @@ trap cleanup EXIT
 
 run_release_tool() {
     /usr/bin/env -i HOME="$smoke_home" PATH=/nonexistent VJ_CACHE="$smoke_root/cache" \
-        VJ_USE_SYSTEM_LINKER=1 VJ_ZIG=/nonexistent/zig \
+        VJ_ZIG=/nonexistent/zig \
         ZIG_GLOBAL_CACHE_DIR=/nonexistent/zig-cache \
         VJ_NETWORK_BACKEND_TRACE_FILE="${VJ_NETWORK_BACKEND_TRACE_FILE:-}" \
         VJ_WORKFLOW_BACKEND_TRACE_FILE="${VJ_WORKFLOW_BACKEND_TRACE_FILE:-}" "$@"
@@ -29,6 +29,10 @@ run_release_tool() {
 
 if [ ! -x "$stage_root/bin/vj" ] || [ ! -f "$stage_root/VERSION" ]; then
     echo "release stage is missing bin/vj or VERSION" >&2
+    exit 1
+fi
+if [ ! -x "$stage_root/bin/vj-run" ]; then
+    echo "release stage is missing private runtime bin/vj-run" >&2
     exit 1
 fi
 release_identity="$(tr -d '\r\n' < "$stage_root/VERSION")"
@@ -68,6 +72,12 @@ printf 'not a valid archive\n' > "$smoke_root/fixture-target/deps/libsodium/lib/
     run_release_tool "$stage_root/bin/vj" build app.vj -o native-app >/dev/null
     test -f native-app
     run_release_tool "$stage_root/bin/vj" run native-app >/dev/null
+    run_release_tool "$stage_root/bin/vj" build app.vj --emit executable -o native-executable >/dev/null
+    test -x native-executable
+    run_release_tool ./native-executable >/dev/null
+    run_release_tool "$stage_root/bin/vj" build app.vj --emit executable --aot -o native-aot-executable >/dev/null
+    test -x native-aot-executable
+    run_release_tool ./native-aot-executable >/dev/null
 )
 
 echo "release stage stable-tool smoke passed: $stage_root"

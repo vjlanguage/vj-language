@@ -25,6 +25,7 @@ from cpp_release_schema import BuildInputEntry, Identity
 
 ENVIRONMENT = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "C", "LC_ALL": "C"}
 RECEIPT = "CPP-RUNTIME.json"
+LINUX_LIB_DIR = Path("/lib")
 
 
 @dataclass(frozen=True)
@@ -59,9 +60,15 @@ def command(arguments: list[str]) -> str:
 def native_target(target: str) -> None:
     architecture = {"arm64": "aarch64", "aarch64": "aarch64", "x86_64": "x86_64"}.get(platform.machine())
     system = platform.system()
-    expected = f"macos-{architecture}" if system == "Darwin" else f"linux-{architecture}"
+    if system == "Darwin":
+        expected = f"macos-{architecture}"
+    elif system == "Linux":
+        libc = "-musl" if architecture and (LINUX_LIB_DIR / f"ld-musl-{architecture}.so.1").is_file() else ""
+        expected = f"linux{libc}-{architecture}"
+    else:
+        expected = ""
     if architecture is None or system not in {"Darwin", "Linux"} or target != expected:
-        raise ValueError("native macOS or Linux target required; other target staging is not qualified")
+        raise ValueError("target must match the native macOS or Linux libc ABI")
 
 
 def identity(binary: Path, solution: str, startup: str) -> Identity:

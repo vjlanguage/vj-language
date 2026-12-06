@@ -23,6 +23,8 @@ import sys
 EXPECTED_CROSS_TARGETS: tuple[tuple[str, str, str, str], ...] = (
     ("linux-x86_64", "x86_64-linux-gnu.2.35", "linux", "x86_64"),
     ("linux-aarch64", "aarch64-linux-gnu.2.35", "linux", "aarch64"),
+    ("linux-musl-x86_64", "x86_64-linux-musl", "linux", "x86_64"),
+    ("linux-musl-aarch64", "aarch64-linux-musl", "linux", "aarch64"),
     ("macos-x86_64", "x86_64-macos.10.15.0", "macos", "x86_64"),
     ("macos-aarch64", "aarch64-macos.11.0.0", "macos", "aarch64"),
 )
@@ -121,7 +123,8 @@ def main() -> int:
 
     required_build_lines = (
         "const cross_targets = [_]CrossTarget{",
-        "const candidate_target_enabled = ct.candidate;",
+        "const same_host_os_family = context.base.target.result.os.tag == ct.os;",
+        "const candidate_target_enabled = ct.candidate and same_host_os_family and\n                !(ct.os == .macos and ct.arch == .x86_64);",
         'release_cmd.addArg(b.fmt("-Drelease_subpath={s}", .{ct.name}));',
         'release_cmd.addArg(b.fmt("-Dtarget={s}", .{ct.triple}));',
     )
@@ -150,7 +153,7 @@ def main() -> int:
 
     required_doc_lines = (
         "## Release Verification Ownership",
-        "Native-host-verified means the maintainer host OS/arch already matches the release target OS/arch. Every release wrapper passes its full target triple, including macOS deployment versions and the Linux glibc baseline.",
+        "Native-host-verified means the maintainer host OS/arch already matches the release target OS/arch. Every release wrapper passes its full target triple, including macOS deployment versions and the Linux libc ABI target.",
         "Cross-built on the host SDK family means the maintainer host OS family matches but the CPU arch differs, so the artifact is still not native-host verification evidence even if it can reuse the same SDK family.",
         "Cross-target requiring external SDK/toolchains means the maintainer host OS family differs from the release target OS family, so the wrapper adds `-Dtarget=<triple>` and the artifact stays cross-built evidence until a matching host or target SDK/toolchain validates it.",
         f"Current validation host: `{host_label}`.",

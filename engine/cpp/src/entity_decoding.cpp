@@ -2,6 +2,7 @@
 
 #include <brotli/decode.h>
 #include <zlib.h>
+#include <zstd.h>
 
 #include <algorithm>
 #include <array>
@@ -82,6 +83,31 @@ InflatedBytes brotliInflate(std::span<const std::uint8_t> input, std::uint64_t l
     }
 }
 
+InflatedBytes zstdInflate(std::span<const std::uint8_t> input, std::uint64_t limit) {
+    if (input.empty()) return {malformed, {}};
+    const std::unique_ptr<ZSTD_DStream, decltype(&ZSTD_freeDStream)> stream(
+        ZSTD_createDStream(), ZSTD_freeDStream);
+    if (!stream || ZSTD_isError(ZSTD_initDStream(stream.get()))) return {malformed, {}};
+
+    Chunk chunk;
+    std::vector<std::uint8_t> output;
+    ZSTD_inBuffer source{input.data(), input.size(), 0};
+    for (;;) {
+        const auto capacity = outputCapacity(chunk, output.size(), limit);
+        ZSTD_outBuffer destination{chunk.data(), capacity, 0};
+        const auto previous = source.pos;
+        const auto remaining = ZSTD_decompressStream(stream.get(), &destination, &source);
+        if (ZSTD_isError(remaining)) return {malformed, {}};
+        if (destination.pos > limit - output.size()) return {tooLarge, {}};
+        output.insert(output.end(), chunk.begin(), chunk.begin() + destination.pos);
+        if (remaining == 0 && source.pos == source.size) return {0, std::move(output)};
+        if (source.pos == source.size && destination.pos == 0)
+            return {malformed, {}};
+        if (source.pos == previous && destination.pos == 0)
+            return {malformed, {}};
+    }
+}
+
 } // namespace
 
 InflatedBytes inflateEntity(std::span<const std::uint8_t> input,
@@ -93,6 +119,7 @@ InflatedBytes inflateEntity(std::span<const std::uint8_t> input,
         return {0, {input.begin(), input.end()}};
     }
     if (encoding == "br") return brotliInflate(input, limit);
+    if (encoding == "zstd") return zstdInflate(input, limit);
     if (encoding == "gzip" || encoding == "deflate")
         return zlibInflate(input, encoding == "gzip", limit);
     return {unsupported, {}};

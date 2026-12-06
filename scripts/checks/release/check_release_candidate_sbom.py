@@ -46,7 +46,10 @@ def main() -> int:
         if archive_name in records:
             fail(f"duplicate checksum archive record: {archive_name}")
         records[archive_name] = digest
-    expected_targets = {"linux-aarch64", "macos-aarch64"}
+    expected_targets = {
+        "linux-x86_64", "linux-aarch64", "linux-musl-x86_64",
+        "linux-musl-aarch64", "macos-aarch64",
+    }
     actual_targets = {
         target for target in expected_targets
         if any(archive_name.endswith(f"-{target}.tar.gz") for archive_name in records)

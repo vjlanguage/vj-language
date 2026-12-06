@@ -20,6 +20,8 @@ import sys
 EXPECTED_CROSS_TARGETS: tuple[tuple[str, str], ...] = (
     ("linux-x86_64", "x86_64-linux-gnu.2.35"),
     ("linux-aarch64", "aarch64-linux-gnu.2.35"),
+    ("linux-musl-x86_64", "x86_64-linux-musl"),
+    ("linux-musl-aarch64", "aarch64-linux-musl"),
     ("macos-x86_64", "x86_64-macos.10.15.0"),
     ("macos-aarch64", "aarch64-macos.11.0.0"),
 )
@@ -28,6 +30,8 @@ EXPECTED_MAKE_WRAPPERS: tuple[tuple[str, str], ...] = (
     ("release-all", "release-all"),
     ("release-linux", "release-linux-x86_64"),
     ("release-linux-arm", "release-linux-aarch64"),
+    ("release-linux-musl", "release-linux-musl-x86_64"),
+    ("release-linux-musl-arm", "release-linux-musl-aarch64"),
     ("release-macos", "release-macos-x86_64"),
     ("release-macos-arm", "release-macos-aarch64"),
 )
@@ -39,6 +43,8 @@ REQUIRED_DOC_LINES: tuple[str, ...] = (
     "| `release-all` | `make release-all` | aggregate of all GA release triples |",
     "| `release-linux-x86_64` | `make release-linux` | `x86_64-linux-gnu.2.35` |",
     "| `release-linux-aarch64` | `make release-linux-arm` | `aarch64-linux-gnu.2.35` |",
+    "| `release-linux-musl-x86_64` | `make release-linux-musl` | `x86_64-linux-musl` |",
+    "| `release-linux-musl-aarch64` | `make release-linux-musl-arm` | `aarch64-linux-musl` |",
     "| `release-macos-x86_64` | `make release-macos` | `x86_64-macos.10.15.0` |",
     "| `release-macos-aarch64` | `make release-macos-arm` | `aarch64-macos.11.0.0` |",
 )
@@ -112,6 +118,8 @@ def main() -> int:
     required_full_rows = (
         "| `release-linux-x86_64` | `make release-linux` | `x86_64-linux-gnu.2.35` | `zig build -Doptimize=ReleaseFast -Drelease_subpath=linux-x86_64 -Dtarget=x86_64-linux-gnu.2.35 install-vj-release` | `zig-out/linux-x86_64/` | `zig-out/linux-x86_64/bin/vj` | `src/main.cpp` |",
         "| `release-linux-aarch64` | `make release-linux-arm` | `aarch64-linux-gnu.2.35` | `zig build -Doptimize=ReleaseFast -Drelease_subpath=linux-aarch64 -Dtarget=aarch64-linux-gnu.2.35 install-vj-release` | `zig-out/linux-aarch64/` | `zig-out/linux-aarch64/bin/vj` | `src/main.cpp` |",
+        "| `release-linux-musl-x86_64` | `make release-linux-musl` | `x86_64-linux-musl` | `zig build -Doptimize=ReleaseFast -Drelease_subpath=linux-musl-x86_64 -Dtarget=x86_64-linux-musl install-vj-release` | `zig-out/linux-musl-x86_64/` | `zig-out/linux-musl-x86_64/bin/vj` | `src/main.cpp` |",
+        "| `release-linux-musl-aarch64` | `make release-linux-musl-arm` | `aarch64-linux-musl` | `zig build -Doptimize=ReleaseFast -Drelease_subpath=linux-musl-aarch64 -Dtarget=aarch64-linux-musl install-vj-release` | `zig-out/linux-musl-aarch64/` | `zig-out/linux-musl-aarch64/bin/vj` | `src/main.cpp` |",
         "| `release-macos-x86_64` | `make release-macos` | `x86_64-macos.10.15.0` | `zig build -Doptimize=ReleaseFast -Drelease_subpath=macos-x86_64 -Dtarget=x86_64-macos.10.15.0 install-vj-release` | `zig-out/macos-x86_64/` | `zig-out/macos-x86_64/bin/vj` | `src/main.cpp` |",
         "| `release-macos-aarch64` | `make release-macos-arm` | `aarch64-macos.11.0.0` | native host and cross-host runs use `zig build -Doptimize=ReleaseFast -Drelease_subpath=macos-aarch64 -Dtarget=aarch64-macos.11.0.0 install-vj-release` | `zig-out/macos-aarch64/` | `zig-out/macos-aarch64/bin/vj` | `src/main.cpp` |",
     )
@@ -142,6 +150,8 @@ def main() -> int:
         expected_candidate_targets = (
             ("linux-x86_64", "true"),
             ("linux-aarch64", "true"),
+            ("linux-musl-x86_64", "true"),
+            ("linux-musl-aarch64", "true"),
             ("macos-x86_64", "false"),
             ("macos-aarch64", "true"),
         )

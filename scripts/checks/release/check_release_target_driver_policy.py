@@ -18,6 +18,8 @@ import sys
 EXPECTED_RELEASE_ROWS: tuple[tuple[str, str, str], ...] = (
     ("release-linux-x86_64", "make release-linux", "src/main.cpp"),
     ("release-linux-aarch64", "make release-linux-arm", "src/main.cpp"),
+    ("release-linux-musl-x86_64", "make release-linux-musl", "src/main.cpp"),
+    ("release-linux-musl-aarch64", "make release-linux-musl-arm", "src/main.cpp"),
     ("release-macos-x86_64", "make release-macos", "src/main.cpp"),
     ("release-macos-aarch64", "make release-macos-arm", "src/main.cpp"),
 )
@@ -151,6 +153,8 @@ def main() -> int:
     required_make_wrappers = (
         ("release-linux", "release-linux-x86_64"),
         ("release-linux-arm", "release-linux-aarch64"),
+        ("release-linux-musl", "release-linux-musl-x86_64"),
+        ("release-linux-musl-arm", "release-linux-musl-aarch64"),
         ("release-macos", "release-macos-x86_64"),
         ("release-macos-arm", "release-macos-aarch64"),
     )
