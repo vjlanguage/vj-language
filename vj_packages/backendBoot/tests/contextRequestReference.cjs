@@ -13,6 +13,7 @@ function probe(req, res) {
         parameterRoute: res.locals.parameterRoute ?? null,
         owner: req.app.get('owner'),
         path: req.path,
+        url: req.url,
         baseUrl: req.baseUrl,
         originalUrl: req.originalUrl,
         method: req.method,
@@ -29,7 +30,8 @@ function probe(req, res) {
         subdomains: req.subdomains,
         xhr: req.xhr,
         accept: req.accepts(['html', 'json']) || null,
-        header: req.get('X-Probe') ?? null
+        header: req.get('X-Probe') ?? null,
+        rawHeaders: req.rawHeaders
     });
 }
 

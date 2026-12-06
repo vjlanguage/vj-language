@@ -16,6 +16,11 @@ while methods and callbacks are added. `Path` also represents regular expression
 and ordered alternatives. The Router API uses VJ Tasks and explicit `Next`
 actions instead of JavaScript callback arity.
 
+`Router.get(name)` reads a setting; `Router.get(path, handler)` registers a GET
+route. `settingValue(name)` is the explicit JSON-valued form. `listRoutes()`
+returns route and mount registrations in order, expands path alternatives,
+deduplicates methods, and reports automatic `HEAD` for GET routes.
+
 Applications provide `set` / `setting` and the explicit typed alias
 `settingValue`, `enable` / `disable`, `enabled` /
 `disabled`, JSON `locals` / `local`, `onMount`, `parent`, `path`, and
@@ -23,7 +28,10 @@ Applications provide `set` / `setting` and the explicit typed alias
 `ParentApplication::Mounted(Application)`. Mount callbacks receive the parent.
 Custom trust and query callbacks use `trustProxyWith` and `queryParserWith`.
 JSON replacement uses `jsonReplacerWith` or `jsonReplacerFields`.
-Custom response validators use `etagWith` with a typed byte callback.
+Custom response validators use `etagWith` with a typed byte callback or
+`etagWithEncoding` with the Express `(body, encoding)` shape. The encoding is
+`EtagEncoding::Missing` for normal generated response tags because Express
+buffers a body before invoking the callback.
 `settingValue(name)` returns `JsonValue?`: `null` means the setting is absent,
 while `JsonValue::Null` is a present setting whose value is JSON null.
 
@@ -51,17 +59,20 @@ async func main() -> int {
 }
 ```
 
-`request(context)` provides routing context, the application, parsed body,
+`request(context)` provides routing context, the application, the raw request
+target through `url()` and `originalUrl()`, parsed body,
 structured `query()`, scalar/segment parameters, and `route()` metadata.
 `queryPairs()` is the ordered flat query projection. Header lookup handles
 case-insensitive names and Referer/Referrer aliases. Proxy-aware host, hostname,
 protocol, secure state, IP chains, and subdomains read the current application's
 settings. Named proxy networks and CIDRs are supported. Negotiation helpers
 cover media types, charsets, encodings, and languages; range and freshness
-helpers use the same request metadata.
+helpers use the same request metadata. `rawHeaders()` returns Node's alternating
+header-name/header-value sequence with received casing, duplicate fields, and
+wire order; `headers()` remains the normalized typed header view.
 
 `response(context)` shares status, headers, and request-local values across
-middleware. It provides status/header operations, content types, cookies and
+middleware. It provides status/header operations, `type()` and `contentType()`, cookies and
 signing, redirects, links, Vary, attachments, JSON, JSONP, and content negotiation.
 `app()` and `req()` expose the corresponding views; `req().res()` returns a view
 of the same response state. Application locals and response locals have separate

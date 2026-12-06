@@ -10,12 +10,12 @@ import { ViewEngine } from "./types"
 import { TrustProxy, QueryParser, ValueQueryParser } from "./requestTypes"
 import proxy from "./proxy"
 import { JsonReplacer, JsonTransformFunction } from "./jsonTransform"
-import { Action, Application, Context, DispatchNext, EtagFunction, EtagLookup, ErrorMiddleware, Handler, HandlerGroup, HandlerRegistration, Layer, MethodHandler, Middleware, Next, Outcome, ParameterHandler, ParameterMiddleware, ParentApplication, Path, RouteState, RouterOptions, RouterState, SettingValue } from "./types"
+import { Action, Application, Context, DispatchNext, EtagEncoding, EtagFunction, EtagFunctionWithEncoding, EtagLookup, ErrorMiddleware, Handler, HandlerGroup, HandlerRegistration, Layer, MethodHandler, Middleware, Next, Outcome, ParameterHandler, ParameterMiddleware, ParentApplication, Path, RouteInfo, RouteMethods, RouteRegistration, RouteState, RouterOptions, RouterState, SettingValue } from "./types"
 export { Request, Response, Header, Server, ServerAddress, ServerConfig, ShutdownResult } from "std.http"
-export { Action, Application, Body, Context, ErrorCause, ErrorMiddleware, FrameworkError, HandlerGroup, Middleware, Next, Outcome, ParameterLookup, ParameterMiddleware, ParameterValue, ParentApplication, Path, PathParameter, RequestState, RouteHandler, RouteLookup, RouterOptions } from "./types"
+export { Action, Application, Body, Context, ErrorCause, ErrorMiddleware, FrameworkError, HandlerGroup, Middleware, Next, Outcome, ParameterLookup, ParameterMiddleware, ParameterValue, ParentApplication, Path, PathParameter, RequestState, RouteHandler, RouteInfo, RouteLookup, RouteMethods, RouterOptions, RouterState } from "./types"
 export { ViewEngine } from "./viewTypes"
 export { JsonReplacer, JsonTransform, JsonTransformFunction } from "./jsonTransform"
-export { EtagFunction, EtagLookup } from "./types"
+export { EtagEncoding, EtagFunction, EtagFunctionWithEncoding, EtagLookup } from "./types"
 export { ValueQueryParser } from "./requestTypes"
 export { parameter, parameterValue, removeParameter, setParameter } from "./matcher"
 
@@ -82,6 +82,33 @@ impl Route {
     }
 }
 
+func appendRouteInfo(path: Path, methods: RouteMethods, router: func() -> RouterState?, result: [RouteInfo]) -> [RouteInfo] {
+    mut entries = result
+    match path {
+        Path::Alternatives(paths) => {
+            for alternative in paths { entries = appendRouteInfo(alternative, methods, router, entries); }
+        },
+        _ => { entries.append(RouteInfo { path: path, methods: methods, router: router }); },
+    }
+    return entries
+}
+
+func routeMethods(route: RouteState) -> [string] {
+    mut methods: [string] = []
+    mut hasGet = false
+    mut hasHead = false
+    for entry in route.read() {
+        if !entry.registersMethod { continue; }
+        mut present = false
+        for method in methods { if method == entry.method { present = true; } }
+        if !present { methods.append(entry.method); }
+        if entry.method == "GET" { hasGet = true; }
+        if entry.method == "HEAD" { hasHead = true; }
+    }
+    if hasGet && !hasHead { methods.append("HEAD"); }
+    return methods
+}
+
 export struct Router { state: RouterState }
 impl Router {
     func route(path: string) -> Route {
@@ -91,6 +118,7 @@ impl Router {
         let matches = matcher.compile(path, false, self.state.options())
         let state = routes.createRouteState(path)
         self.state.add(Layer::Endpoint(matches, state))
+        self.state.addRouteRegistration(RouteRegistration::Endpoint(state))
         return Route { state: state }
     }
     func on(method: string, path: string, handler: Middleware) -> Router {
@@ -105,6 +133,7 @@ impl Router {
         return self
     }
     func get(path: string, handler: Middleware) -> Router { return self.on("GET", path, handler); }
+    func get(name: string) -> JsonValue? { return self.state.application.settingValue(name); }
     func post(path: string, handler: Middleware) -> Router { return self.on("POST", path, handler); }
     func put(path: string, handler: Middleware) -> Router { return self.on("PUT", path, handler); }
     func patch(path: string, handler: Middleware) -> Router { return self.on("PATCH", path, handler); }
@@ -127,6 +156,7 @@ impl Router {
             self.state.add(layer)
             match registration {
                 HandlerRegistration::Mount(child) => {
+                    self.state.addRouteRegistration(RouteRegistration::Mounted(path, () => child))
                     if self.state.isApplication && child.isApplication {
                         child.application.attach(path, self.state.application)
                         child.application.notifyMount(self.state.application)
@@ -147,6 +177,20 @@ impl Router {
     }
     func mountPath(path: Path, child: Router) -> Router {
         return self.atGroup(path, child.asHandler())
+    }
+    func listRoutes() -> [RouteInfo] {
+        mut result: [RouteInfo] = []
+        for registration in self.state.readRouteRegistrations() {
+            match registration {
+                RouteRegistration::Endpoint(route) => {
+                    result = appendRouteInfo(route.path, RouteMethods::Methods(routeMethods(route)), () => null, result)
+                },
+                RouteRegistration::Mounted(path, child) => {
+                    result = appendRouteInfo(path, RouteMethods::NotApplicable, child, result)
+                },
+            }
+        }
+        return result
     }
     func onMount(listener: func(Application) -> void) -> Router {
         self.state.application.onMount(listener)
@@ -232,6 +276,7 @@ impl Router {
     func queryParserWith(parser: QueryParser) -> Router { self.state.application.writeQueryParser(parser); return self; }
     func queryParserValueWith(parser: ValueQueryParser) -> Router { self.state.application.writeValueQueryParser(parser); return self; }
     func etagWith(generator: EtagFunction) -> Router { self.state.application.writeEtag(generator); return self; }
+    func etagWithEncoding(generator: EtagFunctionWithEncoding) -> Router { self.state.application.writeEtagWithEncoding(generator); return self; }
     func etagFunction() -> EtagLookup { return self.state.application.findEtag(); }
     func jsonReplacerWith(transform: JsonTransformFunction) -> Router { self.state.application.writeJsonReplacer(JsonReplacer::Callback(transform)); return self; }
     func jsonReplacerFields(names: [string]) -> Router {

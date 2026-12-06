@@ -56,6 +56,25 @@ CASES = [
 
 
 def request(port, method, path, headers, body):
+    if any(isinstance(value, list) for value in headers.values()):
+        fields = {"Host": "backend.test", **headers}
+        lines = [f"{method} {path} HTTP/1.1"]
+        for name, value in fields.items():
+            values = value if isinstance(value, list) else [value]
+            lines.extend(f"{name}: {item}" for item in values)
+        if not any(name.lower() == "connection" for name in fields):
+            lines.append("Connection: close")
+        payload = body.encode("utf-8") if isinstance(body, str) else body
+        if payload is not None and not any(name.lower() == "content-length" for name in fields):
+            lines.append(f"Content-Length: {len(payload)}")
+        wire = ("\r\n".join([*lines, "", ""])).encode("ascii")
+        with socket.create_connection(("127.0.0.1", port), timeout=2) as connection:
+            connection.sendall(wire + (payload or b""))
+            response = http.client.HTTPResponse(connection)
+            response.begin()
+            content = response.read()
+            assert response.status == 200, (response.status, content)
+            return json.loads(content)
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
     try:
         connection.request(method, path, body=body, headers={"Host": "backend.test", **headers})

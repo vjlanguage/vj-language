@@ -49,7 +49,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runtime", type=Path)
     parser.add_argument("--evidence", type=Path, required=True)
-    parser.add_argument("--entry", type=Path, default=Path(__file__).with_name("orderedService.vj"))
+    parser.add_argument("--entry", type=Path, default=Path(__file__).with_name("routingService.vj"))
+    parser.add_argument("--direct-entry", type=Path, default=Path(__file__).with_name("routingService.vj"))
     parser.add_argument("--oracle", type=Path)
     parser.add_argument("--validation-entry", type=Path, default=Path(__file__).with_name("routingInvalid.vj"))
     parser.add_argument("--program", action="store_true")
@@ -57,6 +58,7 @@ def main():
     args.evidence.mkdir(parents=True, exist_ok=False)
     runtime = args.runtime.resolve()
     entry = args.entry.resolve()
+    direct_entry = args.direct_entry.resolve()
     with socket.socket() as lease:
         lease.bind(("0.0.0.0", 0))
         port = lease.getsockname()[1]
@@ -74,7 +76,9 @@ def main():
 
     if args.program:
         entry = emit_program(entry, "")
+        direct_entry = entry if direct_entry == args.entry.resolve() else emit_program(direct_entry, "direct-")
     command = [str(runtime), "run", str(entry)]
+    direct_command = [str(runtime), "run", str(direct_entry)]
     record = {"command": command, "program": args.program, "cases": [], "direct": [], "validation": []}
     log_path = args.evidence / "server.log"
 
@@ -163,7 +167,7 @@ def main():
             for case in expected:
                 if not case.get("direct"):
                     continue
-                direct = subprocess.run(command, env=dict(environment, VJ_ROUTE_DIRECT_PATH=case["path"],
+                direct = subprocess.run(direct_command, env=dict(environment, VJ_ROUTE_DIRECT_PATH=case["path"],
                                         VJ_ROUTE_DIRECT_METHOD=case["method"]), capture_output=True, text=True, timeout=8)
                 observed = {"name": case["name"], "path": case["path"], "surface": "app.handle",
                             "exit": direct.returncode, "stdout": direct.stdout, "stderr": direct.stderr}

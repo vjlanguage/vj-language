@@ -26,7 +26,9 @@ export struct Setting { name: string, value: JsonValue }
 export type SettingLookup = func(string) -> string?
 export type SettingValueLookup = func(string) -> JsonValue?
 export type EtagFunction = func(Bytes) -> string?
-export enum EtagLookup { Default, Custom(EtagFunction) }
+export enum EtagEncoding { Missing, Named(string) }
+export type EtagFunctionWithEncoding = func(Bytes, EtagEncoding) -> string?
+export enum EtagLookup { Default, Custom(EtagFunction), CustomWithEncoding(EtagFunctionWithEncoding) }
 export enum SettingValue { Missing, Found(JsonValue) }
 export enum ParentApplication { Root, Mounted(Application) }
 export struct Application {
@@ -57,11 +59,15 @@ export struct Application {
     writeValueQueryParser: func(ValueQueryParser) -> void,
     findEtag: func() -> EtagLookup,
     writeEtag: func(EtagFunction) -> void,
+    writeEtagWithEncoding: func(EtagFunctionWithEncoding) -> void,
     findJsonReplacer: func() -> JsonReplacer,
     writeJsonReplacer: func(JsonReplacer) -> void,
     findView: func(string) -> ViewLookup,
     writeView: func(string, string, ViewEngine) -> void,
     clearViews: func() -> void,
+}
+impl Application {
+    func get(name: string) -> JsonValue? { return self.settingValue(name); }
 }
 export enum Body { Unparsed, Undefined, Json(JsonValue), Text(string), Raw(Bytes), Form(JsonValue) }
 export enum RouteLookup { Missing, Found(Path, [string]) }
@@ -130,10 +136,22 @@ export enum Layer {
 export struct RouterState {
     add: func(Layer) -> void,
     read: func() -> [Layer],
+    addRouteRegistration: func(RouteRegistration) -> void,
+    readRouteRegistrations: func() -> [RouteRegistration],
     options: func() -> RouterOptions,
     addParameterHandler: func(ParameterHandler) -> void,
     readParameterHandlers: func() -> [ParameterHandler],
     isApplication: bool,
     application: Application,
+}
+export enum RouteRegistration {
+    Endpoint(RouteState),
+    Mounted(Path, func() -> RouterState?),
+}
+export enum RouteMethods { NotApplicable, Methods([string]) }
+export struct RouteInfo {
+    path: Path,
+    methods: RouteMethods,
+    router: func() -> RouterState?,
 }
 export enum DispatchMode { Request, Error(FrameworkError) }

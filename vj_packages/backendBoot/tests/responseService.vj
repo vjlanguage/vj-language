@@ -1,4 +1,4 @@
-import { JsonTransform } from "backendBoot"
+import { EtagEncoding, JsonTransform } from "backendBoot"
 import boot from "backendBoot"
 import { Context, FrameworkError, Next, Outcome, Action } from "backendBoot"
 import { CookieLifetime, CookieOptions, CookiePriority, Link, Representation, ResponseDraft, SameSite, cookieOptions, response } from "backendBoot/response"
@@ -15,6 +15,7 @@ async func routes(context: Context, _next: Next) -> Outcome {
     if path == "/health" { return draft.send("ok"); }
     if path == "/html" { return draft.send("<b>雪</b>"); }
     if path == "/text" { return draft.status(201).set("Content-Type", "text/plain; charset=iso-8859-1").send("snow 雪"); }
+    if path == "/type" { return draft.type("txt").send("typed"); }
     if path == "/json" { return draft.json(json.parseValue("{\"value\":\"<snow>&\"}")); }
     if path == "/null" { return draft.sendValue(JsonValue::Null); }
     if path == "/number" { return draft.sendValue(JsonValue::Integer(42)); }
@@ -104,7 +105,12 @@ async func main() -> void {
     let strong = boot.createApp().set("etag", "strong").get("/text", cachedText)
     let customTag = boot.createApp().etagWith((body: Bytes) =>
         `W/"custom-${bytes.len(body)}"`).get("/text", customEtagText)
-    let _ = app.mount("/tagged", tagged).mount("/strong", strong).mount("/custom", customTag)
+    let customEncoding = boot.createApp().etagWithEncoding((body: Bytes, encoding: EtagEncoding) => {
+        mut label = "none"
+        match encoding { EtagEncoding::Missing => {}, EtagEncoding::Named(value) => { label = value; } }
+        return `W/"custom-encoding-${label}-${bytes.len(body)}"`
+    }).get("/text", customEtagText)
+    let _ = app.mount("/tagged", tagged).mount("/strong", strong).mount("/custom", customTag).mount("/custom-encoding", customEncoding)
     let pretty = boot.createApp().disable("etag").setValue("json spaces", JsonValue::Integer(2)).get("/", indented)
     let digitIndent = boot.createApp().disable("etag").set("json spaces", "2").get("/", indented)
     let _ = app.mount("/pretty", pretty).mount("/pretty-digit", digitIndent)

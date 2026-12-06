@@ -1,4 +1,4 @@
-import { Application, EtagFunction, EtagLookup, Handler, HandlerGroup, HandlerRegistration, Layer, MethodHandler, ParameterHandler, ParentApplication, Path, RouteState, RouterState, RouterOptions, Setting, SettingValue, SettingValueLookup } from "./types"
+import { Application, EtagFunction, EtagFunctionWithEncoding, EtagLookup, Handler, HandlerGroup, HandlerRegistration, Layer, MethodHandler, ParameterHandler, ParentApplication, Path, RouteRegistration, RouteState, RouterState, RouterOptions, Setting, SettingValue, SettingValueLookup } from "./types"
 import json from "std.json"
 import { JsonField, JsonValue } from "std.jsonValue"
 import { EngineLookup, ViewEngine } from "./types"
@@ -67,7 +67,11 @@ func readApplicationSetting(key: string, settings: [Setting], parent: ParentAppl
         match jsonReplacer { JsonReplacer::Callback(_) => { return null; }, _ => {} }
     }
     if key == "etag" {
-        match etag { EtagLookup::Custom(_) => { return null; }, _ => {} }
+        match etag {
+            EtagLookup::Custom(_) => { return null; },
+            EtagLookup::CustomWithEncoding(_) => { return null; },
+            _ => {},
+        }
     }
     mut index = settings.length
     while index > 0 {
@@ -141,7 +145,11 @@ func createApplication(isApplication: bool) -> Application {
                 }
             }
             if key == "etag" {
-                match etag { EtagLookup::Custom(_) => { return true; }, _ => {} }
+                match etag {
+                    EtagLookup::Custom(_) => { return true; },
+                    EtagLookup::CustomWithEncoding(_) => { return true; },
+                    _ => {},
+                }
                 if !ownEtag {
                     match parent { ParentApplication::Mounted(owner) => { return owner.enabled(key); }, _ => {} }
                 }
@@ -187,7 +195,11 @@ func createApplication(isApplication: bool) -> Application {
             mut showJsonReplacer = true
             match jsonReplacer { JsonReplacer::Callback(_) => { showJsonReplacer = false; }, _ => {} }
             mut showEtag = true
-            match etag { EtagLookup::Custom(_) => { showEtag = false; }, _ => {} }
+            match etag {
+                EtagLookup::Custom(_) => { showEtag = false; },
+                EtagLookup::CustomWithEncoding(_) => { showEtag = false; },
+                _ => {},
+            }
             for setting in settings {
                 if setting.name == "trust proxy" && !showTrust { continue; }
                 if setting.name == "query parser" && !showQueryParser { continue; }
@@ -246,6 +258,7 @@ func createApplication(isApplication: bool) -> Application {
             }
         },
         writeEtag: (generator: EtagFunction) => { etag = EtagLookup::Custom(generator); ownEtag = true; },
+        writeEtagWithEncoding: (generator: EtagFunctionWithEncoding) => { etag = EtagLookup::CustomWithEncoding(generator); ownEtag = true; },
         findJsonReplacer: () => {
             if ownJsonReplacer { return jsonReplacer; }
             match parent {
@@ -279,6 +292,7 @@ func createApplication(isApplication: bool) -> Application {
 
 export func createRouterState(options: RouterOptions, isApplication: bool, inheritOptions: bool) -> RouterState {
     mut layers: [Layer] = []
+    mut routeRegistrations: [RouteRegistration] = []
     mut parameterHandlers: [ParameterHandler] = []
     let application = createApplication(isApplication)
     mut configured = !isApplication
@@ -290,6 +304,8 @@ export func createRouterState(options: RouterOptions, isApplication: bool, inher
     return RouterState {
         add: (layer: Layer) => { layers.append(layer) },
         read: () => layers,
+        addRouteRegistration: (registration: RouteRegistration) => { routeRegistrations.append(registration) },
+        readRouteRegistrations: () => routeRegistrations,
         options: () => {
             if !configured {
                 resolved = RouterOptions {

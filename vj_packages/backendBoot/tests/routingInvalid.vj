@@ -19,7 +19,7 @@ func main() -> int {
     } else if pattern == "invalid-regexp" {
         let _ = app.onPath("GET", Path::Regex(regexp.compile("(", "")), middleware)
     } else {
-        let _ = app.get(pattern, middleware)
+        let _ = app.route(pattern).get(middleware)
     }
     io.print("INVALID_REGISTRATION_ACCEPTED")
     return 0

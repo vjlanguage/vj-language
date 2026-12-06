@@ -14,7 +14,8 @@ transport, and transfer callbacks settle. A disconnect delivers an aborted file
 transfer result before retiring the request scope.
 
 Request bodies are collected before dispatch. This contract provides response
-streaming; it does not expose Node IncomingMessage streams or socket objects.
+streaming and preserves Node `rawHeaders`; it does not expose Node
+IncomingMessage streams or socket objects.
 
 ## Public operations
 
@@ -45,7 +46,8 @@ coordinator and transport.
 
 ## Wire behavior and qualification
 
-The live listener accepts Node-style printable origin-form request targets.
+The live listener accepts Node-style printable origin-form and HTTP or HTTPS
+absolute-form request targets.
 The ordinary std.http listener retains its strict target admission policy.
 Live responses support chunked and fixed-length framing, HEAD/bodyless status
 handling, explicit Date, repeated Set-Cookie, Latin-1 header bytes, backpressure,

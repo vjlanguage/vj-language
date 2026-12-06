@@ -76,9 +76,16 @@ func stagedResponse(value: Response, state: RequestState) -> Response {
         filePath: value.filePath, removeFileAfterOpen: value.removeFileAfterOpen }
 }
 func requestPath(request: Request, path: string) -> Request {
+    mut url = request.url
+    if path != request.path {
+        url = path
+        let queryStart = strings.indexOf(request.url, "?")
+        if queryStart >= 0 { url = url + strings.substring(request.url, queryStart, strings.len(request.url)); }
+    }
     return Request { method: request.method, path: path, query: request.query, headers: request.headers,
         body: request.body, bodyBytes: request.bodyBytes, multipartParts: request.multipartParts,
-        multipartError: request.multipartError, remoteAddress: request.remoteAddress, isSecure: request.isSecure }
+        multipartError: request.multipartError, remoteAddress: request.remoteAddress, isSecure: request.isSecure, url: url,
+        rawHeaders: request.rawHeaders }
 }
 func scoped(context: Context, path: string, baseUrl: string, parameters: [PathParameter], application: Application) -> Context {
     return Context { request: requestPath(context.request, path), baseUrl: baseUrl,
@@ -653,8 +660,7 @@ async func finishApp(action: Action) -> Outcome {
     }
 }
 func requestContext(router: RouterState, request: Request, handle: ResponseHandle?) -> Context {
-    mut originalUrl = request.path
-    if request.query != "" { originalUrl = `${originalUrl}?${request.query}`; }
+    let originalUrl = request.url
     mut body = Body::Unparsed
     mut locals = JsonValue::Object([])
     mut responseHeaders: [Header] = []

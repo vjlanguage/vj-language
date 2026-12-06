@@ -18,7 +18,8 @@ func withTrace(context: Context, label: string) -> Context {
     headers.append(Header { name: "x-contract-trace", value: label })
     let incoming = Request { method: request.method, path: request.path, query: request.query, headers: headers,
         body: request.body, bodyBytes: request.bodyBytes, multipartParts: request.multipartParts,
-        multipartError: request.multipartError, remoteAddress: request.remoteAddress, isSecure: request.isSecure }
+        multipartError: request.multipartError, remoteAddress: request.remoteAddress, isSecure: request.isSecure, url: request.url,
+        rawHeaders: request.rawHeaders }
     return Context { request: incoming, baseUrl: context.baseUrl, originalUrl: context.originalUrl,
         parameters: context.parameters, application: context.application, errorCause: context.errorCause, state: context.state }
 }

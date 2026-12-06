@@ -48,6 +48,8 @@ digitIndent.get('/', (req, res) => res.json({ nest: [[], { 'a:b': '[,]', empty: 
 app.use('/pretty-digit', digitIndent);
 app.get('/html', (req, res) => res.send('<b>雪</b>'));
 app.get('/text', (req, res) => res.status(201).set('Content-Type', 'text/plain; charset=iso-8859-1').send('snow 雪'));
+app.get('/type', (req, res) => res.type('txt').send('typed'));
+const customEncoding=express().set('etag',(body,encoding)=>`W/"custom-encoding-${encoding || 'none'}-${body.length}"`);customEncoding.get('/text',(req,res)=>res.send('custom'));app.use('/custom-encoding',customEncoding);
 app.get('/json', (req, res) => res.json({ value: '<snow>&' }));
 app.get('/null', (req, res) => res.send(null));
 app.get('/number', (req, res) => res.send(42));
@@ -94,8 +96,8 @@ const cases = [
   ['/replacer'], ['/replacer/child'], ['/fields'], ['/omitted'],
   ['/tagged/text'], ['/tagged/text',{},'HEAD'], ['/tagged/text',{'if-none-match':'W/'+textTag}],
   ['/tagged/text',{'if-none-match':textTag},'HEAD'], ['/tagged/text',{'if-none-match':'W/'+textTag,'cache-control':'no-cache'}],
-  ['/tagged/json'], ['/tagged/empty'], ['/strong/text'], ['/custom/text'], ['/status600'], ['/status999'],
-  ['/staged'], ['/html'], ['/html', {}, 'HEAD'], ['/text'], ['/json'], ['/pretty'], ['/pretty-digit'], ['/null'], ['/number'], ['/boolean'], ['/jsonp'], ['/jsonp?callback=lib%5B0%5D%21'],
+  ['/tagged/json'], ['/tagged/empty'], ['/strong/text'], ['/custom/text'], ['/custom-encoding/text'], ['/status600'], ['/status999'],
+  ['/staged'], ['/html'], ['/html', {}, 'HEAD'], ['/text'], ['/type'], ['/json'], ['/pretty'], ['/pretty-digit'], ['/null'], ['/number'], ['/boolean'], ['/jsonp'], ['/jsonp?callback=lib%5B0%5D%21'],
   ['/jsonp?callback=first&callback=second'], ['/redirect'], ['/redirect', { accept: 'text/html' }],
   ['/redirect', { accept: 'text/html' }, 'HEAD'], ['/redirect', { accept: 'image/png' }],
   ['/redirect-permanent'], ['/location'], ['/status'], ['/empty'], ['/reset'],

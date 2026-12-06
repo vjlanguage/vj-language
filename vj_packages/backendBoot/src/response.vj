@@ -11,7 +11,7 @@ import strings from "std.string"
 import requests from "./request"
 import views from "./views"
 import { charset, mimeType } from "./mime"
-import { Application, Body, Context, EtagLookup, FrameworkError, Outcome, ParameterLookup, PathParameter, QueryParserLookup, RouteLookup, TrustProxyLookup } from "./types"
+import { Application, Body, Context, EtagEncoding, EtagLookup, FrameworkError, Outcome, ParameterLookup, PathParameter, QueryParserLookup, RouteLookup, TrustProxyLookup } from "./types"
 import { Request } from "std.http"
 import transforms from "./jsonTransform"
 import jsonNormalize from "./jsonNormalize"
@@ -184,6 +184,10 @@ func prepareSend(draft: ResponseDraft, body: Bytes, digest: func() -> string) ->
         match draft.context.application.findEtag() {
             EtagLookup::Custom(generator) => {
                 let tag = generator(body) ?? ""
+                if tag != "" { let _ = draft.set("ETag", tag); }
+            },
+            EtagLookup::CustomWithEncoding(generator) => {
+                let tag = generator(body, EtagEncoding::Missing) ?? ""
                 if tag != "" { let _ = draft.set("ETag", tag); }
             },
             EtagLookup::Default => {
@@ -396,6 +400,9 @@ impl ResponseDraft {
 
     func contentType(mediaType: string) -> ResponseDraft {
         return self.set("Content-Type", mimeType(mediaType) ?? "application/octet-stream")
+    }
+    func type(mediaType: string) -> ResponseDraft {
+        return self.contentType(mediaType)
     }
 
     func location(target: string) -> ResponseDraft {
@@ -803,9 +810,11 @@ impl RequestView {
     func app() -> Application { return self.context.application; }
     func baseUrl() -> string { return self.context.baseUrl; }
     func originalUrl() -> string { return self.context.originalUrl; }
+    func url() -> string { return self.context.request.url; }
     func path() -> string { return self.context.request.path; }
     func method() -> string { return self.context.request.method; }
     func headers() -> [Header] { return self.context.request.headers; }
+    func rawHeaders() -> [string] { return self.context.request.rawHeaders; }
     func header(name: string) -> string? { return requests.header(self.raw(), name); }
     func get(name: string) -> string? { return self.header(name); }
     func params() -> [PathParameter] { return self.context.parameters; }

@@ -15,6 +15,9 @@ CASES = [
     ("extended sparse indices", "GET", "/extended/?items%5B1%5D=one&items%5B0%5D=zero&items%5B22%5D=wide", FORWARDED, None),
     ("extended deep and duplicate query", "GET", "/extended/?a%5Bb%5D%5Bc%5D%5Bd%5D%5Be%5D%5Bf%5D%5Bg%5D=x&x=1&x=2", FORWARDED, None),
     ("default settings", "GET", "/?tag=a&tag=b&x=hello+world", FORWARDED, None),
+    ("raw header casing, duplicate values and wire order", "GET", "/", {
+        "Host": "edge.internal:8080", "X-Probe": ["first", "second"], "x-trace": "third"
+    }, None),
     ("empty query delimiter remains in originalUrl", "GET", "/?", FORWARDED, None),
     ("absolute target and received Host remain intact", "GET", "http://example.test:1234/?a=1",
      {**FORWARDED, "Host": "wire-host"}, None),

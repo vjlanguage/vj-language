@@ -43,9 +43,11 @@ func changed(context: Context, request: Request, parameters: [PathParameter]) ->
 }
 
 func requestAs(request: Request, path: string, method: string, headers: [Header]) -> Request {
+    mut url = path
+    if path == request.path { url = request.url; }
     return Request { method: method, path: path, query: request.query, headers: headers, body: request.body,
         bodyBytes: request.bodyBytes, multipartParts: request.multipartParts, multipartError: request.multipartError,
-        remoteAddress: request.remoteAddress, isSecure: request.isSecure }
+        remoteAddress: request.remoteAddress, isSecure: request.isSecure, url: url, rawHeaders: request.rawHeaders }
 }
 
 func withTrace(context: Context, entry: string) -> Context {
@@ -280,7 +282,7 @@ async func main() -> void {
     if direct != "" {
         let method = env.get("VJ_ROUTE_DIRECT_METHOD")
         let request = Request { method: method, path: direct, query: "", headers: [], body: "", bodyBytes: bytes.fromString(""),
-            multipartParts: [], multipartError: null, remoteAddress: "127.0.0.1", isSecure: false }
+            multipartParts: [], multipartError: null, remoteAddress: "127.0.0.1", isSecure: false, url: direct, rawHeaders: [] }
         let response = await app.handle(request)
         io.print(json.stringifyValue(JsonValue::Object([
             JsonField { key: "status", value: JsonValue::Integer(response.status) },

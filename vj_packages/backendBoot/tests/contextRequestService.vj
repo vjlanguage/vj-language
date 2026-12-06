@@ -62,8 +62,9 @@ async func probe(context: Context, next: Next) -> Outcome {
         field("stale", JsonValue::Bool(stale)),
         field("route", routeJson(context)),
         field("parameterRoute", json.objectGet(context.state.readLocals(), "parameterRoute")),
-        field("owner", text(request.app().setting("owner"))),
+        field("owner", request.app().get("owner") ?? JsonValue::Null),
         field("path", text(request.path())),
+        field("url", text(request.url())),
         field("baseUrl", text(request.baseUrl())),
         field("originalUrl", text(request.originalUrl())),
         field("method", text(request.method())),
@@ -81,12 +82,16 @@ async func probe(context: Context, next: Next) -> Outcome {
         field("xhr", JsonValue::Bool(request.xhr())),
         field("accept", text(request.accepts(["html", "json"]))),
         field("header", text(request.get("X-Probe"))),
+        field("rawHeaders", list(request.rawHeaders())),
     ]))
     return Outcome::Respond(Response { status: 200, headers: [], body: report, filePath: "", removeFileAfterOpen: false })
 }
 
 async func main() -> void {
     let app = createApp().disable("x-powered-by").set("owner", "root")
+    if json.stringifyValue(app.get("owner") ?? JsonValue::Null) != "\"root\"" {
+        throw "Router get setting lookup failed";
+    }
     let _ = app.get("/", probe)
     let trustTrue = createApp().set("owner", "trustTrue").enable("trust proxy").set("subdomain offset", "1").disable("query parser")
     let _ = trustTrue.get("/", probe)

@@ -1,13 +1,15 @@
 import bytes from "std.bytes"
 import io from "std.io"
 import boot from "backendBoot"
-import { Action, Context, FrameworkError, Next, Outcome, Request, Response, Route, Router, RouterOptions } from "backendBoot"
+import { Action, Context, FrameworkError, Next, Outcome, Path, Request, Response, Route, RouteInfo, RouteMethods, Router, RouterOptions } from "backendBoot"
 import { application } from "./orderedService"
 
 func request(method: string, path: string, query: string) -> Request {
+    mut url = path
+    if query != "" { url = url + "?" + query; }
     return Request { method: method, path: path, query: query, headers: [], body: "",
         bodyBytes: bytes.fromString(""), multipartParts: [], multipartError: null,
-        remoteAddress: "127.0.0.1", isSecure: false }
+        remoteAddress: "127.0.0.1", isSecure: false, url: url, rawHeaders: [] }
 }
 async func check(app: Router, path: string, expected: string) -> bool {
     let response = await app.handle(request("GET", path, ""))
@@ -20,6 +22,12 @@ async func check(app: Router, path: string, expected: string) -> bool {
 func header(response: Response, name: string) -> string {
     for field in response.headers { if field.name == name { return field.value; } }
     return ""
+}
+func pathIs(route: RouteInfo, expected: string) -> bool {
+    match route.path {
+        Path::Pattern(path) => { return path == expected; },
+        _ => { return false; },
+    }
 }
 async func exact(_context: Context, _next: Next) -> Outcome {
     return Outcome::Respond(Response { status: 200, body: "exact", headers: [], filePath: "", removeFileAfterOpen: false })
@@ -88,6 +96,36 @@ async func main() -> int {
     if !await check(local, "/local", "exact") { return 25; }
     if !await check(app, "/nested-app/child/x", "nested-child|none|none|nested-child|nested-child") { return 26; }
     if !await check(app, "/health", "health") { return 27; }
+    let inspect: Router = boot.createRouter()
+    let _ = inspect.route("/empty")
+    let methodRoute = inspect.route("/methods")
+    let _ = methodRoute.all(exact).get(exact).get(exact)
+    let headRoute = inspect.route("/head")
+    let _ = headRoute.head(exact).get(exact)
+    let _ = inspect.at("/middleware", exact)
+    let child: Router = boot.createRouter().get("/child", exact)
+    let _ = inspect.mountPath(Path::Alternatives([Path::Pattern("/mounted"), Path::Pattern("/alternative")]), child)
+    let listed = inspect.listRoutes()
+    if listed.length != 5 || !pathIs(listed[0], "/empty") || !pathIs(listed[1], "/methods") || !pathIs(listed[2], "/head") || !pathIs(listed[3], "/mounted") || !pathIs(listed[4], "/alternative") { return 28; }
+    match listed[0].methods { RouteMethods::Methods(methods) => { if methods.length != 0 { return 29; } }, _ => { return 30; } }
+    match listed[1].methods {
+        RouteMethods::Methods(methods) => {
+            if methods.length != 3 || methods[0] != "*" || methods[1] != "GET" || methods[2] != "HEAD" { return 31; }
+        },
+        _ => { return 32; },
+    }
+    match listed[2].methods {
+        RouteMethods::Methods(methods) => {
+            if methods.length != 2 || methods[0] != "HEAD" || methods[1] != "GET" { return 33; }
+        },
+        _ => { return 34; },
+    }
+    match listed[3].methods { RouteMethods::NotApplicable => {}, _ => { return 35; } }
+    let mountedState = listed[3].router()
+    if mountedState == null { return 36; }
+    let mounted: Router = Router { state: mountedState ?? child.state }
+    let childRoutes = mounted.listRoutes()
+    if childRoutes.length != 1 || !pathIs(childRoutes[0], "/child") { return 37; }
     io.print("ORDERED_PACKAGE_CONTRACT_PASS")
     return 0
 }
