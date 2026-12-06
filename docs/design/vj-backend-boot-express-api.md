@@ -112,8 +112,11 @@ connection instead of replacing bytes already sent.
 `writeHead`, `flushHeaders`, `write` / `writeBytes`, `endBody` / `endBytes`, and
 `sendBytes` cover streaming and binary responses. `writeInformation(status, headers)`
 sends a 1xx response before final headers; `writeContinue`, `writeProcessing`, and
-`writeEarlyHints` provide the Node-named helpers. A false write result indicates
-backpressure; accepted bytes remain queued. An unfinished response
+`writeEarlyHints` provide the Node-named helpers and return no value, matching
+Node's helper methods. `addTrailers(headers)` replaces the pending response
+trailers and writes them after the final chunk when the response uses chunked
+encoding. The generic informational method returns a boolean indicating writable
+state; accepted bytes remain queued. An unfinished response
 remains open after the handler returns and is still subject to client abort and
 server shutdown deadlines.
 

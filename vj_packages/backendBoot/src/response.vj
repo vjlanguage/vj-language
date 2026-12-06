@@ -550,21 +550,27 @@ impl ResponseDraft {
         return http.liveWriteInformation(liveHandle(self), code, fields)
     }
 
-    func writeContinue() -> bool {
-        return self.writeInformation(100, [])
+    func writeContinue() -> void {
+        self.writeInformation(100, [])
     }
 
-    func writeProcessing() -> bool {
-        return self.writeInformation(102, [])
+    func writeProcessing() -> void {
+        self.writeInformation(102, [])
     }
 
-    func writeEarlyHints(fields: [Header]) -> bool {
+    func writeEarlyHints(fields: [Header]) -> void {
         mut includesLink = false
         for field in fields {
             if field.name == "link" { includesLink = true; }
         }
-        if !includesLink { return false; }
-        return self.writeInformation(103, fields)
+        if !includesLink { return; }
+        self.writeInformation(103, fields)
+    }
+
+    func addTrailers(fields: [Header]) -> void {
+        if !http.liveAddTrailers(liveHandle(self), fields) {
+            throw "Response is no longer writable"
+        }
     }
 
     func flushHeaders() -> ResponseDraft {

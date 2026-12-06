@@ -18,6 +18,38 @@ def open_exchange(port, path):
     return conn
 
 
+def raw_exchange(port, path):
+    with open_exchange(port, path) as conn:
+        received = bytearray()
+        while block := conn.recv(4096):
+            received.extend(block)
+    return bytes(received)
+
+
+def parse_chunked_body(body):
+    payload = bytearray()
+    trailer_fields = []
+    offset = 0
+    while True:
+        line_end = body.find(b"\r\n", offset)
+        assert line_end >= 0, body
+        chunk_size = int(body[offset:line_end].split(b";", 1)[0], 16)
+        offset = line_end + 2
+        if chunk_size == 0:
+            while True:
+                line_end = body.find(b"\r\n", offset)
+                assert line_end >= 0, body
+                field = body[offset:line_end]
+                offset = line_end + 2
+                if not field:
+                    assert offset == len(body), body
+                    return bytes(payload), trailer_fields
+                trailer_fields.append(field)
+        assert body[offset + chunk_size:offset + chunk_size + 2] == b"\r\n", body
+        payload.extend(body[offset:offset + chunk_size])
+        offset += chunk_size + 2
+
+
 def until(conn, marker):
     received = bytearray()
     while marker not in received:
@@ -47,7 +79,7 @@ def request(port, path, payload=None, slow=False, method=None, headers=None):
         conn.close()
 
 
-def check(port, small, file_data):
+def check(port, small, file_data, raw_wire_hex=None):
     status, headers, body = request(port, "/mounted/chunks")
     assert (status, headers.get("x-mode"), headers.get("x-staged"), headers.get("transfer-encoding"), body) == (
         201, "chunks", "ready", "chunked", b"firstsecondlast")
@@ -61,6 +93,50 @@ def check(port, small, file_data):
     assert statuses == [103, 102, 100, 110, 200], information
     assert b"link: </app.css>; rel=preload; as=style\r\n" in information.lower(), information
     assert b"x-progress: 50%\r\n" in information.lower(), information
+    trailers = raw_exchange(port, "/trailers")
+    if raw_wire_hex is not None:
+        raw_wire_hex["/trailers"] = trailers.hex()
+    trailer_head, separator, trailer_body = trailers.partition(b"\r\n\r\n")
+    assert separator and b"transfer-encoding: chunked" in trailer_head.lower(), trailers
+    trailer_payload, trailer_fields = parse_chunked_body(trailer_body)
+    assert trailer_payload == b"firstlast", trailers
+    assert trailer_fields == [b"X-Checksum: done", b"X-Repeat: one", b"X-Repeat: two"], trailers
+    assert b"x-stale" not in trailer_body.lower(), trailers
+    direct_trailers = raw_exchange(port, "/trailers-direct")
+    if raw_wire_hex is not None:
+        raw_wire_hex["/trailers-direct"] = direct_trailers.hex()
+    direct_head, separator, direct_body = direct_trailers.partition(b"\r\n\r\n")
+    assert separator and b"content-length: 4" in direct_head.lower(), direct_trailers
+    assert b"transfer-encoding: chunked" not in direct_head.lower(), direct_trailers
+    assert b"x-trailer" not in direct_trailers.lower() and direct_body == b"body", direct_trailers
+    declared_trailers = raw_exchange(port, "/trailers-declared-direct")
+    if raw_wire_hex is not None:
+        raw_wire_hex["/trailers-declared-direct"] = declared_trailers.hex()
+    declared_head, separator, declared_body = declared_trailers.partition(b"\r\n\r\n")
+    assert separator and b"trailer: X-Trailer\r\n" in declared_head, declared_trailers
+    assert b"transfer-encoding: chunked" in declared_head.lower(), declared_trailers
+    declared_payload, declared_fields = parse_chunked_body(declared_body)
+    assert declared_payload == b"body" and declared_fields == [b"X-Trailer: declared"], declared_trailers
+    reset_trailers = raw_exchange(port, "/trailers-205")
+    if raw_wire_hex is not None:
+        raw_wire_hex["/trailers-205"] = reset_trailers.hex()
+    reset_head, separator, reset_body = reset_trailers.partition(b"\r\n\r\n")
+    assert separator and reset_head.startswith(b"HTTP/1.1 205 Reset Content\r\n"), reset_trailers
+    assert b"transfer-encoding: chunked" in reset_head.lower(), reset_trailers
+    reset_payload, reset_fields = parse_chunked_body(reset_body)
+    assert reset_payload == b"body" and reset_fields == [b"X-Trailer: reset"], reset_trailers
+    no_content_status, _, no_content_body = request(port, "/trailers-no-content")
+    assert (no_content_status, no_content_body) == (500, b"invalid trailer framing")
+    head_status, _, head_body = request(port, "/trailers-head", method="HEAD")
+    assert (head_status, head_body) == (500, b"")
+    framing_status, _, framing_body = request(port, "/trailers-declared-fixed")
+    assert (framing_status, framing_body) == (500, b"invalid trailer framing")
+    fixed_trailers = raw_exchange(port, "/trailers-content-length")
+    if raw_wire_hex is not None:
+        raw_wire_hex["/trailers-content-length"] = fixed_trailers.hex()
+    fixed_head, separator, fixed_body = fixed_trailers.partition(b"\r\n\r\n")
+    assert separator and b"content-length: 10" in fixed_head.lower(), fixed_trailers
+    assert b"x-discard" not in fixed_trailers.lower() and fixed_body == b"fixed-body", fixed_trailers
     with open_exchange(port, "/early-hints-without-link") as conn:
         without_link = until(conn, b"done")
     assert [int(value) for value in re.findall(rb"HTTP/1\.1 (\d{3}) ", without_link)] == [200], without_link
@@ -143,7 +219,7 @@ def check(port, small, file_data):
     return {"binaryEtag": binary_etag, "callbacks": [line.decode() for line in lines],
             "drainedUnfinished": True, "informationalStatuses": statuses,
             "earlyHintsWithoutLink": False, "earlyHintsUppercaseLink": False,
-            "expectContinue": True}
+            "expectContinue": True, "responseTrailers": True}
 
 
 @contextmanager
@@ -181,7 +257,9 @@ def main():
     parser.add_argument("runtime", type=Path)
     parser.add_argument("oracle_dependencies", type=Path)
     parser.add_argument("evidence", type=Path)
-    parser.add_argument("--program", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--program", action="store_true")
+    modes.add_argument("--native", action="store_true")
     args = parser.parse_args()
     root = args.evidence.resolve()
     root.mkdir(parents=True, exist_ok=False)
@@ -200,19 +278,29 @@ def main():
                VJ_LIVE_TEST_LARGE_FILE=str(large_path))
     runtime = str(args.runtime.resolve())
     source = fixtures / "liveService.vj"
-    results = {}
+    results = {"mode": "native" if args.native else "checked" if args.program else "source"}
+    raw_wire_hex = {"express": {}, "backendBoot": {}}
     try:
         oracle = ["node", str(fixtures / "liveReference.cjs"), str(args.oracle_dependencies.resolve())]
         with listener(oracle, env, root / "express.log") as port:
-            results["express"] = check(port, small, file_data)
-        if args.program:
+            results["express"] = check(port, small, file_data, raw_wire_hex["express"])
+        if args.native:
+            entry = root / "liveService.native"
+            with (root / "native-build.log").open("w") as out:
+                subprocess.run([runtime, "build", str(source), "--no-env", "--emit", "executable",
+                                "-o", str(entry)], env=env, stdout=out, stderr=subprocess.STDOUT,
+                               check=True, timeout=120)
+            command = [str(entry)]
+        elif args.program:
             entry = root / "liveService.vjp"
             with (root / "build.log").open("w") as out:
                 subprocess.run([runtime, "build", "--no-env", str(source), "-o", str(entry)],
                                env=env, stdout=out, stderr=subprocess.STDOUT, check=True, timeout=60)
+            command = [runtime, "run", "--no-env", str(entry)]
         else:
             entry = source
-        with listener([runtime, "run", "--no-env", str(entry)], env, root / "backendBoot.log") as port:
+            command = [runtime, "run", "--no-env", str(entry)]
+        with listener(command, env, root / "backendBoot.log") as port:
             connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
             try:
                 connection.request("GET", "/invalid-length")
@@ -223,12 +311,13 @@ def main():
                 results["nativePolicy"] = {"invalidLengthStatus": rejected.status, "completed": True}
             finally:
                 connection.close()
-            results["backendBoot"] = check(port, small, file_data)
+            results["backendBoot"] = check(port, small, file_data, raw_wire_hex["backendBoot"])
         assert results["backendBoot"] == results["express"], results
     except Exception as error:
         results["failure"] = repr(error)
         raise
     finally:
+        results["rawWireHex"] = raw_wire_hex
         (root / "results.json").write_text(json.dumps(results, indent=2) + "\n")
         for product in (small_path, file_path, large_path):
             product.unlink()

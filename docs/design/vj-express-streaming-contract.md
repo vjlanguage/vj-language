@@ -21,8 +21,17 @@ IncomingMessage streams or socket objects.
 
 `std.http` exposes `liveWriteHead`, `liveWrite`, `liveEnd`, `liveHeadersSent`,
 `liveDestroy`, `liveSendFile`, known-length `liveSend`, and
-`liveWriteInformation`. Informational responses do not commit final response
-headers or prevent a later final response. A false write result indicates
+`liveWriteInformation` and `liveAddTrailers`. Informational responses do not commit
+final response headers or prevent a later final response. Response trailers are
+written in the terminal chunk when the response uses chunked encoding; repeated
+calls replace the pending trailer fields. A direct `end(body)` infers
+`Content-Length` and omits pending trailers unless a `Trailer` header is
+present; the declared header selects chunked framing. An explicit
+`Content-Length` keeps fixed framing and omits pending trailers. A declared
+`Trailer` header cannot be combined with an explicit `Content-Length`, status
+204/304, or a HEAD response without explicit chunked framing. Node leaves 205
+body-capable for direct `end()` calls; Express `send()` applies its 205 empty-body
+rule before reaching the transport. A false write result indicates
 backpressure and does not mean queued bytes were discarded. Bytes carry binary
 payloads. Invalid host input returns an error so uncommitted failures reach error
 middleware.

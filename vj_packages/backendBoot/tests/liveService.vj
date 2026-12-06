@@ -48,20 +48,90 @@ async func headersOnly(context: Context, _next: Next) -> Outcome {
 }
 async func informational(context: Context, _next: Next) -> Outcome {
     let draft = response(context)
-    let _ = draft.writeEarlyHints([Header { name: "link", value: "</app.css>; rel=preload; as=style" }])
-    let _ = draft.writeProcessing()
-    let _ = draft.writeContinue()
+    draft.writeEarlyHints([Header { name: "link", value: "</app.css>; rel=preload; as=style" }])
+    draft.writeProcessing()
+    draft.writeContinue()
     let _ = draft.writeInformation(110, [Header { name: "x-progress", value: "50%" }])
     return draft.send("done")
 }
+async func trailers(context: Context, _next: Next) -> Outcome {
+    let draft = response(context)
+    draft.addTrailers([Header { name: "X-Stale", value: "before" }])
+    let _ = draft.write("first")
+    draft.addTrailers([
+        Header { name: "X-Checksum", value: "done" },
+        Header { name: "X-Repeat", value: "one" },
+        Header { name: "X-Repeat", value: "two" },
+    ])
+    return draft.endBody("last")
+}
+async func trailersDirect(context: Context, _next: Next) -> Outcome {
+    let draft = response(context)
+    draft.addTrailers([Header { name: "X-Trailer", value: "direct" }])
+    return draft.endBody("body")
+}
+async func trailersDeclaredDirect(context: Context, _next: Next) -> Outcome {
+    let draft = response(context).writeHead(200, [Header { name: "Trailer", value: "X-Trailer" }])
+    draft.addTrailers([Header { name: "X-Trailer", value: "declared" }])
+    return draft.endBody("body")
+}
+async func trailers205(context: Context, _next: Next) -> Outcome {
+    let draft = response(context).writeHead(205, [Header { name: "Trailer", value: "X-Trailer" }])
+    draft.addTrailers([Header { name: "X-Trailer", value: "reset" }])
+    return draft.endBody("body")
+}
+async func trailersNoContent(context: Context, _next: Next) -> Outcome {
+    let draft = response(context)
+    mut rejected = false
+    try {
+        let _ = draft.writeHead(204, [Header { name: "Trailer", value: "X-Trailer" }])
+    } catch (_reason: string) {
+        rejected = true
+    }
+    if !rejected { return draft.end() }
+    return draft.remove("Trailer").status(500).send("invalid trailer framing")
+}
+async func trailersHead(context: Context, _next: Next) -> Outcome {
+    let draft = response(context)
+    mut rejected = false
+    try {
+        let _ = draft.writeHead(200, [Header { name: "Trailer", value: "X-Trailer" }])
+    } catch (_reason: string) {
+        rejected = true
+    }
+    if !rejected { return draft.endBody("body") }
+    return draft.remove("Trailer").status(500).send("invalid trailer framing")
+}
+async func trailersDeclaredFixed(context: Context, _next: Next) -> Outcome {
+    let draft = response(context)
+    mut rejected = false
+    try {
+        let _ = draft.writeHead(200, [
+            Header { name: "Trailer", value: "X-Trailer" },
+            Header { name: "Content-Length", value: "4" },
+        ])
+    } catch (_reason: string) {
+        rejected = true
+    }
+    if !rejected {
+        draft.addTrailers([Header { name: "X-Trailer", value: "declared" }])
+        return draft.endBody("body")
+    }
+    return draft.remove("Trailer").remove("Content-Length").status(500).send("invalid trailer framing")
+}
+async func trailersContentLength(context: Context, _next: Next) -> Outcome {
+    let draft = response(context).set("Content-Length", "10")
+    draft.addTrailers([Header { name: "X-Discard", value: "fixed-length" }])
+    return draft.endBody("fixed-body")
+}
 async func earlyHintsWithoutLink(context: Context, _next: Next) -> Outcome {
     let draft = response(context)
-    let _ = draft.writeEarlyHints([Header { name: "x-trace-id", value: "trace-1" }])
+    draft.writeEarlyHints([Header { name: "x-trace-id", value: "trace-1" }])
     return draft.send("done")
 }
 async func earlyHintsUppercaseLink(context: Context, _next: Next) -> Outcome {
     let draft = response(context)
-    let _ = draft.writeEarlyHints([Header { name: "Link", value: "</upper.css>; rel=preload; as=style" }])
+    draft.writeEarlyHints([Header { name: "Link", value: "</upper.css>; rel=preload; as=style" }])
     return draft.send("done")
 }
 async func fixed(context: Context, _next: Next) -> Outcome {
@@ -97,6 +167,13 @@ async func main() -> void {
     let _ = app.get("/late", lateError).get("/sent", sentThenError).get("/unfinished", unfinished).get("/failed", failed)
     let _ = app.get("/invalid-length", invalidLength)
     let _ = app.get("/headers-only", headersOnly).get("/information", informational)
+        .get("/trailers", trailers).get("/trailers-direct", trailersDirect)
+        .get("/trailers-declared-direct", trailersDeclaredDirect)
+        .get("/trailers-205", trailers205)
+        .get("/trailers-no-content", trailersNoContent)
+        .get("/trailers-head", trailersHead)
+        .get("/trailers-declared-fixed", trailersDeclaredFixed)
+        .get("/trailers-content-length", trailersContentLength)
         .get("/early-hints-without-link", earlyHintsWithoutLink)
         .get("/early-hints-uppercase-link", earlyHintsUppercaseLink).get("/fixed", fixed)
     let _ = app.post("/binary", binary).post("/binary-chunk", binary)

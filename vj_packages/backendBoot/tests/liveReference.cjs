@@ -40,6 +40,63 @@ app.get('/information', (_req, res) => {
   res.writeInformation(110, { 'x-progress': '50%' });
   res.end('done');
 });
+app.get('/trailers', (_req, res) => {
+  res.addTrailers({ 'X-Stale': 'before' });
+  res.write('first');
+  res.addTrailers([['X-Checksum', 'done'], ['X-Repeat', 'one'], ['X-Repeat', 'two']]);
+  res.end('last');
+});
+app.get('/trailers-direct', (_req, res) => {
+  res.addTrailers({ 'X-Trailer': 'direct' });
+  res.end('body');
+});
+app.get('/trailers-declared-direct', (_req, res) => {
+  res.writeHead(200, { Trailer: 'X-Trailer' });
+  res.addTrailers({ 'X-Trailer': 'declared' });
+  res.end('body');
+});
+app.get('/trailers-205', (_req, res) => {
+  res.writeHead(205, { Trailer: 'X-Trailer' });
+  res.addTrailers({ 'X-Trailer': 'reset' });
+  res.end('body');
+});
+app.get('/trailers-no-content', (_req, res) => {
+  try {
+    res.writeHead(204, { Trailer: 'X-Trailer' });
+  } catch (_error) {
+    res.removeHeader('Trailer');
+    res.status(500).send('invalid trailer framing');
+    return;
+  }
+  res.end();
+});
+app.get('/trailers-head', (_req, res) => {
+  try {
+    res.writeHead(200, { Trailer: 'X-Trailer' });
+  } catch (_error) {
+    res.removeHeader('Trailer');
+    res.status(500).send('invalid trailer framing');
+    return;
+  }
+  res.end('body');
+});
+app.get('/trailers-declared-fixed', (_req, res) => {
+  try {
+    res.writeHead(200, { Trailer: 'X-Trailer', 'Content-Length': '4' });
+  } catch (_error) {
+    res.removeHeader('Trailer');
+    res.removeHeader('Content-Length');
+    res.status(500).send('invalid trailer framing');
+    return;
+  }
+  res.addTrailers({ 'X-Trailer': 'declared' });
+  res.end('body');
+});
+app.get('/trailers-content-length', (_req, res) => {
+  res.writeHead(200, { 'Content-Length': '10' });
+  res.addTrailers({ 'X-Discard': 'fixed-length' });
+  res.end('fixed-body');
+});
 app.get('/early-hints-without-link', (_req, res) => {
   res.writeEarlyHints({ 'x-trace-id': 'trace-1' });
   res.end('done');
