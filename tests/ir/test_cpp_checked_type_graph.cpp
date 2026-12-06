@@ -1081,13 +1081,14 @@ static void test_host_nominal_shapes() {
     using namespace vj::engine::cpp;
     using T = VJCompilerHostType;
     std::string error;
-    std::vector<CheckedTypeNode> nodes(11);
+    std::vector<CheckedTypeNode> nodes(12);
     nodes[0].kind = IR_TYPE_I1; nodes[1].kind = IR_TYPE_I64;
     nodes[2].kind = IR_TYPE_STRING; nodes[3].kind = IR_TYPE_VOID; nodes[4].kind = IR_TYPE_F64;
     nodes[5].kind = IR_TYPE_NULLABLE; nodes[5].children = {1};
+    nodes[11].kind = IR_TYPE_NULLABLE; nodes[11].children = {1};
     nodes[6].kind = IR_TYPE_STRUCT; nodes[6].name = "FileMetadata";
-    nodes[6].children = {0, 0, 1, 5};
-    nodes[6].field_names = {"isFile", "isDirectory", "length", "modifiedUnixSeconds"};
+    nodes[6].children = {0, 0, 1, 5, 11};
+    nodes[6].field_names = {"isFile", "isDirectory", "length", "modifiedUnixSeconds", "modifiedUnixMilliseconds"};
     nodes[7].kind = IR_TYPE_STRUCT; nodes[7].name = "JsonValue"; nodes[7].is_variant = true;
     nodes[7].children = {3, 0, 1, 4, 2, 8, 9};
     nodes[7].field_names = {"Null", "Bool", "Integer", "Float", "String", "Array", "Object"};
@@ -3469,10 +3470,10 @@ static void test_direct_checked_filesystem_binding() {
         moved.checked_types(), moved.aggregate_layouts(), UINT32_MAX, error));
     assert(!vj::engine::cpp::FilesystemHost::create_checked(moved.values(), "",
         moved.checked_types(), moved.aggregate_layouts(), node, error));
-    const auto binding = vj::engine::cpp::CheckedHostRecordBinding<4>::bind_node(*node,
+    const auto binding = vj::engine::cpp::CheckedHostRecordBinding<5>::bind_node(*node,
         moved.checked_types(), moved.aggregate_layouts(), moved.values(),
-        {"isFile", "isDirectory", "length", "modifiedUnixSeconds"},
-        {IR_TYPE_I1, IR_TYPE_I1, IR_TYPE_I64, IR_TYPE_NULLABLE}, error); assert(binding);
+        {"isFile", "isDirectory", "length", "modifiedUnixSeconds", "modifiedUnixMilliseconds"},
+        {IR_TYPE_I1, IR_TYPE_I1, IR_TYPE_I64, IR_TYPE_NULLABLE, IR_TYPE_NULLABLE}, error); assert(binding);
     const auto path = moved.values().make_string("engine/stdlib/std/fsTypes.vj", error); assert(path);
     VjValue metadata{};
     assert(host->call(VJCompilerHostIdentity::FsMetadata, binding->layout, std::span(&*path, 1), metadata, error) == VJ_STATUS_OK);
@@ -3482,6 +3483,10 @@ static void test_direct_checked_filesystem_binding() {
     assert(is_file && is_file->tag == VJ_VALUE_BOOL && is_file->payload == 1);
     assert(length && length->tag == VJ_VALUE_INT && length->payload == std::filesystem::file_size("engine/stdlib/std/fsTypes.vj"));
     const auto timestamp = moved.values().inspect_record_field(metadata, binding->layout, binding->fields[3], error); assert(timestamp);
+    const auto timestamp_milliseconds = moved.values().inspect_record_field(metadata, binding->layout, binding->fields[4], error); assert(timestamp_milliseconds);
+    const auto seconds_value = moved.values().optional_scalar_value(vj::engine::cpp::ValueKind::Int, *timestamp, error); assert(seconds_value);
+    const auto milliseconds_value = moved.values().optional_scalar_value(vj::engine::cpp::ValueKind::Int, *timestamp_milliseconds, error); assert(milliseconds_value);
+    assert(milliseconds_value->payload / 1000 == seconds_value->payload);
     auto view = moved.closure_view(); char diagnostics[1024]{};
     auto* compiled = vj_cpp_typed_slot_program_compile_v2(&view, diagnostics, sizeof(diagnostics)); assert(compiled);
     VjValue returned{};

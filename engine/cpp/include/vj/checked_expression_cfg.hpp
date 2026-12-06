@@ -1687,8 +1687,7 @@ private:
         if (resolved->nullable && (inner->kind == TypeKind::TYPE_INT || inner->kind == TypeKind::TYPE_BOOL ||
                 inner->kind == TypeKind::TYPE_STRING || inner->kind == TypeKind::TYPE_BYTES))
             return VJ_CPP_SCALAR_NULLABLE_HANDLE;
-        if (resolved->nullable && (inner->kind == TypeKind::TYPE_ARRAY ||
-                (inner->kind == TypeKind::TYPE_STRUCT && !inner->as.structure.enum_declaration)) &&
+        if (resolved->nullable && (inner->kind == TypeKind::TYPE_ARRAY || inner->kind == TypeKind::TYPE_STRUCT) &&
                 layouts_ && layouts_->contains(type))
             return VJ_CPP_SCALAR_NULLABLE_HANDLE;
         if (auto primitive = scalar(type)) return primitive;
@@ -1709,9 +1708,6 @@ private:
             case TypeKind::TYPE_STRING: return 4;
             case TypeKind::TYPE_BYTES: return 5;
             case TypeKind::TYPE_STRUCT:
-                if (resolved->type->as.structure.enum_declaration)
-                    return fail("direct CFG optional enum inner type is unsupported");
-                [[fallthrough]];
             case TypeKind::TYPE_ARRAY:
                 if (layouts_ && layouts_->contains(type) && layouts_->at(type) <= UINT32_MAX - 6)
                     return layouts_->at(type) + 6;

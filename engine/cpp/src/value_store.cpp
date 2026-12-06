@@ -789,6 +789,20 @@ std::optional<std::uint32_t> ValueStore::array_layout(VjValue array, std::string
     return entry->array_layout;
 }
 
+std::optional<std::uint32_t> ValueStore::aggregate_layout(VjValue value, std::string& error) const {
+    if (!impl_) {
+        set_error(error, "C++ value store has been moved from");
+        return std::nullopt;
+    }
+    const auto* entry = impl_->resolve(value, error);
+    if (!entry) return std::nullopt;
+    if (entry->kind == HeapKind::Array && entry->array_layout != 0) return entry->array_layout;
+    if (entry->kind == HeapKind::Record) return std::get<std::shared_ptr<RecordData>>(entry->data)->layout;
+    if (entry->kind == HeapKind::Variant) return std::get<VariantData>(entry->data).layout;
+    set_error(error, "C++ value has no checked aggregate layout");
+    return std::nullopt;
+}
+
 std::optional<VjValue> ValueStore::make_variant(std::uint32_t layout,
     std::int64_t tag, std::optional<VjValue> payload, std::string& error) {
     if (!impl_ || layout == 0 || layout > impl_->layouts.size() ||

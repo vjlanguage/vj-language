@@ -692,10 +692,6 @@ private:
             } else
                 accepted = transport->end(id,std::move(head),std::move(*chunk),detail);
         }
-        if (!detail.empty()) {
-            error = std::move(detail);
-            return false;
-        }
         if (accepted || (identity == I::HttpLiveWrite && detail.empty())) {
             if (!request->headers_sent) request->response_status = status;
             request->headers_sent = true;

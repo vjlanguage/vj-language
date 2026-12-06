@@ -4,6 +4,10 @@
 
 #include <array>
 #include <cstdint>
+#include <cerrno>
+#if !defined(_WIN32)
+#include <iconv.h>
+#endif
 #include <optional>
 #include <string>
 #include <string_view>
@@ -29,6 +33,54 @@ inline std::string decode_latin1_text(std::string_view bytes) {
     }
     return result;
 }
+
+#if !defined(_WIN32)
+inline std::optional<std::string> decode_iconv_text(std::string_view bytes,
+                                                    std::string_view charset) {
+    std::string source(charset);
+    iconv_t converter = iconv_open("UTF-8", source.c_str());
+    if (converter == reinterpret_cast<iconv_t>(-1)) return std::nullopt;
+    struct Close {
+        iconv_t converter;
+        ~Close() { iconv_close(converter); }
+    } close{converter};
+
+    std::string result;
+    std::array<char, 4096> chunk{};
+    auto* input = const_cast<char*>(bytes.data());
+    auto input_left = bytes.size();
+    while (input_left != 0) {
+        auto* output = chunk.data();
+        auto output_left = chunk.size();
+        const auto status = iconv(converter, &input, &input_left, &output, &output_left);
+        result.append(chunk.data(), chunk.size() - output_left);
+        if (status != static_cast<std::size_t>(-1)) continue;
+        if (errno == E2BIG) continue;
+        if (errno == EILSEQ) {
+            result.append("\xef\xbf\xbd");
+            ++input;
+            --input_left;
+            iconv(converter, nullptr, nullptr, nullptr, nullptr);
+            continue;
+        }
+        if (errno == EINVAL) {
+            result.append("\xef\xbf\xbd");
+            break;
+        }
+        return std::nullopt;
+    }
+    for (;;) {
+        auto* output = chunk.data();
+        auto output_left = chunk.size();
+        const auto status = iconv(converter, nullptr, nullptr, &output, &output_left);
+        result.append(chunk.data(), chunk.size() - output_left);
+        if (status != static_cast<std::size_t>(-1)) break;
+        if (errno != E2BIG) return std::nullopt;
+    }
+    if (result.starts_with("\xef\xbb\xbf")) result.erase(0, 3);
+    return result;
+}
+#endif
 
 // simdutf implements Unicode maximal-subpart replacement, matching the
 // WHATWG UTF-8 decoder. Keep BOM handling at this boundary because body text
@@ -71,7 +123,13 @@ inline std::optional<std::string> decodeEntityText(std::string_view bytes, std::
         normalized == "utf16be" || normalized == "ucs2" || normalized == "ucs2le";
     const bool latin1 = normalized == "latin1" || normalized == "iso88591" || normalized == "binary";
     const bool windows1252 = normalized == "windows1252" || normalized == "win1252" || normalized == "cp1252";
-    if (!utf16 && !latin1 && !windows1252) return std::nullopt;
+    if (!utf16 && !latin1 && !windows1252) {
+#if !defined(_WIN32)
+        return decode_iconv_text(bytes, charset);
+#else
+        return std::nullopt;
+#endif
+    }
     if (latin1) return decode_latin1_text(bytes);
 
     std::vector<char16_t> units;

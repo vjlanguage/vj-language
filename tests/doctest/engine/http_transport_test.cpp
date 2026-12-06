@@ -669,28 +669,37 @@ TEST_CASE("Buffered and live responses carry Node default status phrases") {
         for (const auto& [status, phrase] : std::vector<std::pair<unsigned, std::string>>{
                  {200, "OK"}, {404, "Not Found"}, {418, "I'm a Teapot"},
                  {600, "unknown"}, {999, "unknown"}}) {
+            CAPTURE(live);
+            CAPTURE(status);
             HostLoop loop;
             std::string error;
-            HttpTransport* owner = nullptr;
+            bool sent = false;
             HttpTransport transport(loop, [&](auto id, auto) {
                 if (live) {
-                    REQUIRE_UNARY(owner->end(id, {status, {{"Connection", "close"}}}, "body", error));
+                    sent = transport.on_response_complete(id, [](HttpTransportTerminal result) {
+                        CHECK(result == HttpTransportTerminal::completed);
+                    }) && transport.end(id, {status, {{"Connection", "close"}}}, "body", error);
                 } else {
-                    REQUIRE_UNARY(owner->respond(id, {status, {{"Connection", "close"}}, "body"}, error));
+                    sent = transport.respond(id, {status, {{"Connection", "close"}}, "body"}, error);
                 }
-                owner->close();
+                if (sent)
+                    transport.drain([] {});
+                else
+                    transport.close();
             }, [](auto) {});
-            owner = &transport;
             REQUIRE_UNARY(transport.listen("127.0.0.1", 0, 1024, error));
+            const auto port = transport.port();
             std::string response;
             std::thread client([&] {
-                const auto socket = connect_to(transport.port());
+                const auto socket = connect_to(port);
                 send_all(socket, "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
                 response = receive(socket);
                 ::close(socket);
             });
             transport.run();
             client.join();
+            INFO(error);
+            REQUIRE_UNARY(sent);
             CHECK_UNARY(response.starts_with("HTTP/1.1 " + std::to_string(status) + " " + phrase + "\r\n"));
         }
     }

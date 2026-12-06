@@ -187,6 +187,8 @@ public:
     [[nodiscard]] std::optional<std::vector<std::uint32_t>> register_record_layouts(
         std::span<const std::vector<ValueType>> layouts, std::string& error);
     [[nodiscard]] std::size_t aggregate_layout_count() const noexcept;
+    [[nodiscard]] std::optional<std::uint32_t> aggregate_layout(
+        VjValue value, std::string& error) const;
     [[nodiscard]] std::optional<ValueType> array_element_type(std::uint32_t layout) const noexcept;
     [[nodiscard]] bool array_layout_matches(std::uint32_t layout, ValueType element,
         std::optional<std::size_t> fixed_length = std::nullopt) const noexcept;

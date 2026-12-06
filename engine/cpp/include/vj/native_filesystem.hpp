@@ -26,7 +26,7 @@ enum class NativeFilesystemOperation {
 };
 struct NativeFileMetadata {
     bool is_file, is_directory;
-    std::int64_t length, modified_unix_seconds;
+    std::int64_t length, modified_unix_seconds, modified_unix_milliseconds;
 };
 // Detached native output only. No ValueStore, task, or source type enters here.
 using NativeFilesystemResult = std::variant<bool, std::string, NativeFileMetadata, std::error_code>;
@@ -161,8 +161,17 @@ inline NativeFilesystemResult native_filesystem_call(NativeFilesystemOperation o
         return true;
     case O::Metadata:
         if (status.st_size < 0) return std::make_error_code(std::errc::value_too_large);
+#if defined(__APPLE__)
         return NativeFileMetadata{bool(S_ISREG(status.st_mode)), bool(S_ISDIR(status.st_mode)),
-            static_cast<std::int64_t>(status.st_size), static_cast<std::int64_t>(status.st_mtime)};
+            static_cast<std::int64_t>(status.st_size), static_cast<std::int64_t>(status.st_mtime),
+            static_cast<std::int64_t>(status.st_mtimespec.tv_sec) * 1000 +
+                static_cast<std::int64_t>(status.st_mtimespec.tv_nsec / 1000000)};
+#else
+        return NativeFileMetadata{bool(S_ISREG(status.st_mode)), bool(S_ISDIR(status.st_mode)),
+            static_cast<std::int64_t>(status.st_size), static_cast<std::int64_t>(status.st_mtime),
+            static_cast<std::int64_t>(status.st_mtim.tv_sec) * 1000 +
+                static_cast<std::int64_t>(status.st_mtim.tv_nsec / 1000000)};
+#endif
     default: break;
     }
 #endif

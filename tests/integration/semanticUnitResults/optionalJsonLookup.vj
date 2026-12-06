@@ -1,0 +1,41 @@
+import io from "std.io"
+import { JsonValue } from "std.jsonValue"
+
+struct JsonScope { lookup: func(string) -> JsonValue? }
+
+func missingJson() -> JsonValue? {
+    return null
+}
+
+func lookupJson(key: string) -> JsonValue? {
+    if key == "text" { return JsonValue::String("named"); }
+    if key == "null" { return JsonValue::Null; }
+    return null
+}
+
+func jsonScope(text: string) -> JsonScope {
+    return JsonScope { lookup: (key: string) => {
+        if key == "missing" { return null; }
+        if key == "null" { return JsonValue::Null; }
+        return JsonValue::String(text)
+    } }
+}
+
+func describeJson(value: JsonValue?) -> string {
+    let present = value ?? JsonValue::String("missing")
+    return match present {
+        JsonValue::Null => "null",
+        JsonValue::String(text) => text,
+        _ => "unexpected"
+    }
+}
+
+func main() -> int {
+    let scope = jsonScope("closure")
+    io.print("OPTIONAL_JSON_" + describeJson(lookupJson("text")) + "_" +
+        describeJson(lookupJson("null")) + "_" + describeJson(lookupJson("missing")))
+    io.print("OPTIONAL_JSON_" + describeJson(scope.lookup("text")) + "_" +
+        describeJson(scope.lookup("null")) + "_" + describeJson(scope.lookup("missing")))
+    io.print("OPTIONAL_JSON_" + describeJson(missingJson()))
+    return 0
+}

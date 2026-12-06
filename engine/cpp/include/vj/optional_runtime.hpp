@@ -48,9 +48,7 @@ inline VjStatus call_optional_runtime(ValueStore& values, OptionalOperation oper
         } else if (inner_identity == 5) {
             if (!values.bytes_view(value, error)) return VJ_STATUS_FAILED;
         } else {
-            const auto expected = inner_identity - 6;
-            const auto layout = values.array_element_type(expected)
-                ? values.array_layout(value, error) : values.record_layout(value, error);
+            const auto layout = values.aggregate_layout(value, error);
             if (!layout) return VJ_STATUS_FAILED;
             if (*layout != inner_identity - 6)
                 return fail("C++ optional aggregate has a different checked layout");

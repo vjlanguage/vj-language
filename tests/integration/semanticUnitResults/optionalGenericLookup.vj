@@ -1,0 +1,36 @@
+import io from "std.io"
+
+struct Lookup<T> { value: T }
+struct EmptyLookup<T> {}
+struct LookupScope { lookup: func(string) -> Lookup<string>? }
+
+func lookupString(key: string) -> Lookup<string>? {
+    if key == "present" { return Lookup { value: "named" }; }
+    return null
+}
+
+func lookupScope(value: string) -> LookupScope {
+    return LookupScope { lookup: (key: string) => {
+        if key != "present" { return null; }
+        return Lookup { value: value }
+    } }
+}
+
+func lookupEmpty(key: string) -> EmptyLookup<string>? {
+    if key == "present" { return EmptyLookup {}; }
+    return null
+}
+
+func main() -> int {
+    let scope = lookupScope("closure")
+    let absent: Lookup<string> = Lookup { value: "missing" }
+    let named = lookupString("present") ?? absent
+    let closure = scope.lookup("present") ?? absent
+    let missingNamed = lookupString("absent") ?? absent
+    let missingClosure = scope.lookup("absent") ?? absent
+    if lookupEmpty("present") == null { return 1; }
+    if lookupEmpty("absent") != null { return 2; }
+    io.print("OPTIONAL_GENERIC_" + named.value + "_" + closure.value + "_" +
+        missingNamed.value + "_" + missingClosure.value)
+    return 0
+}

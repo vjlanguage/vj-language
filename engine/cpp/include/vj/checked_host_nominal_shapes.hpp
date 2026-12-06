@@ -86,7 +86,7 @@ template<class NominalMap>
         case T::HttpMultipartPart: valid = record(node, {{"fieldName", T::String}, {"fileName", T::NullableString},
             {"contentType", T::NullableString}, {"text", T::NullableString}, {"bytes", T::Bytes}}); break;
         case T::HttpResponse: valid = record(node, {{"status", T::Int}, {"headers", T::HttpHeader, true}, {"body", T::String}, {"filePath", T::String}, {"removeFileAfterOpen", T::Bool}}); break;
-        case T::FsMetadata: valid = record(node, {{"isFile", T::Bool}, {"isDirectory", T::Bool}, {"length", T::Int}, {"modifiedUnixSeconds", T::NullableInt}}); break;
+        case T::FsMetadata: valid = record(node, {{"isFile", T::Bool}, {"isDirectory", T::Bool}, {"length", T::Int}, {"modifiedUnixSeconds", T::NullableInt}, {"modifiedUnixMilliseconds", T::NullableInt}}); break;
         case T::HttpTransferResult: valid = record(node, {{"status", T::Int}, {"httpStatus", T::Int}, {"error", T::String}, {"headersSent", T::Bool}}); break;
         case T::HttpResponseHandle: case T::HttpServerHandle: case T::DbDatabase: case T::DbTransaction: case T::CryptoSigningKey: case T::CryptoVerificationKey:
             valid = record(node, {{"token", T::Int}}); break;

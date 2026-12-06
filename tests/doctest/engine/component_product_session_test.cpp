@@ -7334,7 +7334,8 @@ static void trace_compilation_cancellation_prevents_retired_publication() {
 }
 
 static std::shared_ptr<const CheckedComponentProgram> native_parameter_call_program(
-    bool with_host=false,bool twice=false,bool force_native_frame=false,bool write_parameter_local=false){
+    bool with_host=false,bool twice=false,bool force_native_frame=false,bool write_parameter_local=false,
+    bool verify_caller_original=false){
     std::string error;
     auto graph=CheckedTypeGraph::admit_owned({fixture::node(IR_TYPE_I64),
         fixture::node(IR_TYPE_FUNCTION,{0}),fixture::node(IR_TYPE_FUNCTION,{0,0})},{1,2},error);
@@ -7349,6 +7350,13 @@ static std::shared_ptr<const CheckedComponentProgram> native_parameter_call_prog
         {.opcode=VJ_CPP_OPCODE_CALL_DIRECT,.result=2,.result_type=VJ_CPP_SCALAR_INT,.left=1,.target_function=1,.call_argument_count=1}};
     caller.call_arguments={{0}};
     caller.blocks={{.instruction_count=3,.terminator={.kind=VJ_CPP_TERMINATOR_RETURN,.value=2,.result_type=VJ_CPP_SCALAR_INT}}};
+    if(verify_caller_original){
+        caller.descriptor.value_count=6;
+        caller.instructions.push_back({.opcode=VJ_CPP_OPCODE_INT_CONSTANT,.result=3,.result_type=VJ_CPP_SCALAR_INT,.immediate=-7});
+        caller.instructions.push_back({.opcode=VJ_CPP_OPCODE_ADD_INT,.result=4,.result_type=VJ_CPP_SCALAR_INT,.left=2,.right=0});
+        caller.instructions.push_back({.opcode=VJ_CPP_OPCODE_ADD_INT,.result=5,.result_type=VJ_CPP_SCALAR_INT,.left=4,.right=3});
+        caller.blocks[0].instruction_count=6;caller.blocks[0].terminator.value=5;
+    }
     if(twice){
         caller.descriptor.value_count=4;
         auto second=caller.instructions.back();second.result=3;
@@ -7376,8 +7384,9 @@ static std::shared_ptr<const CheckedComponentProgram> native_parameter_call_prog
     if(force_native_frame){
         // Keep this fixture outside the scalar-leaf inline path so the test
         // exercises the generation-owned native child-frame dispatch proof.
+        const auto first_spare_value=child.descriptor.value_count;
         child.descriptor.value_count=10;child.value_type_roots.resize(10,0);
-        for(std::uint32_t value=4;value<10;++value)
+        for(std::uint32_t value=first_spare_value;value<10;++value)
             child.instructions.push_back({.opcode=VJ_CPP_OPCODE_INT_CONSTANT,.result=value,
                 .result_type=VJ_CPP_SCALAR_INT,.immediate=static_cast<std::int64_t>(value)});
         child.blocks[0].instruction_count=static_cast<std::uint32_t>(child.instructions.size());
@@ -7715,7 +7724,7 @@ static void jit_partial_job_can_be_cancelled() {
 
 static void checked_entry_admits_safe_native_callee() {
     std::string error;
-    auto program=native_parameter_call_program(false,false,true);
+    auto program=native_parameter_call_program(false,false,true,true,true);
     auto runtime=ComponentJobRuntime::create(program,8,4096,error);REQUIRE_UNARY(runtime);
     const auto tiers=runtime->tiers();
     REQUIRE_UNARY(await_test_baseline(tiers,error));
@@ -7741,7 +7750,7 @@ static void checked_entry_admits_safe_native_callee() {
         }else REQUIRE_UNARY(step->boundary->action==ComponentJobFrames::Action::Continue);
     }
     REQUIRE_UNARY(finished && submitted->synchronous_result &&
-        submitted->synchronous_result->size()==1 && submitted->synchronous_result->at(0)==42);
+        submitted->synchronous_result->size()==1 && submitted->synchronous_result->at(0)==36);
     REQUIRE_UNARY(scheduler.shutdown(error));
     profile.close();REQUIRE_UNARY(std::fseek(file.get(),0,SEEK_SET)==0);
     std::string report;char buffer[4096];
@@ -7754,18 +7763,17 @@ static void checked_entry_admits_safe_native_callee() {
     REQUIRE_UNARY(std::sscanf(report.c_str()+borrowed_slots,
         "\"nativeParameterBorrowedSlots\":%llu",&borrowed_count)==1 && borrowed_count >= 2);
     REQUIRE_UNARY(report.find("\"nativeDirectEligibilityRejects\":{}")!=std::string::npos);
-    std::cout<<"checked entry publishes one safe native callee proof; checked fallback remains available\n";
+    std::cout<<"checked entry runs a mutating native callee and preserves the caller's original argument\n";
 }
-static void borrowed_parameter_candidate_rejects_local_mutation(){
+static void borrowed_parameter_candidate_accepts_local_mutation(){
     std::string error;auto program=native_parameter_call_program(false,false,false,true);
     REQUIRE_UNARY(program->ensure_function_plan(0,error) && program->ensure_function_plan(1,error));
     REQUIRE_UNARY(program->ensure_call_site(0,2,error));
     const auto plan=program->native_call_plan(0,2,error);
-    REQUIRE_UNARY(plan && !plan->borrowed_parameter_candidate);
-    REQUIRE_UNARY(!plan->parameter_moves.empty());
+    REQUIRE_UNARY(plan && plan->borrowed_parameter_candidate);
     REQUIRE_UNARY(std::all_of(plan->parameter_moves.begin(), plan->parameter_moves.end(),
         [](const auto& move) { return move.reference_leaf_map_complete && move.reference_leaf_count == 0; }));
-    std::cout<<"borrowed parameter admission rejects STORE_LOCAL to the aliased parameter slot\n";
+    std::cout<<"borrowed parameter admission permits STORE_LOCAL with detach-on-write\n";
 }
 static void call_site_allocation_failure_is_retained() {
     std::string error;
@@ -17323,8 +17331,8 @@ TEST_CASE("native_borrowed_reference_parameter_survives_call") {
     native_borrowed_reference_parameter_survives_call();
 }
 
-TEST_CASE("borrowed_parameter_candidate_rejects_local_mutation") {
-    borrowed_parameter_candidate_rejects_local_mutation();
+TEST_CASE("borrowed_parameter_candidate_accepts_local_mutation") {
+    borrowed_parameter_candidate_accepts_local_mutation();
 }
 
 TEST_CASE("call_site_allocation_failure_is_retained") {

@@ -11,13 +11,13 @@ public:
         const IRModule& module, const CheckedTypeGraph& graph,
         const CheckedAggregateLayouts& layouts, bool needs_metadata, std::string& error) {
         error.clear();
-        std::optional<CheckedHostRecordBinding<4>> metadata;
+        std::optional<CheckedHostRecordBinding<5>> metadata;
         if (needs_metadata) {
             const auto* anchor = checked_host_nominal_anchor(module, VJCompilerHostType::FsMetadata, error);
             if (!anchor) return std::nullopt;
-            metadata = CheckedHostRecordBinding<4>::bind(*anchor, graph, layouts, values,
-                {"isFile", "isDirectory", "length", "modifiedUnixSeconds"},
-                {IR_TYPE_I1, IR_TYPE_I1, IR_TYPE_I64, IR_TYPE_NULLABLE}, error);
+            metadata = CheckedHostRecordBinding<5>::bind(*anchor, graph, layouts, values,
+                {"isFile", "isDirectory", "length", "modifiedUnixSeconds", "modifiedUnixMilliseconds"},
+                {IR_TYPE_I1, IR_TYPE_I1, IR_TYPE_I64, IR_TYPE_NULLABLE, IR_TYPE_NULLABLE}, error);
             if (!metadata) return std::nullopt;
         }
         return create_bound(values, entry, graph, std::move(metadata), error);
@@ -28,16 +28,16 @@ public:
         const CheckedTypeGraph& graph, const CheckedAggregateLayouts& layouts,
         std::optional<uint32_t> metadata_node, std::string& error) {
         error.clear();
-        std::optional<CheckedHostRecordBinding<4>> metadata;
+        std::optional<CheckedHostRecordBinding<5>> metadata;
         if (metadata_node) {
-            metadata = CheckedHostRecordBinding<4>::bind_node(*metadata_node, graph, layouts, values,
-                {"isFile", "isDirectory", "length", "modifiedUnixSeconds"},
-                {IR_TYPE_I1, IR_TYPE_I1, IR_TYPE_I64, IR_TYPE_NULLABLE}, error);
+            metadata = CheckedHostRecordBinding<5>::bind_node(*metadata_node, graph, layouts, values,
+                {"isFile", "isDirectory", "length", "modifiedUnixSeconds", "modifiedUnixMilliseconds"},
+                {IR_TYPE_I1, IR_TYPE_I1, IR_TYPE_I64, IR_TYPE_NULLABLE, IR_TYPE_NULLABLE}, error);
             if (!metadata) return std::nullopt;
         }
         return create_bound(values, entry, graph, std::move(metadata), error);
     }
-    using MetadataBinding = CheckedHostRecordBinding<4>;
+    using MetadataBinding = CheckedHostRecordBinding<5>;
     [[nodiscard]] std::optional<std::uint32_t> metadata_layout() const noexcept {
         return metadata_ ? std::optional<std::uint32_t>(metadata_->layout) : std::nullopt;
     }
@@ -45,8 +45,8 @@ public:
         const SessionAggregateLayouts& owner, const SessionAggregateLayouts::Prepared& layouts,
         std::uint32_t node, std::string& error) {
         auto result = MetadataBinding::bind_prepared_node(node, graph, owner, layouts,
-            {"isFile", "isDirectory", "length", "modifiedUnixSeconds"},
-            {IR_TYPE_I1, IR_TYPE_I1, IR_TYPE_I64, IR_TYPE_NULLABLE}, error);
+            {"isFile", "isDirectory", "length", "modifiedUnixSeconds", "modifiedUnixMilliseconds"},
+            {IR_TYPE_I1, IR_TYPE_I1, IR_TYPE_I64, IR_TYPE_NULLABLE, IR_TYPE_NULLABLE}, error);
         if (!result || !valid_metadata(graph, *result, error)) return std::nullopt;
         return result;
     }
@@ -56,15 +56,17 @@ private:
     static bool valid_metadata(const CheckedTypeGraph& graph, const MetadataBinding& metadata,
         std::string& error) {
         const auto nodes = graph.nodes();
-        const auto nullable = nodes[metadata.node].children[metadata.fields[3]];
-        if (nodes[nullable].children.size() != 1 || nodes[nullable].children[0] >= nodes.size() ||
-            nodes[nodes[nullable].children[0]].kind != IR_TYPE_I64) {
-            error = "Filesystem timestamp must be a checked nullable integer"; return false;
+        for (const auto index : {3u, 4u}) {
+            const auto nullable = nodes[metadata.node].children[metadata.fields[index]];
+            if (nodes[nullable].children.size() != 1 || nodes[nullable].children[0] >= nodes.size() ||
+                nodes[nodes[nullable].children[0]].kind != IR_TYPE_I64) {
+                error = "Filesystem timestamp must be a checked nullable integer"; return false;
+            }
         }
         return true;
     }
     static std::optional<FilesystemHost> create_bound(ValueStore& values, std::string_view entry,
-        const CheckedTypeGraph& graph, std::optional<CheckedHostRecordBinding<4>> metadata,
+        const CheckedTypeGraph& graph, std::optional<CheckedHostRecordBinding<5>> metadata,
         std::string& error) {
         if (entry.empty() || entry.find('\0') != std::string_view::npos) {
             error = "Filesystem entry source path is invalid"; return std::nullopt;
@@ -126,7 +128,7 @@ public:
         if (const auto* value = std::get_if<bool>(&native)) return boolean(*value, output);
         if (const auto* value = std::get_if<std::string>(&native)) return text(*value, output, error);
         if (const auto* value = std::get_if<NativeFileMetadata>(&native); value && metadata_) {
-            std::array<VjValue,4> fields{};
+            std::array<VjValue,5> fields{};
             fields[metadata_->fields[0]] = {VJ_VALUE_BOOL,0,value->is_file ? 1u : 0u};
             fields[metadata_->fields[1]] = {VJ_VALUE_BOOL,0,value->is_directory ? 1u : 0u};
             fields[metadata_->fields[2]] = {VJ_VALUE_INT,0,static_cast<std::uint64_t>(value->length)};
@@ -134,6 +136,10 @@ public:
                 {VJ_VALUE_INT,0,static_cast<std::uint64_t>(value->modified_unix_seconds)}, error);
             if (!timestamp) return VJ_STATUS_FAILED;
             fields[metadata_->fields[3]] = *timestamp;
+            const auto timestamp_milliseconds = values_->make_optional_scalar(ValueKind::Int,
+                {VJ_VALUE_INT,0,static_cast<std::uint64_t>(value->modified_unix_milliseconds)}, error);
+            if (!timestamp_milliseconds) return VJ_STATUS_FAILED;
+            fields[metadata_->fields[4]] = *timestamp_milliseconds;
             auto record = values_->make_record(metadata_->layout, fields, error);
             if (!record) return VJ_STATUS_FAILED;
             output = *record; return VJ_STATUS_OK;
@@ -154,6 +160,6 @@ private:
     }
     ValueStore* values_;
     std::filesystem::path cwd_, entry_;
-    std::optional<CheckedHostRecordBinding<4>> metadata_;
+    std::optional<CheckedHostRecordBinding<5>> metadata_;
 };
 } // namespace vj::engine::cpp

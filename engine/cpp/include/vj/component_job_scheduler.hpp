@@ -634,9 +634,8 @@ private:
         const ValueRange* receiver=nullptr;
         if(prepared->site_->receiver_){receiver=parent.range(*record.layout,*prepared->site_->receiver_,error);
             const auto expected_result=prepared->site_->result_shape();
-            const auto receiver_identity=receiver ? parent.shapes_->graph().identity(receiver->shape) : std::optional<std::uint32_t>{};
-            const auto expected_identity=parent.shapes_->graph().identity(expected_result);
-            if(!receiver || !receiver_identity || !expected_identity || receiver_identity!=expected_identity || parent.shapes_->layouts()[receiver->shape].words!=1){
+            if(!receiver || !state_->tasks->validate(receiver->shape,prepared->task_,error) ||
+                parent.shapes_->layouts()[receiver->shape].words!=1){
                 if(error.empty()){
                     error="async Task destination differs from its admitted result (receiver="+
                         std::to_string(receiver ? receiver->shape : UINT32_MAX)+", admitted="+

@@ -42,7 +42,7 @@ export func exists(path: string) -> bool {
     return runtimeExists(path)
 }
 
-/// Query file kind, byte length, and optional modification timestamp together.
+/// Query file kind, byte length, and optional modification timestamps together.
 export func metadata(path: string) -> FileMetadata {
     return runtimeMetadata(path)
 }

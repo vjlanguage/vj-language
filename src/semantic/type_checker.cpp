@@ -12678,7 +12678,9 @@ bool type_check_return_stmt(TypeChecker* checker, const ASTStmt* stmt) {
                 if (!resolved_expected ||
                     vj::TypeView(resolved_expected).kind() == vj::TypeKindEnum::Unknown ||
                     (vj::TypeView(resolved_expected).kind() == vj::TypeKindEnum::Struct &&
-                     type_checker_struct_needs_rebuild(resolved_expected))) {
+                     type_checker_struct_needs_rebuild(resolved_expected) &&
+                     type_equal(expected, resolved_actual))) {
+                    // A rebuilt nominal must retain the declared return identity and qualifiers.
                     checker->current_function->return_type = resolved_actual;
                 }
             }

@@ -2634,11 +2634,20 @@ public:
             std::optional<ComponentTaskStore::Publication>& publication;
             ~PendingGuard(){if(publication && publication->resolver){std::string detail;if(!publication->resolver->cancel(detail))std::terminate();}}
         } pending_guard{publication};
+        const ValueRange* receiver=nullptr;
         if (!direct) {
             const auto task_identity=shapes_->graph().identity(target->result_shape_);
             if(!task_identity){error="fused async target has no canonical Task shape";return {};}
             publication=task_owner_->pending(*task_identity,error);
             if(!publication)return {};
+            if(site->receiver_){
+                receiver=range(*parent.layout,*site->receiver_,error);
+                if(!receiver || shapes_->layouts()[receiver->shape].words!=1){
+                    if(error.empty())error="fused async Task receiver is not a one-word value";
+                    return {};
+                }
+                if(!task_owner_->validate(receiver->shape,publication->task,error))return {};
+            }
         }
         // Keep the common path in the caller's activation arena.  A pending
         // continuation is detached only when that arena is genuinely full;
@@ -2670,13 +2679,7 @@ public:
         const auto task=publication->task;
         child_record.producer.emplace(*child,std::move(*publication),std::move(roots),target->completion_shape_);
         if(site->receiver_){
-            const auto* receiver=range(*parent.layout,*site->receiver_,error);
-            const auto expected=shapes_->graph().identity(site->result_shape_);
-            if(!receiver || !expected || shapes_->graph().identity(receiver->shape)!=expected ||
-                shapes_->layouts()[receiver->shape].words!=1){
-                error="fused async Task receiver differs from its admitted result";
-                retire(*child);return {};
-            }
+            if(!receiver){retire(*child);return {};}
             caller.storage_->with_words(caller.memory_,[&](auto words){
                 words[receiver->offset]=task.payload;
                 auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*parent.layout->storage().component_words);

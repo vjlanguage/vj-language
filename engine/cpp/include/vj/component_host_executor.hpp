@@ -2078,6 +2078,12 @@ public:
                         words[offset] = optional->present;
                         words[offset + optional->payload_offset] =
                             std::bit_cast<std::uint64_t>(metadata->modified_unix_seconds);
+                    } else if (field == "modifiedUnixMilliseconds") {
+                        const auto optional = component_optional_layout(shapes, node.children[index], error);
+                        if (!optional) return false;
+                        words[offset] = optional->present;
+                        words[offset + optional->payload_offset] =
+                            std::bit_cast<std::uint64_t>(metadata->modified_unix_milliseconds);
                     }
                 }
                 return publish(op.result, words, error);

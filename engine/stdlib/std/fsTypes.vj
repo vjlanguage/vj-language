@@ -4,4 +4,5 @@ export struct FileMetadata {
     isDirectory: bool,
     length: int,
     modifiedUnixSeconds: int?,
+    modifiedUnixMilliseconds: int?,
 }

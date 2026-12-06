@@ -314,10 +314,10 @@ TEST_CASE("bodyless responses keep a one-shot file available for a later GET") {
     CHECK(transport_error.empty());
     for (const auto& response : invalidResponses) {
         const auto [headers, body] = split_http_response(response);
-        CHECK(headers.starts_with("HTTP/1.1 500 \r\n"));
+        CHECK(headers.starts_with("HTTP/1.1 500 Internal Server Error\r\n"));
         CHECK(body == "{\"error\":\"internal_error\"}");
     }
-    CHECK(head.starts_with(ranged ? "http/1.1 206 \r\n" : "http/1.1 200 \r\n"));
+    CHECK(head.starts_with(ranged ? "http/1.1 206 partial content\r\n" : "http/1.1 200 ok\r\n"));
     CHECK(head.find("\r\ndate: ") != std::string::npos);
     CHECK(head.find("\r\nuwebsockets:") == std::string::npos);
     CHECK(head.find("\r\ncontent-length: " + std::to_string(representation.size()) + "\r\n") !=
@@ -325,13 +325,13 @@ TEST_CASE("bodyless responses keep a one-shot file available for a later GET") {
     REQUIRE(head_body != std::string::npos);
     CHECK(head.substr(head_body + 4).empty());
     CHECK(file_exists_after_head);
-    CHECK(no_content.starts_with("http/1.1 204 \r\n"));
+    CHECK(no_content.starts_with("http/1.1 204 no content\r\n"));
     CHECK(no_content.find("\r\ndate: ") != std::string::npos);
     CHECK(no_content.find("\r\nuwebsockets:") == std::string::npos);
     REQUIRE(no_content_body != std::string::npos);
     CHECK(no_content.substr(no_content_body + 4).empty());
     CHECK(file_exists_after_no_content);
-    CHECK(get.starts_with(ranged ? "HTTP/1.1 206 \r\n" : "HTTP/1.1 200 \r\n"));
+    CHECK(get.starts_with(ranged ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n"));
     CHECK(get_headers.find("\r\ncontent-length: " + std::to_string(representation.size()) + "\r\n") !=
           std::string::npos);
     if (ranged) {
@@ -351,7 +351,7 @@ TEST_CASE("file response excludes growth after opening its representation") {
     const auto normalized_headers = lowercase_ascii(headers);
     CHECK(result.transport_error.empty());
     CHECK(result.client_error.empty());
-    REQUIRE(headers.starts_with("HTTP/1.1 200 \r\n"));
+    REQUIRE(headers.starts_with("HTTP/1.1 200 OK\r\n"));
     CHECK(normalized_headers.find("\r\ncontent-length: " +
                                   std::to_string(result.representation_length)) !=
           std::string_view::npos);
@@ -365,7 +365,7 @@ TEST_CASE("file response closes instead of completing after truncation") {
     const auto normalized_headers = lowercase_ascii(headers);
     CHECK(result.transport_error.empty());
     CHECK(result.client_error.empty());
-    REQUIRE(headers.starts_with("HTTP/1.1 200 \r\n"));
+    REQUIRE(headers.starts_with("HTTP/1.1 200 OK\r\n"));
     CHECK(normalized_headers.find("\r\ncontent-length: " +
                                   std::to_string(result.representation_length)) !=
           std::string_view::npos);
@@ -488,7 +488,7 @@ TEST_CASE("file-open resource exhaustion produces an internal error") {
     CHECK(transport_error.empty());
     CHECK(client_error.empty());
     CHECK(exhausted_descriptors);
-    CHECK(headers.starts_with("HTTP/1.1 500 \r\n"));
+    CHECK(headers.starts_with("HTTP/1.1 500 Internal Server Error\r\n"));
     CHECK(normalized_headers.find("\r\ncontent-type: application/json") !=
           std::string::npos);
     CHECK(body == "{\"error\":\"internal_error\"}");

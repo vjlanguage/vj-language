@@ -508,6 +508,10 @@ public:
                             return std::nullopt;
                         }
                         node.is_variant = true;
+                        // Semantic modifiers copy the nominal view. Its constructors still
+                        // return the present enum declaration with the same applied arguments.
+                        Type present = *source;
+                        present.flags &= ~static_cast<uint32_t>(TypeFlags::TYPE_FLAG_NULLABLE);
                         for (size_t index = 0; index < record.applied_arg_count; ++index)
                             if (!edge(record.applied_args[index], node.nominal_arguments)) return std::nullopt;
                         for (size_t index = 0; index < enumeration.variant_count; ++index) {
@@ -541,7 +545,7 @@ public:
                                     (alternative.is_struct_variant && !alternative.fields) ||
                                     signature->as.function.is_variadic ||
                                     signature->as.function.type_param_count ||
-                                    signature->as.function.return_type != source) {
+                                    !type_equal(signature->as.function.return_type, &present)) {
                                     error = "source enum payload signature disagrees with checked declaration";
                                     return std::nullopt;
                                 }

@@ -21,12 +21,24 @@ static CheckedTypeNode node(IRTypeKind kind, std::vector<std::uint32_t> children
     }
     return result;
 }
-static std::shared_ptr<const CheckedComponentProgram> program(bool fault_body=false) {
+static std::shared_ptr<const CheckedComponentProgram> program(bool fault_body=false,bool relocated_result=false) {
     std::string error;
-    auto graph = CheckedTypeGraph::admit_owned({node(IR_TYPE_STRUCT, {1, 2}), node(IR_TYPE_I64), node(IR_TYPE_STRING),
+    auto record_type=node(IR_TYPE_STRUCT,{1,2});
+    if(relocated_result){
+        record_type.name="Record";record_type.defining_module="/producer/stdlib/std/types.vj";
+        record_type.declaration_offset=842;record_type.has_declaration_offset=true;record_type.nominal_declaration_id=1;
+    }
+    auto relocated_record=node(IR_TYPE_STRUCT,{1,2});
+    if(relocated_result){
+        relocated_record.name="Record";relocated_record.defining_module="/installed/stdlib/std/types.vj";
+        relocated_record.declaration_offset=842;relocated_record.has_declaration_offset=true;
+        relocated_record.nominal_declaration_id=12;
+    }
+    auto graph = CheckedTypeGraph::admit_owned({std::move(record_type), node(IR_TYPE_I64), node(IR_TYPE_STRING),
         node(IR_TYPE_TASK, {0}), node(IR_TYPE_FUNCTION, {3, 0}), node(IR_TYPE_FUNCTION, {1}),
         node(IR_TYPE_FUNCTION, {1, 0}), node(IR_TYPE_VOID), node(IR_TYPE_TASK, {7}),
-        node(IR_TYPE_FUNCTION, {8, 11}), node(IR_TYPE_FUNCTION, {1, 11}), node(IR_TYPE_STRUCT)}, {4,5,6,9,10}, error); REQUIRE_UNARY(graph);
+        node(IR_TYPE_FUNCTION, {8, 11}), node(IR_TYPE_FUNCTION, {1, 11}), node(IR_TYPE_STRUCT),
+        std::move(relocated_record), node(IR_TYPE_TASK, {12})}, {4,5,6,9,10}, error); REQUIRE_UNARY(graph);
     CheckedProgramTables tables;
     tables.function_signatures_ = {*graph->identity(5), *graph->identity(6), *graph->identity(4), *graph->identity(10), *graph->identity(9)};
     tables.function_results_ = {*graph->identity(1), *graph->identity(1), *graph->identity(0), *graph->identity(1), *graph->identity(7)};
@@ -38,6 +50,10 @@ static std::shared_ptr<const CheckedComponentProgram> program(bool fault_body=fa
     for (auto caller : {1u, 3u}) {
         auto& body = tables.functions_[caller]; body.descriptor.value_count = 4; body.descriptor.local_count = 1;
         body.descriptor.result_type = VJ_CPP_SCALAR_INT; body.parameters = {{0,VJ_CPP_SCALAR_HANDLE,0}};
+        if(relocated_result && caller==1){
+            body.value_type_roots={*tables.checked_types_.identity(0),*tables.checked_types_.identity(4),
+                *tables.checked_types_.identity(13),*tables.checked_types_.identity(1)};
+        }
         body.instructions = {{.opcode=VJ_CPP_OPCODE_FUNCTION_ID,.result=1,.result_type=VJ_CPP_SCALAR_FUNCTION,.immediate=caller+1,.target_function=caller+1},
             {.opcode=VJ_CPP_OPCODE_CALL_DIRECT,.result=2,.result_type=VJ_CPP_SCALAR_TASK,.left=1,.target_function=caller+1,.call_argument_count=1},
             {.opcode=VJ_CPP_OPCODE_INT_CONSTANT,.result=3,.result_type=VJ_CPP_SCALAR_INT,.immediate=7}};
@@ -113,8 +129,8 @@ struct Context {
             ? context.tasks->validate(shape, value, error) : context.heap->validate(shape, value, error);
     }
 };
-static void run(bool nothing,std::uint64_t quantum,bool exhausted=false,int budget=-1,int fault=0){
-    auto p=program(fault!=0);std::string error;error.reserve(1024);
+static void run(bool nothing,std::uint64_t quantum,bool exhausted=false,int budget=-1,int fault=0,bool relocated_result=false){
+    auto p=program(fault!=0,relocated_result);std::string error;error.reserve(1024);
     REQUIRE_UNARY(p->ensure_function_plan(nothing ? 3u : 1u, error));
     REQUIRE_UNARY(p->ensure_function_plan(nothing ? 4u : 2u, error));
     ComponentCodePolicy codePolicy{p,[](const void* raw,VjValue value,std::string& detail){
@@ -169,10 +185,15 @@ static void run(bool nothing,std::uint64_t quantum,bool exhausted=false,int budg
     else if(fault==2){const auto kind=tasks->failure_kind(output,error);REQUIRE_UNARY(*state==ComponentTaskStore::State::Rejected && kind && *kind==ComponentTaskStore::FailureKind::OutOfMemory);REQUIRE_UNARY(rejected>0);}
     else if(*state==ComponentTaskStore::State::Rejected){const auto kind=tasks->failure_kind(output,error);REQUIRE_UNARY(budget>=0 && kind==ComponentTaskStore::FailureKind::OutOfMemory);REQUIRE_UNARY(rejected>0);}
     else{
-        // The nested async body may be fused into its scheduler-owned parent;
-        // completion count is therefore an implementation detail. The
-        // observable contract is one successful completion and one await.
-        REQUIRE_UNARY(*state==ComponentTaskStore::State::Fulfilled && finished>=1 && awaits==1 && !rejected);
+        if(relocated_result){
+            // Result forwarding can consume the suspension without exposing an
+            // Await boundary; the fulfilled Task payload is the contract.
+            REQUIRE_UNARY(*state==ComponentTaskStore::State::Fulfilled && finished>=1 && !rejected);
+        }else{
+            // The nested async body may be fused into its scheduler-owned
+            // parent; the observable contract is one completion and one await.
+            REQUIRE_UNARY(*state==ComponentTaskStore::State::Fulfilled && finished>=1 && awaits==1 && !rejected);
+        }
         REQUIRE_UNARY(tasks->borrow_result(output,[&](auto words,std::string& detail){if(nothing)return words.empty();
             return words[0]==42 && heap->string({VJ_VALUE_HEAP_HANDLE,heap->arena_id(),words[1]},detail)=="nested async result";},error));}
     {auto frozen=ConstructionRoots::freeze(roots,error);REQUIRE_UNARY(frozen && ComponentCollector::collect(*heap,tasks.get(),&consumer,error));}
@@ -186,3 +207,10 @@ TEST_CASE("The component scheduler owns and retires spawned jobs") {for(bool not
     for(int budget=0;budget<32;++budget)run(nothing,32,false,budget);
     for(int fault=1;fault<=4;++fault)run(nothing,32,false,-1,fault);
 }}
+TEST_CASE("queued async Task publication accepts relocated nominal result types") {
+    auto p=program(false,true);
+    const auto& graph=p->shapes()->graph();
+    REQUIRE_UNARY(graph.identity(3)!=graph.identity(13));
+    REQUIRE_UNARY(graph.structurally_equivalent(3,13));
+    run(false,32,false,-1,0,true);
+}
