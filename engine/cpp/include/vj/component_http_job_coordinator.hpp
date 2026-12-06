@@ -681,6 +681,20 @@ private:
             }
             return publish_bool(accepted);
         }
+        if (identity == I::HttpLiveAddTrailers) {
+            const auto headers_word = one(1);
+            if (!headers_word) return false;
+            auto headers = values_->read_headers(*headers_word,error);
+            if (!headers) return false;
+            std::string detail;
+            const bool accepted = transport->add_trailers(
+                request->transport_id,std::move(*headers),detail);
+            if (!detail.empty()) {
+                error = std::move(detail);
+                return false;
+            }
+            return publish_bool(accepted);
+        }
         HttpTransportResponseHead head;
         if (identity == I::HttpLiveWriteHead || identity == I::HttpLiveSend) {
             const auto status = one(1);

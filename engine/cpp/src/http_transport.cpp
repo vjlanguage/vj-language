@@ -281,6 +281,7 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
         ResponseCompletion completed;
         FileCompletion fileCompleted;
         std::deque<HttpTransportText> chunks;
+        std::string trailer_wire;
         std::size_t chunkOffset = 0;
         std::size_t submittedBytes = 0;
         std::optional<std::size_t> fixedLength;
@@ -430,7 +431,7 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
     static bool is_transfer_encoding(std::string_view name) {
         return http_response_header_name_is(name, "transfer-encoding");
     }
-    bool validate_head(HttpTransportResponseHead& head, std::string& error) {
+    bool validate_head(HttpTransportResponseHead& head, bool headRequest, std::string& error) {
         for (auto it = head.headers.begin(); it != head.headers.end(); ++it) {
             if (!http_response_header_name_is(it->first, "content-length"))
                 continue;
@@ -451,6 +452,16 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
         }
         if (!validHttpFinalStatus(head.status) || !validate_http_response_headers(head.headers, true).valid) {
             error = "invalid HTTP response status or headers";
+            return false;
+        }
+        const bool declaredTrailer = std::any_of(head.headers.begin(), head.headers.end(),
+            [](const auto& field) { return http_response_header_name_is(field.first, "trailer"); });
+        const bool explicitTransferEncoding = std::any_of(head.headers.begin(), head.headers.end(),
+            [](const auto& field) { return is_transfer_encoding(field.first); });
+        const bool noContentStatus = head.status == 204 || head.status == 304;
+        if (declaredTrailer && (head.content_length || noContentStatus ||
+                                (headRequest && !explicitTransferEncoding))) {
+            error = "HTTP Trailer header requires chunked transfer encoding";
             return false;
         }
         for (auto& [name, field] : head.headers) {
@@ -489,9 +500,11 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
         auto& stream = *connection.stream;
         const bool explicitTransferEncoding = std::any_of(head.headers.begin(), head.headers.end(),
             [](const auto& field) { return is_transfer_encoding(field.first); });
+        const bool declaredTrailer = std::any_of(head.headers.begin(), head.headers.end(),
+            [](const auto& field) { return http_response_header_name_is(field.first, "trailer"); });
         const bool automaticDate = std::none_of(head.headers.begin(), head.headers.end(),
             [](const auto& field) { return http_response_header_name_is(field.first, "date"); });
-        if (explicitTransferEncoding)
+        if (explicitTransferEncoding || (declaredTrailer && !head.content_length))
             representationLength = std::nullopt;
         else if (head.content_length)
             representationLength = head.content_length;
@@ -513,7 +526,7 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
         for (const auto& [name, value] : head.headers) {
             if (connection.closeAfterResponse && http_response_header_name_is(name, "connection"))
                 continue;
-            if (is_transfer_encoding(name) && (head.status == 204 || head.status == 205 || head.status == 304))
+            if (is_transfer_encoding(name) && (head.status == 204 || head.status == 304))
                 continue;
             response->writeHeader(name, value);
         }
@@ -567,7 +580,10 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
                 return false;
         }
         if (stream.ending) {
-            response->end();
+            if (stream.trailer_wire.empty())
+                response->end();
+            else
+                response->endWithTrailers({}, stream.trailer_wire, connection->closeAfterResponse);
             complete_stream(connection);
         }
         return true;
@@ -1456,6 +1472,57 @@ bool HttpTransport::write_information(
     connection->response->cork([&] { accepted = connection->response->writeInformation(message); });
     return accepted;
 }
+bool HttpTransport::add_trailers(
+    std::uint64_t id,
+    std::vector<std::pair<HttpTransportText, HttpTransportText>> headers,
+    std::string& error) {
+    if (reactor_) {
+        return reactor_->stream_command([id, headers = std::move(headers)](
+            HttpTransport& target, std::string& detail) mutable {
+            return target.add_trailers(id, std::move(headers), detail);
+        }, error);
+    }
+    auto connection = impl_->find_stream(id, error);
+    if (!connection)
+        return false;
+
+    std::string trailer_wire;
+    for (const auto& [name, value] : headers) {
+        const auto name_text = name.view();
+        const auto value_text = value.view();
+        if (!valid_http_response_information_header(name_text, value_text)) {
+            error = "invalid HTTP response trailer";
+            return false;
+        }
+        std::string encoded;
+        encoded.reserve(value_text.size());
+        for (std::size_t index = 0; index < value_text.size();) {
+            const auto byte = static_cast<unsigned char>(value_text[index]);
+            if (byte < 128) {
+                encoded.push_back(static_cast<char>(byte));
+                ++index;
+                continue;
+            }
+            std::int32_t scalar = 0;
+            const auto length = utf8proc_iterate(
+                reinterpret_cast<const utf8proc_uint8_t*>(value_text.data() + index),
+                static_cast<utf8proc_ssize_t>(std::min<std::size_t>(value_text.size() - index, 4)),
+                &scalar);
+            if (length <= 0 || scalar > 255) {
+                error = "HTTP response trailer value exceeds Latin-1";
+                return false;
+            }
+            encoded.push_back(static_cast<char>(scalar));
+            index += static_cast<std::size_t>(length);
+        }
+        trailer_wire.append(name_text);
+        trailer_wire.append(": ");
+        trailer_wire.append(encoded);
+        trailer_wire.append("\r\n");
+    }
+    connection->stream->trailer_wire = std::move(trailer_wire);
+    return true;
+}
 bool HttpTransport::write_head(std::uint64_t id, HttpTransportResponseHead head,
                                std::string& error) {
     if (reactor_) {
@@ -1471,7 +1538,7 @@ bool HttpTransport::write_head(std::uint64_t id, HttpTransportResponseHead head,
         error = "HTTP response headers have already been sent";
         return false;
     }
-    if (!impl_->validate_head(head, error))
+    if (!impl_->validate_head(head, connection->head, error))
         return false;
     connection->response->cork([&] { impl_->commit_head(*connection, head, std::nullopt); });
     return true;
@@ -1489,7 +1556,7 @@ bool HttpTransport::write(std::uint64_t id, HttpTransportResponseHead head,
         return false;
     if (chunk.view().empty())
         return true;
-    if (!connection->stream->headersSent && !impl_->validate_head(head, error))
+    if (!connection->stream->headersSent && !impl_->validate_head(head, connection->head, error))
         return false;
     const auto& stream = *connection->stream;
     const auto length = stream.headersSent ? stream.fixedLength : head.content_length;
@@ -1522,7 +1589,7 @@ bool HttpTransport::end(std::uint64_t id, HttpTransportResponseHead head,
         return false;
     auto& stream = *connection->stream;
     const bool direct = !stream.headersSent;
-    if (direct && !impl_->validate_head(head, error))
+    if (direct && !impl_->validate_head(head, connection->head, error))
         return false;
     const auto length = direct ? head.content_length : stream.fixedLength;
     const bool suppress = direct ? http_response_body_policy(head.status, connection->head, 0).suppress_body
@@ -1604,7 +1671,7 @@ bool HttpTransport::send_file(std::uint64_t id, HttpTransportResponseHead head, 
         error = "HTTP file transfer requires an uncommitted response and completion callback";
         return false;
     }
-    if (!impl_->validate_head(head, error))
+    if (!impl_->validate_head(head, connection->head, error))
         return false;
     stream.fileCompleted = std::move(callback);
     const auto fail = [&](unsigned status, const char* message) {

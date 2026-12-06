@@ -20,7 +20,6 @@ struct HttpResponseBodyPolicy {
 inline HttpResponseBodyPolicy http_response_body_policy(
     unsigned status, bool head_request, std::size_t representation_length) noexcept {
     if (status == 204 || status == 304) return {true, std::nullopt};
-    if (status == 205) return {true, 0};
     if (head_request) return {true, representation_length};
     return {};
 }

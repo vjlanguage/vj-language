@@ -141,6 +141,7 @@ enum class VJCompilerHostIdentity : std::uint32_t {
     HttpLiveSend = 134,
     CryptoSha1Base64Bytes = 135,
     HttpLiveWriteInformation = 136,
+    HttpLiveAddTrailers = 137,
     HttpRouteResolve = 111,
     HttpsTransfer = 105,
 

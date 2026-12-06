@@ -109,6 +109,9 @@ public:
     bool write_information(std::uint64_t request, std::int64_t status,
                            std::vector<std::pair<HttpTransportText, HttpTransportText>> headers,
                            std::string& error);
+    bool add_trailers(std::uint64_t request,
+                      std::vector<std::pair<HttpTransportText, HttpTransportText>> headers,
+                      std::string& error);
     bool headers_sent(std::uint64_t request) const;
     bool destroy(std::uint64_t request);
     // An admitted transfer invokes the callback once, including precommit file errors.

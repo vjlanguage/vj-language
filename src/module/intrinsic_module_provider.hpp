@@ -61,6 +61,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func liveSendFile(response: ResponseHandle, file: Response) -> Task<TransferResult> { return _vjHttpLiveSendFile(response, file); }\n"
         "export func liveSend(response: ResponseHandle, status: int, headers: [Header], bytes: Bytes) -> bool { return _vjHttpLiveSend(response, status, headers, bytes); }\n"
         "export func liveWriteInformation(response: ResponseHandle, status: int, headers: [Header]) -> bool { return _vjHttpLiveWriteInformation(response, status, headers); }\n"
+        "export func liveAddTrailers(response: ResponseHandle, headers: [Header]) -> bool { return _vjHttpLiveAddTrailers(response, headers); }\n"
         "export func serverAddress(server: ServerHandle) -> ServerAddress? { return _vjHttpServerAddress(server); }\n"
         "export func closeServer(server: ServerHandle, deadlineMilliseconds: int) -> Task<ShutdownResult> { return _vjHttpServerClose(server, deadlineMilliseconds); }\n"
         "export func serverClosed(server: ServerHandle) -> Task<ShutdownResult> { return _vjHttpServerClosed(server); }\n"
@@ -240,6 +241,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"liveSendFile", VJCompilerHostIdentity::HttpLiveSendFile},
         {"liveSend", VJCompilerHostIdentity::HttpLiveSend},
         {"liveWriteInformation", VJCompilerHostIdentity::HttpLiveWriteInformation},
+        {"liveAddTrailers", VJCompilerHostIdentity::HttpLiveAddTrailers},
         {"serverAddress", VJCompilerHostIdentity::HttpServerAddress},
         {"closeServer", VJCompilerHostIdentity::HttpServerClose},
         {"serverClosed", VJCompilerHostIdentity::HttpServerClosed},

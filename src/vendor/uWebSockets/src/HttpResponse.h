@@ -91,7 +91,7 @@ private:
 
     /* Returns true on success, indicating that it might be feasible to write more data.
      * Will start timeout if stream reaches totalSize or write failure. */
-    bool internalEnd(std::string_view data, uintmax_t totalSize, bool optional, bool allowContentLength = true, bool closeConnection = false) {
+    bool internalEnd(std::string_view data, uintmax_t totalSize, bool optional, bool allowContentLength = true, bool closeConnection = false, std::string_view trailers = {}) {
         /* Write status if not already done */
         writeStatus(HTTP_200_OK);
 
@@ -132,7 +132,11 @@ private:
             }
 
             /* Terminating 0 chunk */
-            Super::write("0\r\n\r\n", 5);
+            Super::write("0\r\n", 3);
+            if (!trailers.empty()) {
+                Super::write(trailers.data(), static_cast<int>(trailers.length()));
+            }
+            Super::write("\r\n", 2);
 
             httpResponseData->markDone();
 
@@ -481,6 +485,10 @@ public:
     /* End the response with an optional data chunk. Always starts a timeout. */
     void end(std::string_view data = {}, bool closeConnection = false) {
         internalEnd(data, data.length(), false, true, closeConnection);
+    }
+
+    void endWithTrailers(std::string_view data, std::string_view trailers, bool closeConnection = false) {
+        internalEnd(data, data.length(), false, true, closeConnection, trailers);
     }
 
     /* Try and end the response. Returns [true, true] on success.
