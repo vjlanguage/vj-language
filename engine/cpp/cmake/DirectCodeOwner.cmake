@@ -19,7 +19,8 @@ function(vj_add_code_memory_owner)
     target_include_directories(vj_cpp_direct_code_memory PUBLIC "${VJ_CPP_DIRECT_ROOT}/src" "${VJ_CPP_DIRECT_ROOT}/include" "${VJ_CPP_DIRECT_ROOT}/../include" "${VJ_CPP_DIRECT_ROOT}/../../include")
     target_link_libraries(vj_cpp_direct_code_memory PUBLIC asmjit::asmjit vj_cpp_value_store ${CMAKE_DL_LIBS})
     target_compile_options(vj_cpp_direct_code_memory PRIVATE -Wall -Wextra -Wpedantic)
-    set_target_properties(vj_cpp_direct_code_memory PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    set_target_properties(vj_cpp_direct_code_memory PROPERTIES
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON POSITION_INDEPENDENT_CODE ON)
     if((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64") OR
        (APPLE AND CMAKE_OSX_ARCHITECTURES MATCHES "arm64"))
         find_package(Threads REQUIRED)
@@ -45,5 +46,6 @@ function(vj_add_component_code_owner)
     add_library(vj_cpp_component_code STATIC "${VJ_COMPONENT_BASELINE_SOURCE}")
     target_link_libraries(vj_cpp_component_code PUBLIC vj_cpp_direct_code_memory)
     target_compile_options(vj_cpp_component_code PRIVATE -Wall -Wextra -Wpedantic)
-    set_target_properties(vj_cpp_component_code PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    set_target_properties(vj_cpp_component_code PROPERTIES
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON POSITION_INDEPENDENT_CODE ON)
 endfunction()

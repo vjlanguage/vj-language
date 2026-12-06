@@ -288,6 +288,7 @@ pub fn addSteps(context: *const Context) Result {
     const canonical_release_cli_driver = base.canonical_release_cli_driver;
     const release_subpath = base.release_subpath;
     const strip = base.strip orelse (optimize != .Debug);
+    const dynamic_musl_cli = target.result.os.tag == .linux and target.result.abi == .musl;
     const run_compiler_profile = switch (optimize) {
         .Debug => "debug",
         .ReleaseFast => "release-fast",
@@ -302,6 +303,7 @@ pub fn addSteps(context: *const Context) Result {
         .root_module = b.createModule(.{
             .target = target,
             .optimize = optimize,
+            .pic = dynamic_musl_cli,
         }),
     });
     vj_libuv_lib.root_module.link_libc = true;
@@ -310,7 +312,7 @@ pub fn addSteps(context: *const Context) Result {
     }
     // Compiler-only ownership: no legacy VM, bytecode runtime, workflow
     // scheduler, hot-reload service, or diagnostic plugin enters this graph.
-    const vj_core = b.addLibrary(.{ .name = "vj_core", .linkage = .static, .root_module = b.createModule(.{ .target = target, .optimize = optimize, .strip = strip }) });
+    const vj_core = b.addLibrary(.{ .name = "vj_core", .linkage = .static, .root_module = b.createModule(.{ .target = target, .optimize = optimize, .strip = strip, .pic = dynamic_musl_cli }) });
     configureRuntimeSanitizer(vj_core.root_module, use_asan, use_ubsan, use_tsan);
     vj_core.root_module.link_libc = true;
     vj_core.root_module.addIncludePath(b.path("include"));
@@ -326,7 +328,6 @@ pub fn addSteps(context: *const Context) Result {
     compiler_core.addCompilerCoreParseSupport(b, vj_core, cpp_flags, true, true, true, true, true);
     compiler_core.addCompilerCoreLlstarGrammar(b, vj_core, cpp_flags, true, true);
     for (platform.getPlatformLibs(target.result)) |lib| vj_core.root_module.linkSystemLibrary(lib, .{});
-    const dynamic_musl_cli = target.result.os.tag == .linux and target.result.abi == .musl;
     const cli_linkage = if (dynamic_musl_cli) "dynamic" else "static";
     const exe = b.addExecutable(.{
         .name = "vj",
@@ -337,6 +338,8 @@ pub fn addSteps(context: *const Context) Result {
         .root_module = b.createModule(.{
             .target = target,
             .optimize = optimize,
+            // Avoid musl COPY relocations that collapse stdout and stderr.
+            .pic = dynamic_musl_cli,
             // Checked programs bind to the producer executable. Strip Linux
             // release builds at link time so build and run use identical bytes.
             .strip = strip,
