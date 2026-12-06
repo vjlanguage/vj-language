@@ -9,14 +9,14 @@ export func sqrt(x: float) -> float {
         return 0.0;
     }
     
-    let guess = x / 2.0;
+    mut guess = x / 2.0;
     let epsilon = 0.00001;
     let max_iterations = 100;
-    let i = 0;
+    mut i = 0;
     
     while (i < max_iterations) {
         let next_guess = (guess + x / guess) / 2.0;
-        let diff = guess - next_guess;
+        mut diff = guess - next_guess;
         if (diff < 0.0) {
             diff = -diff;
         }
@@ -31,8 +31,8 @@ export func sqrt(x: float) -> float {
 }
 
 export func pow(base: float, exp: int) -> float {
-    let result = 1.0;
-    let i = 0;
+    mut result = 1.0;
+    mut i = 0;
     while (i < exp) {
         result = result * base;
         i = i + 1;

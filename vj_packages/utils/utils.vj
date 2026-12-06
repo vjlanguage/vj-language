@@ -1,9 +1,10 @@
 // Utility functions module
+import io from "std.io"
 
 export func myDefault() {
-    println("myDefault() from utils module");
+    io.print("myDefault() from utils module");
 }
 
 export func helper() {
-    println("helper() from utils");
+    io.print("helper() from utils");
 }

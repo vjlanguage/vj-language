@@ -1,0 +1,19 @@
+import io from "std.io"
+import { sqrt, pow, abs } from "../../vj_packages/math/math"
+import { foo, bar, baz } from "../../vj_packages/mymodule/mymodule"
+import { myDefault, helper } from "../../vj_packages/utils/utils"
+
+func main() -> int {
+    if abs(sqrt(25.0) - 5.0) > 0.001 { return 1; }
+    if pow(2.0, 10) != 1024.0 { return 2; }
+    if abs(-99.0) != 99.0 { return 3; }
+    foo()
+    bar()
+    baz()
+    myDefault()
+    helper()
+    io.print("MATH_PACKAGE_PASS")
+    io.print("MYMODULE_PACKAGE_PASS")
+    io.print("UTILS_PACKAGE_PASS")
+    return 0
+}
