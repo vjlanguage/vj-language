@@ -6351,7 +6351,10 @@ static bool type_checker_call_has_implicit_receiver(TypeChecker* checker, const 
     int const written = snprintf(qualified_name, sizeof(qualified_name), "%s::%.*s", owner_name,
                                  (int)member->member_length, member->member);
     if (written <= 0 || (size_t)written >= sizeof(qualified_name)) return false;
-    Symbol const* method = symbol_table_lookup(checker->symbols, qualified_name);
+    Symbol const* method = member->checked_binding;
+    if (!method || method->kind != SYMBOL_FUNCTION || !type_is_function(method->type)) {
+        method = symbol_table_lookup(checker->symbols, qualified_name);
+    }
     if (!method && object_type->as.structure.defining_module_path && checker->module_loader) {
         VJModule* nominal_owner = module_loader_get_semantic_ready_module(
             static_cast<VJModuleLoader*>(checker->module_loader),
@@ -7085,10 +7088,15 @@ static Type* type_check_call_with_expected(TypeChecker* checker, const ASTExpr* 
         if (first && first->kind == SYMBOL_FUNCTION) {
             selected_target = first;
             if (symbol_table_overload_next(first)) {
+                const bool authenticated_member_method =
+                    checked_call.callee->type == EXPR_MEMBER &&
+                    checked_call.callee->as.member.checked_binding == first &&
+                    first->declaration && first->declaration->type == ASTDeclType::DECL_FUNCTION;
                 const auto candidate_visible = [&](const Symbol* candidate) {
-                    return exported_module_call
-                        ? (candidate->flags & SYMBOL_FLAG_EXPORTED) != 0
-                        : symbol_table_symbol_visible(checker->symbols, candidate);
+                    if (exported_module_call)
+                        return (candidate->flags & SYMBOL_FLAG_EXPORTED) != 0;
+                    return authenticated_member_method ||
+                        symbol_table_symbol_visible(checker->symbols, candidate);
                 };
                 size_t candidate_count = 0;
                 for (const Symbol* candidate = first; candidate;
@@ -7098,14 +7106,27 @@ static Type* type_check_call_with_expected(TypeChecker* checker, const ASTExpr* 
                     candidate_count * sizeof(CallCandidateResult)));
                 auto* targets = static_cast<const Symbol**>(arena_alloc(checker->arena,
                     candidate_count * sizeof(Symbol*)));
-                auto* arguments = checked_call.arg_count ? static_cast<CallCandidateArgument*>(
-                    arena_alloc(checker->arena, checked_call.arg_count * sizeof(CallCandidateArgument))) : nullptr;
+                const bool overload_has_implicit_receiver = activity_callee == nullptr &&
+                    type_checker_call_has_implicit_receiver(checker, expr, nullptr);
+                const size_t candidate_argument_count = checked_call.arg_count +
+                    (overload_has_implicit_receiver ? 1 : 0);
+                auto* arguments = candidate_argument_count
+                    ? static_cast<CallCandidateArgument*>(arena_alloc(
+                          checker->arena, candidate_argument_count * sizeof(CallCandidateArgument)))
+                    : nullptr;
                 auto* explicit_types = checked_call.type_arg_count ? static_cast<Type**>(
                     arena_alloc(checker->arena, checked_call.type_arg_count * sizeof(Type*))) : nullptr;
-                if (!candidates || !targets || (checked_call.arg_count && !arguments) ||
+                if (!candidates || !targets || (candidate_argument_count && !arguments) ||
                     (checked_call.type_arg_count && !explicit_types)) return type_error(checker->types);
+                const size_t candidate_argument_offset = overload_has_implicit_receiver ? 1 : 0;
+                if (overload_has_implicit_receiver) {
+                    arguments[0] = {};
+                    arguments[0].type = type_function_param(first->type, 0);
+                }
                 for (size_t i = 0; i < checked_call.arg_count; ++i) {
-                    if (!collect_candidate_argument(checker, checked_call.arguments[i], &arguments[i]))
+                    if (!collect_candidate_argument(
+                            checker, checked_call.arguments[i],
+                            &arguments[i + candidate_argument_offset]))
                         return type_error(checker->types);
                 }
                 for (size_t i = 0; i < checked_call.type_arg_count; ++i)
@@ -7116,7 +7137,8 @@ static Type* type_check_call_with_expected(TypeChecker* checker, const ASTExpr* 
                     if (!candidate_visible(candidate)) continue;
                     targets[index] = candidate;
                     candidates[index++] = probe_call_candidate(checker, candidate->type,
-                        {arguments, checked_call.arg_count}, {explicit_types, checked_call.type_arg_count});
+                        {arguments, candidate_argument_count},
+                        {explicit_types, checked_call.type_arg_count});
                 }
                 const auto selection = select_call_candidate({candidates, candidate_count});
                 if (selection.status != CallSelectionStatus::Selected) {
@@ -7133,7 +7155,8 @@ static Type* type_check_call_with_expected(TypeChecker* checker, const ASTExpr* 
                 if (!type_checker_complete_function_result(checker, selected_target, expr->location, true))
                     return type_error(checker->types);
                 candidates[selection.index] = probe_call_candidate(checker, selected_target->type,
-                    {arguments, checked_call.arg_count}, {explicit_types, checked_call.type_arg_count});
+                    {arguments, candidate_argument_count},
+                    {explicit_types, checked_call.type_arg_count});
                 if (candidates[selection.index].status != CallCandidateStatus::Applicable) {
                     type_checker_add_error(checker, TYPE_ERROR_ERROR, TYPE_ERR_ARGUMENT_TYPE,
                         "Selected overload signature is invalid after result completion",

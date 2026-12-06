@@ -8186,8 +8186,9 @@ static void semantic_collect_decl_impl(SemanticAnalyzer* analyzer, ASTDecl* decl
                                     (uint32_t)method->location.column);
                                 continue;
                             }
-                            auto* method_symbol = symbol_table_define(analyzer->symbol_table, qualified_name,
-                                                SYMBOL_FUNCTION, SYMBOL_FLAG_NONE, loc);
+                            auto* method_symbol = symbol_table_define(
+                                analyzer->symbol_table, qualified_name, SYMBOL_FUNCTION,
+                                SYMBOL_FLAG_NONE, loc);
                             if (method_symbol) method_symbol->declaration = const_cast<ASTDecl*>(method);
                         }
                     }
@@ -8398,11 +8399,25 @@ static void semantic_collect_decl_impl(SemanticAnalyzer* analyzer, ASTDecl* decl
                                 nullptr, (uint32_t)decl->location.line,
                                 (uint32_t)decl->location.column, (uint32_t)decl->location.offset);
 
-                            Symbol* method_symbol = symbol_table_define(
-                                analyzer->symbol_table, qualified_name, SYMBOL_FUNCTION,
-                                SYMBOL_FLAG_NONE, loc);
+                            Symbol* existing = symbol_table_lookup_local(
+                                analyzer->symbol_table, qualified_name);
+                            Symbol* method_symbol = existing
+                                ? (existing->kind == SYMBOL_FUNCTION
+                                       ? symbol_table_define_overload(
+                                             analyzer->symbol_table, qualified_name,
+                                             SYMBOL_FLAG_NONE, loc)
+                                       : nullptr)
+                                : symbol_table_define(analyzer->symbol_table, qualified_name,
+                                                      SYMBOL_FUNCTION, SYMBOL_FLAG_NONE, loc);
                             if (method_symbol) {
                                 method_symbol->declaration = method;
+                            } else {
+                                semantic_add_error_symbol(
+                                    analyzer, SEMANTIC_ERR_DUPLICATE_DECLARATION,
+                                    SEMANTIC_SEVERITY_ERROR, qualified_name,
+                                    "Impl method name conflicts with an existing member",
+                                    (uint32_t)method->location.line,
+                                    (uint32_t)method->location.column);
                             }
                         }
                     }
@@ -10755,6 +10770,9 @@ static void semantic_resolve_decl_body(SemanticAnalyzer* analyzer, ASTDecl* decl
                         if (written > 0 && (size_t)written < sizeof(qualified_name)) {
                             Symbol* method_sym =
                                 symbol_table_lookup(analyzer->symbol_table, qualified_name);
+                            while (method_sym && method_sym->declaration != method) {
+                                method_sym = method_sym->overload_next;
+                            }
                             if (method_sym) {
                                 // Resolve return type
                                 Type* return_type = type_unknown(analyzer->type_ctx);
@@ -11036,6 +11054,9 @@ static void semantic_resolve_decl_body(SemanticAnalyzer* analyzer, ASTDecl* decl
                 if (written > 0 && (size_t)written < sizeof(qualified_name)) {
                     Symbol* method_symbol =
                         symbol_table_lookup(analyzer->symbol_table, qualified_name);
+                    while (method_symbol && method_symbol->declaration != method_decl) {
+                        method_symbol = method_symbol->overload_next;
+                    }
                     if (method_symbol) symbol_set_type(method_symbol, method_type);
                 }
                 if (entered_method_scope) semantic_exit_scope(analyzer);
@@ -13205,10 +13226,24 @@ static bool validate_impl_block_internal(SemanticAnalyzer* analyzer, ASTImplDecl
         if (!method || method->type != DECL_FUNCTION) continue;
         for (size_t j = i + 1; j < impl_decl->method_count; j++) {
             ASTDecl const* other = impl_decl->methods[j];
-            if (other && other->type == DECL_FUNCTION &&
-                method->as.func.name_length == other->as.func.name_length &&
+            if (!other || other->type != DECL_FUNCTION ||
+                method->as.func.name_length != other->as.func.name_length ||
                 memcmp(method->as.func.name, other->as.func.name,
-                       method->as.func.name_length) == 0) {
+                       method->as.func.name_length) != 0) {
+                continue;
+            }
+            const ASTFuncDecl* first = &method->as.func;
+            const ASTFuncDecl* second = &other->as.func;
+            bool same_signature = first->param_count == second->param_count;
+            for (size_t parameter = 0;
+                 same_signature && parameter < first->param_count; ++parameter) {
+                same_signature = first->params[parameter].is_variadic ==
+                                     second->params[parameter].is_variadic &&
+                    ast_type_signature_equal(ast_param_type_expr(&first->params[parameter]),
+                                             ast_param_type_expr(&second->params[parameter]),
+                                             &substitution);
+            }
+            if (first->is_operator || same_signature) {
                 semantic_add_error_symbol(analyzer, SEMANTIC_ERR_DUPLICATE_DECLARATION,
                                           SEMANTIC_SEVERITY_ERROR, method->as.func.name,
                                           method->as.func.is_operator
@@ -13223,7 +13258,9 @@ static bool validate_impl_block_internal(SemanticAnalyzer* analyzer, ASTImplDecl
     // Check each interface method is implemented
     for (size_t i = 0; i < interface_decl->method_count; i++) {
         ASTInterfaceMethod const* iface_method = &interface_decl->methods[i];
-        bool found = false;
+        bool found_name = false;
+        ASTDecl const* named_impl_method = nullptr;
+        ASTDecl const* matching_impl_method = nullptr;
 
         // Find corresponding method in impl block
         for (size_t j = 0; j < impl_decl->method_count; j++) {
@@ -13237,49 +13274,47 @@ static bool validate_impl_block_internal(SemanticAnalyzer* analyzer, ASTImplDecl
             // Compare method names
             if (impl_method->name_length == iface_method->name_length &&
                 memcmp(impl_method->name, iface_method->name, impl_method->name_length) == 0) {
-                found = true;
-
-                // Check signature compatibility
-                if (!check_method_signature_compatible(impl_method, iface_method,
-                                                       &substitution)) {
-                    char method_name[256];
-                    size_t const mlen = iface_method->name_length < sizeof(method_name) - 1
-                                            ? iface_method->name_length
-                                            : sizeof(method_name) - 1;
-                    memcpy(method_name, iface_method->name, mlen);
-                    method_name[mlen] = '\0';
-
-                    char msg[512];
-                    const ASTTypeExpr* expected_return = iface_method->return_type;
-                    const ASTTypeExpr* actual_return = impl_method->return_type_expr;
-                    bool const expected_named = (expected_return != nullptr) &&
-                                                expected_return->kind <= AST_TYPE_GENERIC_PARAM;
-                    bool const actual_named =
-                        (actual_return != nullptr) && actual_return->kind <= AST_TYPE_GENERIC_PARAM;
-                    const char* expected_name = expected_named ? expected_return->as.named.name : "";
-                    size_t const expected_length =
-                        expected_named ? expected_return->as.named.length : 0;
-                    const char* actual_name = actual_named ? actual_return->as.named.name : "";
-                    size_t const actual_length = actual_named ? actual_return->as.named.length : 0;
-                    snprintf(msg, sizeof(msg),
-                             "Method '%s' in impl block has incompatible signature "
-                             "with interface '%s' (return expected=%.*s[%d] actual=%.*s[%d])",
-                             method_name, iface_buffer,
-                             (int)expected_length, expected_name,
-                             expected_return ? (int)expected_return->kind : -1,
-                             (int)actual_length, actual_name,
-                             actual_return ? (int)actual_return->kind : -1);
-
-                    semantic_add_error_symbol(analyzer, SEMANTIC_ERR_TYPE_MISMATCH,
-                                              SEMANTIC_SEVERITY_ERROR, method_name, msg,
-                                              (uint32_t)impl_method_decl->location.line,
-                                              (uint32_t)impl_method_decl->location.column);
+                found_name = true;
+                if (!named_impl_method) named_impl_method = impl_method_decl;
+                if (check_method_signature_compatible(impl_method, iface_method,
+                                                      &substitution)) {
+                    matching_impl_method = impl_method_decl;
+                    break;
                 }
-                break;
             }
         }
 
-        if (!found) {
+        if (!matching_impl_method && found_name) {
+            const ASTFuncDecl* impl_method = &named_impl_method->as.func;
+            char method_name[256];
+            size_t const mlen = iface_method->name_length < sizeof(method_name) - 1
+                                    ? iface_method->name_length
+                                    : sizeof(method_name) - 1;
+            memcpy(method_name, iface_method->name, mlen);
+            method_name[mlen] = '\0';
+            char msg[512];
+            const ASTTypeExpr* expected_return = iface_method->return_type;
+            const ASTTypeExpr* actual_return = impl_method->return_type_expr;
+            bool const expected_named = expected_return &&
+                                       expected_return->kind <= AST_TYPE_GENERIC_PARAM;
+            bool const actual_named = actual_return &&
+                                     actual_return->kind <= AST_TYPE_GENERIC_PARAM;
+            const char* expected_name = expected_named ? expected_return->as.named.name : "";
+            size_t const expected_length = expected_named ? expected_return->as.named.length : 0;
+            const char* actual_name = actual_named ? actual_return->as.named.name : "";
+            size_t const actual_length = actual_named ? actual_return->as.named.length : 0;
+            snprintf(msg, sizeof(msg),
+                     "Method '%s' in impl block has incompatible signature "
+                     "with interface '%s' (return expected=%.*s[%d] actual=%.*s[%d])",
+                     method_name, iface_buffer, (int)expected_length, expected_name,
+                     expected_return ? (int)expected_return->kind : -1,
+                     (int)actual_length, actual_name,
+                     actual_return ? (int)actual_return->kind : -1);
+            semantic_add_error_symbol(analyzer, SEMANTIC_ERR_TYPE_MISMATCH,
+                                      SEMANTIC_SEVERITY_ERROR, method_name, msg,
+                                      (uint32_t)named_impl_method->location.line,
+                                      (uint32_t)named_impl_method->location.column);
+        } else if (!matching_impl_method) {
             char method_name[256];
             size_t const mlen = iface_method->name_length < sizeof(method_name) - 1
                                     ? iface_method->name_length

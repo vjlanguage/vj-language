@@ -607,12 +607,11 @@ static bool llstar_import_specifier_name_token(vj::parser::ParserTokenKind type)
 static bool llstar_identifier_like_token(vj::parser::ParserTokenKind type) {
     return type == TokenType::IDENTIFIER || type == TokenType::KW_NEW ||
            type == TokenType::KW_GET || type == TokenType::KW_SET ||
-           type == TokenType::KW_DELETE;
+           type == TokenType::KW_DELETE || type == TokenType::KW_TYPE;
 }
 
 static bool llstar_member_name_token(vj::parser::ParserTokenKind type) {
-    return llstar_identifier_like_token(type) || type == TokenType::KW_TRY ||
-           type == TokenType::KW_TYPE;
+    return llstar_identifier_like_token(type) || type == TokenType::KW_TRY;
 }
 
 static void llstar_skip_newlines(LLStarParser* parser) {
