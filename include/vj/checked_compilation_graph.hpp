@@ -83,6 +83,9 @@ public:
             } else if (declaration->type == ASTDeclType::DECL_ENUM) {
                 declaration_name = declaration->as.enum_decl.name;
                 declaration_length = declaration->as.enum_decl.name_length;
+            } else if (declaration->type == ASTDeclType::DECL_INTERFACE) {
+                declaration_name = declaration->as.interface_decl.name;
+                declaration_length = declaration->as.interface_decl.name_length;
             }
             if (declaration_name && std::string_view(declaration_name, declaration_length) == name)
                 return owner;
@@ -117,6 +120,9 @@ public:
                     } else if (declaration->type == ASTDeclType::DECL_ENUM) {
                         declaration_name = declaration->as.enum_decl.name;
                         declaration_length = declaration->as.enum_decl.name_length;
+                    } else if (declaration->type == ASTDeclType::DECL_INTERFACE) {
+                        declaration_name = declaration->as.interface_decl.name;
+                        declaration_length = declaration->as.interface_decl.name_length;
                     }
                     if (declaration_name && std::string_view(declaration_name, declaration_length) == match->name &&
                         declaration->location.offset == match->offset) match->found = true;
@@ -150,6 +156,9 @@ public:
                     } else if (declaration->type == ASTDeclType::DECL_ENUM) {
                         declaration_name = declaration->as.enum_decl.name;
                         declaration_length = declaration->as.enum_decl.name_length;
+                    } else if (declaration->type == ASTDeclType::DECL_INTERFACE) {
+                        declaration_name = declaration->as.interface_decl.name;
+                        declaration_length = declaration->as.interface_decl.name_length;
                     }
                     if (declaration_name && std::string_view(declaration_name, declaration_length) == match.name) {
                         match.found = true;

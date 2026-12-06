@@ -2693,6 +2693,44 @@ pub fn addSteps(context: *const Context) Result {
         bytes_inline_gc.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
         bytes_inline_gc.step.dependOn(build_cli_step);
         component_product_test_step.dependOn(&bytes_inline_gc.step);
+        const interface_test = b.addSystemCommand(&.{
+            "python3", "tests/integration/test_interfaces.py",
+            b.fmt("{s}/bin/{s}", .{ content_root, command_name }),
+        });
+        interface_test.setCwd(b.path("."));
+        interface_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+        interface_test.step.dependOn(build_cli_step);
+        component_product_test_step.dependOn(&interface_test.step);
+        const interface_test_step = b.step(
+            "test-component-interfaces",
+            "Verify interface constraints, runtime dispatch, linking, and GC retention",
+        );
+        interface_test_step.dependOn(&interface_test.step);
+        const interface_test_module = b.addSystemCommand(&.{
+            "python3", "tests/integration/test_interfaces.py",
+            b.fmt("{s}/bin/{s}", .{ content_root, command_name }), "--module",
+            b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "",
+        });
+        interface_test_module.setCwd(b.path("."));
+        interface_test_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+        interface_test_module.step.dependOn(build_cli_step);
+        const interface_test_module_step = b.step(
+            "test-component-interfaces-module",
+            "Run one isolated interface regression selected with VJ_GA_TEST_MODULE=name",
+        );
+        interface_test_module_step.dependOn(&interface_test_module.step);
+        const interface_test_module_list = b.addSystemCommand(&.{
+            "python3", "tests/integration/test_interfaces.py",
+            b.fmt("{s}/bin/{s}", .{ content_root, command_name }), "--list-modules",
+        });
+        interface_test_module_list.setCwd(b.path("."));
+        interface_test_module_list.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+        interface_test_module_list.step.dependOn(build_cli_step);
+        const interface_test_module_list_step = b.step(
+            "list-component-interface-modules",
+            "List selectable interface regression modules",
+        );
+        interface_test_module_list_step.dependOn(&interface_test_module_list.step);
         const bytes_inline_gc_step = b.step("test-component-bytes-inline-gc", "Verify native bytes conversion across GC-stressed execution lanes");
         bytes_inline_gc_step.dependOn(&bytes_inline_gc.step);
         const selected_bytes_inline_gc_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";

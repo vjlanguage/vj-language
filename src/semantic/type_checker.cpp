@@ -6340,8 +6340,16 @@ static bool type_checker_call_has_implicit_receiver(TypeChecker* checker, const 
 
     const ASTMemberExpr* member = &expr->as.call.callee->as.member;
     Type* object_type = type_resolve(type_check_expr(checker, member->object));
-    if (!object_type || !type_is_struct(object_type) ||
-        type_struct_find_field(object_type, member->member, member->member_length)) {
+    if (!object_type || !type_is_struct(object_type)) {
+        return false;
+    }
+    const bool has_field = type_struct_find_field(
+        object_type, member->member, member->member_length) != nullptr;
+    const Symbol* checked_member = member->checked_binding;
+    const bool checked_method = checked_member &&
+        checked_member->kind == SYMBOL_FUNCTION && checked_member->declaration &&
+        checked_member->declaration->type == ASTDeclType::DECL_FUNCTION;
+    if (has_field && !checked_method) {
         return false;
     }
 
@@ -6598,9 +6606,15 @@ static Type* type_checker_resolve_constrained_method_call(
                     const int score = type_checker_constrained_method_score(
                         method, arg_types, arg_count, &compatible);
                     if (!compatible || score < 0) continue;
-                    Type* function_type = type_function(checker->types, method->param_types,
-                                                        method->param_count, method->return_type,
-                                                        false);
+                    Type** parameters = static_cast<Type**>(arena_alloc(
+                        checker->arena, (method->param_count + 1) * sizeof(Type*)));
+                    if (!parameters) return nullptr;
+                    parameters[0] = resolved;
+                    for (size_t parameter = 0; parameter < method->param_count; ++parameter)
+                        parameters[parameter + 1] = method->param_types[parameter];
+                    Type* function_type = type_function(checker->types, parameters,
+                                                        method->param_count + 1,
+                                                        method->return_type, false);
                     if (score > best_score) {
                         best = function_type;
                         best_score = score;
@@ -7006,15 +7020,24 @@ static Type* type_check_call_with_expected(TypeChecker* checker, const ASTExpr* 
             }
             if (constrained_callee) {
                 const_cast<ASTExpr*>(member_expr)->inferred_type = constrained_callee;
+                // Constrained calls resolve the member without passing through
+                // type_check_expr(member_expr). Publish the checked callee so
+                // the sealed call topology retains a complete operand fact.
+                publish_checked_body_fact(checker, CheckedBodyFact::Kind::Expression,
+                                          member_expr, nullptr, nullptr, nullptr);
             }
         }
     }
 
     // Check the callee expression
+    const ASTExpr* const previous_method_call_callee = checker->method_call_callee;
+    if (expr->as.call.callee && expr->as.call.callee->type == EXPR_MEMBER)
+        checker->method_call_callee = expr->as.call.callee;
     Type* callee_type = activity_callee != nullptr
         ? activity_callee
         : (constrained_callee ? constrained_callee
                               : type_check_expr(checker, expr->as.call.callee));
+    checker->method_call_callee = previous_method_call_callee;
     Type* resolved = type_resolve(callee_type);
     const Symbol* selected_target = nullptr;
     Type* selected_signature = nullptr;
@@ -7191,8 +7214,16 @@ static Type* type_check_call_with_expected(TypeChecker* checker, const ASTExpr* 
     }
     Type* specialized_builtin_return = type_checker_specialize_builtin_call_return(checker, expr);
     Type* receiver_type = nullptr;
-    bool const has_implicit_receiver = activity_callee == nullptr &&
-        type_checker_call_has_implicit_receiver(checker, expr, &receiver_type);
+    bool has_implicit_receiver = false;
+    if (constrained_callee && expr->as.call.callee &&
+        expr->as.call.callee->type == EXPR_MEMBER) {
+        receiver_type = type_check_expr(
+            checker, expr->as.call.callee->as.member.object);
+        has_implicit_receiver = receiver_type != nullptr;
+    } else {
+        has_implicit_receiver = activity_callee == nullptr &&
+            type_checker_call_has_implicit_receiver(checker, expr, &receiver_type);
+    }
     size_t const param_offset = has_implicit_receiver ? 1 : 0;
 
     Type* enum_constructor_return = nullptr;
@@ -8154,6 +8185,28 @@ static bool type_checker_validate_mutation_target(TypeChecker* checker,
     return true;
 }
 
+static bool type_checker_struct_has_method(TypeChecker* checker, Type* receiver,
+                                           const char* member, size_t member_length) {
+    if (!checker || !receiver || !member || !member_length ||
+        !type_is_struct(receiver)) return false;
+    const char* const type_name = type_struct_name(receiver);
+    if (!type_name || !checker->symbols) return false;
+    char qualified_name[512];
+    const int written = snprintf(qualified_name, sizeof(qualified_name), "%s::%.*s",
+        type_name, static_cast<int>(member_length), member);
+    if (written <= 0 || static_cast<size_t>(written) >= sizeof(qualified_name)) return false;
+    const Symbol* method = symbol_table_lookup(checker->symbols, qualified_name);
+    if (!method && receiver->as.structure.defining_module_path && checker->module_loader) {
+        VJModule* owner = module_loader_get_semantic_ready_module(
+            checker->module_loader, receiver->as.structure.defining_module_path);
+        SymbolTable* owner_symbols = owner
+            ? module_get_semantic_symbols_for_reuse_typed(owner) : nullptr;
+        if (owner_symbols) method = symbol_table_lookup(owner_symbols, qualified_name);
+    }
+    return method && method->kind == SYMBOL_FUNCTION && method->declaration &&
+        method->declaration->type == ASTDeclType::DECL_FUNCTION;
+}
+
 Type* type_check_member(TypeChecker* checker, const ASTExpr* expr) { // NOLINT(readability-function-size): member checking preserves receiver and qualified-type context in one dispatch.
     if (expr && expr->type == EXPR_MEMBER) {
         const_cast<ASTExpr*>(expr)->as.member.checked_binding = nullptr;
@@ -8632,7 +8685,10 @@ Type* type_check_member(TypeChecker* checker, const ASTExpr* expr) { // NOLINT(r
 
     // Look up the field first
     const TypeField* field = type_struct_find_field(resolved, member, member_len);
-    if (resolved && field) {
+    const bool called_method_hides_field = field &&
+        checker->method_call_callee == expr &&
+        type_checker_struct_has_method(checker, resolved, member, member_len);
+    if (resolved && field && !called_method_hides_field) {
         Type* field_type =
             type_checker_substitute_struct_field_type(checker, resolved, field->type);
         if (field_type) {

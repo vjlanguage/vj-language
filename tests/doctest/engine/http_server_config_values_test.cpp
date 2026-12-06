@@ -163,8 +163,7 @@ TEST_CASE("HTTP socket request decodes text and preserves raw bytes") {
     CHECK(callback_called);
     CHECK(decoded_matches);
     CHECK(error.empty());
-    // The transport supplies the required separator after the numeric status;
-    // the reason phrase is empty.
-    CHECK(response.starts_with("HTTP/1.1 200 \r\n"));
+    // The transport uses Node's standard status reason phrase.
+    CHECK(response.starts_with("HTTP/1.1 200 OK\r\n"));
     CHECK(response.ends_with("\r\n\r\nok"));
 }

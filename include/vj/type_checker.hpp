@@ -215,6 +215,7 @@ struct TypeChecker {
     // bodies; the semantic analyzer has already resolved this receiver type.
     Type* current_method_receiver;
     bool in_method_context;
+    const ASTExpr* method_call_callee;
 
     // Active flow narrowings for conditional branches
     TypeGuardContext guard_context;

@@ -11,6 +11,7 @@
 #include "vj/optional_runtime.hpp"
 #include "vj/integer_runtime.hpp"
 #include "vj/any_runtime.hpp"
+#include "vj/interface_runtime.hpp"
 #include "vj/startup_trace_event.h"
 #include <algorithm>
 #include <chrono>
@@ -702,6 +703,19 @@ struct CheckedTypeTransferResult {
                             primitive(value(f, op.result), PrimitiveKind::String);
                         } else if (op.host_function_ordinal == static_cast<uint32_t>(AnyOperation::Unbox)) {
                             if (!bind(value(f, op.result), op.host_result_type_index)) return std::nullopt;
+                        }
+                        break;
+                    }
+                    if (op.host_module_index == interface_runtime_module) {
+                        if (op.host_function_ordinal == static_cast<uint32_t>(InterfaceOperation::Box)) {
+                            if (!bind(value(f, op.result), op.host_result_type_index)) return std::nullopt;
+                        } else if (op.host_function_ordinal == static_cast<uint32_t>(InterfaceOperation::Method)) {
+                            if (!bind(value(f, op.call_arguments[0]), op.host_result_type_index)) return std::nullopt;
+                            const auto result_identity = identities[root(value(f, op.result))];
+                            if (result_identity && nodes[result_identity - 1].kind != IR_TYPE_FUNCTION) {
+                                error = "checked interface method result is not a function type";
+                                return std::nullopt;
+                            }
                         }
                         break;
                     }

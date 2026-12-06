@@ -144,6 +144,18 @@ public:
                         return true;
                     }, error)) return false;
             }
+            if (const auto* boxed = std::get_if<ComponentHeap::BoxedInterface>(&entry->data)) {
+                if (!walk_component_value(*heap.shapes_, boxed->concrete_shape, boxed->words,
+                    {}, true, heap.scratch_, [&](std::uint32_t child, IRTypeKind kind, std::uint64_t payload) {
+                        if (!heap.validate_edge(child, kind, payload, error)) return false;
+                        pending.push_back(kind == IR_TYPE_TASK
+                            ? VjValue{VJ_VALUE_TASK_HANDLE, authority ? authority->task_arena : 0, payload}
+                            : kind == IR_TYPE_FUNCTION
+                                ? VjValue{VJ_VALUE_FUNCTION_ID, heap.arena_id(), payload}
+                                : heap.reference(payload));
+                        return true;
+                    }, error)) return false;
+            }
             if (const auto* array = std::get_if<ComponentHeap::Array>(&entry->data)) {
                 const auto element = heap.shapes_->graph().nodes()[entry->shape].children[0];
                 for (std::size_t i = 0; i < array->count; ++i)

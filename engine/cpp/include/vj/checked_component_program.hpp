@@ -1748,14 +1748,22 @@ private:
                     instruction.opcode == VJ_CPP_OPCODE_NEGATE_INT || instruction.opcode == VJ_CPP_OPCODE_NEGATE_FLOAT ||
                     instruction.opcode == VJ_CPP_OPCODE_NOT_BOOL || instruction.opcode == VJ_CPP_OPCODE_INT_TO_FLOAT ||
                     instruction.opcode == VJ_CPP_OPCODE_TASK_CLOSE ||
-                    instruction.opcode == VJ_CPP_OPCODE_CALL_DIRECT;
+                    instruction.opcode == VJ_CPP_OPCODE_CALL_DIRECT ||
+                    instruction.opcode == VJ_CPP_OPCODE_CALL_INDIRECT;
                 const bool uses_right = instruction.opcode == VJ_CPP_OPCODE_ADD_INT ||
                     instruction.opcode == VJ_CPP_OPCODE_SUBTRACT_INT || instruction.opcode == VJ_CPP_OPCODE_MULTIPLY_INT ||
                     instruction.opcode == VJ_CPP_OPCODE_LESS_THAN_INT || instruction.opcode == VJ_CPP_OPCODE_EQUAL_INT ||
                     instruction.opcode == VJ_CPP_OPCODE_EQUAL_BOOL || instruction.opcode == VJ_CPP_OPCODE_ADD_FLOAT ||
                     instruction.opcode == VJ_CPP_OPCODE_SUBTRACT_FLOAT || instruction.opcode == VJ_CPP_OPCODE_MULTIPLY_FLOAT ||
                     instruction.opcode == VJ_CPP_OPCODE_DIVIDE_FLOAT || instruction.opcode == VJ_CPP_OPCODE_LESS_THAN_FLOAT ||
-                    instruction.opcode == VJ_CPP_OPCODE_EQUAL_FLOAT;
+                    instruction.opcode == VJ_CPP_OPCODE_EQUAL_FLOAT ||
+                    (instruction.opcode == VJ_CPP_OPCODE_CALL_INDIRECT && instruction.immediate > 0);
+                if (instruction.opcode == VJ_CPP_OPCODE_CALL_INDIRECT &&
+                    (instruction.immediate < 0 || instruction.immediate > UINT32_MAX ||
+                     (instruction.immediate > 0 && instruction.right == UINT32_MAX))) {
+                    error = "component interface call has an invalid method marker or receiver";
+                    return false;
+                }
                 const auto invalid_frame_slot = [&](std::uint32_t slot) {
                     return slot != UINT32_MAX && (slot >= frame->ranges().values.size() ||
                         frame->ranges().values[slot].shape == UINT32_MAX);
@@ -2080,7 +2088,7 @@ private:
                         image->operations[index][instruction], allocation_memory};
                     auto& encoded = normalized_operation;
                     if (encoded.function != index || encoded.instruction != instruction ||
-                        encoded.kind > static_cast<std::uint8_t>(ComponentOperationPlan::Kind::AnyUnbox)) {
+                        encoded.kind > static_cast<std::uint8_t>(ComponentOperationPlan::Kind::InterfaceMethod)) {
                         error = "execution image operation identity or kind is invalid";
                         return false;
                     }
@@ -2100,6 +2108,18 @@ private:
                             body_instruction.first_call_argument >= body.call_arguments.size() ||
                             body.call_arguments[body_instruction.first_call_argument].value != encoded.operands[0].value) {
                             error = "execution image Any operation differs from its admitted instruction";
+                            return false;
+                        }
+                    }
+                    if (kind == ComponentOperationPlan::Kind::InterfaceBox ||
+                        kind == ComponentOperationPlan::Kind::InterfaceMethod) {
+                        const auto expected = kind == ComponentOperationPlan::Kind::InterfaceBox
+                            ? InterfaceOperation::Box : InterfaceOperation::Method;
+                        if (body_instruction.opcode != VJ_CPP_OPCODE_CALL_HOST ||
+                            body_instruction.host_module_index != interface_runtime_module ||
+                            body_instruction.host_function_ordinal != static_cast<std::uint32_t>(expected) ||
+                            body_instruction.result != encoded.result) {
+                            error = "execution image interface operation differs from its admitted instruction";
                             return false;
                         }
                     }
@@ -2148,7 +2168,11 @@ private:
                             static_cast<ComponentOperationPlan::Kind>(encoded.kind),
                             encoded.result, encoded.result_shape, encoded.aggregate_shape,
                             encoded.literal, encoded.string, encoded.module, *function.frame,
-                            restored_operands, error)) return false;
+                            restored_operands, error,
+                            body_instruction.immediate >= 0 &&
+                                static_cast<std::uint64_t>(body_instruction.immediate) <= UINT32_MAX
+                                ? static_cast<std::uint32_t>(body_instruction.immediate) : UINT32_MAX,
+                            body_instruction.host_result_type_index)) return false;
                     if (measure_function_parts)
                         operation_restore_ms += elapsed_ms(operation_restore_started, Clock::now());
                     const auto native_decode_started = measure_function_parts ? Clock::now() : Clock::time_point{};
@@ -2165,16 +2189,20 @@ private:
                     normalized_operations->push_back(std::move(normalized_operation));
                 }
                 const auto frame = function.frame;
-                function.operations.set_lazy(body.instructions.size(),
-                    [frame, normalized_operations](auto& materialized) {
+                    function.operations.set_lazy(body.instructions.size(),
+                    [frame, normalized_operations, body_snapshot](auto& materialized) {
                         for (const auto& encoded : *normalized_operations) {
                             const std::span<const VjCppScalarCfgCallArgument> operands(
                                 encoded.operands.data(), encoded.operands.size());
+                            const auto& instruction = body_snapshot->instructions[encoded.instruction];
                             materialized.push_back(ComponentOperationPlan::restore_authenticated(
                                 encoded.function, encoded.instruction,
                                 static_cast<ComponentOperationPlan::Kind>(encoded.kind),
                                 encoded.result, encoded.result_shape, encoded.aggregate_shape,
-                                encoded.literal, encoded.string, encoded.module, *frame, operands));
+                                encoded.literal, encoded.string, encoded.module, *frame, operands,
+                                instruction.immediate >= 0 &&
+                                    static_cast<std::uint64_t>(instruction.immediate) <= UINT32_MAX
+                                    ? static_cast<std::uint32_t>(instruction.immediate) : UINT32_MAX));
                         }
                     });
                 function.native_storage = std::move(restored_native);
@@ -2738,11 +2766,20 @@ private:
                     if constexpr (image_restore) {
                         site = ComponentCallSite::restore_unbound_authenticated(caller_plan->frame,
                             caller_values[call.left], arguments,
-                            call.result == UINT32_MAX ? std::nullopt : std::optional<std::uint32_t>(call.result), error);
+                            call.result == UINT32_MAX ? std::nullopt : std::optional<std::uint32_t>(call.result), error,
+                            call.immediate > 0 && call.immediate <= UINT32_MAX
+                                ? std::optional<std::uint32_t>(call.right) : std::nullopt,
+                            call.immediate > 0 && call.immediate <= UINT32_MAX
+                                ? static_cast<std::uint32_t>(call.immediate - 1) : UINT32_MAX);
                     } else {
                         site = ComponentCallSite::freeze_caller(caller_plan->frame,
                             caller_values[call.left], arguments,
-                            call.result == UINT32_MAX ? std::nullopt : std::optional<std::uint32_t>(call.result), error);
+                            call.result == UINT32_MAX ? std::nullopt : std::optional<std::uint32_t>(call.result), error,
+                            {}, false,
+                            call.immediate > 0 && call.immediate <= UINT32_MAX
+                                ? std::optional<std::uint32_t>(call.right) : std::nullopt,
+                            call.immediate > 0 && call.immediate <= UINT32_MAX
+                                ? static_cast<std::uint32_t>(call.immediate - 1) : UINT32_MAX);
                     }
                     if (!site) return {};
                     const auto slot=result->functions_[caller].site_indices->by_instruction[index];
@@ -4343,14 +4380,21 @@ public:
                 op.opcode == VJ_CPP_OPCODE_LESS_THAN_FLOAT || op.opcode == VJ_CPP_OPCODE_EQUAL_FLOAT ||
                 op.opcode == VJ_CPP_OPCODE_NEGATE_INT || op.opcode == VJ_CPP_OPCODE_NEGATE_FLOAT ||
                 op.opcode == VJ_CPP_OPCODE_NOT_BOOL || op.opcode == VJ_CPP_OPCODE_INT_TO_FLOAT ||
-                op.opcode == VJ_CPP_OPCODE_CALL_DIRECT;
+                op.opcode == VJ_CPP_OPCODE_CALL_DIRECT || op.opcode == VJ_CPP_OPCODE_CALL_INDIRECT;
             const bool uses_right = op.opcode == VJ_CPP_OPCODE_ADD_INT ||
                 op.opcode == VJ_CPP_OPCODE_SUBTRACT_INT || op.opcode == VJ_CPP_OPCODE_MULTIPLY_INT ||
                 op.opcode == VJ_CPP_OPCODE_LESS_THAN_INT || op.opcode == VJ_CPP_OPCODE_EQUAL_INT ||
                 op.opcode == VJ_CPP_OPCODE_EQUAL_BOOL || op.opcode == VJ_CPP_OPCODE_ADD_FLOAT ||
                 op.opcode == VJ_CPP_OPCODE_SUBTRACT_FLOAT || op.opcode == VJ_CPP_OPCODE_MULTIPLY_FLOAT ||
                 op.opcode == VJ_CPP_OPCODE_DIVIDE_FLOAT || op.opcode == VJ_CPP_OPCODE_LESS_THAN_FLOAT ||
-                op.opcode == VJ_CPP_OPCODE_EQUAL_FLOAT;
+                op.opcode == VJ_CPP_OPCODE_EQUAL_FLOAT ||
+                (op.opcode == VJ_CPP_OPCODE_CALL_INDIRECT && op.immediate > 0);
+            if (op.opcode == VJ_CPP_OPCODE_CALL_INDIRECT &&
+                (op.immediate < 0 || op.immediate > UINT32_MAX ||
+                 (op.immediate > 0 && op.right == UINT32_MAX))) {
+                error = "component deferred interface call has an invalid method marker or receiver";
+                return false;
+            }
             const auto invalid = [&](std::uint32_t slot) {
                 return slot != UINT32_MAX && slot >= result.body->descriptor.value_count;
             };

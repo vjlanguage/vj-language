@@ -73,7 +73,7 @@ private:
         // lookup. Keep only names whose wire spelling would otherwise be lost.
         std::string rawKey;
     } headers[UWS_HTTP_MAX_HEADERS_COUNT];
-    bool ancientHttp;
+    bool ancientHttp = false;
     unsigned int querySeparator;
     bool didYield;
     BloomFilter bf;
@@ -236,6 +236,8 @@ struct HttpParser {
 
 private:
     std::string fallback;
+    std::vector<std::pair<std::string, std::string>> requestTrailers;
+    std::string requestTrailerLine;
     /* This guy really has only 30 bits since we reserve two highest bits to chunked encoding parsing state */
     uint64_t remainingStreamingBytes = 0;
 
@@ -339,9 +341,38 @@ private:
                byte == '~';
     }
 
+    static inline char *consumeVersionSuffix(char *data, char *end, bool &ancientHttp,
+                                             unsigned int &err, bool &incomplete) {
+        constexpr std::string_view http10 = " HTTP/1.0\r\n";
+        constexpr std::string_view http11 = " HTTP/1.1\r\n";
+        const auto remaining = static_cast<size_t>(end - data);
+        const auto isPrefix = [data, remaining](std::string_view suffix) {
+            return remaining < suffix.size() && memcmp(suffix.data(), data, remaining) == 0;
+        };
+        if (remaining < http10.size()) {
+            if (isPrefix(http10) || isPrefix(http11)) {
+                incomplete = true;
+            } else {
+                err = HTTP_ERROR_505_HTTP_VERSION_NOT_SUPPORTED;
+            }
+            return nullptr;
+        }
+        if (memcmp(http10.data(), data, http10.size()) == 0) {
+            ancientHttp = true;
+            return data + http10.size();
+        }
+        if (memcmp(http11.data(), data, http11.size()) == 0) {
+            ancientHttp = false;
+            return data + http11.size();
+        }
+        err = HTTP_ERROR_505_HTTP_VERSION_NOT_SUPPORTED;
+        return nullptr;
+    }
+
     /* Puts method as key, target as value and returns non-null (or nullptr on error). */
     static inline char *consumeRequestLine(char *data, char *end,
-                                           HttpRequest::Header &header, unsigned int &err,
+                                           HttpRequest::Header &header, bool &ancientHttp,
+                                           unsigned int &err,
                                            bool &incomplete) {
         incomplete = false;
         /* Scan until single SP, assume next is / (origin request) */
@@ -371,6 +402,19 @@ private:
             incomplete = true;
             return nullptr;
         }
+        if (data[1] == '*') {
+            if (data + 2 == end) {
+                incomplete = true;
+                return nullptr;
+            }
+            if (data[2] != 32 || data - start != 7 || memcmp(start, "OPTIONS", 7) != 0) {
+                err = HTTP_ERROR_400_BAD_REQUEST;
+                return nullptr;
+            }
+            header.value = {data + 1, 1};
+            data += 2;
+            return consumeVersionSuffix(data, end, ancientHttp, err, incomplete);
+        }
         if (data[0] == 32 && data[1] == '/') {
             header.key = {start, (size_t) (data - start)};
             data++;
@@ -387,22 +431,7 @@ private:
                     }
                     /* Now we stand on space */
                     header.value = {start, (size_t) (data - start)};
-                    /* Check that the following is http 1.1 */
-                    constexpr std::string_view request_line_suffix = " HTTP/1.1\r\n";
-                    const auto remaining = static_cast<size_t>(end - data);
-                    if (remaining < request_line_suffix.size()) {
-                        if (memcmp(request_line_suffix.data(), data, remaining) == 0) {
-                            incomplete = true;
-                        } else {
-                            err = HTTP_ERROR_505_HTTP_VERSION_NOT_SUPPORTED;
-                        }
-                        return nullptr;
-                    }
-                    if (memcmp(request_line_suffix.data(), data, request_line_suffix.size()) == 0) {
-                        return data + 11;
-                    }
-                    err = HTTP_ERROR_505_HTTP_VERSION_NOT_SUPPORTED;
-                    return nullptr;
+                    return consumeVersionSuffix(data, end, ancientHttp, err, incomplete);
                 }
             }
         }
@@ -452,21 +481,7 @@ private:
         }
         header.value = {start, static_cast<size_t>(data - start)};
 
-        constexpr std::string_view request_line_suffix = " HTTP/1.1\r\n";
-        const auto remaining = static_cast<size_t>(end - data);
-        if (remaining < request_line_suffix.size()) {
-            if (memcmp(request_line_suffix.data(), data, remaining) == 0) {
-                incomplete = true;
-            } else {
-                err = HTTP_ERROR_505_HTTP_VERSION_NOT_SUPPORTED;
-            }
-            return nullptr;
-        }
-        if (memcmp(request_line_suffix.data(), data, request_line_suffix.size()) == 0) {
-            return data + request_line_suffix.size();
-        }
-        err = HTTP_ERROR_505_HTTP_VERSION_NOT_SUPPORTED;
-        return nullptr;
+        return consumeVersionSuffix(data, end, ancientHttp, err, incomplete);
     }
 
     /* RFC 9110: 5.5 Field Values (TLDR; anything above 31 is allowed; htab (9) is also allowed)
@@ -485,7 +500,8 @@ private:
     }
 
     /* End is only used for the proxy parser. The HTTP parser recognizes "\ra" as invalid "\r\n" scan and breaks. */
-    static unsigned int getHeaders(char *postPaddedBuffer, char *end, struct HttpRequest::Header *headers, void *reserved, unsigned int &err) {
+    static unsigned int getHeaders(char *postPaddedBuffer, char *end, struct HttpRequest::Header *headers,
+                                   bool &ancientHttp, void *reserved, unsigned int &err) {
         char *preliminaryKey, *preliminaryValue, *start = postPaddedBuffer;
 
         #ifdef UWS_WITH_PROXY
@@ -516,7 +532,7 @@ private:
 
         /* The request line is different from the field names / field values */
         bool request_line_incomplete = false;
-        if (!(postPaddedBuffer = consumeRequestLine(postPaddedBuffer, end, headers[0], err,
+        if (!(postPaddedBuffer = consumeRequestLine(postPaddedBuffer, end, headers[0], ancientHttp, err,
                                                    request_line_incomplete))) {
             if (request_line_incomplete) {
                 return 0;
@@ -612,7 +628,10 @@ private:
       * or [consumed, nullptr] for "break; I am closed or upgraded to websocket"
       * or [whatever, fullptr] for "break and close me, I am a parser error!" */
     template <int CONSUME_MINIMALLY>
-    std::pair<unsigned int, void *> fenceAndConsumePostPadded(char *data, unsigned int length, void *user, void *reserved, HttpRequest *req, MoveOnlyFunction<void *(void *, HttpRequest *)> &requestHandler, MoveOnlyFunction<void *(void *, std::string_view, bool)> &dataHandler) {
+    std::pair<unsigned int, void *> fenceAndConsumePostPadded(char *data, unsigned int length, void *user, void *reserved, HttpRequest *req,
+        MoveOnlyFunction<void *(void *, HttpRequest *)> &requestHandler,
+        MoveOnlyFunction<void *(void *, std::string_view, bool)> &dataHandler,
+        MoveOnlyFunction<void(void *, const std::vector<std::pair<std::string, std::string>> &)> &trailerHandler) {
 
         /* How much data we CONSUMED (to throw away) */
         unsigned int consumedTotal = 0;
@@ -623,7 +642,8 @@ private:
         data[length] = '\r';
         data[length + 1] = 'a'; /* Anything that is not \n, to trigger "invalid request" */
 
-        for (unsigned int consumed; length && (consumed = getHeaders(data, data + length, req->headers, reserved, err)); ) {
+        for (unsigned int consumed; length && (consumed = getHeaders(data, data + length, req->headers,
+                                                                       req->ancientHttp, reserved, err)); ) {
             data += consumed;
             length -= consumed;
             consumedTotal += consumed;
@@ -633,9 +653,6 @@ private:
                 return {HTTP_ERROR_431_REQUEST_HEADER_FIELDS_TOO_LARGE, FULLPTR};
             }
 
-            /* Store HTTP version (ancient 1.0 or 1.1) */
-            req->ancientHttp = false;
-
             /* Add all headers to bloom filter */
             req->bf.reset();
             for (HttpRequest::Header *h = req->headers; (++h)->key.size; ) {
@@ -643,7 +660,7 @@ private:
             }
             
             /* Break if no host header (but we can have empty string which is different from nullptr) */
-            if (!req->getHeader("host").data()) {
+            if (!req->isAncient() && !req->getHeader("host").data()) {
                 return {HTTP_ERROR_400_BAD_REQUEST, FULLPTR};
             }
 
@@ -668,6 +685,8 @@ private:
             /* If returned socket is not what we put in we need
              * to break here as we either have upgraded to
              * WebSockets or otherwise closed the socket. */
+            requestTrailers.clear();
+            requestTrailerLine.clear();
             void *returnedUser = requestHandler(user, req);
             if (returnedUser != user) {
                 /* We are upgraded to WebSocket or otherwise broken */
@@ -702,7 +721,8 @@ private:
                 if (!CONSUME_MINIMALLY) {
                     /* Go ahead and parse it (todo: better heuristics for emitting FIN to the app level) */
                     std::string_view dataToConsume(data, length);
-                    for (auto chunk : uWS::ChunkIterator(&dataToConsume, &remainingStreamingBytes)) {
+                    for (auto chunk : uWS::ChunkIterator(&dataToConsume, &remainingStreamingBytes, &requestTrailers, &requestTrailerLine)) {
+                        if (chunk.empty()) trailerHandler(user, requestTrailers);
                         dataHandler(user, chunk, chunk.length() == 0);
                     }
                     if (isParsingInvalidChunkedEncoding(remainingStreamingBytes)) {
@@ -747,7 +767,10 @@ private:
     }
 
 public:
-    std::pair<unsigned int, void *> consumePostPadded(char *data, unsigned int length, void *user, void *reserved, MoveOnlyFunction<void *(void *, HttpRequest *)> &&requestHandler, MoveOnlyFunction<void *(void *, std::string_view, bool)> &&dataHandler) {
+    std::pair<unsigned int, void *> consumePostPadded(char *data, unsigned int length, void *user, void *reserved,
+        MoveOnlyFunction<void *(void *, HttpRequest *)> &&requestHandler,
+        MoveOnlyFunction<void *(void *, std::string_view, bool)> &&dataHandler,
+        MoveOnlyFunction<void(void *, const std::vector<std::pair<std::string, std::string>> &)> &&trailerHandler) {
 
         /* This resets BloomFilter by construction, but later we also reset it again.
          * Optimize this to skip resetting twice (req could be made global) */
@@ -758,7 +781,8 @@ public:
             /* It's either chunked or with a content-length */
             if (isParsingChunkedEncoding(remainingStreamingBytes)) {
                 std::string_view dataToConsume(data, length);
-                for (auto chunk : uWS::ChunkIterator(&dataToConsume, &remainingStreamingBytes)) {
+                for (auto chunk : uWS::ChunkIterator(&dataToConsume, &remainingStreamingBytes, &requestTrailers, &requestTrailerLine)) {
+                    if (chunk.empty()) trailerHandler(user, requestTrailers);
                     dataHandler(user, chunk, chunk.length() == 0);
                 }
                 if (isParsingInvalidChunkedEncoding(remainingStreamingBytes)) {
@@ -797,7 +821,7 @@ public:
             fallback.append(data, maxCopyDistance);
 
             // break here on break
-            std::pair<unsigned int, void *> consumed = fenceAndConsumePostPadded<true>(fallback.data(), (unsigned int) fallback.length(), user, reserved, &req, requestHandler, dataHandler);
+            std::pair<unsigned int, void *> consumed = fenceAndConsumePostPadded<true>(fallback.data(), (unsigned int) fallback.length(), user, reserved, &req, requestHandler, dataHandler, trailerHandler);
             if (consumed.second != user) {
                 return consumed;
             }
@@ -815,7 +839,8 @@ public:
                     /* It's either chunked or with a content-length */
                     if (isParsingChunkedEncoding(remainingStreamingBytes)) {
                         std::string_view dataToConsume(data, length);
-                        for (auto chunk : uWS::ChunkIterator(&dataToConsume, &remainingStreamingBytes)) {
+                        for (auto chunk : uWS::ChunkIterator(&dataToConsume, &remainingStreamingBytes, &requestTrailers, &requestTrailerLine)) {
+                            if (chunk.empty()) trailerHandler(user, requestTrailers);
                             dataHandler(user, chunk, chunk.length() == 0);
                         }
                         if (isParsingInvalidChunkedEncoding(remainingStreamingBytes)) {
@@ -852,7 +877,7 @@ public:
             }
         }
 
-        std::pair<unsigned int, void *> consumed = fenceAndConsumePostPadded<false>(data, length, user, reserved, &req, requestHandler, dataHandler);
+        std::pair<unsigned int, void *> consumed = fenceAndConsumePostPadded<false>(data, length, user, reserved, &req, requestHandler, dataHandler, trailerHandler);
         if (consumed.second != user) {
             return consumed;
         }

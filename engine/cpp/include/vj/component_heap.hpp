@@ -180,7 +180,13 @@ private:
         std::uint32_t dynamic_shape;
         std::vector<std::uint64_t> words;
     };
-    using Data = std::variant<String, std::vector<std::uint8_t>, Array, BoxedAny, std::shared_ptr<NativeResource>>;
+    struct BoxedInterface {
+        std::uint32_t concrete_shape;
+        std::vector<std::uint64_t> words;
+        std::vector<std::uint32_t> methods;
+    };
+    using Data = std::variant<String, std::vector<std::uint8_t>, Array, BoxedAny, BoxedInterface,
+        std::shared_ptr<NativeResource>>;
     struct Entry { std::uint32_t shape; Data data; };
     static_assert(std::is_nothrow_move_constructible_v<Data>);
     struct Slot { std::uint32_t generation = 1; std::optional<Entry> entry; };
@@ -261,7 +267,10 @@ private:
         if (entry->shape != id &&
             !shapes_->graph().structurally_equivalent(id, entry->shape) &&
             !shapes_->graph().relocatable_equivalent(id, entry->shape)) {
-            error = "typed heap reference shape differs";
+            error = "typed heap reference shape differs (expected=" + std::to_string(id) +
+                ", actual=" + std::to_string(entry->shape) +
+                ", expected-kind=" + std::to_string(static_cast<unsigned>(shapes_->graph().nodes()[id].kind)) +
+                ", actual-kind=" + std::to_string(static_cast<unsigned>(shapes_->graph().nodes()[entry->shape].kind)) + ")";
             return nullptr;
         }
         return entry;
@@ -276,6 +285,8 @@ private:
         } else { index = free_.back(); free_.pop_back(); }
         auto& slot = slots_[index];
         slot.entry.emplace(id, std::move(data));
+        // Return the exact generation installed with the new entry.
+        const auto payload = (std::uint64_t(slot.generation) << 32) | (std::uint64_t(index) + 1);
         if(allocation_debt_!=UINT64_MAX)++allocation_debt_;
         if (vj::runtime::startup_trace_process_enabled()) {
             auto& origin_count = origin_allocations_[static_cast<std::size_t>(allocation_origin_)];
@@ -291,7 +302,7 @@ private:
                 ++resource_allocations_;
             }
         }
-        return reference((std::uint64_t(slot.generation) << 32) | (std::uint64_t(index) + 1));
+        return reference(payload);
     }
     std::optional<std::size_t> array_components(std::uint32_t id, std::size_t count, std::string& error) const {
         const auto& node = shapes_->graph().nodes()[id];
@@ -473,6 +484,26 @@ public:
             }, error)) return {};
         return publish(*id, std::move(pending), error);
     }
+    std::optional<VjValue> make_interface(std::uint32_t interface_word, std::uint32_t concrete_word,
+        std::span<const std::uint64_t> value, std::span<const std::uint32_t> methods,
+        std::string& error) {
+        error.clear(); if (!enter(error)) return {}; Busy guard(busy_);
+        const auto interface = shape(interface_word, error), concrete = shape(concrete_word, error);
+        if (!interface || !concrete) return {};
+        const auto& interface_node = shapes_->graph().nodes()[*interface];
+        if (!checked_type_node_is_interface_nominal(interface_node) ||
+            shapes_->graph().nodes()[*concrete].kind != IR_TYPE_STRUCT ||
+            value.size() != shapes_->layouts()[*concrete].words || value.size() > max_words_) {
+            error = "typed interface requires an admitted interface, concrete record, and complete value";
+            return {};
+        }
+        BoxedInterface pending{*concrete, {value.begin(), value.end()}, {methods.begin(), methods.end()}};
+        if (!walk_component_value(*shapes_, *concrete, pending.words, {}, true, scratch_,
+            [&](std::uint32_t child, IRTypeKind kind, std::uint64_t payload) {
+                return validate_edge(child, kind, payload, error);
+            }, error)) return {};
+        return publish(*interface, std::move(pending), error);
+    }
     struct AnyView {
         std::uint32_t dynamic_type_word;
         std::span<const std::uint64_t> words;
@@ -484,6 +515,24 @@ public:
         const auto* boxed = std::get_if<BoxedAny>(&entry->data);
         if (!boxed) { error = "typed reference is not an Any box"; return {}; }
         return AnyView{*shapes_->graph().identity(boxed->dynamic_shape), boxed->words};
+    }
+    struct InterfaceView {
+        std::uint32_t concrete_type_word;
+        std::span<const std::uint64_t> words;
+        std::span<const std::uint32_t> methods;
+    };
+    std::optional<InterfaceView> interface_view(std::uint32_t expected_shape, VjValue value,
+        std::string& error) const {
+        error.clear();
+        const auto* entry = resolve_checked(expected_shape, value, error); if (!entry) return {};
+        if (!checked_type_node_is_interface_nominal(shapes_->graph().nodes()[entry->shape])) {
+            error = "typed reference is not an interface value"; return {};
+        }
+        const auto* boxed = std::get_if<BoxedInterface>(&entry->data);
+        if (!boxed) { error = "typed interface value has no concrete implementation"; return {}; }
+        const auto identity = shapes_->graph().identity(boxed->concrete_shape);
+        if (!identity) { error = "typed interface concrete shape has no checked identity"; return {}; }
+        return InterfaceView{*identity, boxed->words, boxed->methods};
     }
     // Let native producers check limits before allocating temporary element storage.
     std::optional<std::size_t> array_component_count(std::uint32_t word, std::size_t count, std::string& error) const {

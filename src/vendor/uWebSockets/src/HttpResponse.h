@@ -32,6 +32,7 @@
 #include "WebSocketContextData.h"
 
 #include "MoveOnlyFunction.h"
+#include <limits>
 
 /* todo: tryWrite is missing currently, only send smaller segments with write */
 
@@ -421,6 +422,13 @@ public:
         return this;
     }
 
+    bool writeInformation(std::string_view data) {
+        if (data.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+            return false;
+        }
+        return !Super::write(data.data(), static_cast<int>(data.size())).second;
+    }
+
     /* Write the HTTP status */
     HttpResponse *writeStatus(std::string_view status) {
         HttpResponseData<SSL> *httpResponseData = getHttpResponseData();
@@ -604,6 +612,13 @@ public:
 
         /* Always reset this counter here */
         data->received_bytes_per_timeout = 0;
+    }
+
+    /* Attach a handler for request trailers once the chunked body is complete. */
+    HttpResponse *onTrailers(MoveOnlyFunction<void(const std::vector<std::pair<std::string, std::string>> &)> &&handler) {
+        HttpResponseData<SSL> *data = getHttpResponseData();
+        data->onTrailers = std::move(handler);
+        return this;
     }
 };
 

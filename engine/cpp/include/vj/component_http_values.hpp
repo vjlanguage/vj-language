@@ -25,7 +25,7 @@ class ComponentHttpValues final {
     std::shared_ptr<ComponentHeap> heap_;
     std::shared_ptr<const ComponentReferenceOwner> references_;
     std::shared_ptr<ConstructionRoots> roots_;
-    Record<12> request_;
+    Record<16> request_;
     Record<2> header_;
     Record<5> part_;
     Record<5> response_;
@@ -51,9 +51,10 @@ class ComponentHttpValues final {
     RequestTextCache<4> paths_;
     RequestTextCache<4> urls_;
     RequestTextCache<1> host_values_, user_agents_, accept_values_, accept_encodings_;
-    std::array<std::optional<VjValue>, 3> empty_request_fields_;
+    std::array<std::optional<VjValue>, 4> empty_request_fields_;
     std::optional<VjValue> empty_multipart_parts_;
     std::optional<VjValue> empty_raw_headers_;
+    std::optional<VjValue> empty_raw_trailers_;
     std::array<std::optional<VjValue>, ComponentHeap::http_header_name_count> header_names_;
     static constexpr std::size_t inline_header_words = 16;
     struct RequestHeaderBlock {
@@ -89,7 +90,10 @@ class ComponentHttpValues final {
         if (parts && !sink(sink_context, std::span<const VjValue>(&*parts, 1), error))
             return false;
         const auto& raw_headers = owner.empty_raw_headers_;
-        return !raw_headers || sink(sink_context, std::span<const VjValue>(&*raw_headers, 1), error);
+        if (raw_headers && !sink(sink_context, std::span<const VjValue>(&*raw_headers, 1), error))
+            return false;
+        const auto& raw_trailers = owner.empty_raw_trailers_;
+        return !raw_trailers || sink(sink_context, std::span<const VjValue>(&*raw_trailers, 1), error);
     }
 
     bool request_header_name(std::string&& input, std::span<std::uint64_t> out, std::string& error) {
@@ -193,6 +197,31 @@ class ComponentHttpValues final {
         return result;
     }
 
+    std::optional<VjValue> make_raw_trailers(const std::vector<std::pair<std::string, std::string>>& input,
+        std::string& error) {
+        const auto count = input.size() * 2;
+        if (count == 0 && empty_raw_trailers_)
+            return empty_raw_trailers_;
+        const auto array_node = request_.children[12];
+        const auto string_node = program_->shapes()->graph().nodes()[array_node].children[0];
+        const auto array_word = word(array_node);
+        const auto string_word = word(string_node);
+        std::vector<std::uint64_t> fields;
+        fields.reserve(count);
+        for (const auto& [name, value] : input) {
+            const auto name_value = heap_->make_string_owned(string_word, std::string(name), error);
+            if (!name_value) return {};
+            const auto field_value = heap_->make_string_owned(string_word, std::string(value), error);
+            if (!field_value) return {};
+            fields.push_back(name_value->payload);
+            fields.push_back(field_value->payload);
+        }
+        const auto result = heap_->make_array_owned(array_word, count, std::move(fields), error);
+        if (result && count == 0)
+            empty_raw_trailers_ = *result;
+        return result;
+    }
+
     template<class Input, class Publish>
     bool request_field(unsigned field, Input&& input, std::optional<VjValue>& empty,
         std::span<std::uint64_t> out, std::string& error, Publish publish) {
@@ -273,7 +302,7 @@ public:
             error="HTTP values require exact admitted program and heap owners";return {};}
         // Source publication owns nominal provenance and complete field schemas.
         auto owner=std::unique_ptr<ComponentHttpValues>(new ComponentHttpValues(std::move(program),std::move(heap),std::move(references),std::move(roots)));
-        if(!owner->select(VJCompilerHostType::HttpRequest,std::array<std::string_view,12>{"method","path","query","headers","body","bodyBytes","multipartParts","multipartError","remoteAddress","isSecure","url","rawHeaders"},owner->request_,error) ||
+        if(!owner->select(VJCompilerHostType::HttpRequest,std::array<std::string_view,16>{"method","path","query","headers","body","bodyBytes","multipartParts","multipartError","remoteAddress","isSecure","url","rawHeaders","rawTrailers","httpVersion","httpVersionMajor","httpVersionMinor"},owner->request_,error) ||
             !owner->select(VJCompilerHostType::HttpHeader,std::array<std::string_view,2>{"name","value"},owner->header_,error) ||
             !owner->select(VJCompilerHostType::HttpMultipartPart,std::array<std::string_view,5>{"fieldName","fileName","contentType","text","bytes"},owner->part_,error) ||
             !owner->select(VJCompilerHostType::HttpResponse,std::array<std::string_view,5>{"status","headers","body","filePath","removeFileAfterOpen"},owner->response_,error) ||
@@ -298,6 +327,8 @@ public:
             if (!h) return {};
             const auto raw_headers = make_raw_headers(input.raw_headers, error);
             if (!raw_headers) return {};
+            const auto raw_trailers = make_raw_trailers(input.raw_trailers, error);
+            if (!raw_trailers) return {};
             const auto& shapes = *program_->shapes();
             std::vector<std::uint64_t> request(shapes.layouts()[request_.node].words);
             const auto ps = shapes.layouts()[part_.node].words;
@@ -322,11 +353,15 @@ public:
             }
             request[request_.offsets[3]]=h->payload;request[request_.offsets[6]]=parts_value->payload;request[request_.offsets[9]]=input.secure;
             request[request_.offsets[11]]=raw_headers->payload;
+            request[request_.offsets[12]]=raw_trailers->payload;
+            request[request_.offsets[14]]=std::bit_cast<std::uint64_t>(static_cast<std::int64_t>(input.http_version_major));
+            request[request_.offsets[15]]=std::bit_cast<std::uint64_t>(static_cast<std::int64_t>(input.http_version_minor));
             if(!request_text(request_,0,std::move(input.method),methods_,request,error) || !request_text(request_,1,std::move(input.path),paths_,request,error) || !request_field(2,std::move(input.query),empty_request_fields_[0],request,error,&ComponentHeap::make_string_owned) ||
                 !request_field(4,std::move(input.body_text),empty_request_fields_[1],request,error,&ComponentHeap::make_string_owned) ||
                 !request_field(5,std::span<const std::uint8_t>(input.body_bytes),empty_request_fields_[2],request,error,&ComponentHeap::make_bytes) ||
                 !optional(request_,7,input.multipart_error,request,error) || !request_text(request_,8,std::move(input.remote_address),remote_addresses_,request,error) ||
-                !request_text(request_,10,std::move(input.url),urls_,request,error))return {};
+                !request_text(request_,10,std::move(input.url),urls_,request,error) ||
+                !request_field(13,std::move(input.http_version),empty_request_fields_[3],request,error,&ComponentHeap::make_string_owned))return {};
             auto value = std::unique_ptr<ComponentOwnedValue>(new ComponentOwnedValue(
                 program_->shapes(), references_, request_.node, std::move(request)));
             if (!value->visit([](VjValue) { return true; }, error)) return {};
@@ -366,15 +401,12 @@ public:
         return value;
     }
 
-    std::optional<HttpTransportResponseHead> read_head(
-        std::uint64_t status_word, std::uint64_t header_word, std::string& error) {
-        const auto status = std::bit_cast<std::int64_t>(status_word);
-        if (!validHttpFinalStatus(status)) { error = "HTTP final status is outside 200..999"; return {}; }
+    std::optional<std::vector<std::pair<HttpTransportText, HttpTransportText>>> read_headers(
+        std::uint64_t header_word, std::string& error) {
         const auto headers = heap_->array_view(headers_,reference(header_word),error);
         if (!headers) return {};
-        HttpTransportResponseHead head;
-        head.status = static_cast<unsigned>(status);
-        head.headers.reserve(headers->size());
+        std::vector<std::pair<HttpTransportText, HttpTransportText>> fields;
+        fields.reserve(headers->size());
         const auto header_text = [&](VjValue field) -> std::optional<HttpTransportText> {
             const auto text = heap_->string(field,error);
             if (!text) return {};
@@ -392,8 +424,20 @@ public:
             if (!name) return {};
             auto value = header_text(reference((*row)[header_.offsets[1]]));
             if (!value) return {};
-            head.headers.emplace_back(std::move(*name),std::move(*value));
+            fields.emplace_back(std::move(*name),std::move(*value));
         }
+        return fields;
+    }
+
+    std::optional<HttpTransportResponseHead> read_head(
+        std::uint64_t status_word, std::uint64_t header_word, std::string& error) {
+        const auto status = std::bit_cast<std::int64_t>(status_word);
+        if (!validHttpFinalStatus(status)) { error = "HTTP final status is outside 200..999"; return {}; }
+        auto headers = read_headers(header_word,error);
+        if (!headers) return {};
+        HttpTransportResponseHead head;
+        head.status = static_cast<unsigned>(status);
+        head.headers = std::move(*headers);
         return head;
     }
 

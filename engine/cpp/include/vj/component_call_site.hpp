@@ -96,6 +96,8 @@ class ComponentCallSite final {
     CandidateVector<std::uint32_t> arguments_;
     std::uint32_t signature_ = 0, result_shape_ = 0;
     std::optional<std::uint32_t> receiver_;
+    std::optional<std::uint32_t> interface_receiver_;
+    std::uint32_t interface_method_index_ = UINT32_MAX;
     // Semantic publication intentionally leaves the callee target object
     // unmaterialized. Keep the checked async calling convention on the site
     // itself so dispatch does not mistake an async edge for a synchronous
@@ -129,7 +131,9 @@ public:
     static std::shared_ptr<const ComponentCallSite> restore_unbound_authenticated(
         std::shared_ptr<const ComponentFrameLayout> caller,
         std::uint32_t signature_word, std::span<const std::uint32_t> arguments,
-        std::optional<std::uint32_t> receiver, std::string& error) {
+        std::optional<std::uint32_t> receiver, std::string& error,
+        std::optional<std::uint32_t> interface_receiver = {},
+        std::uint32_t interface_method_index = UINT32_MAX) {
         error.clear();
         if (!caller || !signature_word ||
             caller->owner()->graph().identity(signature_word - 1) != std::optional(signature_word)) {
@@ -141,12 +145,25 @@ public:
             error = "authenticated indirect call site shape is invalid";
             return {};
         }
+        if (interface_receiver && (interface_method_index == UINT32_MAX ||
+            *interface_receiver >= caller->ranges().values.size() ||
+            caller->ranges().values[*interface_receiver].shape == UINT32_MAX ||
+            caller->ranges().values[*interface_receiver].shape >= caller->owner()->graph().nodes().size() ||
+            caller->owner()->graph().nodes()[caller->ranges().values[*interface_receiver].shape].kind != IR_TYPE_PTR ||
+            !checked_type_node_is_interface_nominal(
+                caller->owner()->graph().nodes()[caller->ranges().values[*interface_receiver].shape]) ||
+            caller->owner()->layouts()[caller->ranges().values[*interface_receiver].shape].words != 1)) {
+            error = "authenticated interface call site has an invalid receiver or method index";
+            return {};
+        }
         const auto memory = caller->candidate_memory();
         auto site = create_owner(memory);
         site->caller_ = std::move(caller);
         site->signature_ = signature_word;
         site->result_shape_ = node.children[0];
         site->receiver_ = receiver;
+        site->interface_receiver_ = interface_receiver;
+        site->interface_method_index_ = interface_method_index;
         CandidateVector<std::uint32_t> admitted_arguments{
             ComponentCandidateAllocator<std::uint32_t>{memory}};
         admitted_arguments.assign(arguments.begin(), arguments.end());
@@ -157,7 +174,8 @@ public:
         std::shared_ptr<const ComponentFrameLayout> caller, std::uint32_t signature_word,
         std::span<const std::uint32_t> arguments, std::optional<std::uint32_t> receiver,
         std::string& error, std::shared_ptr<const ComponentCallTarget> target = {},
-        bool asynchronous = false) {
+        bool asynchronous = false, std::optional<std::uint32_t> interface_receiver = {},
+        std::uint32_t interface_method_index = UINT32_MAX) {
         error.clear();
         if(!caller || !signature_word || caller->owner()->graph().identity(signature_word-1)!=std::optional(signature_word)){
             error="call site signature is not canonical";return {};
@@ -175,6 +193,18 @@ public:
         for(std::size_t i=0;i<arguments.size();++i)if(!matches(arguments[i],signature.children[i+1])){
             error="call site argument differs from its exact formal shape";return {};
         }
+        if (interface_receiver) {
+            const auto& ranges = caller->ranges().values;
+            if (interface_method_index == UINT32_MAX || *interface_receiver >= ranges.size() ||
+                ranges[*interface_receiver].shape == UINT32_MAX ||
+                ranges[*interface_receiver].shape >= owner.graph().nodes().size() ||
+                owner.graph().nodes()[ranges[*interface_receiver].shape].kind != IR_TYPE_PTR ||
+                !checked_type_node_is_interface_nominal(owner.graph().nodes()[ranges[*interface_receiver].shape]) ||
+                owner.layouts()[ranges[*interface_receiver].shape].words != 1) {
+                error = "call site interface receiver differs from its checked interface shape";
+                return {};
+            }
+        }
         const auto result=signature.children[0];
         if(receiver && (owner.graph().nodes()[result].kind==IR_TYPE_VOID || !matches(*receiver,result))){
             error="call site receiver differs from its exact result shape";return {};
@@ -186,6 +216,8 @@ public:
         auto site=create_owner(memory);
         site->caller_=std::move(caller);site->target_=std::move(target);site->signature_=signature_word;
         site->result_shape_=result;site->receiver_=receiver;site->asynchronous_=asynchronous;
+        site->interface_receiver_=interface_receiver;
+        site->interface_method_index_=interface_method_index;
         CandidateVector<std::uint32_t> admitted_arguments{
             ComponentCandidateAllocator<std::uint32_t>{memory}};
         admitted_arguments.assign(arguments.begin(),arguments.end());

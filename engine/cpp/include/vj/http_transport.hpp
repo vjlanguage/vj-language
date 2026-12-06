@@ -14,8 +14,12 @@
 namespace vj::engine::cpp {
 struct HttpTransportRequest {
     std::string method, path, query, remote_address, url;
+    std::string http_version = "1.1";
+    int http_version_major = 1;
+    int http_version_minor = 1;
     std::vector<std::pair<std::string, std::string>> headers;
     std::vector<std::pair<std::string, std::string>> raw_headers;
+    std::vector<std::pair<std::string, std::string>> raw_trailers;
     std::string body;
 };
 // The socket owns either the supplied bytes or an immutable backing lease.
@@ -102,6 +106,9 @@ public:
                std::string& error);
     bool end(std::uint64_t request, HttpTransportResponseHead head, HttpTransportText chunk,
              std::string& error);
+    bool write_information(std::uint64_t request, std::int64_t status,
+                           std::vector<std::pair<HttpTransportText, HttpTransportText>> headers,
+                           std::string& error);
     bool headers_sent(std::uint64_t request) const;
     bool destroy(std::uint64_t request);
     // An admitted transfer invokes the callback once, including precommit file errors.

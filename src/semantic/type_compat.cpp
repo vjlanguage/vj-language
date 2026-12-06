@@ -1499,7 +1499,7 @@ void type_compat_print_stats(const TypeCompatChecker* checker) {
 // ============================================================================
 
 /**
- * @brief Check if a method signature matches an interface method
+ * @brief Check whether an explicit interface implementation applies to a struct
  */
 
 bool type_struct_implements_interface(TypeCompatChecker* checker, const Type* struct_type,
@@ -1513,40 +1513,8 @@ bool type_struct_implements_interface(TypeCompatChecker* checker, const Type* st
         interface_view.kind() != vj::TypeKindEnum::Interface) {
         return false;
     }
-
-    auto const struct_fields = struct_view.struct_fields();
-    auto const interface_fields = interface_view.interface_fields();
+    if (!type_struct_implements(struct_type, interface_type)) return false;
     auto const interface_bases = interface_view.interface_bases();
-
-    // Check all interface fields are present in the struct
-    for (const TypeInterfaceField& iface_field : interface_fields) {
-        bool found = false;
-
-        // Look for matching field in struct
-        for (const TypeField& struct_field : struct_fields) {
-
-            if (struct_field.name_length == iface_field.name_length &&
-                strncmp(struct_field.name, iface_field.name, iface_field.name_length) == 0) {
-                // Field name matches - check type compatibility
-                if (type_compatible(iface_field.type, struct_field.type)) {
-                    found = true;
-                    break;
-                }
-            }
-        }
-
-        if (!found) {
-            return false;  // Missing required field
-        }
-    }
-
-    // Check all interface methods are implemented
-    // Note: For full method checking, we need impl block information
-    // which is tracked by the semantic analyzer, not here in type_compat
-    // This function performs basic structural checking
-
-    // For now, method checking is done in semantic_analyzer's validate_impl_block
-    // Here we just verify that required fields exist
 
     // Check base interfaces recursively
     for (const Type* base : interface_bases) {

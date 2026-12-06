@@ -9,6 +9,7 @@
 #include "vj/variant_runtime.hpp"
 #include "vj/integer_runtime.hpp"
 #include "vj/any_runtime.hpp"
+#include "vj/interface_runtime.hpp"
 #include <memory_resource>
 
 namespace vj::engine::cpp {
@@ -49,6 +50,7 @@ namespace vj::engine::cpp {
         return (module == optional_runtime_module && operation >= 1 && operation <= 4) ||
             (module == variant_runtime_module && operation >= 1 && operation <= 5) ||
             (module == any_runtime_module && operation >= 1 && operation <= 3) ||
+            (module == interface_runtime_module && operation >= 1 && operation <= 2) ||
             (module == integer_runtime_module && operation >= 1 && operation <= 2);
     };
     for (const auto& block : function.blocks) for (const auto& op : block.instructions) {
@@ -124,6 +126,27 @@ namespace vj::engine::cpp {
                     op.host_result_type_index > tables.checked_types_.nodes().size())
                     return reject("checked Any cast lacks its target identity");
             } else return reject("checked Any helper is unknown");
+            continue;
+        }
+        if (module == interface_runtime_module) {
+            const auto operation = static_cast<InterfaceOperation>(operation_id);
+            const auto identity = op.host_result_type_index;
+            if (!identity || identity > tables.checked_types_.nodes().size() ||
+                !checked_type_node_is_interface_nominal(tables.checked_types_.nodes()[identity - 1]))
+                return reject("checked interface helper lacks its canonical interface identity");
+            if (operation == InterfaceOperation::Box) {
+                if (args.empty() || !matches(0, ScalarType::Handle) ||
+                    op.result_type != ScalarType::Handle || op.immediate != 0)
+                    return reject("checked interface boxing has an invalid concrete value or result");
+                for (std::size_t index = 1; index < args.size(); ++index)
+                    if (!matches(index, ScalarType::Function))
+                        return reject("checked interface method entry is not a function value");
+            } else if (operation == InterfaceOperation::Method) {
+                if (args.size() != 1 || !matches(0, ScalarType::Handle) ||
+                    op.result_type != ScalarType::Function || op.immediate < 0 ||
+                    static_cast<std::uint64_t>(op.immediate) > UINT32_MAX)
+                    return reject("checked interface method lookup has an invalid receiver or method index");
+            } else return reject("checked interface helper is unknown");
             continue;
         }
         if (module == optional_runtime_module) {

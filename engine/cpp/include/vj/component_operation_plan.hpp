@@ -5,6 +5,7 @@
 #include "vj/variant_runtime.hpp"
 #include "vj/optional_runtime.hpp"
 #include "vj/any_runtime.hpp"
+#include "vj/interface_runtime.hpp"
 #include "vj/language_runtime.hpp"
 #include "vj/component_scalar_cfg_abi.h"
 #include "vj/component_candidate_allocator.hpp"
@@ -92,7 +93,8 @@ public:
         RecordUpdate, RecordCopy, ArrayBuild, ArrayRead, ArrayUpdate, ArrayCopy,
         ArrayLength, ArrayAppend, VariantBuild, VariantTag, VariantPayload,
         VariantCopy, VariantIs, OptionalNone, OptionalWrap, OptionalHas,
-        OptionalUnwrap, String, ArrayExtend, AnyBox, AnyDisplay, AnyUnbox };
+        OptionalUnwrap, String, ArrayExtend, AnyBox, AnyDisplay, AnyUnbox,
+        InterfaceBox, InterfaceMethod };
     // The artifact loader has already authenticated the complete operation
     // record and its frame relation. This constructor only binds that
     // immutable record to the execution frame; it is intentionally separate
@@ -103,7 +105,8 @@ public:
         std::uint32_t aggregate_shape, std::int64_t literal,
         VJCompilerHostIdentity string, std::uint32_t module,
         const ComponentFrameLayout& frame,
-        std::span<const VjCppScalarCfgCallArgument> operands) noexcept {
+        std::span<const VjCppScalarCfgCallArgument> operands,
+        std::uint32_t operation_index = 0) noexcept {
         ComponentOperationPlan p;
         p.kind_ = kind;
         p.function_ = function;
@@ -121,6 +124,8 @@ public:
         // lets the hot direct-host path validate identity without reloading
         // the owning body on every invocation.
         p.module_ = module;
+        if (kind == Kind::InterfaceMethod)
+            p.payload_.plan.host_function = operation_index;
         p.frame_ = &frame;
         p.operands_ = operands;
         if (kind == Kind::Literal && instruction == 64 && result == 42) {
@@ -160,6 +165,9 @@ private:
         ComponentOperationPlan p;
         p.function_=function; p.instruction_=instruction; p.frame_=&frame;
         p.module_=op.host_module_index;
+        const auto operation_index = op.immediate >= 0 &&
+            static_cast<std::uint64_t>(op.immediate) <= UINT32_MAX
+            ? static_cast<std::uint32_t>(op.immediate) : UINT32_MAX;
         p.payload_.plan.host_function=op.host_function_ordinal;
         switch(op.opcode) {
         case VJ_CPP_OPCODE_STRING_CONSTANT: p.kind_=Kind::Literal; break;
@@ -206,6 +214,12 @@ private:
                 case AnyOperation::Display: p.kind_ = Kind::AnyDisplay; break;
                 case AnyOperation::Unbox: p.kind_ = Kind::AnyUnbox; break;
                 default: error = "Any plan has an unsupported admitted operation"; return {};
+                }
+            } else if (op.host_module_index == interface_runtime_module) {
+                switch (static_cast<InterfaceOperation>(op.host_function_ordinal)) {
+                case InterfaceOperation::Box: p.kind_ = Kind::InterfaceBox; break;
+                case InterfaceOperation::Method: p.kind_ = Kind::InterfaceMethod; break;
+                default: error = "interface plan has an unsupported operation"; return {};
                 }
             } else {
                 const auto string=static_cast<VJCompilerHostIdentity>(op.host_function_ordinal);
@@ -282,6 +296,31 @@ private:
             }
             p.payload_.plan.aggregate_shape=construct?p.result_shape_:ranges[p.operands_[0].value].shape;
         }
+        if (p.kind_ == Kind::InterfaceBox || p.kind_ == Kind::InterfaceMethod) {
+            if (p.kind_ == Kind::InterfaceMethod)
+                p.payload_.plan.host_function = operation_index;
+            const auto& graph = frame.owner()->graph();
+            const auto interface_shape = p.kind_ == Kind::InterfaceBox
+                ? p.result_shape_ : p.aggregate_shape();
+            const auto identity = graph.identity(interface_shape);
+            if (op.host_module_index != interface_runtime_module || !identity ||
+                *identity != op.host_result_type_index ||
+                !checked_type_node_is_interface_nominal(graph.nodes()[interface_shape])) {
+                error = "interface plan differs from its checked interface identity";
+                return {};
+            }
+            if (p.kind_ == Kind::InterfaceMethod &&
+                (p.operands_.size() != 1 || operation_index == UINT32_MAX ||
+                 graph.nodes()[p.result_shape_].kind != IR_TYPE_FUNCTION)) {
+                error = "interface method plan has an invalid method signature";
+                return {};
+            }
+            if (p.kind_ == Kind::InterfaceBox &&
+                (p.operands_.empty() || graph.nodes()[p.aggregate_shape()].kind != IR_TYPE_STRUCT)) {
+                error = "interface box plan has no concrete record value";
+                return {};
+            }
+        }
         return p;
     }
 public:
@@ -290,7 +329,8 @@ public:
         std::uint32_t result, std::uint32_t result_shape,
         std::uint32_t aggregate_shape, std::int64_t literal,
         VJCompilerHostIdentity string, std::uint32_t module, const ComponentFrameLayout& frame,
-        std::span<const VjCppScalarCfgCallArgument> operands, std::string& error) {
+        std::span<const VjCppScalarCfgCallArgument> operands, std::string& error,
+        std::uint32_t operation_index = 0, std::uint32_t host_result_type_index = 0) {
         error.clear();
         ComponentOperationPlan p;
         p.kind_ = kind;
@@ -340,6 +380,35 @@ public:
                 error = "execution image Any operation has incompatible checked shapes"; return {};
             }
         }
+        if (kind == Kind::InterfaceBox || kind == Kind::InterfaceMethod) {
+            if (module != interface_runtime_module || operands.empty() || !host_result_type_index ||
+                host_result_type_index > frame.owner()->graph().nodes().size()) {
+                error = "execution image interface operation has an invalid owner or shape";
+                return {};
+            }
+            const auto& graph = frame.owner()->graph();
+            const auto interface_shape = kind == Kind::InterfaceBox ? result_shape : aggregate_shape;
+            const auto identity = graph.identity(interface_shape);
+            if (!identity || *identity != host_result_type_index ||
+                interface_shape >= graph.nodes().size() ||
+                !checked_type_node_is_interface_nominal(graph.nodes()[interface_shape])) {
+                error = "execution image interface operation differs from its checked interface shape";
+                return {};
+            }
+            if (kind == Kind::InterfaceMethod &&
+                (operands.size() != 1 || operation_index == UINT32_MAX ||
+                 result_shape >= graph.nodes().size() || graph.nodes()[result_shape].kind != IR_TYPE_FUNCTION)) {
+                error = "execution image interface method operation has an invalid method signature";
+                return {};
+            }
+            if (kind == Kind::InterfaceBox &&
+                (aggregate_shape >= graph.nodes().size() || graph.nodes()[aggregate_shape].kind != IR_TYPE_STRUCT)) {
+                error = "execution image interface box has no concrete record shape";
+                return {};
+            }
+        }
+        if (kind == Kind::InterfaceMethod)
+            p.payload_.plan.host_function = operation_index;
         p.operands_ = operands;
         return p;
     }
@@ -352,7 +421,7 @@ public:
         case Kind::Literal:return true;
         case Kind::String:return ComponentStringContract::allocates(string_identity());
         case Kind::ArrayBuild:case Kind::ArrayUpdate:case Kind::ArrayAppend:case Kind::ArrayExtend:
-        case Kind::AnyBox:case Kind::AnyDisplay:return true;
+        case Kind::AnyBox:case Kind::AnyDisplay:case Kind::InterfaceBox:return true;
         default:return false;
         }
     }
@@ -365,6 +434,14 @@ public:
     std::uint32_t result_shape() const noexcept { return result_shape_; }
     std::uint32_t aggregate_shape() const noexcept {
         return kind_ == Kind::Literal ? 0 : payload_.plan.aggregate_shape;
+    }
+    std::uint32_t operation_index() const noexcept {
+        return kind_ == Kind::InterfaceMethod ? payload_.plan.host_function : 0;
+    }
+    std::uint32_t host_result_type_index() const noexcept {
+        if ((kind_ != Kind::InterfaceBox && kind_ != Kind::InterfaceMethod) || !frame_) return 0;
+        const auto shape = kind_ == Kind::InterfaceBox ? result_shape_ : aggregate_shape();
+        return frame_->owner()->graph().identity(shape).value_or(0);
     }
     // Non-literal immediates are represented by their admitted operation kind
     // or remain in the checked body; only literal plans retain the value here.

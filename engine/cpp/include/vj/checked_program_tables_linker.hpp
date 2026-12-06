@@ -11,6 +11,7 @@
 #include "vj/language_runtime.hpp"
 #include <limits>
 #include <memory_resource>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -34,6 +35,17 @@ class CheckedProgramTablesLinker final {
         const auto node = source.canonical_node(word);
         if (!node || *node >= raw_remap.size()) return std::nullopt;
         return linked.identity(raw_remap[*node]);
+    }
+
+    static std::optional<std::uint32_t> relocate_interface_identity(
+        const CheckedTypeGraph& source, const CheckedTypeGraph& linked,
+        std::span<const std::uint32_t> raw_remap, std::uint32_t word) {
+        if (!word || word - 1 >= raw_remap.size() || word - 1 >= source.nodes().size())
+            return std::nullopt;
+        const auto node = word - 1;
+        if (!checked_type_node_is_interface_nominal(source.nodes()[node]))
+            return std::nullopt;
+        return linked.identity(raw_remap[node]);
     }
 
 public:
@@ -180,10 +192,30 @@ public:
             if (!mapped) { error="function relocation found an invalid canonical type root";return false; }
             word=*mapped;return true;
         };
-        for (auto& root : function.value_type_roots) if (!relocate_word(root)) return false;
-        for (auto& root : function.local_type_roots) if (!relocate_word(root)) return false;
-        for (auto& block : function.blocks)
-            if (!relocate_word(block.terminator.result_type_index)) return false;
+        for (std::size_t index = 0; index < function.value_type_roots.size(); ++index) {
+            auto& root = function.value_type_roots[index];
+            if (!relocate_word(root)) {
+                error = "function relocation found invalid canonical value type root at slot " +
+                    std::to_string(index) + " (identity " + std::to_string(root) + ")";
+                return false;
+            }
+        }
+        for (std::size_t index = 0; index < function.local_type_roots.size(); ++index) {
+            auto& root = function.local_type_roots[index];
+            if (!relocate_word(root)) {
+                error = "function relocation found invalid canonical local type root at slot " +
+                    std::to_string(index) + " (identity " + std::to_string(root) + ")";
+                return false;
+            }
+        }
+        for (std::size_t index = 0; index < function.blocks.size(); ++index) {
+            auto& root = function.blocks[index].terminator.result_type_index;
+            if (!relocate_word(root)) {
+                error = "function relocation found invalid canonical terminator type root at block " +
+                    std::to_string(index) + " (identity " + std::to_string(root) + ")";
+                return false;
+            }
+        }
         const auto relocate_layout=[&](std::uint32_t& layout) {
             const auto node=source_layouts.canonical_node(layout);
             const auto mapped=node && *node<raw_remap.size()
@@ -191,10 +223,15 @@ public:
             if (!mapped) { error="function relocation found an invalid aggregate layout";return false; }
             layout=*mapped;return true;
         };
-        for (auto& instruction : function.instructions) {
+        for (std::size_t index = 0; index < function.instructions.size(); ++index) {
+            auto& instruction = function.instructions[index];
             if (instruction.opcode == VJ_CPP_OPCODE_CATCH_VALUE) {
                 auto diagnostic = static_cast<std::uint32_t>(instruction.immediate);
-                if (!relocate_word(diagnostic)) return false;
+                if (!relocate_word(diagnostic)) {
+                    error = "function relocation found invalid canonical catch type root at instruction " +
+                        std::to_string(index) + " (identity " + std::to_string(diagnostic) + ")";
+                    return false;
+                }
                 instruction.immediate = diagnostic;
             }
             if ((instruction.opcode==VJ_CPP_OPCODE_RECORD_PRIMITIVE ||
@@ -202,7 +239,24 @@ public:
                 !relocate_layout(instruction.local_slot)) return false;
             if (instruction.opcode!=VJ_CPP_OPCODE_CALL_HOST) continue;
             if (instruction.host_module_index == any_runtime_module) {
-                if (!relocate_word(instruction.host_result_type_index)) return false;
+                if (!relocate_word(instruction.host_result_type_index)) {
+                    error = "function relocation found invalid canonical host result type root at instruction " +
+                        std::to_string(index) + " (module " + std::to_string(instruction.host_module_index) +
+                        ", identity " + std::to_string(instruction.host_result_type_index) + ")";
+                    return false;
+                }
+                continue;
+            }
+            if (instruction.host_module_index == interface_runtime_module) {
+                const auto mapped = relocate_interface_identity(source, destination, raw_remap,
+                    instruction.host_result_type_index);
+                if (!mapped) {
+                    error = "function relocation found an invalid interface type identity at instruction " +
+                        std::to_string(index) + " (identity " +
+                        std::to_string(instruction.host_result_type_index) + ")";
+                    return false;
+                }
+                instruction.host_result_type_index = *mapped;
                 continue;
             }
             if (instruction.host_module_index==optional_runtime_module) {
@@ -374,10 +428,23 @@ public:
             for (const auto& literal : source.literals_.strings())
                 if (!result.literals_.append(literal, error)) return std::nullopt;
 
-            for (const auto& input : source.functions_) {
+            for (std::size_t function_index = 0; function_index < source.functions_.size(); ++function_index) {
+                const auto& input = source.functions_[function_index];
                 auto function = input;
                 if (!relocate_function_types(function,source.checked_types_,result.checked_types_,raw_remap,
-                        source_layouts[package_index],*linked_layout,error)) return std::nullopt;
+                        source_layouts[package_index],*linked_layout,error)) {
+                    const auto detail = error;
+                    error = "function table " + std::to_string(function_base + function_index);
+                    if (function_index < source.function_names_.size()) {
+                        const auto& name = source.function_names_[function_index];
+                        error += " (";
+                        error.append(name.data(), name.size());
+                        error += ")";
+                    }
+                    error += ": ";
+                    error += detail;
+                    return std::nullopt;
+                }
                 for (auto& instruction : function.instructions) {
                     if (instruction.opcode == VJ_CPP_OPCODE_STRING_CONSTANT) {
                         if (instruction.immediate < 0 ||

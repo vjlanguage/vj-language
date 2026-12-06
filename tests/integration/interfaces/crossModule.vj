@@ -1,0 +1,15 @@
+import { Speaker, Dog, Cat, speak, makeSpeaker } from "./provider"
+
+func main() -> int {
+    let dog: Dog = Dog { name: "Rex" };
+    let cat: Cat = Cat { color: "white", lives: 7 };
+    let dogSpeaker: Speaker = dog;
+    let catSpeaker: Speaker = cat;
+
+    assert(speak(dogSpeaker) == "woof Rex", "imported Dog impl dispatches");
+    assert(speak(catSpeaker) == "meow white", "imported Cat impl dispatches");
+
+    let returned: Speaker = makeSpeaker();
+    assert(returned.speak() == "woof Rex", "exported interface return dispatches");
+    return 0;
+}

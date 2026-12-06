@@ -1,6 +1,6 @@
 import { ServerConfig, ServerHandle, ServerAddress, ShutdownResult, RateLimitDecision, Header, Request, MultipartPart, Response, Handler, LiveHandler, ResponseHandle, TransferResult } from "std.httpTypes"
 export { ServerConfig, ServerAddress, ShutdownResult, RateLimitDecision, Header, Request, MultipartPart, Response, Handler, LiveHandler, ResponseHandle, TransferResult } from "std.httpTypes"
-import { rateLimitConsume as rateLimitConsumeHost, serveHttp, listenHttp, listenHttpNodeTargets, listenHttpLiveNodeTargets, liveWriteHead as writeHeadHost, liveWrite as writeHost, liveEnd as endHost, liveHeadersSent as headersSentHost, liveDestroy as destroyHost, liveSendFile as sendFileHost, liveSend as sendHost, serverAddress, closeServer, serverClosed } from "intrinsic.http"
+import { rateLimitConsume as rateLimitConsumeHost, serveHttp, listenHttp, listenHttpNodeTargets, listenHttpLiveNodeTargets, liveWriteHead as writeHeadHost, liveWrite as writeHost, liveEnd as endHost, liveHeadersSent as headersSentHost, liveDestroy as destroyHost, liveSendFile as sendFileHost, liveSend as sendHost, liveWriteInformation as writeInformationHost, serverAddress, closeServer, serverClosed } from "intrinsic.http"
 
 /// A bound listener with an application-owned lifetime.
 export struct Server {
@@ -72,6 +72,11 @@ export func liveSendFile(response: ResponseHandle, file: Response) -> Task<Trans
 /// Commit status, headers, and a complete body in one operation.
 export func liveSend(response: ResponseHandle, status: int, headers: [Header], bytes: Bytes) -> bool {
     return sendHost(response, status, headers, bytes)
+}
+
+/// Send an HTTP/1.1 informational response before the final response headers.
+export func liveWriteInformation(response: ResponseHandle, status: int, headers: [Header]) -> bool {
+    return writeInformationHost(response, status, headers)
 }
 
 /// Bind a TCP address and dispatch each request to the supplied VJ handler.

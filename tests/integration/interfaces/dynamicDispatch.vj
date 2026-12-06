@@ -1,0 +1,53 @@
+interface Speaker {
+    func speak() -> string;
+}
+
+struct Dog {
+    name: string,
+}
+
+struct Cat {
+    lives: int,
+    color: string,
+}
+
+impl Speaker for Dog {
+    func speak(self: Dog) -> string {
+        return "woof " + self.name;
+    }
+}
+
+impl Speaker for Cat {
+    func speak(self: Cat) -> string {
+        return "meow " + self.color;
+    }
+}
+
+func genericSpeak<T: Speaker>(value: T) -> string {
+    return value.speak();
+}
+
+func dynamicSpeak(value: Speaker) -> string {
+    return value.speak();
+}
+
+func makeSpeaker() -> Speaker {
+    let cat: Cat = Cat { lives: 9, color: "black" };
+    return cat;
+}
+
+func main() -> int {
+    let dog: Dog = Dog { name: "Milo" };
+    let cat: Cat = Cat { lives: 9, color: "orange" };
+    let dogSpeaker: Speaker = dog;
+    let catSpeaker: Speaker = cat;
+
+    assert(genericSpeak(dog) == "woof Milo", "generic constraint keeps Dog concrete");
+    assert(genericSpeak(cat) == "meow orange", "generic constraint accepts Cat impl");
+    assert(dynamicSpeak(dogSpeaker) == "woof Milo", "interface value dispatches to Dog");
+    assert(dynamicSpeak(catSpeaker) == "meow orange", "interface value dispatches to Cat");
+
+    let returned: Speaker = makeSpeaker();
+    assert(returned.speak() == "meow black", "interface return keeps its implementation");
+    return 0;
+}

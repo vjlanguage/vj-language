@@ -730,6 +730,28 @@ private:
         if(kind==IR_TYPE_FUNCTION)return {VJ_VALUE_FUNCTION_ID,references_->value_arena,payload};
         return {VJ_VALUE_HEAP_HANDLE,references_->value_arena,payload};
     }
+    bool interface_signature_matches(const ComponentCallSite& site,
+        const ComponentCallTarget& target, std::uint32_t concrete_type_word) const noexcept {
+        if (!site.interface_receiver_ || !site.signature_ || !target.signature_ ||
+            site.signature_ > shapes_->graph().nodes().size() ||
+            target.signature_ > shapes_->graph().nodes().size() || !concrete_type_word ||
+            concrete_type_word > shapes_->graph().nodes().size()) return false;
+        const auto& expected = shapes_->graph().nodes()[site.signature_ - 1];
+        const auto& actual = shapes_->graph().nodes()[target.signature_ - 1];
+        if (expected.kind != IR_TYPE_FUNCTION || actual.kind != IR_TYPE_FUNCTION ||
+            expected.variadic || actual.variadic || expected.children.empty() || actual.children.empty())
+            return false;
+        const auto has_receiver = actual.children.size() == expected.children.size() + 1;
+        if (!has_receiver && actual.children.size() != expected.children.size()) return false;
+        if (!shapes_->graph().structurally_equivalent(expected.children[0], actual.children[0])) return false;
+        if (has_receiver && shapes_->graph().identity(actual.children[1]) !=
+            std::optional<std::uint32_t>(concrete_type_word)) return false;
+        const auto offset = has_receiver ? std::size_t{1} : std::size_t{0};
+        for (std::size_t index = 1; index < expected.children.size(); ++index)
+            if (!shapes_->graph().structurally_equivalent(expected.children[index],
+                    actual.children[index + offset])) return false;
+        return true;
+    }
     bool live_roots(const Record& record,const RootLiveSet*& live,std::string& error)const{
         live=nullptr;if(!record.execution || record.phase==Phase::Failed)return true;
         const auto& cursor=*record.execution;
@@ -1393,6 +1415,170 @@ private:
     // calling convention. Copy the admitted value ranges directly while
     // retaining the defensive initialization, owner, shape, and shared-cell
     // checks needed to keep a corrupt artifact from becoming executable.
+    bool transfer_interface_arguments(const Handle& destination, const Handle& source,
+        const ComponentCallSite& site, const ComponentCallTarget& target, std::string& error) {
+        error.clear();
+        if (!site.interface_receiver_ || !operations_owner_ || !operations_owner_->heap_) {
+            error = "interface call has no admitted receiver or heap owner";
+            return false;
+        }
+        const auto& destination_record = frames_[destination.slot_];
+        const auto& source_record = frames_[source.slot_];
+        const auto& to_layout = *destination_record.layout;
+        const auto& from_layout = *source_record.layout;
+        const auto* receiver_range = range(from_layout, *site.interface_receiver_, error);
+        if (!receiver_range || receiver_range->shape >= shapes_->graph().nodes().size() ||
+            !checked_type_node_is_interface_nominal(shapes_->graph().nodes()[receiver_range->shape]) ||
+            shapes_->layouts()[receiver_range->shape].words != 1) {
+            if (error.empty()) error = "interface call receiver has no admitted interface shape";
+            return false;
+        }
+        std::optional<std::uint64_t> receiver_payload;
+        source.storage_->with_words(source.memory_, [&](auto input) {
+            const auto* flags = reinterpret_cast<const unsigned char*>(
+                input.data() + 2 * from_layout.storage().component_words);
+            if (!inline_value(from_layout, input, *site.interface_receiver_, error) ||
+                (!flags[*site.interface_receiver_] &&
+                 (*site.interface_receiver_ >= source_record.borrowed_values.size() ||
+                  !source_record.borrowed_values[*site.interface_receiver_]))) {
+                if (error.empty()) error = "interface call receiver is uninitialized";
+                return;
+            }
+            const auto* borrowed = *site.interface_receiver_ < source_record.borrowed_values.size()
+                ? source_record.borrowed_values[*site.interface_receiver_] : nullptr;
+            receiver_payload = borrowed ? borrowed[0] : input[receiver_range->offset];
+        });
+        if (!receiver_payload) return false;
+        const auto receiver_kind = shapes_->graph().nodes()[receiver_range->shape].kind;
+        const auto receiver = reference(receiver_kind, *receiver_payload);
+        const auto view = operations_owner_->heap_->interface_view(receiver_range->shape, receiver, error);
+        if (!view || site.interface_method_index_ >= view->methods.size() ||
+            !interface_signature_matches(site, target, view->concrete_type_word)) {
+            if (error.empty()) error = "interface method target differs from its boxed receiver";
+            return false;
+        }
+        const auto& expected_signature = shapes_->graph().nodes()[site.signature_ - 1];
+        const auto& target_signature = shapes_->graph().nodes()[target.signature_ - 1];
+        const bool has_receiver = target_signature.children.size() == expected_signature.children.size() + 1;
+        const auto target_parameter_count = expected_signature.children.size() - 1 + (has_receiver ? 1 : 0);
+        if (target.parameters_.size() != target_parameter_count ||
+            target_parameter_count != site.arguments_.size() + (has_receiver ? 1 : 0)) {
+            error = "interface method target has an incomplete formal parameter map";
+            return false;
+        }
+        const auto parameter_destination = [&](std::uint32_t argument) -> std::optional<std::uint32_t> {
+            for (const auto parameter : target.parameters_)
+                if (parameter.argument == argument) return parameter.destination;
+            return {};
+        };
+        std::optional<std::uint32_t> receiver_destination;
+        if (has_receiver) {
+            receiver_destination = parameter_destination(0);
+            if (!receiver_destination) {
+                error = "interface method target omits its receiver parameter";
+                return false;
+            }
+        }
+        std::vector<std::uint32_t> argument_destinations;
+        argument_destinations.reserve(site.arguments_.size());
+        const auto formal_offset = has_receiver ? 1U : 0U;
+        for (std::size_t index = 0; index < site.arguments_.size(); ++index) {
+            const auto destination_index = parameter_destination(static_cast<std::uint32_t>(index) + formal_offset);
+            if (!destination_index) {
+                error = "interface method target omits an explicit argument";
+                return false;
+            }
+            argument_destinations.push_back(*destination_index);
+        }
+        const auto concrete_shape = view->concrete_type_word - 1;
+        bool accepted = false;
+        const auto validate_and_copy = [&](auto output, auto input) {
+            auto* destination_flags = reinterpret_cast<unsigned char*>(
+                output.data() + 2 * to_layout.storage().component_words);
+            const auto* source_flags = reinterpret_cast<const unsigned char*>(
+                input.data() + 2 * from_layout.storage().component_words);
+            const auto validate_source = [&](std::uint32_t shape, std::span<const std::uint64_t> words) {
+                if (shapes_->layouts()[shape].contains_references &&
+                    !walk_component_value(*shapes_, shape, words, {}, true, traversal_,
+                        [&](std::uint32_t shape, IRTypeKind kind, std::uint64_t payload) {
+                            return references_->validate(references_->context.get(), *shapes_, shape,
+                                reference(kind, payload), error);
+                        }, error)) return false;
+                return true;
+            };
+            if (receiver_destination) {
+                const auto* to = range(to_layout, *receiver_destination, error);
+                if (!to || to->shape != concrete_shape || destination_flags[*receiver_destination] ||
+                    !inline_value(to_layout, output, *receiver_destination, error) ||
+                    view->words.size() != shapes_->layouts()[concrete_shape].words ||
+                    !validate_source(concrete_shape, view->words)) {
+                    if (error.empty()) error = "interface receiver cannot be copied to the implementation parameter";
+                    return;
+                }
+            }
+            for (std::size_t index = 0; index < site.arguments_.size(); ++index) {
+                const auto source_value = site.arguments_[index];
+                const auto* from = range(from_layout, source_value, error);
+                const auto destination_index = argument_destinations[index];
+                const auto* to = range(to_layout, destination_index, error);
+                if (!from || !to || destination_flags[destination_index] ||
+                    !inline_value(from_layout, input, source_value, error) ||
+                    !inline_value(to_layout, output, destination_index, error) ||
+                    !shapes_->graph().structurally_equivalent(from->shape,
+                        expected_signature.children[index + 1]) ||
+                    !shapes_->graph().structurally_equivalent(to->shape,
+                        target_signature.children[index + formal_offset + 1])) {
+                    if (error.empty()) error = "interface method argument differs from its checked formal";
+                    return;
+                }
+                const auto* borrowed = source_value < source_record.borrowed_values.size()
+                    ? source_record.borrowed_values[source_value] : nullptr;
+                if (!borrowed && source_flags[source_value] == 0) {
+                    error = "interface method argument is uninitialized";
+                    return;
+                }
+                const auto words = shapes_->layouts()[from->shape].words;
+                const auto source_words = borrowed
+                    ? std::span<const std::uint64_t>(borrowed, words)
+                    : input.subspan(from->offset, words);
+                if (to->shape != from->shape &&
+                    !shapes_->graph().structurally_equivalent(to->shape, from->shape)) {
+                    error = "interface method argument cannot be copied to its implementation parameter";
+                    return;
+                }
+                if (!validate_source(from->shape, source_words)) return;
+            }
+            if (receiver_destination)
+                std::copy(view->words.begin(), view->words.end(),
+                    output.begin() + to_layout.ranges().values[*receiver_destination].offset);
+            for (std::size_t index = 0; index < site.arguments_.size(); ++index) {
+                const auto source_value = site.arguments_[index];
+                const auto& from = from_layout.ranges().values[source_value];
+                const auto destination_index = argument_destinations[index];
+                const auto& to = to_layout.ranges().values[destination_index];
+                const auto* borrowed = source_value < source_record.borrowed_values.size()
+                    ? source_record.borrowed_values[source_value] : nullptr;
+                const auto words = shapes_->layouts()[from.shape].words;
+                const auto source_words = borrowed
+                    ? std::span<const std::uint64_t>(borrowed, words)
+                    : input.subspan(from.offset, words);
+                std::copy(source_words.begin(), source_words.end(), output.begin() + to.offset);
+            }
+            if (receiver_destination) destination_flags[*receiver_destination] = 1;
+            for (const auto destination_index : argument_destinations) destination_flags[destination_index] = 1;
+            accepted = true;
+        };
+        if (destination.storage_ == source.storage_) {
+            destination.storage_->with_pair_words(destination.memory_, source.memory_, validate_and_copy);
+        } else {
+            destination.storage_->with_words(destination.memory_, [&](auto output) {
+                source.storage_->with_words(source.memory_, [&](auto input) {
+                    validate_and_copy(output, input);
+                });
+            });
+        }
+        return accepted;
+    }
     bool transfer_admitted_arguments(const Handle& destination,const Handle& source,
         const ComponentCallSite& site,const ComponentCallTarget& target,std::string& error,
         bool authenticated=false,
@@ -1409,6 +1595,8 @@ private:
             error="admitted argument transfer has a foreign call layout";
             return false;
         }
+        if (site.interface_receiver_)
+            return transfer_interface_arguments(destination, source, site, target, error);
         // enter_admitted_call has already authenticated the frozen parameter
         // coverage. Avoid allocating a temporary coverage bitmap on that hot
         // native-call path; ordinary dynamic calls retain the full proof.
@@ -2166,7 +2354,68 @@ private:
         });
         if(!payload){if(error.empty())error="indirect callable is uninitialized";return {};}
         const VjValue callable{VJ_VALUE_FUNCTION_ID,references_->value_arena,*payload};
-        if(!references_->validate(references_->context.get(),*shapes_,at->shape,callable,error))return {};
+        auto callable_shape = at->shape;
+        if (site->interface_receiver_) {
+            if (ComponentEnvironmentStore::is_closure(*payload) ||
+                ComponentNativeCallable::is_native(*payload) ||
+                *payload >= cursor.program->functions().size()) {
+                error = "interface method does not name an admitted package function";
+                return {};
+            }
+            const auto signature = cursor.program->functions()[*payload].signature;
+            if (!signature || signature - 1 >= shapes_->graph().nodes().size() ||
+                shapes_->graph().nodes()[signature - 1].kind != IR_TYPE_FUNCTION) {
+                error = "interface method target has no admitted implementation signature";
+                return {};
+            }
+            // The source call uses the interface method signature, which omits
+            // the implementation receiver. Validate the function reference
+            // against its retained executable signature; interface dispatch
+            // below checks the contract and binds the boxed concrete receiver.
+            callable_shape = signature - 1;
+        }
+        if(!references_->validate(references_->context.get(),*shapes_,callable_shape,callable,error))return {};
+        std::optional<std::uint32_t> interface_concrete_type_word;
+        if (site->interface_receiver_) {
+            if (!operations_owner_ || !operations_owner_->heap_ ||
+                ComponentEnvironmentStore::is_closure(*payload) ||
+                ComponentNativeCallable::is_native(*payload)) {
+                error = "interface method does not name an admitted package function";
+                return {};
+            }
+            const auto* receiver_range = range(*record.layout, *site->interface_receiver_, error);
+            if (!receiver_range || receiver_range->shape >= shapes_->graph().nodes().size() ||
+                !checked_type_node_is_interface_nominal(shapes_->graph().nodes()[receiver_range->shape]) ||
+                shapes_->layouts()[receiver_range->shape].words != 1) {
+                if (error.empty()) error = "interface dispatch receiver has no admitted interface shape";
+                return {};
+            }
+            std::optional<std::uint64_t> receiver_payload;
+            caller.storage_->with_words(caller.memory_, [&](auto words) {
+                const auto* flags = reinterpret_cast<const unsigned char*>(
+                    words.data() + 2 * record.layout->storage().component_words);
+                if (!inline_value(*record.layout, words, *site->interface_receiver_, error) ||
+                    (!flags[*site->interface_receiver_] &&
+                     (*site->interface_receiver_ >= record.borrowed_values.size() ||
+                      !record.borrowed_values[*site->interface_receiver_]))) {
+                    if (error.empty()) error = "interface dispatch receiver is uninitialized";
+                    return;
+                }
+                const auto* borrowed = *site->interface_receiver_ < record.borrowed_values.size()
+                    ? record.borrowed_values[*site->interface_receiver_] : nullptr;
+                receiver_payload = borrowed ? borrowed[0] : words[receiver_range->offset];
+            });
+            if (!receiver_payload) return {};
+            const auto receiver_kind = shapes_->graph().nodes()[receiver_range->shape].kind;
+            const auto view = operations_owner_->heap_->interface_view(receiver_range->shape,
+                reference(receiver_kind, *receiver_payload), error);
+            if (!view || site->interface_method_index_ >= view->methods.size() ||
+                view->methods[site->interface_method_index_] != *payload) {
+                if (error.empty()) error = "interface method value differs from its boxed method table";
+                return {};
+            }
+            interface_concrete_type_word = view->concrete_type_word;
+        }
         if(ComponentEnvironmentStore::is_closure(*payload)){
             if(!environment_owner_ || !environment_owner_->borrow_closure(callable,[&](const auto& plan,const auto&,auto& detail){
                 if(!plan.signature || !site->signature_ || !shapes_->graph().structurally_equivalent(plan.signature-1,site->signature_-1)){detail="indirect closure signature differs";return false;}
@@ -2205,6 +2454,12 @@ private:
         }
         if (!plan) return {};
         target=plan->target;
+        if (!target) { error = "indirect target has no frozen call plan"; return {}; }
+        if (site->interface_receiver_ &&
+            !interface_signature_matches(*site, *target, *interface_concrete_type_word)) {
+            error = "interface implementation signature differs from its checked method";
+            return {};
+        }
         return Invocation{std::move(site),std::move(target),std::move(plan),*selected,closure,callable,false};
     }
     std::optional<Handle> enter_call_impl(const Handle& caller,std::shared_ptr<const ComponentCallSite> site,std::string& error,
@@ -2218,7 +2473,7 @@ private:
         // equivalence here was the dominant avoidable cost in nativeCall.
         // Keep the dynamic owner check below; only the expensive graph walk
         // is elided for the authenticated path.
-        const bool signature_matches = admitted_static ? true :
+        const bool signature_matches = admitted_static || (site && site->interface_receiver_) ? true :
             (site && target && site->signature_ && target->signature_ &&
              site->signature_ <= shapes_->graph().nodes().size() && target->signature_ <= shapes_->graph().nodes().size() &&
              shapes_->graph().structurally_equivalent(site->signature_-1, target->signature_-1));

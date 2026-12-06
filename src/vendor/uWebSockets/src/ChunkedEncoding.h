@@ -24,6 +24,8 @@
 #include <cstring>
 #include <algorithm>
 #include <string_view>
+#include <utility>
+#include <vector>
 #include "MoveOnlyFunction.h"
 #include <optional>
 
@@ -31,7 +33,8 @@ namespace uWS {
 
     constexpr uint64_t STATE_HAS_SIZE = 1ull << (sizeof(uint64_t) * 8 - 1);//0x80000000;
     constexpr uint64_t STATE_IS_CHUNKED = 1ull << (sizeof(uint64_t) * 8 - 2);//0x40000000;
-    constexpr uint64_t STATE_SIZE_MASK = ~(3ull << (sizeof(uint64_t) * 8 - 2));//0x3FFFFFFF;
+    constexpr uint64_t STATE_IS_TRAILER = 1ull << (sizeof(uint64_t) * 8 - 3);
+    constexpr uint64_t STATE_SIZE_MASK = ~(7ull << (sizeof(uint64_t) * 8 - 3));//0x1FFFFFFF;
     constexpr uint64_t STATE_IS_ERROR = ~0ull;//0xFFFFFFFF;
     constexpr uint64_t STATE_SIZE_OVERFLOW = 0x0Full << (sizeof(uint64_t) * 8 - 8);//0x0F000000;
 
@@ -101,9 +104,61 @@ namespace uWS {
     }
 
     /* Returns next chunk (empty or not), or if all data was consumed, nullopt is returned. */
-    static std::optional<std::string_view> getNextChunk(std::string_view &data, uint64_t &state, bool trailer = false) {
+    static std::optional<std::string_view> getNextChunk(std::string_view &data, uint64_t &state,
+        std::vector<std::pair<std::string, std::string>> *trailers = nullptr,
+        std::string *trailerLine = nullptr) {
 
         while (data.length()) {
+
+            if (isParsingInvalidChunkedEncoding(state)) {
+                return std::nullopt;
+            }
+
+            if (state & STATE_IS_TRAILER) {
+                const auto lineEnd = data.find('\n');
+                if (lineEnd == std::string_view::npos) {
+                    if (trailerLine) {
+                        trailerLine->append(data);
+                    }
+                    data.remove_prefix(data.length());
+                    return std::nullopt;
+                }
+
+                std::string line;
+                if (trailerLine) {
+                    trailerLine->append(data.substr(0, lineEnd));
+                    line = std::move(*trailerLine);
+                    trailerLine->clear();
+                } else {
+                    line.assign(data.substr(0, lineEnd));
+                }
+                data.remove_prefix(lineEnd + 1);
+                if (!line.empty() && line.back() == '\r') {
+                    line.pop_back();
+                }
+
+                if (line.empty()) {
+                    state = 0;
+                    return std::string_view(nullptr, 0);
+                }
+
+                const auto separator = line.find(':');
+                if (separator == std::string::npos || separator == 0) {
+                    state = STATE_IS_ERROR;
+                    return std::nullopt;
+                }
+                if (trailers) {
+                    std::string_view value(line.data() + separator + 1, line.size() - separator - 1);
+                    while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) {
+                        value.remove_prefix(1);
+                    }
+                    while (!value.empty() && (value.back() == ' ' || value.back() == '\t')) {
+                        value.remove_suffix(1);
+                    }
+                    trailers->emplace_back(line.substr(0, separator), value);
+                }
+                continue;
+            }
 
             // if in "drop trailer mode", just drop up to what we have as size
             if (((state & STATE_IS_CHUNKED) == 0) && hasChunkSize(state) && chunkSize(state)) {
@@ -132,17 +187,8 @@ namespace uWS {
                     return std::nullopt;
                 }
                 if (hasChunkSize(state) && chunkSize(state) == 2) {
-
-                    //printf("Setting state to trailer-parsing and emitting empty chunk\n");
-
-                    // set trailer state and increase size to 4
-                    if (trailer) {
-                        state = 4 /*| STATE_IS_CHUNKED*/ | STATE_HAS_SIZE;
-                    } else {
-                        state = 2 /*| STATE_IS_CHUNKED*/ | STATE_HAS_SIZE;
-                    }
-
-                    return std::string_view(nullptr, 0);
+                    state = STATE_IS_TRAILER | STATE_HAS_SIZE;
+                    continue;
                 }
                 continue;
             }
@@ -196,10 +242,14 @@ namespace uWS {
         std::string_view *data;
         std::optional<std::string_view> chunk;
         uint64_t *state;
-        bool trailer;
+        std::vector<std::pair<std::string, std::string>> *trailers;
+        std::string *trailerLine;
 
-        ChunkIterator(std::string_view *data, uint64_t *state, bool trailer = false) : data(data), state(state), trailer(trailer) {
-            chunk = uWS::getNextChunk(*data, *state, trailer);
+        ChunkIterator(std::string_view *data, uint64_t *state,
+            std::vector<std::pair<std::string, std::string>> *trailers = nullptr,
+            std::string *trailerLine = nullptr)
+            : data(data), state(state), trailers(trailers), trailerLine(trailerLine) {
+            chunk = uWS::getNextChunk(*data, *state, trailers, trailerLine);
         }
 
         ChunkIterator() {
@@ -226,7 +276,7 @@ namespace uWS {
         }
 
         ChunkIterator &operator++() {
-            chunk = uWS::getNextChunk(*data, *state, trailer);
+            chunk = uWS::getNextChunk(*data, *state, trailers, trailerLine);
             return *this;
         }
 

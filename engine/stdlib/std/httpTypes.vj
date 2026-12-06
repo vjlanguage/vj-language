@@ -52,6 +52,10 @@ export struct Request {
     isSecure: bool,
     url: string,
     rawHeaders: [string],
+    rawTrailers: [string],
+    httpVersion: string,
+    httpVersionMajor: int,
+    httpVersionMinor: int,
 }
 
 /// One parsed multipart field. File data remains binary.

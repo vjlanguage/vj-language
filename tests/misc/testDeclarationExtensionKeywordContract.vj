@@ -17,6 +17,10 @@ struct KeywordBox {
         return self.value
     }
 
+    func use(self: KeywordBox) -> int {
+        return self.value
+    }
+
     func operator+(self: KeywordBox, other: KeywordBox) -> KeywordBox {
         return KeywordBox { value: self.value + other.value }
     }
@@ -28,6 +32,7 @@ func main() -> int {
     let combined = left + right
     assert(left.get() == 19 && left.new() == 19 && left.delete() == 19,
            "keyword-named struct members should remain callable");
+    assert(left.use() == 19, "use should remain available as a member name");
     assert(left.set(42).value == 42 && combined.value == 42,
            "readonly fields and operator members should preserve values");
     return 0

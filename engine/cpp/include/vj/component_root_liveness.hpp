@@ -76,7 +76,11 @@ struct ComponentRootLiveness final {
             case VJ_CPP_OPCODE_NEGATE_INT:case VJ_CPP_OPCODE_NEGATE_FLOAT:case VJ_CPP_OPCODE_NOT_BOOL:case VJ_CPP_OPCODE_INT_TO_FLOAT:case VJ_CPP_OPCODE_STORE_GLOBAL:case VJ_CPP_OPCODE_TASK_CLOSE:value(op.left);break;
             case VJ_CPP_OPCODE_LOAD_LOCAL:local(op.local_slot);break;
             case VJ_CPP_OPCODE_STORE_LOCAL:value(op.left);if(op.local_slot<locals)define(static_cast<unsigned>(std::size_t(values)+op.local_slot));break;
-            case VJ_CPP_OPCODE_CALL_DIRECT:case VJ_CPP_OPCODE_CALL_INDIRECT:value(op.left);[[fallthrough]];
+            case VJ_CPP_OPCODE_CALL_DIRECT:value(op.left);[[fallthrough]];
+            case VJ_CPP_OPCODE_CALL_INDIRECT:
+                value(op.left);
+                if (op.immediate > 0) value(op.right);
+                [[fallthrough]];
             case VJ_CPP_OPCODE_CALL_HOST:case VJ_CPP_OPCODE_RECORD_PRIMITIVE:case VJ_CPP_OPCODE_ARRAY_PRIMITIVE:
                 for(unsigned a=0;a<op.call_argument_count;++a)value(body.call_arguments[op.first_call_argument+a].value);break;
             case VJ_CPP_OPCODE_MAKE_CLOSURE:

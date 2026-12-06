@@ -733,14 +733,15 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
                 response->writeStatus("503 Service Unavailable")->end("", true);
                 return;
             }
-            const auto request_target = parse_http_request_target(request->getFullUrl(), targetMode);
+            const auto method = request->getCaseSensitiveMethod();
+            const auto request_target = parse_http_request_target(request->getFullUrl(), targetMode, method);
             if (!request_target) {
                 response->writeStatus("400 Bad Request")
                     ->writeHeader("Connection", "close")
                     ->end("invalid request target", true);
                 return;
             }
-            const auto framing_error = validate_http_request_framing(*request);
+            const auto framing_error = validate_http_request_framing(*request, !request->isAncient());
             if (framing_error != HttpRequestFramingError::none) {
                 response->writeStatus("400 Bad Request")
                     ->writeHeader("Connection", "close")
@@ -765,7 +766,10 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
                     owner->notify_abort(id);
             });
             connection->head = request->getCaseSensitiveMethod() == "HEAD";
-            connection->request.method = request->getCaseSensitiveMethod();
+            connection->request.method = method;
+            const bool http10 = request->isAncient();
+            connection->request.http_version = http10 ? "1.0" : "1.1";
+            connection->request.http_version_minor = http10 ? 0 : 1;
             connection->request.path = request_target->path;
             connection->request.query = request_target->query;
             connection->request.url = request->getFullUrl();
@@ -804,6 +808,9 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
                     if (connection->response)
                         connection->response->close();
                 }
+            });
+            response->onTrailers([connection](const auto& trailers) {
+                connection->request.raw_trailers = trailers;
             });
             // uWS does not reliably emit the terminal onData callback for a
             // request whose framing declares no body. Dispatch it at the
@@ -1387,6 +1394,67 @@ bool HttpTransport::headers_sent(std::uint64_t id) const {
     const auto found = impl_->connections.find(id);
     return found != impl_->connections.end() && found->second->stream &&
         found->second->stream->headersSent;
+}
+bool HttpTransport::write_information(
+    std::uint64_t id, std::int64_t status,
+    std::vector<std::pair<HttpTransportText, HttpTransportText>> headers,
+    std::string& error) {
+    if (reactor_) {
+        return reactor_->stream_command([id, status, headers = std::move(headers)](
+            HttpTransport& target, std::string& detail) mutable {
+            return target.write_information(id, status, std::move(headers), detail);
+        }, error);
+    }
+    auto connection = impl_->find_stream(id, error);
+    if (!connection)
+        return false;
+    if (connection->stream->headersSent) {
+        error = "HTTP response headers have already been sent";
+        return false;
+    }
+    if (status < 100 || status > 199 || status == 101) {
+        error = "HTTP informational status must be in the range 100..199 except 101";
+        return false;
+    }
+
+    std::string message = "HTTP/1.1 " + std::to_string(status) + " " +
+        std::string(http_status_message(static_cast<unsigned>(status))) + "\r\n";
+    for (const auto& [name, value] : headers) {
+        const auto text = value.view();
+        if (!valid_http_response_information_header(name.view(), text)) {
+            error = "invalid HTTP informational response header";
+            return false;
+        }
+        std::string encoded;
+        encoded.reserve(text.size());
+        for (std::size_t index = 0; index < text.size();) {
+            const auto byte = static_cast<unsigned char>(text[index]);
+            if (byte < 128) {
+                encoded.push_back(static_cast<char>(byte));
+                ++index;
+                continue;
+            }
+            std::int32_t scalar = 0;
+            const auto length = utf8proc_iterate(
+                reinterpret_cast<const utf8proc_uint8_t*>(text.data() + index),
+                static_cast<utf8proc_ssize_t>(std::min<std::size_t>(text.size() - index, 4)),
+                &scalar);
+            if (length <= 0 || scalar > 255) {
+                error = "HTTP informational response header value exceeds Latin-1";
+                return false;
+            }
+            encoded.push_back(static_cast<char>(scalar));
+            index += static_cast<std::size_t>(length);
+        }
+        message.append(name.view());
+        message.append(": ");
+        message.append(encoded);
+        message.append("\r\n");
+    }
+    message.append("\r\n");
+    bool accepted = false;
+    connection->response->cork([&] { accepted = connection->response->writeInformation(message); });
+    return accepted;
 }
 bool HttpTransport::write_head(std::uint64_t id, HttpTransportResponseHead head,
                                std::string& error) {

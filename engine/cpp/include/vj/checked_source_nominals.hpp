@@ -20,6 +20,22 @@ inline bool authenticate_source_nominals(const vj::semantic::CheckedCompilationG
     for (std::size_t index = 0; index < nodes.size(); ++index) {
         const auto& node = nodes[index];
         const auto& origin = origins[index];
+        if (checked_type_node_is_interface_nominal(node)) {
+            if (origin.declaration || origin.alternative != UINT32_MAX || origin.enum_declaration ||
+                !node.has_declaration_offset ||
+                (!sources.nominal_declaration_owner(node.defining_module, node.name,
+                                                    node.declaration_offset) &&
+                 !sources.has_external_nominal_declaration(node.defining_module, node.name,
+                                                           node.declaration_offset))) {
+                error = "interface type lacks an admitted canonical declaration owner: ";
+                error.append(node.name.data(), node.name.size());
+                error += " in ";
+                error.append(node.defining_module.data(), node.defining_module.size());
+                error += " at " + std::to_string(node.declaration_offset);
+                return false;
+            }
+            continue;
+        }
         if (node.kind != IR_TYPE_STRUCT) {
             if (origin.declaration || origin.alternative != UINT32_MAX || origin.enum_declaration) {
                 error = "structural node has a nominal source owner"; return false;

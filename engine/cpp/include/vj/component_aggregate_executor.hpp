@@ -237,7 +237,7 @@ private:
                 error="synchronous aggregate execution requires its exact borrowed frame owner";return false;
             }
         }
-        const bool allocating_kernel=operation.kind()==Kind::ArrayBuild || operation.kind()==Kind::ArrayUpdate || operation.kind()==Kind::ArrayAppend || operation.kind()==Kind::ArrayExtend || operation.kind()==Kind::Literal || operation.kind()==Kind::AnyBox || operation.kind()==Kind::AnyDisplay;
+        const bool allocating_kernel=operation.kind()==Kind::ArrayBuild || operation.kind()==Kind::ArrayUpdate || operation.kind()==Kind::ArrayAppend || operation.kind()==Kind::ArrayExtend || operation.kind()==Kind::Literal || operation.kind()==Kind::AnyBox || operation.kind()==Kind::AnyDisplay || operation.kind()==Kind::InterfaceBox;
         if(!trusted_admitted && ((!operation.nonallocating() && !(allocating && allocating_kernel)) || operation.kind()==Kind::String)){
             error = "borrowed aggregate operation is outside its nonallocating contract (function=" +
                 std::to_string(operation.function()) + ", instruction=" +
@@ -319,6 +319,26 @@ private:
                 static_cast<std::uint32_t>(index), operation.operands()[2].value, error);
         }
             return compute(operation,frame,admitted,admitted_key,[&](auto output,auto& detail){
+                if (operation.kind() == Kind::InterfaceMethod) {
+                    const auto& graph = program_->shapes()->graph();
+                    if (output.size() != 1 || output.front() > UINT32_MAX ||
+                        operation.result_shape() >= graph.nodes().size() ||
+                        graph.nodes()[operation.result_shape()].kind != IR_TYPE_FUNCTION) {
+                        detail = "interface method result is not a checked function value";
+                        return false;
+                    }
+                    const auto target = static_cast<std::uint32_t>(output.front());
+                    if (target >= program_->functions().size()) {
+                        detail = "interface method result names an absent executable function";
+                        return false;
+                    }
+                    const auto signature = program_->functions()[target].signature;
+                    if (!signature || signature - 1 >= graph.nodes().size() ||
+                        graph.nodes()[signature - 1].kind != IR_TYPE_FUNCTION)
+                        return false;
+                    return frame.publish_interface_method_reference(
+                        operation.result(), signature - 1, target, detail);
+                }
                 if(admitted)return frame.publish_admitted(operation.result(),
                     operation.frame()->ranges().values[operation.result()],output,*admitted_key,detail);
                 return frame.publish(operation.result(),output,detail);
@@ -420,6 +440,50 @@ private:
                     error = "Any cast target differs from its dynamic type"; return false;
                 }
                 return publish(value->words, error);
+            }
+            if (kind == Kind::InterfaceBox) {
+                const auto interface_word = shapes.graph().identity(result_shape);
+                const auto concrete_word = shapes.graph().identity(operation.aggregate_shape());
+                if (!interface_word || !concrete_word || arguments.empty() ||
+                    arguments.size() - 1 > UINT32_MAX) {
+                    error = "interface box lacks checked shapes, a concrete value, or method entries";
+                    return false;
+                }
+                std::vector<std::uint32_t> methods;
+                methods.reserve(arguments.size() - 1);
+                for (std::size_t index = 1; index < arguments.size(); ++index) {
+                    if (arguments[index].size() != 1 || arguments[index][0] > UINT32_MAX) {
+                        error = "interface box method entry is not an admitted function identity";
+                        return false;
+                    }
+                    methods.push_back(static_cast<std::uint32_t>(arguments[index][0]));
+                }
+                const auto value = heap_->make_interface(*interface_word, *concrete_word,
+                    arguments.front(), methods, error);
+                if (!value) return false;
+                output = {value->payload};
+                return publish(std::span<const std::uint64_t>(output), error);
+            }
+            if (kind == Kind::InterfaceMethod) {
+                if (arguments.size() != 1 || arguments.front().size() != 1 ||
+                    operation.operation_index() == UINT32_MAX) {
+                    error = "interface method lookup lacks its receiver or method index";
+                    return false;
+                }
+                const auto interface_word = operation.host_result_type_index();
+                if (!interface_word || interface_word > shapes.graph().nodes().size()) {
+                    error = "interface method lookup lacks its checked interface identity";
+                    return false;
+                }
+                const auto view = heap_->interface_view(interface_word - 1,
+                    {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), arguments.front()[0]}, error);
+                if (!view) return false;
+                if (operation.operation_index() >= view->methods.size()) {
+                    error = "interface method index is outside the boxed method table";
+                    return false;
+                }
+                output = {view->methods[operation.operation_index()]};
+                return publish(std::span<const std::uint64_t>(output), error);
             }
             if(kind>=Kind::VariantBuild && kind<=Kind::OptionalUnwrap){
                 std::optional<std::uint32_t> projection;std::span<const std::uint64_t> projected_words;

@@ -206,7 +206,7 @@ TEST_CASE("interface_runtime_id_is_stable_for_equivalent_declarations") {
 }
 
 /**
- * Test 6: Struct implements interface (basic field check)
+ * Test 6: Explicit conformance, not matching fields, establishes the relation
  */
 TEST_CASE("struct_implements_interface") {
     test_setup();
@@ -237,14 +237,19 @@ TEST_CASE("struct_implements_interface") {
 
     Type const* strct = type_struct(g_type_ctx, "User", 4, struct_fields, 2);
 
-    // Struct should implement interface
-    REQUIRE_MESSAGE((type_struct_implements_interface(g_compat_checker, strct, iface)), "Struct with field should implement interface");
+    REQUIRE_MESSAGE((!type_struct_implements_interface(g_compat_checker, strct, iface)),
+                    "Matching fields alone must not establish interface conformance");
+    REQUIRE_MESSAGE((type_struct_add_interface(g_type_ctx, const_cast<Type*>(strct),
+                                               const_cast<Type*>(iface))),
+                    "Explicit conformance should register");
+    REQUIRE_MESSAGE((type_struct_implements_interface(g_compat_checker, strct, iface)),
+                    "Explicitly registered interface should be accepted");
 
     test_teardown();
 }
 
 /**
- * Test 7: Struct missing required field does not implement interface
+ * Test 7: Explicit conformance does not require matching field layout
  */
 TEST_CASE("struct_missing_field") {
     test_setup();
@@ -269,8 +274,11 @@ TEST_CASE("struct_missing_field") {
 
     Type const* strct = type_struct(g_type_ctx, "User", 4, struct_fields, 1);
 
-    // Struct should NOT implement interface
-    REQUIRE_MESSAGE((!type_struct_implements_interface(g_compat_checker, strct, iface)), "Struct without required field should not implement interface");
+    REQUIRE_MESSAGE((type_struct_add_interface(g_type_ctx, const_cast<Type*>(strct),
+                                               const_cast<Type*>(iface))),
+                    "Explicit conformance should register");
+    REQUIRE_MESSAGE((type_struct_implements_interface(g_compat_checker, strct, iface)),
+                    "Interface conformance must not depend on concrete field layout");
 
     test_teardown();
 }

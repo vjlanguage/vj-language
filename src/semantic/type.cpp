@@ -2265,6 +2265,24 @@ bool type_struct_add_interface(TypeContext* ctx, Type* struct_type, Type* interf
     return true;
 }
 
+static bool type_interface_inheritance_contains(const Type* candidate,
+                                                const Type* target,
+                                                std::vector<const Type*>& visited) {
+    if (!candidate || !target || candidate->kind != TYPE_INTERFACE ||
+        target->kind != TYPE_INTERFACE) return false;
+    const auto candidate_view = vj::TypeView(candidate);
+    const auto target_view = vj::TypeView(target);
+    if (candidate == target ||
+        (candidate_view.interface_declaration() && target_view.interface_declaration() &&
+         candidate_view.interface_declaration() == target_view.interface_declaration()) ||
+        (!candidate_view.name().empty() && candidate_view.name() == target_view.name())) return true;
+    if (std::find(visited.begin(), visited.end(), candidate) != visited.end()) return false;
+    visited.push_back(candidate);
+    for (const Type* base : candidate_view.interface_bases())
+        if (type_interface_inheritance_contains(base, target, visited)) return true;
+    return false;
+}
+
 bool type_struct_implements(const Type* struct_type, const Type* interface_type) {
     if (!struct_type || !interface_type) {
         return false;
@@ -2276,25 +2294,11 @@ bool type_struct_implements(const Type* struct_type, const Type* interface_type)
         return false;
     }
 
-    // Check if the interface is in the implemented list
+    // Explicit conformance also satisfies the base interfaces it inherits.
     const auto implemented_interfaces = vj::TypeView(struct_type).struct_implemented_interfaces();
-    const auto interface_view = vj::TypeView(interface_type);
-    const ASTInterfaceDecl* interface_decl = interface_view.interface_declaration();
-    const std::string_view interface_name = interface_view.name();
     for (const Type* impl : implemented_interfaces) {
-        if (impl == interface_type) {
-            return true;
-        }
-
-        // Check if implemented interface is the same by name (for cross-context comparisons)
-        const auto impl_view = vj::TypeView(impl);
-        if (impl_view.interface_declaration() && interface_decl &&
-            impl_view.interface_declaration() == interface_decl) {
-            return true;
-        }
-        if (!interface_name.empty() && impl_view.name() == interface_name) {
-            return true;
-        }
+        std::vector<const Type*> visited;
+        if (type_interface_inheritance_contains(impl, interface_type, visited)) return true;
     }
 
     return false;
@@ -2629,10 +2633,10 @@ bool type_equal(const Type* a, const Type* b) {
 }
 
 /**
- * @brief Basic structural check if a struct implements an interface
+ * @brief Check whether an explicitly registered interface applies to a struct
  *
- * This performs a simple check based on field presence. Full implementation
- * checking that considers impl blocks is done in the semantic analyzer.
+ * Method signatures are checked by the semantic analyzer. Interface conformance
+ * does not depend on the concrete struct's field layout.
  */
 static bool type_struct_implements_interface_basic(const Type* interface_type,
                                                    const Type* struct_type) {
@@ -2647,36 +2651,7 @@ static bool type_struct_implements_interface_basic(const Type* interface_type,
     }
 
     auto const interface_view = vj::TypeView{interface_type};
-    auto const struct_view = vj::TypeView{struct_type};
-    auto const interface_fields = interface_view.interface_fields();
-    auto const struct_fields = struct_view.struct_fields();
     auto const interface_bases = interface_view.interface_bases();
-
-    // Check all required interface fields are present in the struct
-    for (const TypeInterfaceField& iface_field : interface_fields) {
-        bool found = false;
-
-        for (const TypeField& struct_field : struct_fields) {
-
-            if (struct_field.name_length == iface_field.name_length &&
-                strncmp(struct_field.name, iface_field.name, iface_field.name_length) == 0) {
-                // Check type compatibility
-                if (type_compatible(iface_field.type, struct_field.type)) {
-                    found = true;
-                    break;
-                }
-            }
-        }
-
-        if (!found) {
-            return false;  // Missing required field
-        }
-    }
-
-    // For methods, we'd need impl block information which isn't available here
-    // Method checking is done fully in semantic_analyzer's validate_impl_block
-    // For now, if no methods are required or if all fields match, return true
-    // (method checking is deferred to semantic validation)
 
     // Check base interfaces recursively
     for (const Type* base : interface_bases) {

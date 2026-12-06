@@ -248,9 +248,9 @@ TEST_CASE("generic_interface_with_methods") {
 }
 
 /**
- * Test: Interface with fields
+ * Test: Interface data fields are rejected in favor of methods
  */
-TEST_CASE("interface_with_fields") {
+TEST_CASE("interface_data_fields_rejected") {
     test_setup();
     struct ArenaCleanup { ~ArenaCleanup() { test_teardown(); } } cleanup;
 
@@ -269,7 +269,8 @@ TEST_CASE("interface_with_fields") {
 
     semantic_analyze(analyzer, program);
     struct AnalyzerCleanup { SemanticAnalyzer* analyzer; ~AnalyzerCleanup() { semantic_analyzer_destroy(analyzer); } } analyzer_cleanup{analyzer};
-    REQUIRE_MESSAGE((semantic_analyzer_error_count(analyzer) == 0), "Should have no errors");
+    REQUIRE_MESSAGE((semantic_analyzer_error_count(analyzer) >= 3),
+                    "Each interface data field should be rejected in favor of a method");
 
 }
 

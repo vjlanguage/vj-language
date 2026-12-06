@@ -58,7 +58,8 @@ inline bool parse_content_length(std::string_view value, std::uint64_t& parsed) 
 // one Host, at most one decimal Content-Length, or one chunked transfer
 // coding, never both. Reject parser-dependent framing before any route callback.
 template<class Headers>
-HttpRequestFramingError validate_http_request_framing(Headers&& headers) noexcept {
+HttpRequestFramingError validate_http_request_framing(Headers&& headers,
+                                                       bool require_host = true) noexcept {
     std::size_t host_count = 0;
     std::size_t content_length_count = 0;
     std::size_t transfer_encoding_count = 0;
@@ -90,7 +91,8 @@ HttpRequestFramingError validate_http_request_framing(Headers&& headers) noexcep
         }
     }
 
-    if (host_count != 1 || host_empty) return HttpRequestFramingError::missing_or_duplicate_host;
+    if ((require_host && host_count != 1) || (!require_host && host_count > 1) || host_empty)
+        return HttpRequestFramingError::missing_or_duplicate_host;
     if (host_invalid) return HttpRequestFramingError::invalid_host;
     if (!content_length_valid) return HttpRequestFramingError::invalid_content_length;
     if (content_length_count != 0 && transfer_encoding_count != 0) {

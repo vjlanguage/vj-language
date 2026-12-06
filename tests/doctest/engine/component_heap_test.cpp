@@ -63,6 +63,53 @@ TEST_CASE("Any box preserves dynamic shape and traces contained references") {
     CHECK_FALSE(heap.any_view(0, *boxed, error));
     CHECK_FALSE(heap.string(*text, error));
 }
+TEST_CASE("interface boxes preserve concrete values, method entries, and GC edges") {
+    std::string error;
+    auto interface = node(IR_TYPE_PTR, {3});
+    interface.metadata_kind = static_cast<std::uint8_t>(VJ_TYPE_INTERFACE + 1);
+    interface.name = "Speaker";
+    interface.defining_module = "tests/interfaces.vj";
+    interface.has_declaration_offset = true;
+    auto graph = CheckedTypeGraph::admit_owned({interface, node(IR_TYPE_STRUCT, {2}),
+        node(IR_TYPE_STRING), node(IR_TYPE_VOID)}, {0, 1}, error);
+    REQUIRE(graph);
+    auto layout = CheckedValueLayouts::build(std::move(*graph), 64, error);
+    REQUIRE(layout);
+    auto shapes = std::make_shared<const CheckedValueLayouts>(std::move(*layout));
+    const auto word = [&](std::uint32_t id) { return *shapes->graph().identity(id); };
+    auto heap = std::make_shared<ComponentHeap>(shapes, 16, 64);
+    auto references = std::make_shared<const ComponentReferenceOwner>(ComponentReferenceOwner{
+        heap->arena_id(), 17, heap,
+        +[](void* context, const CheckedValueLayouts& owner, std::uint32_t shape,
+            VjValue value, std::string& detail) {
+            auto& value_heap = *static_cast<ComponentHeap*>(context);
+            return value_heap.shapes().get() == &owner && value_heap.validate(shape, value, detail);
+        }});
+    REQUIRE(heap->bind_references(references, error));
+    const auto text = heap->make_string(word(2), "speaker", error);
+    REQUIRE(text);
+    const std::uint64_t concrete[]{text->payload};
+    const std::uint32_t methods[]{7, 11};
+    const auto boxed = heap->make_interface(word(0), word(1), concrete, methods, error);
+    REQUIRE(boxed);
+    const auto view = heap->interface_view(0, *boxed, error);
+    REQUIRE(view);
+    CHECK(view->concrete_type_word == word(1));
+    REQUIRE(view->words.size() == 1);
+    CHECK(view->words[0] == text->payload);
+    REQUIRE(view->methods.size() == 2);
+    CHECK(view->methods[0] == 7);
+    CHECK(view->methods[1] == 11);
+    const RootSource root{nullptr, &*boxed, [](const void* context, RootSink sink,
+        void* sink_context, std::string& detail) {
+        return sink(sink_context, std::span(static_cast<const VjValue*>(context), 1), detail);
+    }};
+    REQUIRE(heap->collect(&root, error));
+    REQUIRE(heap->string(*text, error) == "speaker");
+    REQUIRE(heap->collect(nullptr, error));
+    CHECK_FALSE(heap->interface_view(0, *boxed, error));
+    CHECK_FALSE(heap->string(*text, error));
+}
 TEST_CASE("component heap arrays, roots, generations, and resources") {
     std::string error;
     auto resource = node(IR_TYPE_STRUCT, {3}); resource.name = "Database";

@@ -27,6 +27,8 @@ TEST_CASE("HTTP request framing accepts only unambiguous supported inputs") {
 TEST_CASE("HTTP request framing rejects ambiguity before route dispatch") {
     CHECK(validate_http_request_framing(Headers{}) ==
         HttpRequestFramingError::missing_or_duplicate_host);
+    CHECK(validate_http_request_framing(Headers{}, false) ==
+          HttpRequestFramingError::none);
     CHECK(validate_http_request_framing(
         Headers{{"host", "example.test"}, {"HOST", "other.test"}}) ==
         HttpRequestFramingError::missing_or_duplicate_host);

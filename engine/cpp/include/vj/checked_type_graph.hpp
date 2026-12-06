@@ -76,6 +76,11 @@ struct CheckedTypeNode {
           variant_tags(resource), nominal_arguments(resource) {}
 };
 
+inline bool checked_type_node_is_interface_nominal(const CheckedTypeNode& node) noexcept {
+    return node.kind == IR_TYPE_PTR &&
+        node.metadata_kind == static_cast<std::uint8_t>(VJ_TYPE_INTERFACE + 1);
+}
+
 // Admission-only borrowed source provenance, separate from owned graph metadata.
 struct SourceNominalOrigin {
     const ASTDecl* declaration = nullptr;
@@ -405,6 +410,30 @@ public:
                     node.kind = IR_TYPE_TASK;
                     if (!edge(source->as.task.result_type, node.children)) return std::nullopt;
                     break;
+                case TYPE_INTERFACE: {
+                    const auto& interface_type = source->as.interface_type;
+                    if (!interface_type.name || !interface_type.name_length ||
+                        !interface_type.defining_module_path ||
+                        !interface_type.has_declaration_offset ||
+                        interface_type.applied_arg_count != interface_type.type_param_count ||
+                        (interface_type.applied_arg_count && !interface_type.applied_args)) {
+                        error = "source interface lacks a complete nominal declaration: ";
+                        if (interface_type.name)
+                            error.append(interface_type.name, interface_type.name_length);
+                        return std::nullopt;
+                    }
+                    node.kind = IR_TYPE_PTR;
+                    node.metadata_kind = static_cast<std::uint8_t>(VJ_TYPE_INTERFACE + 1);
+                    node.name.assign(interface_type.name, interface_type.name_length);
+                    node.defining_module = interface_type.defining_module_path;
+                    node.declaration_offset = interface_type.declaration_offset;
+                    node.has_declaration_offset = true;
+                    if (!edge(&unit_payload, node.children)) return std::nullopt;
+                    for (size_t index = 0; index < interface_type.applied_arg_count; ++index)
+                        if (!edge(interface_type.applied_args[index], node.nominal_arguments))
+                            return std::nullopt;
+                    break;
+                }
                 case TYPE_FUNCTION:
                     node.kind = IR_TYPE_FUNCTION;
                     if (source->as.function.type_param_count) {
@@ -781,6 +810,12 @@ public:
                 left_node.variant_tags != right_node.variant_tags ||
                 left_node.children.size() != right_node.children.size() ||
                 left_node.nominal_arguments.size() != right_node.nominal_arguments.size()) return false;
+            if (checked_type_node_is_interface_nominal(left_node) &&
+                checked_type_node_is_interface_nominal(right_node) &&
+                (left_node.name != right_node.name ||
+                 !checked_type_paths_relocatable_equal(left_node.defining_module,
+                                                       right_node.defining_module) ||
+                 left_node.declaration_offset != right_node.declaration_offset)) return false;
             if (left_node.kind == IR_TYPE_STRUCT && left_node.nominal_declaration_id &&
                 right_node.nominal_declaration_id &&
                 (left_node.name != right_node.name || !checked_type_paths_relocatable_equal(left_node.defining_module, right_node.defining_module) ||
@@ -873,7 +908,14 @@ private:
                 (node.kind != IR_TYPE_FUNCTION && node.variadic))
                 return reject("owned type metadata has the wrong kind");
             const bool record = node.kind == IR_TYPE_STRUCT;
-            if (!record && (node.is_variant || !node.field_names.empty() || !node.variant_tags.empty() ||
+            const bool interface_nominal = checked_type_node_is_interface_nominal(node);
+            const bool nominal = record || interface_nominal;
+            if (interface_nominal &&
+                (node.name.empty() || node.defining_module.empty() || !node.has_declaration_offset ||
+                 node.nominal_declaration_id || node.nominal_alternative != UINT32_MAX ||
+                 node.is_variant || !node.field_names.empty() || !node.variant_tags.empty()))
+                return reject("owned interface identity lacks bounded provenance");
+            if (!nominal && (node.is_variant || !node.field_names.empty() || !node.variant_tags.empty() ||
                     !node.nominal_arguments.empty() || node.nominal_declaration_id ||
                     node.nominal_alternative != UINT32_MAX))
                 return reject("owned nominal metadata has the wrong kind");
@@ -1064,10 +1106,13 @@ private:
         for (std::size_t offset = 0; offset < nodes_.size(); ++offset) {
             const auto index = static_cast<std::uint32_t>(offset);
             const auto& node = nodes_[index];
-            const bool nominal = node.kind == IR_TYPE_STRUCT;
-            const bool source_nominal = nominal && node.nominal_declaration_id != 0;
-            const std::uint32_t declaration = source_nominal
-                ? node.nominal_declaration_id : (nominal ? index + 1 : 0);
+            const bool record = node.kind == IR_TYPE_STRUCT;
+            const bool interface_nominal = checked_type_node_is_interface_nominal(node);
+            const bool nominal = record || interface_nominal;
+            const bool source_nominal = interface_nominal ||
+                (record && node.nominal_declaration_id != 0);
+            const std::uint32_t declaration = interface_nominal ? 0 :
+                (source_nominal ? node.nominal_declaration_id : (nominal ? index + 1 : 0));
             const Label label{node.kind, node.metadata_kind, node.visibility, node.array_fixed_length ? node.array_length : 0,
                 node.array_fixed_length, node.variadic,
                 nominal && !source_nominal ? 0 : node.children.size(),

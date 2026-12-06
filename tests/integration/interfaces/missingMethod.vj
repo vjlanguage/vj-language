@@ -1,0 +1,13 @@
+interface Speaker {
+    func speak() -> string;
+}
+
+struct Dog {
+    name: string,
+}
+
+impl Speaker for Dog {}
+
+func main() -> int {
+    return 0;
+}

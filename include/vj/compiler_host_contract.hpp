@@ -203,8 +203,10 @@ Type* resolve_compiler_host_nominal_type(VJModuleLoader*, VJCompilerHostType);
 }
 
 inline constexpr bool vj_http_live_response_operation(std::uint32_t identity) noexcept {
-    return identity >= static_cast<std::uint32_t>(VJCompilerHostIdentity::HttpLiveWriteHead) &&
-        identity <= static_cast<std::uint32_t>(VJCompilerHostIdentity::HttpLiveSend);
+    using I = VJCompilerHostIdentity;
+    return (identity >= static_cast<std::uint32_t>(I::HttpLiveWriteHead) &&
+        identity <= static_cast<std::uint32_t>(I::HttpLiveSend)) ||
+        identity == static_cast<std::uint32_t>(I::HttpLiveWriteInformation);
 }
 
 inline constexpr bool vj_http_coordinator_operation(std::uint32_t identity) noexcept {
@@ -303,6 +305,8 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
             {T::HttpResponseHandle, T::HttpResponse}, P::SourceIntrinsic},
         {I::HttpLiveSend, "_vjHttpLiveSend", vj_http_host_module, T::Bool,
             {T::HttpResponseHandle, T::Int, T::HttpHeaderArray, T::Bytes}, P::SourceIntrinsic},
+        {I::HttpLiveWriteInformation, "_vjHttpLiveWriteInformation", vj_http_host_module, T::Bool,
+            {T::HttpResponseHandle, T::Int, T::HttpHeaderArray}, P::SourceIntrinsic},
         {I::HttpServerAddress, "_vjHttpServerAddress", vj_http_host_module, T::NullableHttpServerAddress,
             {T::HttpServerHandle}, P::SourceIntrinsic},
         {I::HttpServerClose, "_vjHttpServerClose", vj_http_host_module, T::TaskHttpShutdownResult,

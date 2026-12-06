@@ -229,6 +229,9 @@ static void semantic_import_enum_variants(SemanticAnalyzer* analyzer, VJModule* 
 static void semantic_import_impl_methods_for_struct(
     SemanticAnalyzer* analyzer, VJModule* owner, ASTStructDecl* struct_decl,
     const char* local_type_name, SourceLocation location);
+static void semantic_import_extension_methods_for_struct(
+    SemanticAnalyzer* analyzer, VJModule* extension_owner, Type* receiver_type,
+    const char* local_type_name, SourceLocation location);
 static void semantic_infer_named_function_param_types(SemanticAnalyzer* analyzer,
                                                       ASTProgram* program);
 static ASTDecl* semantic_unwrap_export_decl(ASTDecl* decl);
@@ -4896,6 +4899,14 @@ static bool semantic_try_bind_package_import(SemanticAnalyzer* analyzer,
 static bool semantic_admit_package_indexed_owners(SemanticAnalyzer* analyzer) {
     if (!analyzer || !analyzer->package_session || !analyzer->module_loader) return true;
     auto* loader = static_cast<VJModuleLoader*>(analyzer->module_loader);
+    struct PendingImportedStruct final {
+        VJModule* owner;
+        ASTStructDecl* declaration;
+        Type* type;
+        const char* local_name;
+        SourceLocation location;
+    };
+    std::vector<PendingImportedStruct> pending_imported_structs;
     const auto package_owner = [&](const char* canonical) -> VJModule* {
         if (!canonical || canonical[0] == '\0') return nullptr;
         return analyzer->package_session->definition_owner(canonical);
@@ -5039,11 +5050,34 @@ static bool semantic_admit_package_indexed_owners(SemanticAnalyzer* analyzer) {
                 semantic_import_enum_variants(analyzer, owner, module_symbol,
                                                symbol->name, import_location);
             } else if (imported_decl && imported_decl->type == DECL_STRUCT) {
-                semantic_import_impl_methods_for_struct(analyzer, owner,
-                    &imported_decl->as.struct_decl, symbol->name, import_location);
+                pending_imported_structs.push_back({
+                    owner, &imported_decl->as.struct_decl, symbol->type,
+                    symbol->name, import_location});
             }
         }
         if (edge_owner) analyzer->checked_module_edges.push_back({import_declaration, edge_owner});
+    }
+
+    for (const PendingImportedStruct& imported : pending_imported_structs) {
+        semantic_import_impl_methods_for_struct(
+            analyzer, imported.owner, imported.declaration,
+            imported.local_name, imported.location);
+        for (const CheckedModuleEdge& edge : analyzer->checked_module_edges) {
+            const VJModule* const edge_owner = edge.definition_owner;
+            if (!edge_owner || !edge_owner->resolved_path ||
+                edge_owner == imported.owner) {
+                continue;
+            }
+            VJModule* const extension_owner =
+                analyzer->package_session->definition_owner(edge_owner->resolved_path);
+            if (!extension_owner || extension_owner == imported.owner ||
+                !module_is_ready_for_semantic_reuse(extension_owner)) {
+                continue;
+            }
+            semantic_import_extension_methods_for_struct(
+                analyzer, extension_owner, imported.type,
+                imported.local_name, imported.location);
+        }
     }
     return true;
 }
@@ -5164,15 +5198,31 @@ static void semantic_import_impl_methods_for_struct(
         int const local_written =
             snprintf(local_name, sizeof(local_name), "%s::%.*s", local_type_name,
                      (int)method->as.func.name_length, method->as.func.name);
-        if (local_written <= 0 || (size_t)local_written >= sizeof(local_name) ||
-            symbol_table_lookup(analyzer->symbol_table, local_name)) {
+        if (local_written <= 0 || (size_t)local_written >= sizeof(local_name)) {
+            continue;
+        }
+
+        Symbol* local_head = symbol_table_lookup_local(analyzer->symbol_table, local_name);
+        bool already_imported = false;
+        for (Symbol const* candidate = local_head; candidate;
+             candidate = symbol_table_overload_next(candidate)) {
+            if (candidate->definition_owner == owner && candidate->declaration == method) {
+                already_imported = true;
+                break;
+            }
+        }
+        if (already_imported ||
+            (local_head && (local_head->kind != SYMBOL_FUNCTION ||
+                            local_head->definition_owner != owner))) {
             continue;
         }
 
         SourceLocation const method_location = location;
-        Symbol* imported_symbol = symbol_table_define(
-            analyzer->symbol_table, local_name, SYMBOL_FUNCTION,
-            SYMBOL_FLAG_IMPORTED, method_location);
+        Symbol* imported_symbol = local_head
+            ? symbol_table_define_overload(analyzer->symbol_table, local_name,
+                                           SYMBOL_FLAG_IMPORTED, method_location)
+            : symbol_table_define(analyzer->symbol_table, local_name, SYMBOL_FUNCTION,
+                                  SYMBOL_FLAG_IMPORTED, method_location);
         if (!imported_symbol) continue;
 
         imported_symbol->declaration = method;
@@ -5185,6 +5235,9 @@ static void semantic_import_impl_methods_for_struct(
                 ? symbol_table_lookup(static_cast<SymbolTable*>(owner->semantic_symbol_table),
                                       source_name)
                 : nullptr;
+        while (source_symbol && source_symbol->declaration != method) {
+            source_symbol = symbol_table_overload_next(source_symbol);
+        }
         if (source_symbol && source_symbol->link_name) {
             imported_symbol->link_name = source_symbol->link_name;
         } else if (source_symbol) {
@@ -5194,6 +5247,11 @@ static void semantic_import_impl_methods_for_struct(
         }
         imported_symbol->definition_owner = owner;
         imported_symbol->module_path = owner->resolved_path;
+        if (source_symbol) {
+            imported_symbol->compiler_host_identity = source_symbol->compiler_host_identity;
+            imported_symbol->function_effects = source_symbol->function_effects;
+            imported_symbol->overload_index = source_symbol->overload_index;
+        }
         imported_symbol->type = semantic_build_imported_function_type(
             analyzer, owner, &method->as.func);
         symbol_mark_initialized(imported_symbol);
@@ -5227,15 +5285,36 @@ static void semantic_import_impl_methods_for_struct(
 
             Symbol const* source_symbol = symbol_table_lookup(
                 static_cast<SymbolTable*>(owner->semantic_symbol_table), source_name);
+            while (source_symbol && source_symbol->declaration != method) {
+                source_symbol = symbol_table_overload_next(source_symbol);
+            }
             if (!source_symbol || !source_symbol->type ||
                 vj::TypeView(source_symbol->type).kind() == vj::TypeKindEnum::Error) {
                 continue;
             }
-            if (symbol_table_lookup(analyzer->symbol_table, local_name)) continue;
 
-            Symbol* imported_symbol = symbol_table_define(
-                analyzer->symbol_table, local_name, SYMBOL_FUNCTION,
-                SYMBOL_FLAG_IMPORTED, location);
+            Symbol* local_symbol = symbol_table_lookup_local(analyzer->symbol_table, local_name);
+            bool already_imported = false;
+            for (Symbol const* candidate = local_symbol; candidate;
+                 candidate = symbol_table_overload_next(candidate)) {
+                if (candidate->definition_owner == owner && candidate->declaration == method) {
+                    already_imported = true;
+                    break;
+                }
+            }
+            if (already_imported ||
+                (local_symbol && (local_symbol->kind != SYMBOL_FUNCTION ||
+                                  local_symbol->definition_owner != owner))) {
+                continue;
+            }
+
+            Symbol* imported_symbol = local_symbol
+                ? (local_symbol->kind == SYMBOL_FUNCTION
+                       ? symbol_table_define_overload(analyzer->symbol_table, local_name,
+                                                      SYMBOL_FLAG_IMPORTED, location)
+                       : nullptr)
+                : symbol_table_define(analyzer->symbol_table, local_name, SYMBOL_FUNCTION,
+                                      SYMBOL_FLAG_IMPORTED, location);
             if (!imported_symbol) continue;
 
             imported_symbol->type = source_symbol->type;
@@ -5245,12 +5324,111 @@ static void semantic_import_impl_methods_for_struct(
                                               : source_symbol->name;
             imported_symbol->definition_owner = owner;
             imported_symbol->module_path = owner->resolved_path;
+            imported_symbol->compiler_host_identity = source_symbol->compiler_host_identity;
+            imported_symbol->function_effects = source_symbol->function_effects;
+            imported_symbol->overload_index = source_symbol->overload_index;
             symbol_mark_initialized(imported_symbol);
         }
     };
 
     for (size_t index = 0; index < owner->ast->decl_count; ++index) {
         import_impl_methods(owner->ast->declarations[index]);
+    }
+}
+
+static void semantic_import_extension_methods_for_struct(
+    SemanticAnalyzer* analyzer, VJModule* extension_owner, Type* receiver_type,
+    const char* local_type_name, SourceLocation location) {
+    if (!analyzer || !extension_owner || !extension_owner->ast ||
+        !extension_owner->semantic_symbol_table || !receiver_type ||
+        !local_type_name || local_type_name[0] == '\0') {
+        return;
+    }
+
+    Type* const expected_receiver = type_resolve(receiver_type);
+    auto* const extension_symbols =
+        static_cast<SymbolTable*>(extension_owner->semantic_symbol_table);
+    for (size_t declaration_index = 0;
+         declaration_index < extension_owner->ast->decl_count; ++declaration_index) {
+        ASTDecl* declaration =
+            semantic_unwrap_export_decl(extension_owner->ast->declarations[declaration_index]);
+        if (!declaration || declaration->type != DECL_IMPL) continue;
+
+        const ASTImplDecl* const impl = &declaration->as.impl;
+        if (!impl->type_name || impl->type_name_length == 0 ||
+            impl->type_name_length >= 256) {
+            continue;
+        }
+        char source_type_name[256];
+        memcpy(source_type_name, impl->type_name, impl->type_name_length);
+        source_type_name[impl->type_name_length] = '\0';
+        Symbol const* target = symbol_table_lookup(extension_symbols, source_type_name);
+        Type* const target_type = target && target->type ? type_resolve(target->type) : nullptr;
+        if (target_type != expected_receiver) continue;
+
+        for (size_t method_index = 0; method_index < impl->method_count; ++method_index) {
+            ASTDecl* method = impl->methods[method_index];
+            if (!method || method->type != DECL_FUNCTION) continue;
+
+            char source_name[512];
+            char local_name[512];
+            int const source_written = snprintf(
+                source_name, sizeof(source_name), "%.*s::%.*s",
+                (int)impl->type_name_length, impl->type_name,
+                (int)method->as.func.name_length, method->as.func.name);
+            int const local_written = snprintf(
+                local_name, sizeof(local_name), "%s::%.*s", local_type_name,
+                (int)method->as.func.name_length, method->as.func.name);
+            if (source_written <= 0 || (size_t)source_written >= sizeof(source_name) ||
+                local_written <= 0 || (size_t)local_written >= sizeof(local_name)) {
+                continue;
+            }
+
+            Symbol const* source_symbol =
+                symbol_table_lookup(extension_symbols, source_name);
+            while (source_symbol && source_symbol->declaration != method) {
+                source_symbol = symbol_table_overload_next(source_symbol);
+            }
+            if (!source_symbol || !source_symbol->type ||
+                vj::TypeView(source_symbol->type).kind() == vj::TypeKindEnum::Error) {
+                continue;
+            }
+
+            Symbol* local_head = symbol_table_lookup_local(analyzer->symbol_table, local_name);
+            bool already_imported = false;
+            for (Symbol const* candidate = local_head; candidate;
+                 candidate = symbol_table_overload_next(candidate)) {
+                if (candidate->definition_owner == extension_owner &&
+                    candidate->declaration == method) {
+                    already_imported = true;
+                    break;
+                }
+            }
+            if (already_imported ||
+                (local_head && (local_head->kind != SYMBOL_FUNCTION ||
+                                local_head->definition_owner != extension_owner))) {
+                continue;
+            }
+
+            Symbol* imported_symbol = local_head
+                ? symbol_table_define_overload(analyzer->symbol_table, local_name,
+                                               SYMBOL_FLAG_IMPORTED, location)
+                : symbol_table_define(analyzer->symbol_table, local_name, SYMBOL_FUNCTION,
+                                      SYMBOL_FLAG_IMPORTED, location);
+            if (!imported_symbol) continue;
+
+            imported_symbol->type = source_symbol->type;
+            imported_symbol->declaration = method;
+            imported_symbol->link_name = source_symbol->link_name
+                                             ? source_symbol->link_name
+                                             : source_symbol->name;
+            imported_symbol->definition_owner = extension_owner;
+            imported_symbol->module_path = extension_owner->resolved_path;
+            imported_symbol->compiler_host_identity = source_symbol->compiler_host_identity;
+            imported_symbol->function_effects = source_symbol->function_effects;
+            imported_symbol->overload_index = source_symbol->overload_index;
+            symbol_mark_initialized(imported_symbol);
+        }
     }
 }
 
@@ -12866,31 +13044,15 @@ static void validate_interface_decl(SemanticAnalyzer* analyzer, ASTInterfaceDecl
                                           (uint32_t)location.column);
             }
         }
-        for (size_t j = 0; j < interface_decl->field_count; j++) {
-            ASTInterfaceField const* field = &interface_decl->fields[j];
-            if (method->name_length == field->name_length &&
-                memcmp(method->name, field->name, method->name_length) == 0) {
-                semantic_add_error_symbol(analyzer, SEMANTIC_ERR_DUPLICATE_DECLARATION,
-                                          SEMANTIC_SEVERITY_ERROR, method->name,
-                                          "Interface member name is already used by a field",
-                                          (uint32_t)location.line,
-                                          (uint32_t)location.column);
-            }
-        }
     }
     for (size_t i = 0; i < interface_decl->field_count; i++) {
         ASTInterfaceField const* field = &interface_decl->fields[i];
-        for (size_t j = i + 1; j < interface_decl->field_count; j++) {
-            ASTInterfaceField const* other = &interface_decl->fields[j];
-            if (field->name_length == other->name_length &&
-                memcmp(field->name, other->name, field->name_length) == 0) {
-                semantic_add_error_symbol(analyzer, SEMANTIC_ERR_DUPLICATE_DECLARATION,
-                                          SEMANTIC_SEVERITY_ERROR, field->name,
-                                          "Interface field already declared",
-                                          (uint32_t)location.line,
-                                          (uint32_t)location.column);
-            }
-        }
+        semantic_add_error_symbol(analyzer, SEMANTIC_ERR_INVALID_DECLARATION,
+                                  SEMANTIC_SEVERITY_ERROR,
+                                  field->name ? field->name : name_buffer,
+                                  "Interface data fields are not supported; declare a method instead",
+                                  (uint32_t)location.line,
+                                  (uint32_t)location.column);
     }
 
     // Validate method signatures are complete (have names and types)
@@ -12925,33 +13087,6 @@ static void validate_interface_decl(SemanticAnalyzer* analyzer, ASTInterfaceDecl
                                           SEMANTIC_SEVERITY_ERROR, method_name, msg,
                                           (uint32_t)location.line, (uint32_t)location.column);
             }
-        }
-    }
-
-    // Validate field signatures are complete
-    for (size_t i = 0; i < interface_decl->field_count; i++) {
-        ASTInterfaceField const* field = &interface_decl->fields[i];
-
-        if (!field->name || field->name_length == 0) {
-            semantic_add_error_symbol(analyzer, SEMANTIC_ERR_INVALID_DECLARATION,
-                                      SEMANTIC_SEVERITY_ERROR, "", "Interface field missing name",
-                                      (uint32_t)location.line, (uint32_t)location.column);
-        }
-
-        if (!field->type) {
-            char field_name[256];
-            size_t const name_len = field->name_length < sizeof(field_name) - 1
-                                        ? field->name_length
-                                        : sizeof(field_name) - 1;
-            if (field->name && name_len > 0) {
-                memcpy(field_name, field->name, name_len);
-            }
-            field_name[name_len] = '\0';
-
-            semantic_add_error_symbol(analyzer, SEMANTIC_ERR_INVALID_DECLARATION,
-                                      SEMANTIC_SEVERITY_ERROR, field_name,
-                                      "Interface field must have an explicit type",
-                                      (uint32_t)location.line, (uint32_t)location.column);
         }
     }
 
@@ -13328,36 +13463,6 @@ static bool validate_impl_block_internal(SemanticAnalyzer* analyzer, ASTImplDecl
                      type_buffer, method_name, iface_buffer);
 
             semantic_add_error_symbol(analyzer, SEMANTIC_ERR_INVALID_DECLARATION,
-                                      SEMANTIC_SEVERITY_ERROR, type_buffer, msg,
-                                      (uint32_t)location.line, (uint32_t)location.column);
-        }
-    }
-
-    Symbol const* target_symbol = symbol_table_lookup(analyzer->symbol_table, type_buffer);
-    ASTDecl* target_decl = target_symbol ? target_symbol->declaration : nullptr;
-    ASTStructDecl const* target_struct =
-        target_decl && target_decl->type == DECL_STRUCT ? &target_decl->as.struct_decl : nullptr;
-    for (size_t i = 0; i < interface_decl->field_count; i++) {
-        ASTInterfaceField const* required = &interface_decl->fields[i];
-        bool found = false;
-        if (target_struct) {
-            for (size_t j = 0; j < target_struct->field_count; j++) {
-                ASTStructFieldDecl const* field = &target_struct->fields[j];
-                if (field->name_length == required->name_length &&
-                    memcmp(field->name, required->name, required->name_length) == 0 &&
-                    ast_type_signature_equal(required->type, field->type_expr, &substitution) &&
-                    (!required->is_readonly || field->is_readonly)) {
-                    found = true;
-                    break;
-                }
-            }
-        }
-        if (!found) {
-            char msg[512];
-            snprintf(msg, sizeof(msg),
-                     "Type '%s' does not satisfy required field '%.*s' from interface '%s'",
-                     type_buffer, (int)required->name_length, required->name, iface_buffer);
-            semantic_add_error_symbol(analyzer, SEMANTIC_ERR_TYPE_MISMATCH,
                                       SEMANTIC_SEVERITY_ERROR, type_buffer, msg,
                                       (uint32_t)location.line, (uint32_t)location.column);
         }

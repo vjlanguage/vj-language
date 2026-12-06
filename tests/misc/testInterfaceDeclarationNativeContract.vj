@@ -1,9 +1,8 @@
 interface Readable<T> {
     func read(value: T) -> T;
 }
-
 interface NamedReadable<T> : Readable<T> {
-    readonly name: string;
+    func name() -> string;
 }
 
 struct Box<T> {
@@ -15,13 +14,18 @@ impl<T> NamedReadable<T> for Box<T> {
     func read(value: T) -> T {
         return value;
     }
+
+    func name() -> string {
+        return self.name;
+    }
 }
 
 func main() -> int {
     let box: Box<int> = Box { value: 42, name: "answer" };
     assert(box.read(42) == 42, "generic inherited interface method contract")
-    assert(box.name == "answer", "readonly interface field contract")
+    assert(box.name() == "answer", "interface method contract over concrete field")
+    let named: NamedReadable<int> = box;
+    assert(named.read(7) == 7, "inherited method dispatch through interface value")
+    assert(named.name() == "answer", "declared method dispatch through interface value")
     return 0
 }
-
-main()

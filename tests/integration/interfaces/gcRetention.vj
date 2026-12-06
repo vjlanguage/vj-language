@@ -1,0 +1,25 @@
+interface Speaker {
+    func speak() -> string;
+}
+
+struct Dog {
+    name: string,
+}
+
+impl Speaker for Dog {
+    func speak(self: Dog) -> string {
+        return self.name;
+    }
+}
+
+func main() -> int {
+    let speaker: Speaker = Dog { name: "kept through collection" };
+    mut index = 0;
+    while index < 200000 {
+        let discarded = `temporary ${index}`;
+        index = index + 1;
+    }
+    assert(speaker.speak() == "kept through collection",
+           "interface value retains its concrete receiver through collection");
+    return 0;
+}

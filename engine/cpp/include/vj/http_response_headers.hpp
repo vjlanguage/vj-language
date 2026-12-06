@@ -70,13 +70,9 @@ inline bool valid_http_response_header_value(std::string_view value) noexcept {
     return true;
 }
 
-inline bool valid_http_response_header(std::string_view name, std::string_view value,
-                                       bool live = false) noexcept {
-    if (name.empty() || http_response_header_name_is(name, "content-length") ||
-        (!live && (http_response_header_name_is(name, "transfer-encoding") ||
-                   http_response_header_name_is(name, "date")))) {
+inline bool valid_http_response_header_name(std::string_view name) noexcept {
+    if (name.empty())
         return false;
-    }
     for (const unsigned char byte : name) {
         const bool alpha = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z');
         const bool digit = byte >= '0' && byte <= '9';
@@ -84,6 +80,22 @@ inline bool valid_http_response_header(std::string_view name, std::string_view v
             std::string_view("!#$%&'*+-.^_`|~").find(byte) != std::string_view::npos;
         if (!alpha && !digit && !punctuation)
             return false;
+    }
+    return true;
+}
+
+inline bool valid_http_response_information_header(std::string_view name,
+                                                   std::string_view value) noexcept {
+    return valid_http_response_header_name(name) && valid_http_response_header_value(value);
+}
+
+inline bool valid_http_response_header(std::string_view name, std::string_view value,
+                                       bool live = false) noexcept {
+    if (http_response_header_name_is(name, "content-length") ||
+        (!live && (http_response_header_name_is(name, "transfer-encoding") ||
+                   http_response_header_name_is(name, "date"))) ||
+        !valid_http_response_header_name(name)) {
+        return false;
     }
     return valid_http_response_header_value(value);
 }

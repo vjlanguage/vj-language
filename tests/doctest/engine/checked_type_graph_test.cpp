@@ -1,5 +1,7 @@
 #include "doctest/doctest.h"
 #include "vj/checked_type_graph.hpp"
+#include "vj/checked_value_layout.hpp"
+#include "vj/checked_function_signature_admission.hpp"
 
 #include <cstdio>
 #include <vector>
@@ -7,6 +9,66 @@
 #include <unordered_set>
 
 using vj::engine::cpp::CheckedTypeGraph;
+
+TEST_CASE("checked type graph preserves interface vtable identity") {
+    std::string error;
+    std::optional<CheckedTypeGraph> source;
+    std::unordered_map<const Type*, std::uint32_t> ids;
+    std::uint32_t first_id = 0, equivalent_id = 0, distinct_id = 0;
+    {
+        Type first{}; first.kind = TypeKind::TYPE_INTERFACE;
+        first.as.interface_type.name = "Renderable";
+        first.as.interface_type.name_length = 10;
+        first.as.interface_type.defining_module_path = "tests/interfaces.vj";
+        first.as.interface_type.declaration_offset = 31;
+        first.as.interface_type.has_declaration_offset = true;
+        Type equivalent = first;
+        Type distinct = first;
+        distinct.as.interface_type.declaration_offset = 73;
+        const Type* roots[]{&first, &equivalent, &distinct};
+        source = CheckedTypeGraph::capture_source(roots, error, &ids);
+        REQUIRE((source && error.empty()));
+        first_id = ids.at(&first);
+        equivalent_id = ids.at(&equivalent);
+        distinct_id = ids.at(&distinct);
+        REQUIRE((source->equivalent(first_id, equivalent_id)));
+        REQUIRE((!source->equivalent(first_id, distinct_id)));
+        const auto& captured = source->nodes()[first_id];
+        REQUIRE((vj::engine::cpp::checked_type_node_is_interface_nominal(captured)));
+        REQUIRE((captured.name == "Renderable" && captured.defining_module == "tests/interfaces.vj"));
+        REQUIRE((captured.declaration_offset == 31 && captured.children.size() == 1));
+        REQUIRE((vj::engine::cpp::checked_type_storage(*source, first_id) ==
+                 VJ_CPP_SCALAR_HANDLE));
+    }
+    auto rebuilt = CheckedTypeGraph::admit_owned(
+        {source->nodes().begin(), source->nodes().end()},
+        {source->roots().begin(), source->roots().end()}, error);
+    REQUIRE((rebuilt && error.empty()));
+    REQUIRE((rebuilt->identity(first_id) == source->identity(first_id)));
+    REQUIRE((source->equivalent(first_id, equivalent_id)));
+    REQUIRE((!source->equivalent(first_id, distinct_id)));
+    auto layouts = vj::engine::cpp::CheckedValueLayouts::build(*source, 16, error);
+    REQUIRE((layouts && error.empty()));
+    REQUIRE((layouts->layouts()[first_id].kind == vj::engine::cpp::ValueLayoutKind::Reference));
+    REQUIRE((layouts->layouts()[first_id].words == 1 &&
+             layouts->layouts()[first_id].contains_references));
+
+    IRType void_type{}; void_type.kind = IR_TYPE_VOID;
+    char name[] = "Renderable";
+    char module[] = "tests/interfaces.vj";
+    IRType first{}; first.kind = IR_TYPE_PTR;
+    first.pointer.pointee_type = &void_type;
+    first.name = name; first.name_length = 10; first.defining_module_path = module;
+    first.declaration_offset = 31; first.has_declaration_offset = true;
+    first.metadata_kind = static_cast<std::uint8_t>(VJ_TYPE_INTERFACE + 1);
+    IRType duplicate = first;
+    const IRType* roots[]{&first, &duplicate};
+    auto lowered = CheckedTypeGraph::capture(roots, error);
+    REQUIRE((lowered && error.empty()));
+    REQUIRE((vj::engine::cpp::checked_type_node_is_interface_nominal(
+        lowered->nodes()[lowered->roots()[0]])));
+    REQUIRE((lowered->equivalent(lowered->roots()[0], lowered->roots()[1])));
+}
 
 TEST_CASE("checked type graph preserves recursive source identity") {
     std::string error;

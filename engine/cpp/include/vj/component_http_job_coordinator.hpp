@@ -664,6 +664,23 @@ private:
             return frame.publish(result,std::array<std::uint64_t,1>{handle},error);
         }
         if (!transport || request->ending || request->file_task) return publish_bool(false);
+        if (identity == I::HttpLiveWriteInformation) {
+            const auto status = one(1);
+            if (!status) return false;
+            const auto headers_word = one(2);
+            if (!headers_word) return false;
+            auto headers = values_->read_headers(*headers_word,error);
+            if (!headers) return false;
+            const auto code = std::bit_cast<std::int64_t>(*status);
+            std::string detail;
+            const bool accepted = transport->write_information(
+                request->transport_id,code,std::move(*headers),detail);
+            if (!detail.empty()) {
+                error = std::move(detail);
+                return false;
+            }
+            return publish_bool(accepted);
+        }
         HttpTransportResponseHead head;
         if (identity == I::HttpLiveWriteHead || identity == I::HttpLiveSend) {
             const auto status = one(1);
@@ -1004,7 +1021,6 @@ private:
         }
         const auto found=std::find_if(requests_.begin(),requests_.end(),[&](const auto& slot){return slot.entry && slot.entry->listener==&listener && slot.entry->transport_id==id;});
         if(found==requests_.end())return;
-        const auto index=static_cast<std::size_t>(found-requests_.begin());
         auto& request=*found->entry;
         // Transport abort callbacks can re-enter while scheduler cancellation
         // is draining cleanup. Keep the request record visible for ownership,

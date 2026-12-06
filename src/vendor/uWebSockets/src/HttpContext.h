@@ -148,6 +148,7 @@ private:
                 /* Reset httpResponse */
                 HttpResponseData<SSL> *httpResponseData = (HttpResponseData<SSL> *) us_socket_ext(SSL, (us_socket_t *) s);
                 httpResponseData->offset = 0;
+                httpResponseData->onTrailers = nullptr;
 
                 /* Are we not ready for another request yet? Terminate the connection.
                  * Important for denying async pipelining until, if ever, we want to suppot it.
@@ -248,9 +249,15 @@ private:
                      * requests on the same socket won't trigger any previously registered behavior */
                     if (fin) {
                         httpResponseData->inStream = nullptr;
+                        httpResponseData->onTrailers = nullptr;
                     }
                 }
                 return user;
+            }, [](void *user, const std::vector<std::pair<std::string, std::string>> &trailers) {
+                HttpResponseData<SSL> *httpResponseData = (HttpResponseData<SSL> *) us_socket_ext(SSL, (us_socket_t *) user);
+                if (httpResponseData->onTrailers) {
+                    httpResponseData->onTrailers(trailers);
+                }
             });
 
             /* Mark that we are no longer parsing Http */

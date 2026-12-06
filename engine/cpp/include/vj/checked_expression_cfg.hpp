@@ -20,6 +20,7 @@
 #include "vj/variant_runtime.hpp"
 #include "vj/integer_runtime.hpp"
 #include "vj/any_runtime.hpp"
+#include "vj/interface_runtime.hpp"
 #include "vj/component_string_contract.hpp"
 #include "vj/language_runtime.hpp"
 #include <bit>
@@ -65,6 +66,8 @@ class CheckedExpressionCfgImpl final {
     };
 public:
     using FunctionIdentities = std::unordered_map<const Symbol*, uint32_t>;
+    using FunctionInstances = std::unordered_map<const Symbol*, std::vector<uint32_t>>;
+    using InstanceSignatures = std::unordered_map<uint32_t, const Type*>;
     using TypeIdentities = std::unordered_map<const Type*, uint32_t>;
     using HostTypes = std::unordered_map<uint32_t, const Type*>;
     using GlobalIdentities = std::unordered_map<const Symbol*, uint32_t>;
@@ -85,7 +88,9 @@ public:
         const GlobalIdentities* globals = nullptr, const HostTypes* host_types = nullptr,
         const TypeIdentities* type_identities = nullptr, const VariantPayloads* variant_payloads = nullptr,
         std::vector<uint32_t, CaptureTypeAllocator>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr,
-        const std::shared_ptr<ComponentCandidateMemory>& memory = {}) {
+        const std::shared_ptr<ComponentCandidateMemory>& memory = {},
+        const FunctionInstances* function_instances = nullptr,
+        const InstanceSignatures* instance_signatures = nullptr) {
         const auto& entry = body.function_entry;
         if (!entry.published || !body.owner || body.initializer_owner || entry.owner != body.owner) {
             error = "direct CFG function lacks its sealed callable entry"; return std::nullopt;
@@ -94,7 +99,7 @@ public:
             entry.is_async, entry.is_variadic, entry.is_activity};
         return lower_callable(callable, signature, error, functions, literals, layouts, {},
             lambdas, capture_table, globals, host_types, type_identities, variant_payloads,
-            capture_types, instance_types, &body, memory);
+            capture_types, instance_types, &body, memory, function_instances, instance_signatures);
     }
 
 private:
@@ -116,7 +121,9 @@ private:
         const TypeIdentities* type_identities = nullptr, const VariantPayloads* variant_payloads = nullptr,
         std::vector<uint32_t, CaptureTypeAllocator>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr,
         const CheckedTypedBody* typed_body = nullptr,
-        const std::shared_ptr<ComponentCandidateMemory>& memory = {}) {
+        const std::shared_ptr<ComponentCandidateMemory>& memory = {},
+        const FunctionInstances* function_instances = nullptr,
+        const InstanceSignatures* instance_signatures = nullptr) {
         error.clear();
         const bool expression_root = function.expression_root != UINT32_MAX;
         if (!typed_body || signature.kind != TypeKind::TYPE_FUNCTION ||
@@ -138,6 +145,8 @@ private:
             error = "direct CFG instance view belongs to another checked body"; return std::nullopt;
         }
         producer.functions_ = functions;
+        producer.function_instances_ = function_instances;
+        producer.instance_signatures_ = instance_signatures;
         producer.globals_ = globals; producer.host_types_ = host_types; producer.type_identities_ = type_identities;
         producer.lambdas_ = lambdas; producer.capture_table_ = capture_table; producer.capture_types_ = capture_types;
         producer.literals_ = literals;
@@ -231,7 +240,13 @@ private:
             if (!input) return std::nullopt;
             if (producer.type_identities_) {
                 const auto found = producer.type_identities_->find(type);
-                if (found == producer.type_identities_->end()) { error = "direct CFG parameter load lacks an owned canonical type anchor"; return std::nullopt; }
+                if (found == producer.type_identities_->end()) {
+                    char description[512] = {};
+                    type_to_string(type, description, sizeof(description));
+                    error = std::string("direct CFG parameter load lacks an owned canonical type anchor (type=") +
+                        description + ")";
+                    return std::nullopt;
+                }
                 if (*input >= producer.tables_.value_type_roots.size()) producer.tables_.value_type_roots.resize(*input + 1);
                 producer.tables_.value_type_roots[*input] = found->second;
             }
@@ -277,7 +292,9 @@ public:
         const LambdaIdentities* lambdas, std::vector<VjCppScalarCfgCapture, CaptureAllocator>* captures,
         const HostTypes* host_types = nullptr, const TypeIdentities* type_identities = nullptr,
         const VariantPayloads* variant_payloads = nullptr, std::vector<uint32_t, CaptureTypeAllocator>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr,
-        const GlobalIdentities* initialized_string_literals = nullptr) {
+        const GlobalIdentities* initialized_string_literals = nullptr,
+        const FunctionInstances* function_instances = nullptr,
+        const InstanceSignatures* instance_signatures = nullptr) {
         error.clear();
         CheckedExpressionCfgImpl producer(error);
         producer.instance_types_ = instance_types;
@@ -294,6 +311,8 @@ public:
         producer.instance_types_ = instance_types;
         producer.initialized_string_literals_ = initialized_string_literals;
         producer.globals_ = &globals; producer.functions_ = functions; producer.host_types_ = host_types;
+        producer.function_instances_ = function_instances;
+        producer.instance_signatures_ = instance_signatures;
         producer.type_identities_ = type_identities; producer.variant_payloads_ = variant_payloads;
         producer.literals_ = literals;
         producer.layouts_ = layouts; producer.lambdas_ = lambdas; producer.capture_table_ = captures; producer.capture_types_ = capture_types;
@@ -322,7 +341,9 @@ public:
         const GlobalIdentities* globals = nullptr, const HostTypes* host_types = nullptr,
         const TypeIdentities* type_identities = nullptr, const VariantPayloads* variant_payloads = nullptr,
         std::vector<uint32_t, CaptureTypeAllocator>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr,
-        const std::shared_ptr<ComponentCandidateMemory>& memory = {}) {
+        const std::shared_ptr<ComponentCandidateMemory>& memory = {},
+        const FunctionInstances* function_instances = nullptr,
+        const InstanceSignatures* instance_signatures = nullptr) {
         if (structure_index >= body.expression_structures.size()) {
             error = "direct CFG lambda lacks its sealed structure identity"; return std::nullopt;
         }
@@ -338,7 +359,8 @@ public:
             lambda.lambda_asynchronous};
         return lower_callable(callable, *signature, error, functions, literals, layouts,
             lambda.captures, lambdas, capture_table, globals, host_types, type_identities,
-            variant_payloads, capture_types, instance_types, &body, memory);
+            variant_payloads, capture_types, instance_types, &body, memory,
+            function_instances, instance_signatures);
     }
 
 private:
@@ -363,6 +385,137 @@ private:
     static std::pmr::memory_resource* resource_for(const std::shared_ptr<ComponentCandidateMemory>& memory) {
         return memory ? static_cast<std::pmr::memory_resource*>(memory.get())
                       : std::pmr::get_default_resource();
+    }
+    bool collect_interface_methods(const Type* interface_type,
+        std::pmr::vector<const TypeInterfaceMethod*>& methods,
+        std::pmr::vector<const Type*>& visited) {
+        const auto* resolved = resolve_type(interface_type);
+        if (!resolved || resolved->kind != TypeKind::TYPE_INTERFACE) return false;
+        if (std::find(visited.begin(), visited.end(), resolved) != visited.end()) return true;
+        visited.push_back(resolved);
+        for (const Type* base : vj::TypeView(resolved).interface_bases())
+            if (!collect_interface_methods(base, methods, visited)) return false;
+        for (const TypeInterfaceMethod& method : vj::TypeView(resolved).interface_methods()) {
+            auto existing = std::find_if(methods.begin(), methods.end(), [&](const auto* candidate) {
+                return candidate && candidate->name && method.name &&
+                    candidate->name_length == method.name_length &&
+                    std::string_view(candidate->name, candidate->name_length) ==
+                        std::string_view(method.name, method.name_length);
+            });
+            if (existing != methods.end()) {
+                const auto* prior = *existing;
+                if (!prior || prior->param_count != method.param_count ||
+                    (prior->param_count && (!prior->param_types || !method.param_types)) ||
+                    !same_checked_type(prior->return_type, method.return_type)) {
+                    error_ = "direct CFG inherited interface methods have conflicting signatures";
+                    return false;
+                }
+                for (size_t index = 0; index < method.param_count; ++index) {
+                    if (!same_checked_type(prior->param_types[index], method.param_types[index])) {
+                        error_ = "direct CFG inherited interface methods have conflicting signatures";
+                        return false;
+                    }
+                }
+                continue;
+            }
+            methods.push_back(&method);
+        }
+        return true;
+    }
+    bool bind_interface_implementation_type(const Type* pattern, const Type* actual,
+        std::pmr::vector<std::pair<const Type*, const Type*>>& bindings) const {
+        pattern = resolve_type(pattern);
+        actual = resolve_type(actual);
+        if (!pattern || !actual) return false;
+        if (pattern->kind == TypeKind::TYPE_VAR) {
+            if (!pattern->as.var.origin) return false;
+            for (const auto& [variable, value] : bindings)
+                if (variable && variable->as.var.origin == pattern->as.var.origin)
+                    return same_checked_type(value, actual);
+            bindings.emplace_back(pattern, actual);
+            return true;
+        }
+        const auto pattern_view = vj::TypeView(pattern);
+        const auto actual_view = vj::TypeView(actual);
+        const auto* pattern_array = pattern_view.as_array();
+        const auto* actual_array = actual_view.as_array();
+        if (pattern_array || actual_array) {
+            return pattern_array && actual_array && pattern_array->size == actual_array->size &&
+                bind_interface_implementation_type(pattern_array->element_type,
+                                                   actual_array->element_type, bindings);
+        }
+        const auto* pattern_struct = pattern_view.as_struct();
+        const auto* actual_struct = actual_view.as_struct();
+        if (pattern_struct || actual_struct) {
+            if (!pattern_struct || !actual_struct ||
+                !vj::semantic::type_struct_same_declaration(pattern, actual)) return false;
+            if (pattern_struct->applied_arg_count || actual_struct->applied_arg_count) {
+                if (pattern_struct->applied_arg_count != actual_struct->applied_arg_count ||
+                    !pattern_struct->applied_args || !actual_struct->applied_args) return false;
+                for (size_t index = 0; index < pattern_struct->applied_arg_count; ++index)
+                    if (!bind_interface_implementation_type(pattern_struct->applied_args[index],
+                            actual_struct->applied_args[index], bindings)) return false;
+                return true;
+            }
+        }
+        return same_checked_type(pattern, actual);
+    }
+    bool matches_interface_implementation_type(const Type* implementation,
+        const Type* expected, const std::pmr::vector<std::pair<const Type*, const Type*>>& bindings) const {
+        implementation = resolve_type(implementation);
+        expected = resolve_type(expected);
+        if (!implementation || !expected) return false;
+        if (implementation->kind == TypeKind::TYPE_VAR) {
+            if (!implementation->as.var.origin) return false;
+            for (const auto& [variable, value] : bindings)
+                if (variable && variable->as.var.origin == implementation->as.var.origin)
+                    return same_checked_type(value, expected);
+            return same_checked_type(implementation, expected);
+        }
+        const auto implementation_view = vj::TypeView(implementation);
+        const auto expected_view = vj::TypeView(expected);
+        const auto* implementation_array = implementation_view.as_array();
+        const auto* expected_array = expected_view.as_array();
+        if (implementation_array || expected_array) {
+            return implementation_array && expected_array &&
+                implementation_array->size == expected_array->size &&
+                matches_interface_implementation_type(implementation_array->element_type,
+                    expected_array->element_type, bindings);
+        }
+        const auto* implementation_struct = implementation_view.as_struct();
+        const auto* expected_struct = expected_view.as_struct();
+        if (implementation_struct || expected_struct) {
+            if (!implementation_struct || !expected_struct ||
+                !vj::semantic::type_struct_same_declaration(implementation, expected) ||
+                implementation_struct->applied_arg_count != expected_struct->applied_arg_count)
+                return false;
+            for (size_t index = 0; index < implementation_struct->applied_arg_count; ++index)
+                if (!matches_interface_implementation_type(
+                        implementation_struct->applied_args[index],
+                        expected_struct->applied_args[index], bindings)) return false;
+            return true;
+        }
+        return same_checked_type(implementation, expected);
+    }
+    bool interface_implementation_matches(const Type* implementation_type,
+        const Type* concrete_type, const TypeInterfaceMethod& method) {
+        const auto* function = resolve_type(implementation_type);
+        if (!function || function->kind != TypeKind::TYPE_FUNCTION ||
+            (function->as.function.param_count && !function->as.function.param_types) ||
+            (method.param_count && !method.param_types) || !method.return_type) return false;
+        const bool has_receiver = function->as.function.param_count == method.param_count + 1;
+        const size_t parameter_offset = has_receiver ? 1 : 0;
+        if (function->as.function.param_count != method.param_count + parameter_offset) return false;
+        std::pmr::vector<std::pair<const Type*, const Type*>> bindings(resource_for(memory_));
+        if (has_receiver && !bind_interface_implementation_type(
+                function->as.function.param_types[0], concrete_type, bindings)) return false;
+        if (!matches_interface_implementation_type(function->as.function.return_type,
+                method.return_type, bindings)) return false;
+        for (size_t index = 0; index < method.param_count; ++index)
+            if (!matches_interface_implementation_type(
+                    function->as.function.param_types[index + parameter_offset],
+                    method.param_types[index], bindings)) return false;
+        return true;
     }
     void elide_readonly_aggregate_parameter_copies() {
         if (aggregate_parameter_slots_.empty()) return;
@@ -1692,7 +1845,8 @@ private:
             return VJ_CPP_SCALAR_NULLABLE_HANDLE;
         if (auto primitive = scalar(type)) return primitive;
         if (!resolved->nullable && (inner->kind == TypeKind::TYPE_BYTES || inner->kind == TypeKind::TYPE_ANY ||
-            inner->kind == TypeKind::TYPE_UNION)) return VJ_CPP_SCALAR_HANDLE;
+            inner->kind == TypeKind::TYPE_UNION || inner->kind == TypeKind::TYPE_INTERFACE))
+            return VJ_CPP_SCALAR_HANDLE;
         if (!resolved->nullable && (inner->kind == TypeKind::TYPE_ARRAY || inner->kind == TypeKind::TYPE_STRUCT) && layouts_ && layouts_->contains(type))
             return VJ_CPP_SCALAR_HANDLE;
         return std::nullopt;
@@ -1984,6 +2138,11 @@ private:
             tables_.phi_inputs.push_back({some_exit, *wrapped}); tables_.phi_inputs.push_back({*none, value});
             return publish_root(emit(phi));
         }
+        // Interface values are boxed references. Copying one preserves the
+        // handle and its nominal interface root; it does not use the concrete
+        // implementation's aggregate layout.
+        if (resolved->type->kind == TypeKind::TYPE_INTERFACE)
+            return publish_copy_root(value, value);
         if (value_type(type) != VJ_CPP_SCALAR_HANDLE || resolved->type->kind == TypeKind::TYPE_BYTES ||
             resolved->type->kind == TypeKind::TYPE_ANY) return value;
         const uint32_t arguments[]{value};
@@ -2110,17 +2269,30 @@ private:
     }
     std::optional<uint32_t> publish_checked_root(std::optional<uint32_t> value, const Type* type) {
         if (!value || !type_identities_) return value;
-        auto found = type_identities_->find(resolve_type(type));
+        auto found = type_identities_->find(type);
+        if (found == type_identities_->end())
+            found = type_identities_->find(resolve_type(type));
         if (found == type_identities_->end()) {
             auto match = type_identities_->end();
+            bool ambiguous = false;
             for (auto candidate = type_identities_->begin(); candidate != type_identities_->end(); ++candidate) {
-                if (!type_equal(resolve_type(candidate->first), resolve_type(type))) continue;
-                if (match != type_identities_->end()) { match = type_identities_->end(); break; }
-                match = candidate;
+                if (!same_resolved_type(resolve_type(candidate->first), resolve_type(type))) continue;
+                if (match == type_identities_->end()) {
+                    match = candidate;
+                    continue;
+                }
+                if (candidate->second == match->second) continue;
+                ambiguous = true;
+                break;
             }
-            found = match;
+            found = ambiguous ? type_identities_->end() : match;
         }
-        if (found == type_identities_->end()) return fail("direct CFG generated value lacks an owned canonical type anchor");
+        if (found == type_identities_->end()) {
+            char type_name[256]{};
+            type_to_string(resolve_type(type), type_name, sizeof(type_name));
+            return fail(std::string("direct CFG generated value lacks an owned canonical type anchor (type=") +
+                (type_name[0] ? type_name : "<unknown>") + ")");
+        }
         return publish_owned_root(value, found->second);
     }
     std::optional<uint32_t> publish_owned_root(std::optional<uint32_t> value, std::uint32_t identity) {
@@ -2661,6 +2833,93 @@ private:
                 if (identity == type_identities_->end()) return fail("direct CFG Any boxing lacks a dynamic type identity");
                 converted = publish_checked_root(aggregate_call(static_cast<uint32_t>(AnyOperation::Box), identity->second,
                     VJ_CPP_SCALAR_HANDLE, arguments, any_runtime_module), record.target_type);
+            } else if (record.kind == ASTCheckedConversionKind::Contextual &&
+                target->type->kind == TypeKind::TYPE_INTERFACE && source->type->kind == TypeKind::TYPE_STRUCT) {
+                if (!functions_ || !type_identities_ ||
+                    (target->type->as.interface_type.method_count && !target->type->as.interface_type.methods) ||
+                    !source->type->as.structure.name || !source->type->as.structure.name_length) {
+                    return fail("direct CFG interface conversion lacks checked implementation methods");
+                }
+                const auto interface_identity = type_identities_->find(resolve_type(record.target_type));
+                if (interface_identity == type_identities_->end())
+                    return fail("direct CFG interface conversion lacks a canonical interface identity");
+                const auto& concrete = source->type->as.structure;
+                std::pmr::vector<const TypeInterfaceMethod*> interface_methods(resource_for(memory_));
+                std::pmr::vector<const Type*> visited_interfaces(resource_for(memory_));
+                if (!collect_interface_methods(record.target_type, interface_methods,
+                                               visited_interfaces)) return std::nullopt;
+                std::pmr::vector<uint32_t> interface_arguments(resource_for(memory_));
+                interface_arguments.reserve(interface_methods.size() + 1);
+                interface_arguments.push_back(value);
+                const std::string concrete_name(concrete.name, concrete.name_length);
+                for (size_t method_index = 0; method_index < interface_methods.size(); ++method_index) {
+                    const auto& method = *interface_methods[method_index];
+                    if (!method.name || !method.name_length)
+                        return fail("direct CFG interface method has no checked name");
+                    const std::string qualified_name = concrete_name + "::" +
+                        std::string(method.name, method.name_length);
+                    const Symbol* implementation = nullptr;
+                    std::optional<uint32_t> implementation_identity;
+                    for (const auto& [candidate, identity] : *functions_) {
+                        if (!candidate || candidate->kind != SYMBOL_FUNCTION || !candidate->name ||
+                            qualified_name != candidate->name ||
+                            (concrete.defining_module_path && candidate->module_path &&
+                             std::strcmp(concrete.defining_module_path, candidate->module_path) != 0)) continue;
+                        if (implementation) {
+                            implementation = nullptr;
+                            implementation_identity.reset();
+                            break;
+                        }
+                        implementation = candidate;
+                        implementation_identity = identity;
+                    }
+                    if (!implementation || !implementation_identity || !implementation->type ||
+                        implementation->type->kind != TypeKind::TYPE_FUNCTION)
+                        return fail((std::string("direct CFG interface implementation method is missing or ambiguous: ") +
+                            qualified_name).c_str());
+                    if (!interface_implementation_matches(
+                            implementation->type, record.source_type, method))
+                        return fail((std::string("direct CFG interface implementation signature differs: ") +
+                            qualified_name).c_str());
+                    const Type* executable_signature = nullptr;
+                    if (function_instances_ && instance_signatures_) {
+                        const auto candidates = function_instances_->find(implementation);
+                        if (candidates != function_instances_->end()) {
+                            for (const auto candidate_identity : candidates->second) {
+                                const auto signature = instance_signatures_->find(candidate_identity);
+                                if (signature == instance_signatures_->end() || !signature->second ||
+                                    !interface_implementation_matches(
+                                        signature->second, record.source_type, method)) continue;
+                                if (executable_signature)
+                                    return fail((std::string("direct CFG interface implementation instance is ambiguous: ") +
+                                        qualified_name).c_str());
+                                implementation_identity = candidate_identity;
+                                executable_signature = signature->second;
+                            }
+                        }
+                    }
+                    if (!executable_signature && implementation->type->as.function.type_param_count == 0)
+                        executable_signature = implementation->type;
+                    if (!implementation_identity || !executable_signature)
+                        return fail((std::string("direct CFG interface implementation has no concrete function instance: ") +
+                            qualified_name).c_str());
+                    VjCppScalarCfgInstruction function{};
+                    function.opcode = VJ_CPP_OPCODE_FUNCTION_ID;
+                    function.result_type = VJ_CPP_SCALAR_FUNCTION;
+                    function.target_function = *implementation_identity;
+                    function.immediate = *implementation_identity;
+                    const auto function_value_id = publish_checked_root(emit(function), executable_signature);
+                    if (!function_value_id) return std::nullopt;
+                    interface_arguments.push_back(*function_value_id);
+                }
+                converted = publish_checked_root(aggregate_call(
+                    static_cast<uint32_t>(InterfaceOperation::Box), interface_identity->second,
+                    VJ_CPP_SCALAR_HANDLE, interface_arguments, interface_runtime_module), record.target_type);
+            } else if (record.kind == ASTCheckedConversionKind::Contextual &&
+                target->type->kind == TypeKind::TYPE_INTERFACE && source->type->kind == TypeKind::TYPE_INTERFACE) {
+                if (!same_checked_type(record.source_type, record.target_type))
+                    return fail("direct CFG conversion between distinct interface values is unsupported");
+                converted = value;
             } else if (source->type && target->type && source->type->kind == TypeKind::TYPE_INT &&
                 target->type->kind == TypeKind::TYPE_FLOAT &&
                 record.kind == ASTCheckedConversionKind::Contextual) {
@@ -3570,6 +3829,128 @@ private:
                     const auto expression_index = call_structure->checked_argument_expression_indices[index];
                     return sealed_expression(expression_index, child_depth);
                 };
+                ExpressionUse interface_receiver_expression = nullptr;
+                const Type* interface_receiver_type = nullptr;
+                if (callee_operand && expression_kind(callee_operand) == ASTExprType::EXPR_MEMBER) {
+                    interface_receiver_expression = typed_body_
+                        ? typed_operand(callee_operand, 0) : call->callee->as.member.object;
+                    interface_receiver_type = typed_body_
+                        ? operand_type(callee_operand, 0, callee_structure)
+                        : expression_type(interface_receiver_expression);
+                }
+                const auto* resolved_interface_receiver = resolve_type(interface_receiver_type);
+                if (resolved_interface_receiver && resolved_interface_receiver->kind == TypeKind::TYPE_INTERFACE) {
+                    const auto* signature = checked_signature;
+                    const auto* method_binding = target ? target :
+                        (callee_structure ? callee_structure->binding : nullptr);
+                    if (!signature || signature->kind != TypeKind::TYPE_FUNCTION ||
+                        signature->as.function.type_param_count || signature->as.function.is_variadic ||
+                        call_type_arg_count || call_receiver_parameter_count || call_has_workflow_input ||
+                        call_checked_argument_count != call_argument_count ||
+                        (call_argument_count && (!signature->as.function.param_types ||
+                            (!call_structure && (!call || !call->checked_arguments)))) ||
+                        !same_checked_type(signature->as.function.return_type, current_input_type) ||
+                        !interface_receiver_expression || !type_identities_)
+                        return fail("direct CFG interface call lacks its checked receiver or method signature");
+                    std::string_view requested_name = method_binding && method_binding->name
+                        ? std::string_view(method_binding->name) : std::string_view{};
+                    if (requested_name.empty() && callee_structure &&
+                        !callee_structure->member_name.empty())
+                        requested_name = callee_structure->member_name;
+                    if (requested_name.empty() && !typed_body_ && call && call->callee &&
+                        call->callee->type == ASTExprType::EXPR_MEMBER && call->callee->as.member.member)
+                        requested_name = std::string_view(call->callee->as.member.member,
+                            call->callee->as.member.member_length);
+                    if (const auto separator = requested_name.rfind("::"); separator != std::string_view::npos)
+                        requested_name.remove_prefix(separator + 2);
+                    size_t method_index = SIZE_MAX;
+                    const auto& interface = resolved_interface_receiver->as.interface_type;
+                    std::pmr::vector<const TypeInterfaceMethod*> interface_methods(resource_for(memory_));
+                    std::pmr::vector<const Type*> visited_interfaces(resource_for(memory_));
+                    if (!collect_interface_methods(interface_receiver_type, interface_methods,
+                                                   visited_interfaces)) return std::nullopt;
+                    for (size_t index = 0; index < interface_methods.size(); ++index) {
+                        const auto& method = *interface_methods[index];
+                        if (!method.name || method.name_length != requested_name.size() ||
+                            std::string_view(method.name, method.name_length) != requested_name ||
+                            method.param_count != signature->as.function.param_count ||
+                            (method.param_count && (!method.param_types || !signature->as.function.param_types)) ||
+                            !same_checked_type(method.return_type, signature->as.function.return_type)) continue;
+                        bool parameters_match = true;
+                        for (size_t parameter = 0; parameter < method.param_count; ++parameter)
+                            if (!same_checked_type(method.param_types[parameter],
+                                    signature->as.function.param_types[parameter])) {
+                                parameters_match = false;
+                                break;
+                            }
+                        if (!parameters_match) continue;
+                        if (method_index != SIZE_MAX)
+                            return fail("direct CFG interface call resolves to multiple checked methods");
+                        method_index = index;
+                    }
+                    if (method_index == SIZE_MAX || method_index >= UINT32_MAX) {
+                        const auto interface_name = interface.name
+                            ? std::string_view(interface.name, interface.name_length)
+                            : std::string_view{};
+                        return fail(std::string("direct CFG interface call has no matching method declaration (interface=") +
+                            std::string(interface_name) + ", method=" + std::string(requested_name) +
+                            ", methods=" + std::to_string(interface_methods.size()) +
+                            ", signature_parameters=" + std::to_string(signature->as.function.param_count) +
+                            ", receiver_parameters=" + std::to_string(call_receiver_parameter_count) + ")");
+                    }
+                    const auto receiver_type_identity = type_identities_->find(
+                        resolve_type(interface_receiver_type));
+                    if (receiver_type_identity == type_identities_->end())
+                        return fail("direct CFG interface receiver lacks its canonical type identity");
+                    std::optional<uint32_t> receiver_value;
+                    if (typed_body_) {
+                        const auto receiver_index = typed_operand_index(callee_operand, 0);
+                        if (receiver_index) receiver_value = sealed_expression(*receiver_index, depth + 1);
+                    } else receiver_value = expression(interface_receiver_expression, depth + 1);
+                    if (!receiver_value) return std::nullopt;
+
+                    VjCppScalarCfgInstruction lookup{};
+                    lookup.opcode = VJ_CPP_OPCODE_CALL_HOST;
+                    lookup.result_type = VJ_CPP_SCALAR_FUNCTION;
+                    lookup.host_module_index = interface_runtime_module;
+                    lookup.host_function_ordinal = static_cast<uint32_t>(InterfaceOperation::Method);
+                    lookup.host_result_type_index = receiver_type_identity->second;
+                    lookup.immediate = static_cast<int64_t>(method_index);
+                    lookup.first_call_argument = static_cast<uint32_t>(tables_.call_arguments.size());
+                    lookup.call_argument_count = 1;
+                    tables_.call_arguments.push_back({*receiver_value});
+                    const auto method_function = publish_checked_root(emit(lookup), signature);
+                    if (!method_function) return std::nullopt;
+
+                    std::pmr::vector<uint32_t> arguments(resource_for(memory_));
+                    arguments.reserve(call_argument_count);
+                    for (size_t index = 0; index < call_argument_count; ++index) {
+                        if (!same_checked_type(call_operand_type(index),
+                                signature->as.function.param_types[index]))
+                            return fail("direct CFG interface call argument differs from its checked method");
+                        const auto argument = lower_normalized_argument(index, depth + 1);
+                        if (!argument) return std::nullopt;
+                        arguments.push_back(*argument);
+                    }
+                    if (arguments.size() > UINT32_MAX - tables_.call_arguments.size())
+                        return fail("direct CFG interface call argument table exceeds ABI limits");
+                    VjCppScalarCfgInstruction interface_call{};
+                    interface_call.opcode = VJ_CPP_OPCODE_CALL_INDIRECT;
+                    interface_call.result_type = *type;
+                    interface_call.left = *method_function;
+                    interface_call.right = *receiver_value;
+                    interface_call.immediate = static_cast<int64_t>(method_index + 1);
+                    interface_call.first_call_argument = static_cast<uint32_t>(tables_.call_arguments.size());
+                    interface_call.call_argument_count = static_cast<uint32_t>(arguments.size());
+                    for (const auto argument : arguments) tables_.call_arguments.push_back({argument});
+                    if (source_offset > UINT32_MAX)
+                        return fail("direct CFG interface call source offset exceeds ABI limits");
+                    interface_call.source_start = static_cast<uint32_t>(source_offset);
+                    interface_call.source_end = interface_call.source_start;
+                    const auto result = emit(interface_call);
+                    if (result && current_input_type) value_source_types_[*result] = current_input_type;
+                    return result;
+                }
                 if ((call_checked_argument_count && !call_structure && !call->checked_arguments) ||
                     call_receiver_parameter_count > 1 ||
                     call_argument_count > SIZE_MAX - call_receiver_parameter_count ||
@@ -3610,7 +3991,12 @@ private:
                     instruction.left = *operand;
                     return emit(instruction);
                 }
-                if (!target || target->kind != SYMBOL_FUNCTION) {
+                const auto* bound_instance_reference = instance_types_
+                    ? instance_reference(node) : nullptr;
+                const bool instantiated_receiver_call = !target &&
+                    call_receiver_parameter_count == 1 && bound_instance_reference;
+                if ((!target || target->kind != SYMBOL_FUNCTION) &&
+                    !instantiated_receiver_call) {
                     if (!callee_operand || !signature || signature->kind != TypeKind::TYPE_FUNCTION ||
                         call_type_arg_count || call_receiver_parameter_count || call_has_workflow_input ||
                         signature->as.function.type_param_count || signature->as.function.is_variadic ||
@@ -3689,14 +4075,16 @@ private:
                 // Semantic bodies are shared templates. Concrete dispatch
                 // belongs to the frozen instance view, never a template-wide
                 // expression record reused by another specialization.
-                const auto* reference = instance_types_ ? instance_reference(node)
+                const auto* reference = instance_types_ ? bound_instance_reference
                     : (reference_structure && reference_structure->has_reference ? &sealed_reference : nullptr);
                 if (typed_body_ && needs_instance_reference && !reference)
                     return fail("direct CFG call lacks its sealed instance reference");
                 const auto* target_signature = reference ? reference->signature : resolve_type(target ? target->type : nullptr);
-                if (reference && (!target || reference->declaration != target->declaration))
+                if (reference && target && reference->declaration != target->declaration)
                     return fail("direct CFG instance reference disagrees with its checked declaration");
-                if (!target || target->kind != SYMBOL_FUNCTION || !signature ||
+                if ((!target || target->kind != SYMBOL_FUNCTION) && !reference)
+                    return fail("direct CFG call lacks an instantiated method target");
+                if (!signature ||
                     signature->kind != TypeKind::TYPE_FUNCTION || !target_signature ||
                     target_signature->kind != TypeKind::TYPE_FUNCTION || (call_type_arg_count && !reference) ||
                     call_has_workflow_input ||
@@ -3708,7 +4096,8 @@ private:
                     (call_checked_argument_count && ((!call_structure && !call->checked_arguments) || !signature->as.function.param_types ||
                         !target_signature->as.function.param_types)))
                     return fail("direct CFG call lacks a supported checked target and signature");
-                const auto host_identity = static_cast<VJCompilerHostIdentity>(target->compiler_host_identity);
+                const auto host_identity = static_cast<VJCompilerHostIdentity>(
+                    target ? target->compiler_host_identity : 0);
                 const auto* host = host_identity == VJCompilerHostIdentity::None ? nullptr :
                     vj_compiler_host_contract(host_identity);
                 std::optional<uint32_t> selected;
@@ -3738,7 +4127,7 @@ private:
                     if (!argument || !expected || !same_checked_type(call_operand_type(index), signature->as.function.param_types[index]) ||
                         (host && !matches_host_type(call_operand_type(index), host->parameters.begin()[index])))
                         return fail((std::string("direct CFG call argument lacks a matching checked type: target=") +
-                            (target->name ? target->name : "<unnamed>") + " argument=" + std::to_string(index) +
+                            (target && target->name ? target->name : "<instantiated method>") + " argument=" + std::to_string(index) +
                             " representation=" + std::to_string(expected.has_value()) +
                             " argumentMatch=" + std::to_string(argument && same_checked_type(call_operand_type(index), signature->as.function.param_types[index])) +
                             " declarationMatch=" + std::to_string(same_checked_type(target_signature->as.function.param_types[index], signature->as.function.param_types[index])) +
@@ -4536,6 +4925,8 @@ private:
     const RecordLayouts* layouts_ = nullptr;
     std::pmr::unordered_map<std::uint32_t, const Type*> value_source_types_;
     const FunctionIdentities* functions_ = nullptr;
+    const FunctionInstances* function_instances_ = nullptr;
+    const InstanceSignatures* instance_signatures_ = nullptr;
     const GlobalIdentities* globals_ = nullptr;
     const GlobalIdentities* initialized_string_literals_ = nullptr;
     const HostTypes* host_types_ = nullptr;

@@ -611,7 +611,12 @@ static bool llstar_identifier_like_token(vj::parser::ParserTokenKind type) {
 }
 
 static bool llstar_member_name_token(vj::parser::ParserTokenKind type) {
-    return llstar_identifier_like_token(type) || type == TokenType::KW_TRY;
+    return llstar_identifier_like_token(type) || type == TokenType::KW_TRY ||
+           type == TokenType::KW_USE;
+}
+
+static bool llstar_function_name_token(vj::parser::ParserTokenKind type) {
+    return llstar_identifier_like_token(type) || type == TokenType::KW_USE;
 }
 
 static void llstar_skip_newlines(LLStarParser* parser) {
@@ -3077,7 +3082,7 @@ static ASTNode* llstar_parse_postfix_direct(LLStarParser* parser) {
 
         if (llstar_match_impl(parser, vj::parser::parser_token_kind(TOKEN_QUESTION_DOT))) {
             ParserTokenView const member_view = llstar_current_token_view(parser);
-            if (!member_view.is_valid() || !llstar_identifier_like_token(member_view.type)) {
+            if (!member_view.is_valid() || !llstar_member_name_token(member_view.type)) {
                 llstar_error_impl(parser, "Expected member name after '?.'");
                 ParserTokenLocation const loc =
                     member_view.is_valid() ? member_view.location
@@ -3849,7 +3854,7 @@ static bool llstar_parse_function_name(LLStarParser* parser, ParserTokenView fun
         return true;
     }
 
-    if (!name_view.is_valid() || !llstar_identifier_like_token(name_view.type)) {
+    if (!name_view.is_valid() || !llstar_function_name_token(name_view.type)) {
         llstar_error_impl(parser, "Expected function name");
         return false;
     }
@@ -4443,7 +4448,7 @@ static bool llstar_parse_interface_members(LLStarParser* parser,
                 return false;
             }
             ParserTokenView const method_name_view = llstar_current_token_view(parser);
-            if (!method_name_view.is_valid() || !llstar_identifier_like_token(method_name_view.type)) {
+            if (!method_name_view.is_valid() || !llstar_function_name_token(method_name_view.type)) {
                 llstar_error_impl(parser, "Expected interface method name");
                 return false;
             }

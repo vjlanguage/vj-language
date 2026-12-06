@@ -158,6 +158,14 @@ pub fn addNetworkBackend(context: *const Context) Result {
         },
         .flags = net_backend_c_flags,
     });
+    if (target.result.cpu.arch == .x86_64 and
+        (target.result.os.tag == .linux or target.result.os.tag == .macos))
+    {
+        net_backend_lib.root_module.addCSourceFile(.{
+            .file = b.path("src/vendor/zstd/lib/decompress/huf_decompress_amd64.S"),
+            .flags = net_backend_c_flags,
+        });
+    }
     net_backend_lib.root_module.addCSourceFiles(.{
         .files = &.{
             "third_party/vendor/zlib/adler32.c",

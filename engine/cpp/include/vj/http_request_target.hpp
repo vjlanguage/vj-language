@@ -68,9 +68,15 @@ inline bool valid_uri_component(std::string_view value, bool query) noexcept {
 // Absolute-form authority is returned separately so the transport can replace
 // the received Host value, as required for origin servers by RFC 9112 §3.2.2.
 inline std::optional<HttpRequestTargetView> parse_http_request_target(
-    std::string_view target, HttpRequestTargetMode mode = HttpRequestTargetMode::strict) noexcept {
+    std::string_view target, HttpRequestTargetMode mode = HttpRequestTargetMode::strict,
+    std::string_view method = {}) noexcept {
     using namespace http_request_target_detail;
     if (target.empty()) return std::nullopt;
+    if (target == "*") {
+        if (mode != HttpRequestTargetMode::nodeOriginForm || method != "OPTIONS")
+            return std::nullopt;
+        return HttpRequestTargetView{"*", {}, {}, false};
+    }
     const auto fragment = target.find('#');
 
     if (target.front() == '/') {

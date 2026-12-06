@@ -97,6 +97,6 @@ TEST_CASE("HTTP listener decodes UTF-8 text and preserves request bytes") {
     CHECK(client_error.empty());
     CHECK(transport_error.empty());
     CHECK(callback_matches);
-    CHECK(response.starts_with("HTTP/1.1 200\r\n"));
+    CHECK(response.starts_with("HTTP/1.1 200 OK\r\n"));
     CHECK(response.ends_with("\r\n\r\n\xef\xbf\xbd"));
 }

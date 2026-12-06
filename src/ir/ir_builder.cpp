@@ -18378,6 +18378,7 @@ static IRType* ir_builder_convert_checked_type(IRBuilder* builder, Type* ast_typ
                 IRType* interface_ir = ir_type_create_pointer(
                     ir_builder_canonical_primitive_type(builder, IR_TYPE_VOID));
                 if (interface_ir) {
+                    interface_ir->metadata_kind = static_cast<uint8_t>(VJ_TYPE_INTERFACE + 1);
                     interface_ir->semantic_type = ast_type;
                     const TypeInterface& declaration = ast_type->as.interface_type;
                     if (declaration.defining_module_path) {

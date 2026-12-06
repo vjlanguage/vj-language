@@ -27,6 +27,9 @@ namespace vj::engine::cpp {
         case IR_TYPE_I1: case IR_TYPE_I8: case IR_TYPE_I16: case IR_TYPE_I32: case IR_TYPE_I64:
         case IR_TYPE_STRING: case IR_TYPE_BYTES: case IR_TYPE_ARRAY: case IR_TYPE_STRUCT:
             return VJ_CPP_SCALAR_NULLABLE_HANDLE;
+        case IR_TYPE_PTR:
+            return checked_type_node_is_interface_nominal(*node)
+                ? std::optional<std::uint32_t>{VJ_CPP_SCALAR_NULLABLE_HANDLE} : std::nullopt;
         default: return std::nullopt;
         }
     }
@@ -41,6 +44,9 @@ namespace vj::engine::cpp {
     case IR_TYPE_TASK: return VJ_CPP_SCALAR_TASK;
     case IR_TYPE_BYTES: case IR_TYPE_ARRAY: case IR_TYPE_STRUCT: case IR_TYPE_ANY:
     case IR_TYPE_UNION: return VJ_CPP_SCALAR_HANDLE;
+    case IR_TYPE_PTR:
+        return checked_type_node_is_interface_nominal(*node)
+            ? std::optional<std::uint32_t>{VJ_CPP_SCALAR_HANDLE} : std::nullopt;
     default: return std::nullopt;
     }
 }

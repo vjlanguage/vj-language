@@ -1,0 +1,16 @@
+--- a/src/vendor/uWebSockets/src/HttpResponse.h
++++ b/src/vendor/uWebSockets/src/HttpResponse.h
+@@ -605,6 +605,13 @@ public:
+         /* Always reset this counter here */
+         data->received_bytes_per_timeout = 0;
+     }
++
++    /* Attach a handler for request trailers once the chunked body is complete. */
++    HttpResponse *onTrailers(MoveOnlyFunction<void(const std::vector<std::pair<std::string, std::string>> &)> &&handler) {
++        HttpResponseData<SSL> *data = getHttpResponseData();
++        data->onTrailers = std::move(handler);
++        return this;
++    }
+ };
+ 
+ }

@@ -1,6 +1,6 @@
 # VJ Language Reference
 
-<!-- VJ-DOC-SCOPE: partial; reviewed 2026-12-05 -->
+<!-- VJ-DOC-SCOPE: partial; reviewed 2026-12-06 -->
 > **Applicability:** Source-linked syntax reference. The grammar, feature
 > contracts, and executable tests remain the authorities for individual syntax
 > and runtime claims; this document is not a selected-product acceptance list.
@@ -411,6 +411,48 @@ Named variadic slots use postfix ellipsis, for example
 invalid.
 The formatter emits `func`. Parentheses without `func` or `fn` group a type;
 they do not define a function type.
+
+### Interfaces
+
+An interface declares required methods. A type states that it implements an
+interface with `impl Interface for Type`; the compiler checks that the
+implementation supplies every required method with matching parameter and
+return types.
+
+```vj
+interface Renderable {
+    func render() -> string;
+}
+
+struct Label {
+    text: string,
+}
+
+impl Renderable for Label {
+    func render(self: Label) -> string {
+        return self.text;
+    }
+}
+```
+
+Interface data fields are rejected. Use a method when callers need behavior
+that different types can provide through different internal layouts.
+
+A generic constraint such as `T: Renderable` checks conformance at compile
+time and keeps the concrete type `T` in the generic function. A parameter or
+return type written as `Renderable` is an interface value: it can hold
+different implementing types, and method calls dispatch through the stored
+implementation at runtime.
+
+```vj
+func renderGeneric<T: Renderable>(value: T) -> string {
+    return value.render();
+}
+
+func renderDynamic(value: Renderable) -> string {
+    return value.render();
+}
+```
 
 ---
 

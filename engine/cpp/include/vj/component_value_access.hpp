@@ -466,6 +466,24 @@ class ComponentValueAccess final {
             if(!writable(value,error,false))return false;
             components_[at->offset]=word;mark_initialized(value);mutated();return true;
         }
+        bool publish_interface_method_reference(std::uint32_t value,std::uint32_t target_shape,
+            std::uint64_t target,std::string& error) {
+            const auto* at=range(value,error);if(!at)return false;
+            if(at->shape>=owner_->graph().nodes().size() ||
+               owner_->graph().nodes()[at->shape].kind!=IR_TYPE_FUNCTION ||
+               owner_->layouts()[at->shape].kind!=ValueLayoutKind::Reference ||
+               owner_->layouts()[at->shape].words!=1 ||
+               target_shape>=owner_->graph().nodes().size() ||
+               owner_->graph().nodes()[target_shape].kind!=IR_TYPE_FUNCTION ||
+               target>UINT32_MAX){
+                error="interface method reference has an invalid checked destination or target";
+                return false;
+            }
+            if(!references_->validate(references_->context.get(),*owner_,target_shape,
+                VjValue{VJ_VALUE_FUNCTION_ID,references_->value_arena,target},error))return false;
+            if(!writable(value,error,false))return false;
+            components_[at->offset]=target;mark_initialized(value);mutated();return true;
+        }
         bool copy(std::uint32_t destination,std::uint32_t source,std::string& error) {
             return with_value(source,[&](const auto& input){return publish(destination,input,error);},error);
         }

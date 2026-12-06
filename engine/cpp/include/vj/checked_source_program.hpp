@@ -244,6 +244,8 @@ public:
         std::vector<std::shared_ptr<CheckedInstanceTypeView>> placed_views_by_instance;
         std::vector<std::shared_ptr<CheckedInstanceTypeView>> initializer_views;
         CheckedExpressionCfg::FunctionIdentities function_identities;
+        CheckedExpressionCfg::FunctionInstances function_instances;
+        CheckedExpressionCfg::InstanceSignatures instance_signatures;
         CheckedExpressionCfg::GlobalIdentities global_identities;
         CheckedExpressionCfg::HostTypes host_types;
         CheckedExpressionCfg::TypeIdentities type_identities;
@@ -666,7 +668,8 @@ public:
             &lowering_context_->function_lambdas[source_index], &result.captures,
             &lowering_context_->global_identities, &lowering_context_->host_types,
             &lowering_context_->type_identities, &lowering_context_->variant_payloads,
-            &result.capture_types, lowering_view.get(), memory);
+            &result.capture_types, lowering_view.get(), memory,
+            &lowering_context_->function_instances, &lowering_context_->instance_signatures);
         if (!body) {
             if (error.empty()) error = "deferred body lowering produced no checked CFG (function=" +
                 std::to_string(function) + ", name=" +
@@ -883,7 +886,8 @@ public:
             &result.captures, &lowering_context_->global_identities,
             &lowering_context_->host_types, &lowering_context_->type_identities,
             &lowering_context_->variant_payloads, &result.capture_types,
-            lowering_view.get(), memory);
+            lowering_view.get(), memory, &lowering_context_->function_instances,
+            &lowering_context_->instance_signatures);
         if (!body) return std::nullopt;
         result.body = std::move(*body);
         return result;
@@ -2830,11 +2834,19 @@ private:
             result.owned_.entry_=static_cast<std::uint32_t>(std::find(named_indices.begin(),named_indices.end(),
                 *unit->entry_instance)-named_indices.begin());
         CheckedExpressionCfg::FunctionIdentities function_identities;
+        CheckedExpressionCfg::FunctionInstances function_instances;
+        CheckedExpressionCfg::InstanceSignatures instance_signatures;
         function_identities.reserve(instances->functions.size() +
             (external_functions ? external_functions->size() : 0));
-        for (std::size_t index = 0; index < instances->functions.size(); ++index)
-            function_identities.emplace(instances->functions[index]->definition,
-                unit ? unit->callable_placements[index] : static_cast<std::uint32_t>(index));
+        function_instances.reserve(instances->functions.size());
+        instance_signatures.reserve(instances->functions.size());
+        for (std::size_t index = 0; index < instances->functions.size(); ++index) {
+            const auto identity = unit ? unit->callable_placements[index] : static_cast<std::uint32_t>(index);
+            const auto& instance = instances->functions[index];
+            function_identities.emplace(instance->definition, identity);
+            function_instances[instance->definition].push_back(identity);
+            instance_signatures.emplace(identity, instance->signature);
+        }
         if (external_functions) {
             const auto base = CheckedExecutionInstances::external_function_base;
             for (const auto& [symbol, index] : *external_functions) {
@@ -2859,6 +2871,13 @@ private:
                 if (!type) { error = "direct source formal instance resolution failed"; return std::nullopt; }
                 signatures.push_back(type);
             }
+        }
+        for (const auto index : instances->interface_method_instances()) {
+            if (index >= instances->functions.size()) {
+                error = "direct source interface method instance is outside the checked function graph";
+                return std::nullopt;
+            }
+            signatures.push_back(instances->functions[index]->signature);
         }
         CheckedExpressionCfg::GlobalIdentities global_ids;
         for (const auto* global : all_globals) {
@@ -3004,6 +3023,24 @@ private:
             if (!identity) { error = "direct source checked type identity is absent"; return std::nullopt; }
             type_identities.emplace(source, *identity);
         }
+        // Interface tables store executable function values. Their type root
+        // must be the same captured signature identity published for the
+        // corresponding function instance, even when the source declaration
+        // and instantiated signature are equivalent but separately allocated.
+        for (const auto index : named_indices) {
+            const auto& instance = *instances->functions[index];
+            const auto* declared = instance.definition ? instance.definition->type : nullptr;
+            if (!instance.arguments.empty() || !declared || declared->kind != TypeKind::TYPE_FUNCTION ||
+                declared->as.function.type_param_count != 0) continue;
+            const auto signature = type_ids.find(instance.signature);
+            if (signature == type_ids.end()) continue;
+            const auto identity = result.owned_.checked_types_.identity(signature->second);
+            if (!identity) {
+                error = "direct source executable function signature has no checked type identity";
+                return std::nullopt;
+            }
+            type_identities.insert_or_assign(declared, *identity);
+        }
         CheckedExpressionCfg::RecordLayouts record_layouts;
         record_layouts.reserve(type_ids.size());
         for (const auto& [source, node] : type_ids) {
@@ -3059,6 +3096,8 @@ private:
         lowering_context->instances = instances;
         lowering_context->named_instances = named_indices;
         lowering_context->function_identities = std::move(function_identities);
+        lowering_context->function_instances = std::move(function_instances);
+        lowering_context->instance_signatures = std::move(instance_signatures);
         lowering_context->global_identities = std::move(global_ids);
         lowering_context->host_types = std::move(host_types);
         lowering_context->type_identities = std::move(type_identities);
@@ -3344,7 +3383,8 @@ private:
                 &result.owned_.captures_, &lowering_context->host_types,
                 &lowering_context->type_identities, &lowering_context->variant_payloads,
                 &result.owned_.capture_types_, unit ? lowering_context->initializer_views[global_index].get() : &construction.types,
-                &initialized_string_literals);
+                &initialized_string_literals, &lowering_context->function_instances,
+                &lowering_context->instance_signatures);
             if (!initializer || result.owned_.functions_.size() >= UINT32_MAX) return std::nullopt;
             const auto type = CheckedExpressionCfg::storage_type(global->type, &lowering_context->record_layouts);
             if (!type) { error = "direct source global storage type is unsupported"; return std::nullopt; }

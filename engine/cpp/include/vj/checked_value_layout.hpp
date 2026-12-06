@@ -275,6 +275,16 @@ private:
                         layout.words = 1;
                         layout.contains_references = true;
                         break;
+                    case IR_TYPE_PTR:
+                        if (!checked_type_node_is_interface_nominal(node)) {
+                            error = "checked value layout lacks a representation contract for type kind " +
+                                std::to_string(node.kind);
+                            return std::nullopt;
+                        }
+                        layout.kind = ValueLayoutKind::Reference;
+                        layout.words = 1;
+                        layout.contains_references = true;
+                        break;
                     case IR_TYPE_STRUCT: case IR_TYPE_UNION: case IR_TYPE_NULLABLE: {
                         const bool variant = node.kind != IR_TYPE_STRUCT || node.is_variant;
                         layout.kind = variant ? ValueLayoutKind::Variant : ValueLayoutKind::Record;
@@ -299,10 +309,8 @@ private:
                         layout.words = static_cast<std::uint32_t>(words);
                         break;
                     }
-                    // A source pointer does not prove whether its payload is a
-                    // GC reference, foreign resource or native capability.
-                    // Require an explicit owner contract before supporting it.
-                    case IR_TYPE_PTR:
+                    // Untagged source pointers do not prove whether their
+                    // payload is a GC reference, foreign resource or capability.
                     default:
                         error = "checked value layout lacks a representation contract for type kind " +
                             std::to_string(node.kind);

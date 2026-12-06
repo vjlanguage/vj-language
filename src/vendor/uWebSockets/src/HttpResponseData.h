@@ -36,6 +36,7 @@ struct HttpResponseData : AsyncSocketData<SSL>, HttpParser {
     /* When we are done with a response we mark it like so */
     void markDone() {
         onAborted = nullptr;
+        onTrailers = nullptr;
         /* Also remove onWritable so that we do not emit when draining behind the scenes. */
         onWritable = nullptr;
 
@@ -79,6 +80,7 @@ private:
     MoveOnlyFunction<bool(uintmax_t)> onWritable;
     MoveOnlyFunction<void()> onAborted;
     MoveOnlyFunction<void(std::string_view, bool)> inStream; // onData
+    MoveOnlyFunction<void(const std::vector<std::pair<std::string, std::string>> &)> onTrailers;
     /* Outgoing offset */
     uintmax_t offset = 0;
 

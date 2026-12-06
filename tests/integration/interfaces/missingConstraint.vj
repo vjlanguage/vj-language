@@ -1,0 +1,15 @@
+interface Speaker {
+    func speak() -> string;
+}
+
+struct Dog {}
+
+func genericSpeak<T: Speaker>(value: T) -> string {
+    return value.speak();
+}
+
+func main() -> int {
+    let dog: Dog = Dog {};
+    let result: string = genericSpeak(dog);
+    return 0;
+}

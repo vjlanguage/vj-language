@@ -75,6 +75,9 @@ public:
     // metadata from different initializers never shares a mutable type view.
     std::vector<std::unique_ptr<GlobalInitializer>> global_initializers;
     [[nodiscard]] const auto& external_functions() const noexcept { return external_storage_; }
+    [[nodiscard]] const auto& interface_method_instances() const noexcept {
+        return interface_method_instances_;
+    }
     uint32_t entry = 0;
 
     bool collect(std::span<const Symbol* const> definitions, const Symbol& root,
@@ -542,7 +545,8 @@ private:
         const auto own_count = admitted->own_count();
         if (keys.size() < own_count) return fail("execution instance parameter vector is incomplete");
         const size_t parent_count = keys.size() - own_count;
-        if (call && call->call_instantiation.receiver_arguments.size() != parent_count)
+        if (call && parent_count != 0 &&
+            call->call_instantiation.receiver_arguments.size() != parent_count)
             return fail("execution instance receiver arguments disagree with their declaration ownership");
         if (!call && !keys.empty()) return fail("generic callable value lacks checked concrete arguments");
         for (size_t index = 0; index < parent_count; ++index) {
@@ -578,6 +582,84 @@ private:
             return fail("execution instance callable reference publication failed");
         return true;
     }
+    const Symbol* constrained_method_target(CheckedInstanceTypeView& caller,
+                                            const CheckedTypedBody& body,
+                                            const CheckedExpressionStructure& call,
+                                            const Symbol* owner) {
+        if (!owner || !owner->type || owner->type->kind != TypeKind::TYPE_FUNCTION ||
+            !owner->type->as.function.type_param_count ||
+            call.call_receiver_parameter_count != 1 || !call.call_has_callee_operand ||
+            call.operand_expression_indices.empty() || !call.call_signature)
+            return nullptr;
+        const auto callee_index = call.operand_expression_indices.front();
+        if (callee_index >= body.expressions.size() ||
+            callee_index >= body.expression_structure_indices.size()) return nullptr;
+        const auto callee_structure_index = body.expression_structure_indices[callee_index];
+        if (callee_structure_index == UINT32_MAX ||
+            callee_structure_index >= body.expression_structures.size()) return nullptr;
+        const auto& callee = body.expression_structures[callee_structure_index];
+        if (callee.kind != ASTExprType::EXPR_MEMBER || callee.member_name.empty() ||
+            callee.operand_expression_indices.empty()) return nullptr;
+        const auto receiver_index = callee.operand_expression_indices.front();
+        if (receiver_index >= body.expressions.size()) return nullptr;
+        const auto* receiver_template = body.expressions[receiver_index].type;
+        if (!receiver_template) return nullptr;
+
+        const TypeParam* parameter = nullptr;
+        const auto& generic = owner->type->as.function;
+        const auto* receiver_variable = type_resolve(const_cast<Type*>(receiver_template));
+        const auto* receiver_name = receiver_variable && receiver_variable->kind == TypeKind::TYPE_VAR
+            ? receiver_variable->as.var.name : nullptr;
+        if (!generic.type_params) return nullptr;
+        for (size_t index = 0; index < generic.type_param_count; ++index) {
+            const auto* variable = generic.type_param_variables
+                ? generic.type_param_variables[index] : nullptr;
+            if ((variable && type_equal(variable, receiver_template)) ||
+                (receiver_name && generic.type_params[index].name &&
+                 std::strcmp(receiver_name, generic.type_params[index].name) == 0)) {
+                parameter = &generic.type_params[index];
+                break;
+            }
+        }
+        if (!parameter || !parameter->constraint) return nullptr;
+        const auto* concrete_receiver = caller.resolve(receiver_template);
+        const auto* constraint = caller.resolve(parameter->constraint);
+        if (!concrete_receiver || concrete_receiver->kind != TypeKind::TYPE_STRUCT ||
+            !constraint || !type_satisfies_constraint(&context_, concrete_receiver, constraint))
+            return nullptr;
+        const auto* signature = caller.resolve(call.call_signature);
+        if (!signature || signature->kind != TypeKind::TYPE_FUNCTION) return nullptr;
+
+        const auto& concrete = concrete_receiver->as.structure;
+        if (!concrete.name || !concrete.name_length) return nullptr;
+        const std::string qualified_name = std::string(concrete.name, concrete.name_length) +
+            "::" + callee.member_name;
+        const Symbol* selected = nullptr;
+        for (const auto& [declaration, candidate] : definitions_) {
+            (void)declaration;
+            if (!candidate || candidate->kind != SYMBOL_FUNCTION || !candidate->name ||
+                qualified_name != candidate->name || !candidate->type ||
+                (concrete.defining_module_path && candidate->module_path &&
+                 std::strcmp(concrete.defining_module_path, candidate->module_path) != 0))
+                continue;
+            const auto* implementation = caller.resolve(candidate->type);
+            if (!implementation || implementation->kind != TypeKind::TYPE_FUNCTION ||
+                implementation->as.function.param_count != signature->as.function.param_count ||
+                implementation->as.function.is_variadic != signature->as.function.is_variadic ||
+                !type_equal(implementation->as.function.return_type, signature->as.function.return_type) ||
+                (implementation->as.function.param_count &&
+                 (!implementation->as.function.param_types || !signature->as.function.param_types)))
+                continue;
+            bool matches = true;
+            for (size_t index = 0; matches && index < implementation->as.function.param_count; ++index)
+                matches = type_equal(implementation->as.function.param_types[index],
+                                     signature->as.function.param_types[index]);
+            if (!matches) continue;
+            if (selected) return nullptr;
+            selected = candidate;
+        }
+        return selected;
+    }
     bool scan(CheckedBodyDiscovery& discovery, CheckedInstanceTypeView& caller,
               const Symbol* definition, std::shared_ptr<const CheckedTypedBody> body) {
         if (definition) {
@@ -610,13 +692,20 @@ private:
                 (structure.operand_expression_indices.empty() ||
                  structure.operand_expression_indices.front() >= body->expressions.size()))
                 return fail("execution instance callee is outside its checked body");
-            if (!structure.call_target || structure.call_target->kind != SYMBOL_FUNCTION ||
-                structure.call_target->compiler_host_identity) continue;
+            const Symbol* call_target = structure.call_target;
+            if (!call_target && structure.call_receiver_parameter_count == 1 &&
+                structure.call_has_callee_operand && structure.call_variant &&
+                structure.call_variant->kind == SYMBOL_FUNCTION)
+                call_target = structure.call_variant;
+            if (!call_target)
+                call_target = constrained_method_target(caller, *body, structure, definition);
+            if (!call_target || call_target->kind != SYMBOL_FUNCTION ||
+                call_target->compiler_host_identity) continue;
             if (!structure.call_signature)
                 return fail("execution instance call lacks a checked signature");
             ++checked_call_count_;
             const auto started = std::chrono::steady_clock::now();
-            const bool retained = retain(caller, *body, use, *structure.call_target, &structure);
+            const bool retained = retain(caller, *body, use, *call_target, &structure);
             call_fact_retention_ms_ += std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - started).count();
             if (!retained) {
@@ -626,11 +715,155 @@ private:
                 return false;
             }
         }
+        for (const auto& structure : body->expression_structures) {
+            for (const auto& conversion : structure.conversions) {
+                if (conversion.kind != ASTCheckedConversionKind::Contextual) continue;
+                const auto* source = caller.resolve(conversion.source_type);
+                const auto* target = caller.resolve(conversion.target_type);
+                const auto source_type = resolve_checked_source_type(source);
+                const auto target_type = resolve_checked_source_type(target);
+                if (!source_type || !target_type ||
+                    source_type->type->kind != TypeKind::TYPE_STRUCT ||
+                    target_type->type->kind != TypeKind::TYPE_INTERFACE) continue;
+                if (!retain_interface_methods(caller, source_type->type, target_type->type))
+                    return false;
+            }
+        }
         const auto retain_use = [&](std::uint32_t use, const Symbol* target) {
             if (!target || target->kind != SYMBOL_FUNCTION || target->compiler_host_identity) return true;
             return retain(caller, *body, use, *target, nullptr);
         };
         return discovery.scan_body(*body, error(), caller, retain_use) && !caller.failed();
+    }
+    static bool bind_interface_type(const Type* pattern, const Type* actual,
+            std::vector<std::pair<const Type*, const Type*>>& bindings) {
+        if (pattern && pattern->kind == TypeKind::TYPE_VAR &&
+            !pattern->as.var.resolved && pattern->as.var.origin) {
+            const auto actual_type = resolve_checked_source_type(actual);
+            if (!actual_type) return false;
+            const auto* origin = pattern->as.var.origin;
+            for (const auto& [variable, value] : bindings)
+                if (variable == origin) return admission_type_equal(value, actual_type->type);
+            bindings.emplace_back(origin, actual_type->type);
+            return true;
+        }
+        const auto pattern_type = resolve_checked_source_type(pattern);
+        const auto actual_type = resolve_checked_source_type(actual);
+        if (!pattern_type || !actual_type || pattern_type->nullable != actual_type->nullable) return false;
+        pattern = pattern_type->type;
+        actual = actual_type->type;
+        if (pattern->kind == TypeKind::TYPE_VAR) {
+            const auto* origin = pattern->as.var.origin;
+            if (!origin) return false;
+            for (const auto& [variable, value] : bindings)
+                if (variable == origin) return admission_type_equal(value, actual);
+            bindings.emplace_back(origin, actual);
+            return true;
+        }
+        const auto pattern_view = vj::TypeView(pattern);
+        const auto actual_view = vj::TypeView(actual);
+        const auto* pattern_array = pattern_view.as_array();
+        const auto* actual_array = actual_view.as_array();
+        if (pattern_array || actual_array)
+            return pattern_array && actual_array && pattern_array->size == actual_array->size &&
+                bind_interface_type(pattern_array->element_type, actual_array->element_type, bindings);
+        const auto* pattern_struct = pattern_view.as_struct();
+        const auto* actual_struct = actual_view.as_struct();
+        if (pattern_struct || actual_struct) {
+            if (!pattern_struct || !actual_struct ||
+                !vj::semantic::type_struct_same_declaration(pattern, actual) ||
+                pattern_struct->applied_arg_count != actual_struct->applied_arg_count ||
+                (pattern_struct->applied_arg_count &&
+                 (!pattern_struct->applied_args || !actual_struct->applied_args))) return false;
+            for (size_t index = 0; index < pattern_struct->applied_arg_count; ++index)
+                if (!bind_interface_type(pattern_struct->applied_args[index],
+                        actual_struct->applied_args[index], bindings)) return false;
+            return true;
+        }
+        return admission_type_equal(pattern, actual);
+    }
+    static const Type* interface_binding(
+            const std::vector<std::pair<const Type*, const Type*>>& bindings,
+            const Type* variable) {
+        if (!variable || variable->kind != TypeKind::TYPE_VAR || !variable->as.var.origin) return nullptr;
+        for (const auto& [key, value] : bindings)
+            if (key == variable->as.var.origin) return value;
+        return nullptr;
+    }
+    bool retain_interface_method(CheckedInstanceTypeView& caller, const Type* concrete,
+                                 const TypeInterfaceMethod& method) {
+        if (!concrete || concrete->kind != TypeKind::TYPE_STRUCT || !method.name ||
+            !method.name_length || method.is_static ||
+            (method.param_count && !method.param_types))
+            return fail("interface runtime value has an unsupported method requirement");
+        const auto& owner = concrete->as.structure;
+        if (!owner.name || !owner.name_length) return fail("interface implementation owner has no name");
+        const std::string qualified = std::string(owner.name, owner.name_length) + "::" +
+            std::string(method.name, method.name_length);
+        const Symbol* selected = nullptr;
+        for (const auto& [_, candidate] : definitions_) {
+            if (!candidate || candidate->kind != SYMBOL_FUNCTION || !candidate->name ||
+                qualified != candidate->name || !candidate->type ||
+                candidate->type->kind != TypeKind::TYPE_FUNCTION ||
+                (owner.defining_module_path && candidate->module_path &&
+                 std::strcmp(owner.defining_module_path, candidate->module_path) != 0)) continue;
+            if (selected) return fail("interface implementation method is ambiguous");
+            selected = candidate;
+        }
+        if (!selected) return fail(std::string("interface implementation method is missing: ") + qualified);
+        const auto* signature = selected->type;
+        if (signature->as.function.param_count != method.param_count + 1 ||
+            (signature->as.function.param_count && !signature->as.function.param_types))
+            return fail(std::string("interface implementation signature differs: ") + qualified);
+        std::vector<std::pair<const Type*, const Type*>> bindings;
+        if (!bind_interface_type(signature->as.function.param_types[0], concrete, bindings))
+            return fail(std::string("interface implementation receiver differs: ") + qualified);
+        for (size_t index = 0; index < method.param_count; ++index)
+            if (!bind_interface_type(signature->as.function.param_types[index + 1],
+                    caller.resolve(method.param_types[index]), bindings))
+                return fail(std::string("interface implementation parameter differs: ") + qualified);
+        if (!bind_interface_type(signature->as.function.return_type,
+                caller.resolve(method.return_type), bindings))
+            return fail(std::string("interface implementation result differs: ") + qualified);
+
+        std::vector<const Type*> keys;
+        if (!parameters(*selected, keys)) return false;
+        std::vector<CheckedInstanceTypeView::Argument> arguments;
+        arguments.reserve(keys.size());
+        for (const auto* key : keys) {
+            const auto* value = interface_binding(bindings, key);
+            value = caller.resolve(value);
+            if (!value) return fail(std::string("interface implementation has an unbound type parameter: ") + qualified);
+            arguments.push_back({key, const_cast<Type*>(value)});
+        }
+        const auto identity = intern(*selected, std::move(arguments), nullptr);
+        if (!identity) return false;
+        if (interface_method_instance_set_.insert(*identity).second)
+            interface_method_instances_.push_back(*identity);
+        const auto* instance = functions[*identity]->signature;
+        if (!instance || instance->kind != TypeKind::TYPE_FUNCTION ||
+            instance->as.function.param_count != method.param_count + 1 ||
+            !admission_type_equal(instance->as.function.param_types[0], concrete) ||
+            !admission_type_equal(instance->as.function.return_type, caller.resolve(method.return_type)))
+            return fail(std::string("interface implementation instance has a different signature: ") + qualified);
+        for (size_t index = 0; index < method.param_count; ++index)
+            if (!admission_type_equal(instance->as.function.param_types[index + 1],
+                    caller.resolve(method.param_types[index])))
+                return fail(std::string("interface implementation instance has a different parameter: ") + qualified);
+        return true;
+    }
+    bool retain_interface_methods(CheckedInstanceTypeView& caller, const Type* concrete,
+                                  const Type* interface_type) {
+        const auto resolved = resolve_checked_source_type(interface_type);
+        if (!resolved || resolved->type->kind != TypeKind::TYPE_INTERFACE) return false;
+        const Type* current = resolved->type;
+        for (size_t base = 0; base < current->as.interface_type.base_count; ++base)
+            if (!retain_interface_methods(caller, concrete,
+                    current->as.interface_type.base_interfaces[base])) return false;
+        for (size_t index = 0; index < current->as.interface_type.method_count; ++index)
+            if (!retain_interface_method(caller, concrete,
+                    current->as.interface_type.methods[index])) return false;
+        return true;
     }
     const vj::semantic::CheckedCompilationGraph* sources_;
     std::unordered_map<const Symbol*, std::uint32_t> external_storage_;
@@ -642,6 +875,8 @@ private:
     std::unordered_map<const ASTFuncDecl*, const ASTDecl*> declarations_by_owner_;
     std::unordered_map<Key, uint32_t, Hash, Equal> identities_;
     std::unordered_map<const Symbol*, CheckedCallableDeclaration> declarations_;
+    std::vector<std::uint32_t> interface_method_instances_;
+    std::unordered_set<std::uint32_t> interface_method_instance_set_;
     const Symbol* entry_definition_ = nullptr;
     Arena* arena_ = nullptr;
     TypeContext context_{};
