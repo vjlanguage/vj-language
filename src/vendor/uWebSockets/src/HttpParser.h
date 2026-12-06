@@ -69,6 +69,9 @@ private:
     // capacity uninitialized so each read need not clear the full array.
     struct Header {
         HeaderSlice key, value;
+        // Field names are normalized in-place for fast case-insensitive
+        // lookup. Keep only names whose wire spelling would otherwise be lost.
+        std::string rawKey;
     } headers[UWS_HTTP_MAX_HEADERS_COUNT];
     bool ancientHttp;
     unsigned int querySeparator;
@@ -115,6 +118,10 @@ public:
 
         std::pair<std::string_view, std::string_view> operator*() const {
             return {ptr->key.view(), ptr->value.view()};
+        }
+
+        std::string_view rawKey() const {
+            return ptr->rawKey.empty() ? ptr->key.view() : std::string_view(ptr->rawKey);
         }
     };
 
@@ -526,8 +533,16 @@ private:
         for (unsigned int i = 1; i < UWS_HTTP_MAX_HEADERS_COUNT - 1; i++) {
             /* Lower case and consume the field name */
             preliminaryKey = postPaddedBuffer;
+            const auto rawKeyEnd = std::find(postPaddedBuffer, end, ':');
+            std::string rawKey;
+            if (rawKeyEnd != end && std::any_of(postPaddedBuffer, rawKeyEnd, [](unsigned char byte) {
+                    return byte >= 'A' && byte <= 'Z';
+                })) {
+                rawKey.assign(postPaddedBuffer, static_cast<size_t>(rawKeyEnd - postPaddedBuffer));
+            }
             postPaddedBuffer = (char *) consumeFieldName(postPaddedBuffer);
             headers->key = {preliminaryKey, (size_t) (postPaddedBuffer - preliminaryKey)};
+            headers->rawKey = std::move(rawKey);
 
             /* We should not accept whitespace between key and colon, so colon must foloow immediately */
             if (postPaddedBuffer[0] != ':') {

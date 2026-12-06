@@ -21,16 +21,18 @@ struct Record {
     }
 };
 TEST_CASE("HTTP prepared values enforce session owner schemas") {
-    IRType text{}, integer{}, boolean{}, bytes{}, optional{}, headers{}, parts{};
+    IRType text{}, integer{}, boolean{}, bytes{}, optional{}, headers{}, parts{}, raw_headers{};
     text.kind = IR_TYPE_STRING; integer.kind = IR_TYPE_I64; boolean.kind = IR_TYPE_I1; bytes.kind = IR_TYPE_BYTES;
     optional.kind = IR_TYPE_NULLABLE; optional.nullable_inner = &text;
     Record header("Header", 1, {{"name", &text}, {"value", &text}});
     Record part("MultipartPart", 2, {{"fieldName", &text}, {"fileName", &optional},
         {"contentType", &optional}, {"text", &optional}, {"bytes", &bytes}});
     headers.kind = parts.kind = IR_TYPE_ARRAY; headers.array.element_type = &header.type; parts.array.element_type = &part.type;
+    raw_headers.kind = IR_TYPE_ARRAY; raw_headers.array.element_type = &text;
     Record request("Request", 3, {{"method", &text}, {"path", &text}, {"query", &text},
         {"headers", &headers}, {"body", &text}, {"bodyBytes", &bytes}, {"multipartParts", &parts},
-        {"multipartError", &optional}, {"remoteAddress", &text}, {"isSecure", &boolean}});
+        {"multipartError", &optional}, {"remoteAddress", &text}, {"isSecure", &boolean},
+        {"url", &text}, {"rawHeaders", &raw_headers}});
     Record response("Response", 4, {{"status", &integer}, {"headers", &headers}, {"body", &text},
         {"filePath", &text}, {"removeFileAfterOpen", &boolean}});
     Record config("ServerConfig", 5, {{"host", &text}, {"port", &integer}, {"maxRequestBodyBytes", &integer}});
@@ -59,7 +61,8 @@ TEST_CASE("HTTP prepared values enforce session owner schemas") {
     REQUIRE((!HttpRequestValues::bind_prepared(rq, rq, pt, *graph, layouts, *lease, error)));
     REQUIRE((!HttpResponseValues::bind_prepared(rp, rq, *graph, layouts, *lease, error)));
     REQUIRE((!HttpServerConfigValues::bind_prepared(UINT32_MAX, *graph, layouts, *lease, error)));
-    HttpRequestValueInput input; input.method = "POST"; input.path = "/prepared"; input.remote_address = "127.0.0.1";
+    HttpRequestValueInput input; input.method = "POST"; input.path = "/prepared"; input.url = "/prepared"; input.remote_address = "127.0.0.1";
+    input.raw_headers = {{"X-Probe", "value"}};
     input.body_text = std::string("a\0b", 3); input.body_bytes = {'a', 0, 'b'}; input.headers = {{"x-fixture", "value"}};
     REQUIRE((!requests->make(values, input, error)));
     lease.reset(); REQUIRE((types.size() == 0 && values.aggregate_layout_count() == 0));

@@ -82,7 +82,8 @@ template<class NominalMap>
         case T::HttpRequest: valid = record(node, {{"method", T::String}, {"path", T::String}, {"query", T::String},
             {"headers", T::HttpHeader, true}, {"body", T::String}, {"bodyBytes", T::Bytes},
             {"multipartParts", T::HttpMultipartPart, true}, {"multipartError", T::NullableString},
-            {"remoteAddress", T::String}, {"isSecure", T::Bool}}); break;
+            {"remoteAddress", T::String}, {"isSecure", T::Bool}, {"url", T::String},
+            {"rawHeaders", T::String, true}}); break;
         case T::HttpMultipartPart: valid = record(node, {{"fieldName", T::String}, {"fileName", T::NullableString},
             {"contentType", T::NullableString}, {"text", T::NullableString}, {"bytes", T::Bytes}}); break;
         case T::HttpResponse: valid = record(node, {{"status", T::Int}, {"headers", T::HttpHeader, true}, {"body", T::String}, {"filePath", T::String}, {"removeFileAfterOpen", T::Bool}}); break;

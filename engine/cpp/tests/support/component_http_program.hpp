@@ -45,9 +45,9 @@ inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
         http_node(IR_TYPE_ARRAY, {7}),                              // 6 Header[]
         http_record({3, 3}, {"name", "value"}),                    // 7 Header
         http_node(IR_TYPE_ARRAY, {12}),                             // 8 Part[]
-        http_record({3, 3, 3, 6, 3, 4, 8, 5, 3, 1},                // 9 Request
+        http_record({3, 3, 3, 6, 3, 4, 8, 5, 3, 1, 3, 21},       // 9 Request
             {"method", "path", "query", "headers", "body", "bodyBytes",
-             "multipartParts", "multipartError", "remoteAddress", "isSecure"}),
+             "multipartParts", "multipartError", "remoteAddress", "isSecure", "url", "rawHeaders"}),
         http_record({2, 6, 3, 3, 1},
             {"status", "headers", "body", "filePath", "removeFileAfterOpen"}),     // 10 Response
         http_record({3, 2, 2}, {"host", "port", "maxRequestBodyBytes"}), // 11 Config
@@ -61,6 +61,7 @@ inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
         http_node(IR_TYPE_FUNCTION, {17}),                          // 18 Entry
         http_node(IR_TYPE_FUNCTION, {2}),                           // 19 synchronous Entry
         http_node(IR_TYPE_FUNCTION, {13, 2}),                      // 20 ClockSleep
+        http_node(IR_TYPE_ARRAY, {3}),                             // 21 String[]
     };
     auto graph = CheckedTypeGraph::admit_owned(std::move(nodes),
         {9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20}, error);

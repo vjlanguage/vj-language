@@ -38,7 +38,7 @@ export struct Header {
     value: string,
 }
 
-/// A fully buffered HTTP request with path and raw query kept separate.
+/// A fully buffered HTTP request with the raw request target and parsed path/query.
 export struct Request {
     method: string,
     path: string,
@@ -50,6 +50,8 @@ export struct Request {
     multipartError: string?,
     remoteAddress: string,
     isSecure: bool,
+    url: string,
+    rawHeaders: [string],
 }
 
 /// One parsed multipart field. File data remains binary.

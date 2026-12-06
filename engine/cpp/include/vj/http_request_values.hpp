@@ -12,10 +12,10 @@ public:
         std::uint32_t header_node, std::uint32_t part_node,
         const CheckedTypeGraph& graph, const CheckedAggregateLayouts& layouts,
         const ValueStore& values, std::string& error) {
-        auto request = CheckedHostRecordBinding<10>::bind_node(request_node, graph, layouts, values,
-            {"method", "path", "query", "headers", "body", "bodyBytes", "multipartParts", "multipartError", "remoteAddress", "isSecure"},
+        auto request = CheckedHostRecordBinding<12>::bind_node(request_node, graph, layouts, values,
+            {"method", "path", "query", "headers", "body", "bodyBytes", "multipartParts", "multipartError", "remoteAddress", "isSecure", "url", "rawHeaders"},
             {IR_TYPE_STRING, IR_TYPE_STRING, IR_TYPE_STRING, IR_TYPE_ARRAY, IR_TYPE_STRING, IR_TYPE_BYTES,
-             IR_TYPE_ARRAY, IR_TYPE_NULLABLE, IR_TYPE_STRING, IR_TYPE_I1}, error);
+             IR_TYPE_ARRAY, IR_TYPE_NULLABLE, IR_TYPE_STRING, IR_TYPE_I1, IR_TYPE_STRING, IR_TYPE_ARRAY}, error);
         if (!request) return std::nullopt;
         auto headers = CheckedHostRecordBinding<2>::bind_node(header_node, graph, layouts, values,
             {"name", "value"}, {IR_TYPE_STRING, IR_TYPE_STRING}, error);
@@ -31,10 +31,10 @@ public:
         std::uint32_t header_node, std::uint32_t part_node,
         const CheckedTypeGraph& graph, const SessionAggregateLayouts& owner,
         const SessionAggregateLayouts::Prepared& layouts, std::string& error) {
-        auto request = CheckedHostRecordBinding<10>::bind_prepared_node(request_node, graph, owner, layouts,
-            {"method", "path", "query", "headers", "body", "bodyBytes", "multipartParts", "multipartError", "remoteAddress", "isSecure"},
+        auto request = CheckedHostRecordBinding<12>::bind_prepared_node(request_node, graph, owner, layouts,
+            {"method", "path", "query", "headers", "body", "bodyBytes", "multipartParts", "multipartError", "remoteAddress", "isSecure", "url", "rawHeaders"},
             {IR_TYPE_STRING, IR_TYPE_STRING, IR_TYPE_STRING, IR_TYPE_ARRAY, IR_TYPE_STRING, IR_TYPE_BYTES,
-             IR_TYPE_ARRAY, IR_TYPE_NULLABLE, IR_TYPE_STRING, IR_TYPE_I1}, error);
+             IR_TYPE_ARRAY, IR_TYPE_NULLABLE, IR_TYPE_STRING, IR_TYPE_I1, IR_TYPE_STRING, IR_TYPE_ARRAY}, error);
         if (!request) return std::nullopt;
         auto headers = CheckedHostRecordBinding<2>::bind_prepared_node(header_node, graph, owner, layouts,
             {"name", "value"}, {IR_TYPE_STRING, IR_TYPE_STRING}, error);
@@ -92,13 +92,15 @@ public:
         if (values.arena_id() != owner_) { error = "HTTP request construction has a foreign value owner"; return std::nullopt; }
         // Validate every text field before allocating any request value.
         const auto text_valid = [](const std::optional<std::string>& text) { return !text || valid_utf8(*text); };
-        if (!valid_utf8(input.method) || !valid_utf8(input.path) || !valid_utf8(input.query) ||
+        if (!valid_utf8(input.method) || !valid_utf8(input.path) || !valid_utf8(input.query) || !valid_utf8(input.url) ||
             !valid_utf8(input.body_text) || !valid_utf8(input.remote_address) || !text_valid(input.multipart_error) ||
             (input.multipart_error && !input.multipart_parts.empty())) {
             error = "HTTP decoded text or multipart result is invalid"; return std::nullopt;
         }
         for (const auto& [name, value] : input.headers)
             if (!valid_utf8(name) || !valid_utf8(value)) { error = "HTTP decoded header text is invalid"; return std::nullopt; }
+        for (const auto& [name, value] : input.raw_headers)
+            if (!valid_utf8(name) || !valid_utf8(value)) { error = "HTTP decoded raw header text is invalid"; return std::nullopt; }
         for (const auto& part : input.multipart_parts)
             if (!valid_utf8(part.field_name) || !text_valid(part.file_name) || !text_valid(part.content_type) || !text_valid(part.text)) {
                 error = "HTTP decoded multipart text is invalid"; return std::nullopt;
@@ -143,13 +145,24 @@ public:
             if (!header_array) return std::nullopt;
             const auto part_array = values.make_typed_array(parts_layout_, parts, error);
             if (!part_array) return std::nullopt;
-            std::array<VjValue, 10> fields{};
+            std::vector<VjValue> raw_headers;
+            raw_headers.reserve(input.raw_headers.size() * 2);
+            for (const auto& [name, value] : input.raw_headers) {
+                raw_headers.push_back(string(name));
+                raw_headers.push_back(string(value));
+                if (!valid) return std::nullopt;
+            }
+            const auto raw_headers_array = values.make_typed_array(raw_headers_layout_, raw_headers, error);
+            if (!raw_headers_array) return std::nullopt;
+            std::array<VjValue, 12> fields{};
             fields[request_.fields[0]] = string(input.method); fields[request_.fields[1]] = string(input.path);
             fields[request_.fields[2]] = string(input.query); fields[request_.fields[3]] = *header_array;
             fields[request_.fields[4]] = string(input.body_text); fields[request_.fields[5]] = bytes(input.body_bytes);
             fields[request_.fields[6]] = *part_array; fields[request_.fields[7]] = optional(input.multipart_error);
             fields[request_.fields[8]] = string(input.remote_address);
             fields[request_.fields[9]] = {VJ_VALUE_BOOL, 0, input.secure ? 1u : 0u};
+            fields[request_.fields[10]] = string(input.url);
+            fields[request_.fields[11]] = *raw_headers_array;
             if (!valid) return std::nullopt;
             return values.make_record(request_.layout, fields, error);
         } catch (const std::bad_alloc&) { error = "HTTP request construction allocation failed"; return std::nullopt; }
@@ -157,7 +170,7 @@ public:
 private:
     template<class Lookup>
     static std::optional<HttpRequestValues> bind_metadata(std::uint32_t header_node, std::uint32_t part_node,
-        const CheckedTypeGraph& graph, const CheckedHostRecordBinding<10>& request,
+        const CheckedTypeGraph& graph, const CheckedHostRecordBinding<12>& request,
         const CheckedHostRecordBinding<2>& headers, const CheckedHostRecordBinding<5>& parts,
         std::uint32_t owner, Lookup lookup, std::string& error) {
         if (graph.nodes()[header_node].name != "Header" || graph.nodes()[part_node].name != "MultipartPart") {
@@ -177,27 +190,32 @@ private:
             }
         const auto headers_node = nodes[request.node].children[request.fields[3]];
         const auto parts_node = nodes[request.node].children[request.fields[6]];
+        const auto raw_headers_node = nodes[request.node].children[request.fields[11]];
         if (nodes[headers_node].array_fixed_length || nodes[parts_node].array_fixed_length ||
             nodes[headers_node].children.size() != 1 || nodes[parts_node].children.size() != 1 ||
             nodes[headers_node].children[0] >= nodes.size() || nodes[parts_node].children[0] >= nodes.size() ||
+            nodes[raw_headers_node].array_fixed_length || nodes[raw_headers_node].children.size() != 1 ||
+            nodes[raw_headers_node].children[0] >= nodes.size() ||
+            nodes[nodes[raw_headers_node].children[0]].kind != IR_TYPE_STRING ||
             !graph.equivalent(nodes[headers_node].children[0], headers.node) ||
             !graph.equivalent(nodes[parts_node].children[0], parts.node)) {
             error = "HTTP request arrays have the wrong checked element declarations"; return std::nullopt;
         }
         const auto headers_layout = lookup(headers_node);
         const auto parts_layout = lookup(parts_node);
-        if (!headers_layout || !parts_layout) { error = "HTTP request arrays lack checked layouts"; return std::nullopt; }
-        return HttpRequestValues{owner, request, headers, parts, *headers_layout, *parts_layout};
+        const auto raw_headers_layout = lookup(raw_headers_node);
+        if (!headers_layout || !parts_layout || !raw_headers_layout) { error = "HTTP request arrays lack checked layouts"; return std::nullopt; }
+        return HttpRequestValues{owner, request, headers, parts, *headers_layout, *parts_layout, *raw_headers_layout};
     }
-    HttpRequestValues(std::uint32_t owner, CheckedHostRecordBinding<10> request,
+    HttpRequestValues(std::uint32_t owner, CheckedHostRecordBinding<12> request,
         CheckedHostRecordBinding<2> header, CheckedHostRecordBinding<5> part,
-        std::uint32_t headers, std::uint32_t parts)
-        : owner_(owner), request_(request), header_(header), part_(part), headers_layout_(headers), parts_layout_(parts) {}
+        std::uint32_t headers, std::uint32_t parts, std::uint32_t raw_headers)
+        : owner_(owner), request_(request), header_(header), part_(part), headers_layout_(headers), parts_layout_(parts), raw_headers_layout_(raw_headers) {}
     std::uint32_t owner_;
-    CheckedHostRecordBinding<10> request_;
+    CheckedHostRecordBinding<12> request_;
     CheckedHostRecordBinding<2> header_;
     CheckedHostRecordBinding<5> part_;
-    std::uint32_t headers_layout_, parts_layout_;
+    std::uint32_t headers_layout_, parts_layout_, raw_headers_layout_;
 };
 }
 #endif

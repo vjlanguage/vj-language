@@ -52,6 +52,10 @@ void test_binary_and_chunked() {
         for (const auto& [name, value] : request.headers)
             if (name == "x-duplicate") { REQUIRE_UNARY(value == "one" || value == "two"); ++duplicates; }
         REQUIRE_UNARY(duplicates == 2);
+        REQUIRE_UNARY(request.raw_headers.size() == 5);
+        REQUIRE_UNARY(request.raw_headers[0].first == "Host" && request.raw_headers[0].second == "localhost");
+        REQUIRE_UNARY(request.raw_headers[1].first == "X-Duplicate" && request.raw_headers[1].second == "one");
+        REQUIRE_UNARY(request.raw_headers[2].first == "X-Duplicate" && request.raw_headers[2].second == "two");
         REQUIRE_UNARY(owner->respond(id, {200, {{"Content-Type", "application/octet-stream"}}, request.body}, error));
         completed = id;
         REQUIRE_UNARY(!owner->respond(id, {200, {}, "again"}, error));

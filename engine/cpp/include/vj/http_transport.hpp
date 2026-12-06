@@ -13,8 +13,9 @@
 #include <vector>
 namespace vj::engine::cpp {
 struct HttpTransportRequest {
-    std::string method, path, query, remote_address;
+    std::string method, path, query, remote_address, url;
     std::vector<std::pair<std::string, std::string>> headers;
+    std::vector<std::pair<std::string, std::string>> raw_headers;
     std::string body;
 };
 // The socket owns either the supplied bytes or an immutable backing lease.

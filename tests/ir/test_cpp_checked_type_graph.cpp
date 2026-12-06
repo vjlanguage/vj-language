@@ -3548,7 +3548,7 @@ static void test_direct_checked_http_dispatch() {
         vj::engine::cpp::HttpRequestDispatch dispatch(scheduler, moved.values(), handler,
             moved.function_signature_indices()[handler_index], *requests, *responses);
         vj::engine::cpp::HttpTransportRequest wire;
-        wire.method = "POST"; wire.path = "/checked"; wire.body = std::string("x\0y", 3);
+        wire.method = "POST"; wire.path = "/checked"; wire.url = "/checked"; wire.body = std::string("x\0y", 3);
         wire.headers = {{"content-type", "application/octet-stream"}};
         const bool submitted = dispatch.submit(100, wire, error);
         if (!submitted) fprintf(stderr, "Direct HTTP dispatch: %s\n", error.c_str());
@@ -3573,7 +3573,7 @@ static void test_direct_checked_http_dispatch() {
 }
 
 static void test_direct_checked_http_request() {
-    const char* source = "import { Request, Response } from \"std.httpTypes\"; func main(request: Request) -> Response { return Response { filePath: \"\", removeFileAfterOpen: false, status: 200, headers: request.headers, body: request.path }; }";
+    const char* source = "import { Request, Response } from \"std.httpTypes\"; func main(request: Request) -> Response { return Response { filePath: \"\", removeFileAfterOpen: false, status: 200, headers: request.headers, body: request.rawHeaders[0] }; }";
     auto* arena = arena_create(4096); TypeContext types{};
     assert(arena && type_context_init(&types, arena)); bool parse_error = false;
     auto* program = test_parse_program_llstar(source, arena, &parse_error); assert(program && !parse_error);
@@ -3593,8 +3593,9 @@ static void test_direct_checked_http_request() {
     const auto binder = vj::engine::cpp::HttpRequestValues::bind_checked(*request_node, *header_node, *part_node,
         moved.checked_types(), moved.aggregate_layouts(), moved.values(), error); assert(binder);
     vj::engine::cpp::HttpRequestValueInput input;
-    input.method = "POST"; input.path = "/upload"; input.query = "a=1";
+    input.method = "POST"; input.path = "/upload"; input.query = "a=1"; input.url = "/upload?a=1";
     input.headers = {{"content-type", "application/octet-stream"}};
+    input.raw_headers = {{"X-Probe", "wire-value"}};
     input.body_bytes = {0, 255, 1}; input.remote_address = "127.0.0.1";
     const auto request = binder->make(moved.values(), input, error); assert(request);
     auto view = moved.closure_view(); char diagnostics[1024]{};
@@ -3606,7 +3607,7 @@ static void test_direct_checked_http_request() {
     const auto response_reader = vj::engine::cpp::HttpResponseValues::bind_checked(*response_node, *header_node,
         moved.checked_types(), moved.aggregate_layouts(), moved.values(), error); assert(response_reader);
     const auto response = response_reader->read(moved.values(), result, error);
-    assert(response && response->status == 200 && response->body == "/upload" && response->headers.size() == 1);
+    assert(response && response->status == 200 && response->body == "X-Probe" && response->headers.size() == 1);
     assert(response->headers[0].first == "content-type" && response->headers[0].second == "application/octet-stream");
     vj::engine::cpp::ValueStore foreign; assert(!binder->make(foreign, input, error));
     assert(!vj::engine::cpp::HttpRequestValues::bind_checked(*request_node, *request_node, *part_node,

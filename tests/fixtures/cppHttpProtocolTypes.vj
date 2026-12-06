@@ -22,7 +22,7 @@ async func main() -> int {
         headers: [Header { name: "content-type", value: "text/plain" }],
         body: "abc", bodyBytes: bytes.fromString("abc"),
         multipartParts: [], multipartError: null,
-        remoteAddress: config.host, isSecure: false,
+        remoteAddress: config.host, isSecure: false, url: "/value?a=1", rawHeaders: ["Host", "localhost"],
     }
     let route = makeRoute(40)
     let response = await route.handler(request)

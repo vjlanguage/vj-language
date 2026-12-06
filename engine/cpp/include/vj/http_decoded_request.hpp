@@ -7,8 +7,9 @@ using HttpMultipartValueInput = HttpDecodedMultipartPart;
 // Protocol decoding owns text conversion and multipart parsing. This input
 // carries their explicit results; binary buffers never pass through String.
 struct HttpRequestValueInput {
-    std::string method, path, query, body_text, remote_address;
+    std::string method, path, query, body_text, remote_address, url;
     std::vector<std::pair<std::string, std::string>> headers;
+    std::vector<std::pair<std::string, std::string>> raw_headers;
     std::vector<std::uint8_t> body_bytes;
     std::vector<HttpMultipartValueInput> multipart_parts;
     std::optional<std::string> multipart_error;
@@ -27,6 +28,7 @@ inline HttpRequestValueInput http_decode_request(HttpTransportRequest wire,
     input.path = take_latin1(wire.path);
     input.query = take_latin1(wire.query);
     input.remote_address = take_latin1(wire.remote_address);
+    input.url = take_latin1(wire.url);
     input.body_bytes.assign(wire.body.begin(), wire.body.end());
     std::optional<std::string_view> content_type;
     bool duplicate_type = false;
@@ -66,7 +68,12 @@ inline HttpRequestValueInput http_decode_request(HttpTransportRequest wire,
         auto& value = field.second;
         if (!simdutf::validate_ascii(value.data(), value.size())) value = decode_latin1_text(value);
     }
+    for (auto& field : wire.raw_headers) {
+        auto& value = field.second;
+        if (!simdutf::validate_ascii(value.data(), value.size())) value = decode_latin1_text(value);
+    }
     input.headers = std::move(wire.headers);
+    input.raw_headers = std::move(wire.raw_headers);
     return input;
 }
 }

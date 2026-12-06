@@ -768,14 +768,17 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
             connection->request.method = request->getCaseSensitiveMethod();
             connection->request.path = request_target->path;
             connection->request.query = request_target->query;
+            connection->request.url = request->getFullUrl();
             connection->request.remote_address =
                 http_remote_address_text(response->getRemoteAddress());
-            for (const auto& [name, value] : *request) {
-                if (request_target->absolute_form && name == "host") {
+            for (auto header = request->begin(); header != request->end(); ++header) {
+                const auto [name, value] = *header;
+                if (targetMode == HttpRequestTargetMode::strict && request_target->absolute_form && name == "host") {
                     connection->request.headers.emplace_back(name, request_target->authority);
                 } else {
                     connection->request.headers.emplace_back(name, value);
                 }
+                connection->request.raw_headers.emplace_back(header.rawKey(), value);
             }
             std::stable_sort(
                 connection->request.headers.begin(), connection->request.headers.end(),
