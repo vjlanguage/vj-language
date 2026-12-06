@@ -10745,6 +10745,7 @@ static void semantic_resolve_decl_body(SemanticAnalyzer* analyzer, ASTDecl* decl
                 if (!sym) {
                     break;
                 }
+                Type* const method_set_owner_type = type_resolve(sym->type);
                 bool entered_type_param_scope = false;
                 if (struct_decl->type_params && struct_decl->type_param_count > 0) {
                     semantic_enter_scope(analyzer, SCOPE_BLOCK, name_buffer);
@@ -11017,6 +11018,16 @@ static void semantic_resolve_decl_body(SemanticAnalyzer* analyzer, ASTDecl* decl
                                 semantic_apply_param_arity(func_type, func->params,
                                                            func->param_count);
                                 symbol_set_type(method_sym, func_type);
+                                if (!type_struct_add_method(
+                                        analyzer->type_ctx, method_set_owner_type,
+                                        func->name, func->name_length, func_type)) {
+                                    semantic_add_error_symbol(
+                                        analyzer, SEMANTIC_ERR_TYPE_MISMATCH,
+                                        SEMANTIC_SEVERITY_ERROR, name_buffer,
+                                        "Cannot publish struct method signature",
+                                        static_cast<uint32_t>(method->location.line),
+                                        static_cast<uint32_t>(method->location.column));
+                                }
                             }
                         }
                     }
@@ -11039,6 +11050,7 @@ static void semantic_resolve_decl_body(SemanticAnalyzer* analyzer, ASTDecl* decl
             owner_name[owner_length] = '\0';
             Symbol const* owner_symbol = symbol_table_lookup(analyzer->symbol_table, owner_name);
             Type* owner_type = owner_symbol ? owner_symbol->type : nullptr;
+            Type* const method_set_owner_type = owner_type ? type_resolve(owner_type) : nullptr;
 
             bool entered_impl_scope = false;
             if (impl->type_params && impl->type_param_count > 0) {
@@ -11236,6 +11248,17 @@ static void semantic_resolve_decl_body(SemanticAnalyzer* analyzer, ASTDecl* decl
                         method_symbol = method_symbol->overload_next;
                     }
                     if (method_symbol) symbol_set_type(method_symbol, method_type);
+                    if (!method_set_owner_type ||
+                        !type_struct_add_method(analyzer->type_ctx, method_set_owner_type,
+                                                method->name, method->name_length,
+                                                method_type)) {
+                        semantic_add_error_symbol(
+                            analyzer, SEMANTIC_ERR_TYPE_MISMATCH,
+                            SEMANTIC_SEVERITY_ERROR, owner_name,
+                            "Cannot publish impl method signature",
+                            static_cast<uint32_t>(method_decl->location.line),
+                            static_cast<uint32_t>(method_decl->location.column));
+                    }
                 }
                 if (entered_method_scope) semantic_exit_scope(analyzer);
             }
@@ -11431,6 +11454,8 @@ static void semantic_resolve_decl_body(SemanticAnalyzer* analyzer, ASTDecl* decl
                                 method->name_length = ast_method->name_length;
                                 method->is_static = ast_method->is_static;
                                 method->param_count = ast_method->param_count;
+                                method->is_variadic = ast_method->param_count > 0 &&
+                                    ast_method->params[ast_method->param_count - 1].is_variadic;
                                 if (ast_method->param_count > 0 && ast_method->params) {
                                     method->param_types = static_cast<Type**>(arena_alloc(
                                         analyzer->arena,
@@ -13261,6 +13286,13 @@ static bool check_method_signature_compatible(
     if (!impl_method || !iface_method) {
         return false;
     }
+
+    const bool implementation_is_variadic = impl_method->is_variadic ||
+        (impl_method->param_count > 0 && impl_method->params &&
+         impl_method->params[impl_method->param_count - 1].is_variadic);
+    const bool interface_is_variadic = iface_method->param_count > 0 && iface_method->params &&
+        iface_method->params[iface_method->param_count - 1].is_variadic;
+    if (implementation_is_variadic != interface_is_variadic) return false;
 
     // Check parameter count (impl method may have extra 'self' parameter)
     size_t impl_param_count = impl_method->param_count;

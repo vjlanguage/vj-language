@@ -39,6 +39,7 @@ void type_instantiation_cache_stats(TypeContext*, size_t*, size_t*);
 Type* type_substitute(TypeContext*, Type*, const TypeSubstitution*);
 bool type_is_generic(const Type*); bool type_satisfies_constraint(TypeContext*, const Type*, const Type*);
 bool type_struct_add_interface(TypeContext*, Type*, Type*);
+bool type_struct_add_method(TypeContext*, Type*, const char*, size_t, Type*);
 bool type_struct_implements(const Type*, const Type*);
 TypeParam* type_struct_type_params(const Type*); size_t type_struct_type_param_count(const Type*);
 Type* type_nullable(TypeContext*, Type*); Type* type_const(TypeContext*, Type*);

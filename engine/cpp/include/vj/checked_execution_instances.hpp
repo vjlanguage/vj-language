@@ -803,15 +803,21 @@ private:
         const Symbol* selected = nullptr;
         for (const auto& [_, candidate] : definitions_) {
             if (!candidate || candidate->kind != SYMBOL_FUNCTION || !candidate->name ||
-                qualified != candidate->name || !candidate->type ||
-                candidate->type->kind != TypeKind::TYPE_FUNCTION ||
-                (owner.defining_module_path && candidate->module_path &&
-                 std::strcmp(owner.defining_module_path, candidate->module_path) != 0)) continue;
+                qualified != candidate->name || !candidate->type) continue;
+            const auto* implementation = caller.resolve(candidate->type);
+            if (!implementation || implementation->kind != TypeKind::TYPE_FUNCTION ||
+                implementation->as.function.param_count != method.param_count + 1 ||
+                !implementation->as.function.param_types) continue;
+            std::vector<std::pair<const Type*, const Type*>> receiver_bindings;
+            if (!bind_interface_type(implementation->as.function.param_types[0], concrete,
+                    receiver_bindings)) continue;
             if (selected) return fail("interface implementation method is ambiguous");
             selected = candidate;
         }
         if (!selected) return fail(std::string("interface implementation method is missing: ") + qualified);
-        const auto* signature = selected->type;
+        const auto* signature = caller.resolve(selected->type);
+        if (!signature || signature->kind != TypeKind::TYPE_FUNCTION)
+            return fail(std::string("interface implementation signature differs: ") + qualified);
         if (signature->as.function.param_count != method.param_count + 1 ||
             (signature->as.function.param_count && !signature->as.function.param_types))
             return fail(std::string("interface implementation signature differs: ") + qualified);

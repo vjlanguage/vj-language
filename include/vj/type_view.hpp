@@ -400,6 +400,11 @@ class TypeView {
                 type_->as.structure.implemented_interface_count};
     }
 
+    [[nodiscard]] std::span<const TypeStructMethod> struct_methods() const noexcept {
+        if (type_->kind != TYPE_STRUCT || !type_->as.structure.methods) return {};
+        return {type_->as.structure.methods, type_->as.structure.method_count};
+    }
+
     /**
      * @brief Access interface-type data.
      * @return Pointer to TypeInterface if kind == Interface, else nullptr.

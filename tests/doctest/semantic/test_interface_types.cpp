@@ -92,6 +92,7 @@ TEST_CASE("interface_with_methods") {
     methods[0].param_count = 0;
     methods[0].return_type = type_void(g_type_ctx);
     methods[0].is_static = false;
+    methods[0].is_variadic = false;
 
     // getArea() -> float
     methods[1].name = "getArea";
@@ -100,6 +101,7 @@ TEST_CASE("interface_with_methods") {
     methods[1].param_count = 0;
     methods[1].return_type = type_float(g_type_ctx);
     methods[1].is_static = false;
+    methods[1].is_variadic = false;
 
     Type const* iface =
         type_interface(g_type_ctx, "Shape", 5, methods, 2, nullptr, 0, nullptr, 0, nullptr);

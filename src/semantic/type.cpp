@@ -595,6 +595,8 @@ Type* type_struct(TypeContext* ctx, const char* name, size_t name_length, TypeFi
     type->as.structure.type_param_count = 0;
     type->as.structure.applied_args = nullptr;
     type->as.structure.applied_arg_count = 0;
+    type->as.structure.methods = nullptr;
+    type->as.structure.method_count = 0;
     type->as.structure.implemented_interfaces = nullptr;
     type->as.structure.implemented_interface_count = 0;
 
@@ -1077,6 +1079,8 @@ Type* type_struct_generic(TypeContext* ctx, const char* name, size_t name_length
     type->as.structure.type_param_count = type_param_count;
     type->as.structure.applied_args = nullptr;
     type->as.structure.applied_arg_count = 0;
+    type->as.structure.methods = nullptr;
+    type->as.structure.method_count = 0;
     type->as.structure.implemented_interfaces = nullptr;
     type->as.structure.implemented_interface_count = 0;
 
@@ -1242,9 +1246,14 @@ bool TypeSubstitutionGraph::edges(Type* type, std::pmr::vector<Type*>& children,
         }
         case TYPE_STRUCT: {
             const auto& value = type->as.structure;
-            if (value.field_count > (1u << 20) || (value.field_count && !value.fields)) return false;
+            if (value.field_count > (1u << 20) || (value.field_count && !value.fields) ||
+                value.method_count > (1u << 20) || (value.method_count && !value.methods)) {
+                return false;
+            }
             for (size_t index = 0; index < value.field_count; ++index)
                 if (!append(value.fields[index].type)) return false;
+            for (size_t index = 0; index < value.method_count; ++index)
+                if (!append(value.methods[index].function_type)) return false;
             return parameters(value.type_params, value.type_param_count) &&
                 references(value.applied_args, value.applied_arg_count) &&
                 references(value.implemented_interfaces, value.implemented_interface_count) &&
@@ -1469,6 +1478,15 @@ Type* TypeSubstitutionGraph::resolve_impl(Type* type, size_t depth) {
                 if (!source.fields[index].type) return failure();
                 target.fields[index].type = resolve_impl(source.fields[index].type, depth + 1);
             }
+            target.methods = copy(source.methods, source.method_count);
+            if (failed_) return failure();
+            for (size_t index = 0; index < source.method_count; ++index) {
+                if (!source.methods || !source.methods[index].name ||
+                    !source.methods[index].name_length ||
+                    !source.methods[index].function_type) return failure();
+                target.methods[index].function_type =
+                    resolve_impl(source.methods[index].function_type, depth + 1);
+            }
             if (!parameters(target.type_params, source.type_params, source.type_param_count, depth) ||
                 !references(target.applied_args, source.applied_args, source.applied_arg_count, depth) ||
                 !references(target.implemented_interfaces, source.implemented_interfaces, source.implemented_interface_count, depth) ||
@@ -1527,6 +1545,15 @@ Type* TypeSubstitutionGraph::resolve_impl(Type* type, size_t depth) {
                 left[index].default_type != right[index].default_type) return false;
         return true;
     };
+    const auto same_methods = [](const TypeStructMethod* left,
+                                 const TypeStructMethod* right, size_t count) {
+        for (size_t index = 0; index < count; ++index) {
+            if (left[index].name != right[index].name ||
+                left[index].name_length != right[index].name_length ||
+                left[index].function_type != right[index].function_type) return false;
+        }
+        return true;
+    };
     bool unchanged = false;
     switch (type->kind) {
         case TYPE_TASK: unchanged = result->as.task.result_type == type->as.task.result_type; break;
@@ -1538,6 +1565,7 @@ Type* TypeSubstitutionGraph::resolve_impl(Type* type, size_t depth) {
             break;
         case TYPE_STRUCT:
             unchanged = same_references(result->as.structure.applied_args, type->as.structure.applied_args, type->as.structure.applied_arg_count) &&
+                same_methods(result->as.structure.methods, type->as.structure.methods, type->as.structure.method_count) &&
                 same_references(result->as.structure.implemented_interfaces, type->as.structure.implemented_interfaces, type->as.structure.implemented_interface_count) &&
                 same_references(result->as.structure.checked_enum_constructors, type->as.structure.checked_enum_constructors, type->as.structure.checked_enum_constructor_count) &&
                 same_parameters(result->as.structure.type_params, type->as.structure.type_params, type->as.structure.type_param_count);
@@ -1551,6 +1579,7 @@ Type* TypeSubstitutionGraph::resolve_impl(Type* type, size_t depth) {
                 same_parameters(result->as.interface_type.type_params, type->as.interface_type.type_params, type->as.interface_type.type_param_count);
             for (size_t index = 0; unchanged && index < type->as.interface_type.method_count; ++index)
                 unchanged = result->as.interface_type.methods[index].return_type == type->as.interface_type.methods[index].return_type &&
+                    result->as.interface_type.methods[index].is_variadic == type->as.interface_type.methods[index].is_variadic &&
                     same_references(result->as.interface_type.methods[index].param_types, type->as.interface_type.methods[index].param_types, type->as.interface_type.methods[index].param_count);
             for (size_t index = 0; unchanged && index < type->as.interface_type.field_count; ++index)
                 unchanged = result->as.interface_type.fields[index].type == type->as.interface_type.fields[index].type;
@@ -1974,8 +2003,19 @@ Type* type_instantiate(TypeContext* ctx, Type* generic_type, Type** type_args, s
                        : type_substitute(ctx, generic_type, subst);
     if (result && result != ctx->type_error) {
         if (is_struct && (result == generic_type || (result->flags & TYPE_FLAG_GENERIC))) {
-            result = type_struct(ctx, result->as.structure.name, result->as.structure.name_length,
-                                 result->as.structure.fields, result->as.structure.field_count);
+            TypeStruct const specialized = result->as.structure;
+            result = type_struct(ctx, specialized.name, specialized.name_length,
+                                 specialized.fields, specialized.field_count);
+            if (result && specialized.method_count > 0) {
+                if (!specialized.methods) return ctx->type_error;
+                auto* methods = static_cast<TypeStructMethod*>(arena_alloc(
+                    ctx->arena, specialized.method_count * sizeof(TypeStructMethod)));
+                if (!methods) return ctx->type_error;
+                memcpy(methods, specialized.methods,
+                       specialized.method_count * sizeof(TypeStructMethod));
+                result->as.structure.methods = methods;
+                result->as.structure.method_count = specialized.method_count;
+            }
             if (result) result->as.structure.definition_declaration = generic_type->as.structure.definition_declaration;
             if (result && generic_type->as.structure.defining_module_path &&
                 !type_struct_set_defining_module(
@@ -2160,7 +2200,7 @@ static bool terminal_constraint_satisfied(TypeContext* ctx, QualifiedTypeView ac
             if (type_struct_implements(type, constraint)) {
                 return true;
             }
-            // Fall back to structural checking (duck typing on fields)
+            // Fall back to structural matching against the type's method set.
             return type_struct_implements_interface_basic(constraint, type);
         }
 
@@ -2265,6 +2305,53 @@ bool type_struct_add_interface(TypeContext* ctx, Type* struct_type, Type* interf
     return true;
 }
 
+bool type_struct_add_method(TypeContext* ctx, Type* struct_type, const char* name,
+                            size_t name_length, Type* function_type) {
+    const Type* resolved_function = function_type ? type_resolve(function_type) : nullptr;
+    if (!ctx || !ctx->arena || !struct_type || struct_type->kind != TYPE_STRUCT ||
+        !name || name_length == 0 || !function_type ||
+        !resolved_function || resolved_function->kind != TYPE_FUNCTION) {
+        return false;
+    }
+    const auto address = reinterpret_cast<uintptr_t>(struct_type);
+    bool target_owned = false;
+    for (const ArenaBlock* block = ctx->arena->current; block; block = block->next) {
+        const auto begin = reinterpret_cast<uintptr_t>(block->memory);
+        if (address >= begin && address - begin <= block->used &&
+            sizeof(Type) <= block->used - (address - begin)) {
+            target_owned = true;
+            break;
+        }
+    }
+    if (!target_owned) return false;
+
+    TypeStruct& structure = struct_type->as.structure;
+    for (size_t index = 0; index < structure.method_count; ++index) {
+        const TypeStructMethod& existing = structure.methods[index];
+        if (existing.name_length == name_length && existing.name &&
+            memcmp(existing.name, name, name_length) == 0 &&
+            existing.function_type == function_type) {
+            return true;
+        }
+    }
+    if (structure.method_count >= SIZE_MAX / sizeof(TypeStructMethod)) return false;
+    auto* methods = static_cast<TypeStructMethod*>(arena_alloc(
+        ctx->arena, (structure.method_count + 1) * sizeof(TypeStructMethod)));
+    if (!methods) return false;
+    if (structure.method_count > 0) {
+        memcpy(methods, structure.methods,
+               structure.method_count * sizeof(TypeStructMethod));
+    }
+    auto* owned_name = static_cast<char*>(arena_alloc(ctx->arena, name_length + 1));
+    if (!owned_name) return false;
+    memcpy(owned_name, name, name_length);
+    owned_name[name_length] = '\0';
+    methods[structure.method_count] = {owned_name, name_length, function_type};
+    structure.methods = methods;
+    structure.method_count++;
+    return true;
+}
+
 static bool type_interface_inheritance_contains(const Type* candidate,
                                                 const Type* target,
                                                 std::vector<const Type*>& visited) {
@@ -2283,16 +2370,68 @@ static bool type_interface_inheritance_contains(const Type* candidate,
     return false;
 }
 
+static bool type_struct_implements_method_set(const Type* struct_type,
+                                              const Type* interface_type,
+                                              std::vector<const Type*>& visited) {
+    if (!struct_type || struct_type->kind != TYPE_STRUCT ||
+        !interface_type || interface_type->kind != TYPE_INTERFACE) return false;
+    if (std::find(visited.begin(), visited.end(), interface_type) != visited.end()) return true;
+    visited.push_back(interface_type);
+
+    const auto structure = vj::TypeView(struct_type);
+    const auto interface = vj::TypeView(interface_type);
+    for (const TypeInterfaceMethod& required : interface.interface_methods()) {
+        if (!required.name || required.name_length == 0 || !required.return_type ||
+            (required.param_count > 0 && !required.param_types)) return false;
+
+        const TypeStructMethod* implementation = nullptr;
+        for (const TypeStructMethod& candidate : structure.struct_methods()) {
+            if (!candidate.name || candidate.name_length != required.name_length ||
+                memcmp(candidate.name, required.name, required.name_length) != 0) continue;
+            // The runtime builds vtables by qualified method name, so overloads
+            // with the same name cannot select a unique implementation.
+            if (implementation) return false;
+            implementation = &candidate;
+        }
+        if (!implementation) return false;
+
+        const Type* signature_type = type_resolve(implementation->function_type);
+        const auto* signature = signature_type && signature_type->kind == TYPE_FUNCTION
+            ? &signature_type->as.function : nullptr;
+        if (!signature || signature->type_param_count != 0 ||
+            signature->is_variadic != required.is_variadic || !signature->return_type ||
+            !type_equal(signature->return_type, required.return_type)) return false;
+
+        size_t parameter_offset = 0;
+        if (signature->param_count == required.param_count + 1) {
+            const Type* receiver = signature->param_types
+                ? type_resolve(signature->param_types[0]) : nullptr;
+            if (!receiver || !vj::semantic::type_struct_same_declaration(receiver, struct_type))
+                return false;
+            const auto receiver_args = vj::TypeView(receiver).struct_applied_arguments();
+            const auto struct_args = structure.struct_applied_arguments();
+            if (receiver_args.size() != struct_args.size()) return false;
+            for (size_t index = 0; index < receiver_args.size(); ++index)
+                if (!type_equal(receiver_args[index], struct_args[index])) return false;
+            parameter_offset = 1;
+        } else if (signature->param_count != required.param_count) {
+            return false;
+        }
+        if (signature->param_count > 0 && !signature->param_types) return false;
+        for (size_t index = 0; index < required.param_count; ++index) {
+            if (!type_equal(signature->param_types[index + parameter_offset],
+                            required.param_types[index])) return false;
+        }
+    }
+
+    for (const Type* base : interface.interface_bases())
+        if (!type_struct_implements_method_set(struct_type, base, visited)) return false;
+    return true;
+}
+
 bool type_struct_implements(const Type* struct_type, const Type* interface_type) {
-    if (!struct_type || !interface_type) {
-        return false;
-    }
-    if (struct_type->kind != TYPE_STRUCT) {
-        return false;
-    }
-    if (interface_type->kind != TYPE_INTERFACE) {
-        return false;
-    }
+    if (!struct_type || struct_type->kind != TYPE_STRUCT ||
+        !interface_type || interface_type->kind != TYPE_INTERFACE) return false;
 
     // Explicit conformance also satisfies the base interfaces it inherits.
     const auto implemented_interfaces = vj::TypeView(struct_type).struct_implemented_interfaces();
@@ -2301,7 +2440,8 @@ bool type_struct_implements(const Type* struct_type, const Type* interface_type)
         if (type_interface_inheritance_contains(impl, interface_type, visited)) return true;
     }
 
-    return false;
+    std::vector<const Type*> visited;
+    return type_struct_implements_method_set(struct_type, interface_type, visited);
 }
 
 // ============================================================================
@@ -2632,12 +2772,7 @@ bool type_equal(const Type* a, const Type* b) {
     return equal_operands(qualified_type_view(a), qualified_type_view(b));
 }
 
-/**
- * @brief Check whether an explicitly registered interface applies to a struct
- *
- * Method signatures are checked by the semantic analyzer. Interface conformance
- * does not depend on the concrete struct's field layout.
- */
+/** Check structural method-set conformance, including inherited interfaces. */
 static bool type_struct_implements_interface_basic(const Type* interface_type,
                                                    const Type* struct_type) {
     if (!interface_type || !struct_type) {
@@ -2966,11 +3101,8 @@ bool type_compatible(const Type* target, const Type* source) { // NOLINT(readabi
         return true;
     }
 
-    // Interface compatibility: struct/type implements interface
-    // This is a basic structural check - full check requires semantic context
+    // Interface compatibility uses the checked method sets carried by the types.
     if (target->kind == TYPE_INTERFACE && source->kind == TYPE_STRUCT) {
-        // For basic compatibility, check if struct has all required methods/fields
-        // Full implementation checking is done in semantic_analyzer via impl blocks
         return type_struct_implements_interface_basic(target, source);
     }
 

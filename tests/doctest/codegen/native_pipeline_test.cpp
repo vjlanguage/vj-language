@@ -3411,6 +3411,18 @@ TEST_CASE("native_pipeline_runs_interface_declaration_contract") {
                                    "interface_declaration_native.out");
 }
 
+TEST_CASE("native_pipeline_runs_implicit_interface_method_set_contract") {
+    assert_program_builds_and_runs(
+        "tests/misc/testImplicitInterfaceMethodSetNativeContract.vj",
+        "implicit_interface_method_set_native.out");
+}
+
+TEST_CASE("native_pipeline_runs_imported_implicit_interface_method_set_contract") {
+    assert_program_builds_and_runs(
+        "tests/misc/testImportedImplicitInterfaceMethodSetContract.vj",
+        "imported_implicit_interface_method_set.out");
+}
+
 TEST_CASE("native_pipeline_runs_impl_declaration_contract") {
     assert_program_builds_and_runs("tests/misc/testImplDeclarationNativeContract.vj",
                                    "impl_declaration_native.out");

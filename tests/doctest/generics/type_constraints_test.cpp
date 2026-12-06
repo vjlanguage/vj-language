@@ -41,6 +41,7 @@ TEST_CASE_FIXTURE(TypeConstraintFixture, "generic_constraints_basic_constraint")
     methods[0].param_types[0] = ctx.type_any;  // Self
     methods[0].return_type = type_int(&ctx);
     methods[0].is_static = false;
+    methods[0].is_variadic = false;
 
     Type const* comparable =
         type_interface(&ctx, "Comparable", 10, methods, 1, nullptr, 0, nullptr, 0, nullptr);
@@ -236,6 +237,7 @@ TEST_CASE_FIXTURE(TypeConstraintFixture, "generic_constraints_self_constraint") 
     methods[0].param_types[0] = type_var_new(&ctx, "T");  // Parameter is generic T
     methods[0].return_type = type_bool(&ctx);
     methods[0].is_static = false;
+    methods[0].is_variadic = false;
     
     TypeParam iface_params[1];
     iface_params[0].name = "T";

@@ -501,6 +501,7 @@ private:
         const Type* concrete_type, const TypeInterfaceMethod& method) {
         const auto* function = resolve_type(implementation_type);
         if (!function || function->kind != TypeKind::TYPE_FUNCTION ||
+            function->as.function.is_variadic != method.is_variadic ||
             (function->as.function.param_count && !function->as.function.param_types) ||
             (method.param_count && !method.param_types) || !method.return_type) return false;
         const bool has_receiver = function->as.function.param_count == method.param_count + 1;

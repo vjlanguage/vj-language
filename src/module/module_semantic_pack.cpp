@@ -98,8 +98,9 @@ constexpr unsigned char kMagic[] = {'V', 'J', 'S', 'E', 'M', 'P', 'K', '1'};
 // Version 20 retains complete checked static dependency edges and generations.
 // Version 21 adds an explicit ordinal to every serialized generic parameter;
 // restored consumers must not infer parameter identity from names or source
-// declaration pointers.
-constexpr uint32_t kVersion = 21;
+// declaration pointers. Version 22 persists structural struct method sets and
+// variadic interface method requirements.
+constexpr uint32_t kVersion = 22;
 constexpr uint32_t kMaxItems = 1u << 20;
 constexpr uint64_t kFnvOffset = 1469598103934665603ULL;
 constexpr uint64_t kFnvPrime = 1099511628211ULL;
@@ -1177,6 +1178,9 @@ struct TypeGraph {
                 break;
             case TypeKind::TYPE_STRUCT:
                 for (size_t i = 0; i < type->as.structure.field_count; ++i) add(type->as.structure.fields[i].type);
+                if (type->as.structure.methods)
+                    for (size_t i = 0; i < type->as.structure.method_count; ++i)
+                        add(type->as.structure.methods[i].function_type);
                 for (size_t i = 0; i < type->as.structure.checked_enum_constructor_count; ++i)
                     add(type->as.structure.checked_enum_constructors[i]);
                 params(type->as.structure.type_params, type->as.structure.type_param_count);
@@ -1263,6 +1267,17 @@ bool write_type(Writer& out, const TypeGraph& graph, const Type* type, const VJM
                 out.string(field.name, field.name_length); out.u32(graph.get(field.type));
                 out.u8(field.is_optional); out.u8(field.is_readonly);
             }
+            if (type->as.structure.method_count > kMaxItems ||
+                (type->as.structure.method_count && !type->as.structure.methods)) return false;
+            out.u32(static_cast<uint32_t>(type->as.structure.method_count));
+            for (size_t i = 0; i < type->as.structure.method_count; ++i) {
+                const auto& method = type->as.structure.methods[i];
+                if (!method.name || !method.name_length || !method.function_type) return false;
+                const auto function_id = graph.get(method.function_type);
+                if (!function_id) return false;
+                out.string(method.name, method.name_length);
+                out.u32(function_id);
+            }
             write_type_params(out, graph, type->as.structure.type_params, type->as.structure.type_param_count);
             out.u32(static_cast<uint32_t>(type->as.structure.applied_arg_count));
             for (size_t i = 0; i < type->as.structure.applied_arg_count; ++i) out.u32(graph.get(type->as.structure.applied_args[i]));
@@ -1290,7 +1305,7 @@ bool write_type(Writer& out, const TypeGraph& graph, const Type* type, const VJM
                 const auto& method = type->as.interface_type.methods[i];
                 out.string(method.name, method.name_length); out.u32(static_cast<uint32_t>(method.param_count));
                 for (size_t j = 0; j < method.param_count; ++j) out.u32(graph.get(method.param_types[j]));
-                out.u32(graph.get(method.return_type)); out.u8(method.is_static);
+                out.u32(graph.get(method.return_type)); out.u8(method.is_static); out.u8(method.is_variadic);
             }
             out.u32(static_cast<uint32_t>(type->as.interface_type.field_count));
             for (size_t i = 0; i < type->as.interface_type.field_count; ++i) {
@@ -2458,6 +2473,12 @@ bool module_semantic_pack_load_for_entry(
                     (void)body.u8();
                     (void)body.u8();
                 }
+                count = body.u32();
+                if (!body.count(count)) break;
+                for (uint32_t i = 0; i < count; ++i) {
+                    (void)body.string();
+                    read_type_id(body);
+                }
                 skip_type_params(body);
                 count = body.u32();
                 if (!body.count(count)) break;
@@ -2484,6 +2505,7 @@ bool module_semantic_pack_load_for_entry(
                     if (!body.count(param_count)) break;
                     for (uint32_t j = 0; j < param_count; ++j) read_type_id(body);
                     read_type_id(body);
+                    (void)body.u8();
                     (void)body.u8();
                 }
                 count = body.u32();
@@ -2961,6 +2983,22 @@ bool module_semantic_pack_load_for_entry(
                     field.is_optional = body.u8();
                     field.is_readonly = body.u8();
                 }
+                uint32_t method_count = body.u32();
+                if (!body.count(method_count)) break;
+                type->as.structure.method_count = method_count;
+                type->as.structure.methods = method_count
+                    ? static_cast<TypeStructMethod*>(arena_alloc(
+                          loader->arena, sizeof(TypeStructMethod) * method_count))
+                    : nullptr;
+                if (method_count && !type->as.structure.methods) { body.ok = false; break; }
+                for (uint32_t j = 0; j < method_count; ++j) {
+                    const auto method_name = body.string();
+                    auto& method = type->as.structure.methods[j];
+                    method.name = arena_string(loader->arena, method_name);
+                    method.name_length = method_name.size();
+                    if (!method_name.empty() && !method.name) { body.ok = false; break; }
+                    method.function_type = type_ref(types, body.u32(), body);
+                }
                 type->as.structure.type_params = read_params(
                     &type->as.structure.type_param_count);
                 read_refs(&type->as.structure.applied_args,
@@ -3020,6 +3058,7 @@ bool module_semantic_pack_load_for_entry(
                     read_refs(&method.param_types, &method.param_count);
                     method.return_type = type_ref(types, body.u32(), body);
                     method.is_static = body.u8();
+                    method.is_variadic = body.u8();
                 }
                 count = body.u32();
                 if (!body.count(count)) break;

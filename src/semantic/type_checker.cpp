@@ -622,10 +622,18 @@ static Type* type_checker_build_imported_struct_type(TypeChecker* checker, VJMod
         return type_any(checker ? checker->types : nullptr);
     }
     ASTStructDecl* struct_decl = &declaration->as.struct_decl;
+    Type* method_source_type = nullptr;
+    VJModule* defining_module = module;
+    const auto declaration_matches = [&](const ASTDecl* candidate) {
+        candidate = type_checker_unwrap_export_decl(const_cast<ASTDecl*>(candidate));
+        if (!candidate || candidate->type != DECL_STRUCT ||
+            candidate->location.offset != declaration->location.offset) return false;
+        const auto& candidate_struct = candidate->as.struct_decl;
+        return candidate_struct.name_length == struct_decl->name_length &&
+            candidate_struct.name && struct_decl->name &&
+            std::memcmp(candidate_struct.name, struct_decl->name, struct_decl->name_length) == 0;
+    };
 
-    // Reuse the defining module's resolved struct Type* when available. Rebuilding
-    // from AST fails to resolve imported alias field types (jsonV.JVN) and collapses
-    // them to `any`, creating a second Request/HttpError identity.
     if (module && module->semantic_symbol_table && struct_decl->name &&
         struct_decl->name_length > 0) {
         char name_buffer[256];
@@ -634,14 +642,67 @@ static Type* type_checker_build_imported_struct_type(TypeChecker* checker, VJMod
                                     : sizeof(name_buffer) - 1;
         memcpy(name_buffer, struct_decl->name, copy_len);
         name_buffer[copy_len] = '\0';
+        const auto* imported = symbol_table_lookup(
+            static_cast<SymbolTable*>(module->semantic_symbol_table), name_buffer);
+        if (imported && imported->kind == SYMBOL_STRUCT &&
+            declaration_matches(imported->declaration) &&
+            imported->definition_owner && imported->definition_owner->semantic_symbol_table) {
+            defining_module = const_cast<VJModule*>(imported->definition_owner);
+        }
+    }
+
+    if (module && module->symbol_table && checker->module_loader && struct_decl->name &&
+        struct_decl->name_length > 0) {
+        char name_buffer[256];
+        size_t const copy_len = struct_decl->name_length < sizeof(name_buffer) - 1
+                                    ? struct_decl->name_length
+                                    : sizeof(name_buffer) - 1;
+        memcpy(name_buffer, struct_decl->name, copy_len);
+        name_buffer[copy_len] = '\0';
+        const auto* module_entry = static_cast<const VJModuleSymbol*>(
+            hashtable_get(module->symbol_table, name_buffer));
+        if (defining_module == module && module_entry && module_entry->is_type &&
+            declaration_matches(module_entry->declaration) &&
+            module_entry->origin_module_path) {
+            auto* loader = static_cast<VJModuleLoader*>(checker->module_loader);
+            VJModule* origin = module_loader_get_semantic_ready_module(
+                loader, module_entry->origin_module_path);
+            if (!origin) origin = module_loader_get_cached(loader, module_entry->origin_module_path);
+            if (origin && origin->semantic_symbol_table) {
+                const auto* canonical = symbol_table_lookup(
+                    static_cast<SymbolTable*>(origin->semantic_symbol_table), name_buffer);
+                if (canonical && canonical->kind == SYMBOL_STRUCT &&
+                    declaration_matches(canonical->declaration))
+                    defining_module = origin;
+            }
+        }
+    }
+
+    // Reuse the defining module's resolved struct Type* when available. Rebuilding
+    // from AST fails to resolve imported alias field types (jsonV.JVN) and collapses
+    // them to `any`, creating a second Request/HttpError identity.
+    if (defining_module && defining_module->semantic_symbol_table && struct_decl->name &&
+        struct_decl->name_length > 0) {
+        char name_buffer[256];
+        size_t const copy_len = struct_decl->name_length < sizeof(name_buffer) - 1
+                                    ? struct_decl->name_length
+                                    : sizeof(name_buffer) - 1;
+        memcpy(name_buffer, struct_decl->name, copy_len);
+        name_buffer[copy_len] = '\0';
         Symbol const* existing =
-            symbol_table_lookup((SymbolTable*)module->semantic_symbol_table, name_buffer);
+            symbol_table_lookup((SymbolTable*)defining_module->semantic_symbol_table, name_buffer);
         if (existing && existing->type) {
+            method_source_type = existing->type;
             // NOLINTNEXTLINE(misc-const-correctness): this helper returns mutable Type* through the checker API.
             Type* resolved = type_resolve(existing->type);
+            const bool resolved_empty_declaration = resolved &&
+                vj::TypeView(resolved).as_struct() &&
+                type_struct_field_count(resolved) == 0 &&
+                resolved->as.structure.definition_declaration == declaration;
             if (resolved && vj::TypeView(resolved).as_struct() &&
-                type_struct_field_count(resolved) > 0 &&
-                !type_checker_struct_needs_rebuild(resolved)) {
+                (resolved_empty_declaration ||
+                 (type_struct_field_count(resolved) > 0 &&
+                  !type_checker_struct_needs_rebuild(resolved)))) {
                 return vj::TypeView(existing->type).as_struct() ? existing->type : resolved;
             }
         }
@@ -665,7 +726,7 @@ static Type* type_checker_build_imported_struct_type(TypeChecker* checker, VJMod
             param_name_lengths[i] = struct_decl->type_params[i].name_length;
             param_constraints[i] = struct_decl->type_params[i].constraint
                                        ? type_checker_resolve_type_expr_from_module(
-                                             checker, module,
+                                             checker, defining_module,
                                              struct_decl->type_params[i].constraint)
                                        : nullptr;
         }
@@ -727,7 +788,7 @@ static Type* type_checker_build_imported_struct_type(TypeChecker* checker, VJMod
                     }
                 }
                 if (vj::TypeView(field_type).kind() == vj::TypeKindEnum::Any) {
-                    field_type = type_checker_resolve_type_expr_from_module(checker, module,
+                    field_type = type_checker_resolve_type_expr_from_module(checker, defining_module,
                                                                             field_expr);
                 }
                 if (!field_type || vj::TypeView(field_type).kind() == vj::TypeKindEnum::Error) {
@@ -753,7 +814,7 @@ static Type* type_checker_build_imported_struct_type(TypeChecker* checker, VJMod
             type_params[i].constraint = generic_context->param_constraints[i];
             type_params[i].default_type = struct_decl->type_params[i].default_type
                                                ? type_checker_resolve_type_expr_from_module(
-                                                     checker, module,
+                                                     checker, defining_module,
                                                      struct_decl->type_params[i].default_type)
                                                : nullptr;
         }
@@ -765,12 +826,36 @@ static Type* type_checker_build_imported_struct_type(TypeChecker* checker, VJMod
         result = type_struct(checker->types, struct_decl->name, struct_decl->name_length,
                              fields, field_count);
     }
-    const char* const owner_path = module && module->resolved_path
-        ? module->resolved_path : checker->source_path;
+    const char* const owner_path = defining_module && defining_module->resolved_path
+        ? defining_module->resolved_path : checker->source_path;
     if (!result || !type_struct_set_defining_module(checker->types, result, owner_path) ||
         !type_struct_set_declaration_offset(result, declaration->location.offset) ||
         !type_struct_set_definition_declaration(result, declaration)) {
         return type_error(checker->types);
+    }
+
+    if (!method_source_type && checker->symbols && struct_decl->name &&
+        struct_decl->name_length > 0) {
+        char name_buffer[256];
+        size_t const copy_len = struct_decl->name_length < sizeof(name_buffer) - 1
+                                    ? struct_decl->name_length
+                                    : sizeof(name_buffer) - 1;
+        memcpy(name_buffer, struct_decl->name, copy_len);
+        name_buffer[copy_len] = '\0';
+        Symbol const* existing = symbol_table_lookup(checker->symbols, name_buffer);
+        if (existing) method_source_type = existing->type;
+    }
+    Type* resolved_method_source = method_source_type
+        ? type_resolve(method_source_type) : nullptr;
+    if (resolved_method_source &&
+        type_struct_same_declaration(resolved_method_source, result)) {
+        for (const TypeStructMethod& method :
+             vj::TypeView(resolved_method_source).struct_methods()) {
+            if (!type_struct_add_method(checker->types, result, method.name,
+                                        method.name_length, method.function_type)) {
+                return type_error(checker->types);
+            }
+        }
     }
     return result;
 }
@@ -11572,7 +11657,7 @@ Type* type_checker_resolve_type(TypeChecker* checker, const char* type_name, siz
                                             type_checker_struct_needs_rebuild(resolved_sym_type));
                 if (decl && decl->type == DECL_STRUCT && needs_rebuild) {
                     Type* rebuilt = type_checker_build_imported_struct_type(
-                        checker, nullptr, decl);
+                        checker, const_cast<VJModule*>(sym->definition_owner), decl);
                     if (rebuilt) {
                         return rebuilt;
                     }

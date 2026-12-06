@@ -11,6 +11,7 @@
 #include "parser/llstar_test_helpers.h"
 #include "vj/semantic_analyzer.hpp"
 #include "vj/arena.hpp"
+#include "vj/symbol_table.hpp"
 #include "vj/type.hpp"
 
 
@@ -257,6 +258,129 @@ TEST_CASE("impl_interface_complete_impl") {
     
 }
 
+TEST_CASE("impl_interface_implicit_method_set") {
+    test_setup();
+
+    const char* source =
+        "interface Readable { func read() -> int; }\n"
+        "interface NamedReadable : Readable { func name() -> string; }\n"
+        "struct Reader {}\n"
+        "impl Reader {\n"
+        "    func read(self: Reader) -> int { return 42; }\n"
+        "    func name(self: Reader) -> string { return \"reader\"; }\n"
+        "}\n"
+        "struct MissingInheritedMethod {}\n"
+        "impl MissingInheritedMethod { func name(self: MissingInheritedMethod) -> string { return \"missing\"; } }\n";
+
+    ASTProgram* program = parse_source(source);
+    REQUIRE(program != nullptr);
+    SemanticAnalyzer* analyzer = semantic_analyzer_create(nullptr, g_type_ctx, g_arena);
+    REQUIRE(analyzer != nullptr);
+    analyzer->source_path = "implicit_interface_method_set.vj";
+
+    semantic_analyze(analyzer, program);
+    if (semantic_analyzer_error_count(analyzer) != 0) {
+        semantic_print_errors(analyzer);
+    }
+    REQUIRE(semantic_analyzer_error_count(analyzer) == 0);
+
+    Symbol const* reader = symbol_table_lookup(analyzer->symbol_table, "Reader");
+    Symbol const* readable = symbol_table_lookup(analyzer->symbol_table, "Readable");
+    Symbol const* named_readable = symbol_table_lookup(analyzer->symbol_table, "NamedReadable");
+    Symbol const* missing_inherited =
+        symbol_table_lookup(analyzer->symbol_table, "MissingInheritedMethod");
+    REQUIRE(reader != nullptr);
+    REQUIRE(readable != nullptr);
+    REQUIRE(named_readable != nullptr);
+    REQUIRE(missing_inherited != nullptr);
+    CHECK(type_struct_implements(reader->type, readable->type));
+    CHECK(type_struct_implements(reader->type, named_readable->type));
+    CHECK_FALSE(type_struct_implements(missing_inherited->type, named_readable->type));
+
+    test_teardown();
+}
+
+TEST_CASE("impl_interface_implicit_method_set_rejects_incomplete_or_mismatched_methods") {
+    test_setup();
+
+    const char* source =
+        "interface Readable { func read() -> int; func close(); }\n"
+        "struct MissingClose {}\n"
+        "impl MissingClose { func read(self: MissingClose) -> int { return 42; } }\n"
+        "struct WrongSignature {}\n"
+        "impl WrongSignature { func read(self: WrongSignature) -> string { return \"no\"; } func close(self: WrongSignature) {} }\n";
+
+    ASTProgram* program = parse_source(source);
+    REQUIRE(program != nullptr);
+    SemanticAnalyzer* analyzer = semantic_analyzer_create(nullptr, g_type_ctx, g_arena);
+    REQUIRE(analyzer != nullptr);
+    analyzer->source_path = "implicit_interface_method_set_negative.vj";
+
+    semantic_analyze(analyzer, program);
+    Symbol const* interface_symbol = symbol_table_lookup(analyzer->symbol_table, "Readable");
+    Symbol const* missing = symbol_table_lookup(analyzer->symbol_table, "MissingClose");
+    Symbol const* wrong = symbol_table_lookup(analyzer->symbol_table, "WrongSignature");
+    REQUIRE(interface_symbol != nullptr);
+    REQUIRE(missing != nullptr);
+    REQUIRE(wrong != nullptr);
+    CHECK_FALSE(type_struct_implements(missing->type, interface_symbol->type));
+    CHECK_FALSE(type_struct_implements(wrong->type, interface_symbol->type));
+
+    test_teardown();
+}
+
+TEST_CASE("impl_interface_implicit_generic_and_variadic_method_sets") {
+    test_setup();
+
+    const char* source =
+        "interface Reader<T> { func read() -> T; }\n"
+        "interface VariadicSink { func write(values: any...); }\n"
+        "interface BoxView<T> { func get() -> T; }\n"
+        "struct IntReader {}\n"
+        "impl IntReader { func read(self: IntReader) -> int { return 42; } }\n"
+        "struct GenericBox<T> { value: T }\n"
+        "impl<T> GenericBox<T> { func get(self: GenericBox<T>) -> T { return self.value; } }\n"
+        "struct FixedSink {}\n"
+        "impl FixedSink { func write(self: FixedSink, value: any) {} }\n";
+
+    ASTProgram* program = parse_source(source);
+    REQUIRE(program != nullptr);
+    SemanticAnalyzer* analyzer = semantic_analyzer_create(nullptr, g_type_ctx, g_arena);
+    REQUIRE(analyzer != nullptr);
+    analyzer->source_path = "implicit_generic_interface_method_set.vj";
+    semantic_analyze(analyzer, program);
+    if (semantic_analyzer_error_count(analyzer) != 0) semantic_print_errors(analyzer);
+    REQUIRE(semantic_analyzer_error_count(analyzer) == 0);
+
+    Symbol const* int_reader = symbol_table_lookup(analyzer->symbol_table, "IntReader");
+    Symbol const* reader = symbol_table_lookup(analyzer->symbol_table, "Reader");
+    Symbol const* generic_box = symbol_table_lookup(analyzer->symbol_table, "GenericBox");
+    Symbol const* box_view = symbol_table_lookup(analyzer->symbol_table, "BoxView");
+    Symbol const* fixed_sink = symbol_table_lookup(analyzer->symbol_table, "FixedSink");
+    Symbol const* variadic_sink = symbol_table_lookup(analyzer->symbol_table, "VariadicSink");
+    REQUIRE(int_reader != nullptr);
+    REQUIRE(reader != nullptr);
+    REQUIRE(generic_box != nullptr);
+    REQUIRE(box_view != nullptr);
+    REQUIRE(fixed_sink != nullptr);
+    REQUIRE(variadic_sink != nullptr);
+    Type* int_type = type_int(g_type_ctx);
+    Type* reader_args[] = {int_type};
+    Type* int_reader_interface = type_instantiate(g_type_ctx, reader->type, reader_args, 1);
+    CHECK(type_struct_implements(int_reader->type, int_reader_interface));
+
+    Type* box_args[] = {int_type};
+    Type* int_box = type_instantiate(g_type_ctx, generic_box->type, box_args, 1);
+    Type* box_view_args[] = {int_type};
+    Type* int_box_view = type_instantiate(g_type_ctx, box_view->type, box_view_args, 1);
+    REQUIRE(int_box != nullptr);
+    REQUIRE(int_box_view != nullptr);
+    CHECK(type_struct_implements(int_box, int_box_view));
+    CHECK_FALSE(type_struct_implements(fixed_sink->type, variadic_sink->type));
+
+    test_teardown();
+}
+
 /**
  * Test 7: Multiple interfaces implementation
  */
@@ -313,6 +437,7 @@ TEST_CASE("impl_interface_generic_interface_substitution") {
     ASTProgram* program = parse_source(source);
     REQUIRE(program != nullptr);
     SemanticAnalyzer* analyzer = semantic_analyzer_create(nullptr, g_type_ctx, g_arena);
+    analyzer->source_path = "generic_interface_substitution.vj";
     semantic_analyze(analyzer, program);
     REQUIRE(semantic_analyzer_error_count(analyzer) == 0);
     test_teardown();
@@ -330,6 +455,7 @@ TEST_CASE("impl_interface_nested_generic_signature_mismatch") {
     ASTProgram* program = parse_source(source);
     REQUIRE(program != nullptr);
     SemanticAnalyzer* analyzer = semantic_analyzer_create(nullptr, g_type_ctx, g_arena);
+    analyzer->source_path = "inherited_generic_interface.vj";
     semantic_analyze(analyzer, program);
     REQUIRE(semantic_analyzer_error_count(analyzer) >= 1);
     test_teardown();
@@ -397,6 +523,7 @@ TEST_CASE("impl_interface_inherited_generic_interface_contract") {
     ASTProgram* program = parse_source(source);
     REQUIRE(program != nullptr);
     SemanticAnalyzer* analyzer = semantic_analyzer_create(nullptr, g_type_ctx, g_arena);
+    analyzer->source_path = "inherited_generic_interface_contract.vj";
     semantic_analyze(analyzer, program);
     if (semantic_analyzer_error_count(analyzer) != 0) semantic_print_errors(analyzer);
     REQUIRE(semantic_analyzer_error_count(analyzer) == 0);

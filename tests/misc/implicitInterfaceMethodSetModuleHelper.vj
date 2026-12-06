@@ -1,0 +1,7 @@
+export struct RemoteReader {}
+
+impl RemoteReader {
+    pub func read(self: RemoteReader) -> int {
+        return 73;
+    }
+}

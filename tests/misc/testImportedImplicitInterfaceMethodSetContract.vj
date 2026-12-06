@@ -1,0 +1,11 @@
+import { RemoteReader } from "./implicitInterfaceMethodSetModuleHelper"
+
+interface Readable {
+    func read() -> int;
+}
+
+func main() -> int {
+    let reader: Readable = RemoteReader {};
+    assert(reader.read() == 73, "imported type should satisfy a local interface");
+    return 0;
+}

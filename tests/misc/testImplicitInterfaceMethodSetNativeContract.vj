@@ -1,0 +1,31 @@
+interface Readable {
+    func read() -> int;
+}
+
+interface NamedReadable : Readable {
+    func name() -> string;
+}
+
+struct Reader {}
+
+impl Reader {
+    func read(self: Reader) -> int {
+        return 42;
+    }
+
+    func name(self: Reader) -> string {
+        return "reader";
+    }
+}
+
+func readValue<T: Readable>(value: T) -> int {
+    return value.read();
+}
+
+func main() -> int {
+    let reader: NamedReadable = Reader {};
+    assert(reader.read() == 42, "implicit interface method dispatch");
+    assert(reader.name() == "reader", "inherited interface method dispatch");
+    assert(readValue(Reader {}) == 42, "implicit generic interface constraint");
+    return 0;
+}

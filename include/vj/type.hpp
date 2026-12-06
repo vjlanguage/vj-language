@@ -193,8 +193,17 @@ struct TypeStruct {
     size_t type_param_count;
     Type** applied_args;    // Concrete arguments for an instantiated generic type
     size_t applied_arg_count;
+    struct TypeStructMethod* methods; // Method set available to structural interface checks
+    size_t method_count;
     Type** implemented_interfaces;  // Interfaces this struct implements (via impl blocks)
     size_t implemented_interface_count;
+};
+
+/** A method signature attached to a struct's method set. */
+struct TypeStructMethod {
+    const char* name;
+    size_t name_length;
+    Type* function_type;
 };
 
 /**
@@ -207,6 +216,7 @@ struct TypeInterfaceMethod {
     size_t param_count;
     Type* return_type;      // Return type
     bool is_static;         // Whether this is a static method
+    bool is_variadic;       // Whether the final parameter is variadic
 };
 
 /**
@@ -751,6 +761,10 @@ bool type_satisfies_constraint(TypeContext* ctx, const Type* type, const Type* c
  * @return true on success, false on failure (e.g., allocation failed)
  */
 bool type_struct_add_interface(TypeContext* ctx, Type* struct_type, Type* interface_type);
+
+/** Add a method signature to a struct's method set. */
+bool type_struct_add_method(TypeContext* ctx, Type* struct_type, const char* name,
+                            size_t name_length, Type* function_type);
 
 /**
  * @brief Check if a struct type implements a specific interface
