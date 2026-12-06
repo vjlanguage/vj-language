@@ -2,7 +2,14 @@ import env from "std.env"
 import json from "std.json"
 import { JsonValue } from "std.jsonValue"
 import boot from "backendBoot"
-import { Action, Context, FrameworkError, Header, Next, Outcome, Request, Response, Route, Router, RouterOptions } from "backendBoot"
+import { Action, Application, Context, FrameworkError, Header, Next, Outcome, Path, Request, Response, Route, Router, RouterOptions } from "backendBoot"
+
+func mountedAt(application: Application, expected: string) -> bool {
+    match application.mountPath() {
+        Path::Pattern(value) => { return value == expected; },
+        _ => { return false; },
+    }
+}
 
 func reply(status: int, body: string) -> Response {
     return Response { status: status, body: body, headers: [], filePath: "", removeFileAfterOpen: false }
@@ -19,12 +26,13 @@ func withTrace(context: Context, label: string) -> Context {
     let incoming = Request { method: request.method, path: request.path, query: request.query, headers: headers,
         body: request.body, bodyBytes: request.bodyBytes, multipartParts: request.multipartParts,
         multipartError: request.multipartError, remoteAddress: request.remoteAddress, isSecure: request.isSecure, url: request.url,
-        rawHeaders: request.rawHeaders }
+        rawHeaders: request.rawHeaders, rawTrailers: request.rawTrailers,
+        httpVersion: request.httpVersion, httpVersionMajor: request.httpVersionMajor, httpVersionMinor: request.httpVersionMinor }
     return Context { request: incoming, baseUrl: context.baseUrl, originalUrl: context.originalUrl,
         parameters: context.parameters, application: context.application, errorCause: context.errorCause, state: context.state }
 }
 async func health(context: Context, _next: Next) -> Outcome {
-    if context.application.mountPath() != "/" { return Outcome::Respond(reply(500, "root-mount-path")); }
+    if !mountedAt(context.application, "/") { return Outcome::Respond(reply(500, "root-mount-path")); }
     return Outcome::Respond(reply(200, "health"))
 }
 async func literal(_context: Context, _next: Next) -> Outcome { return Outcome::Respond(reply(200, "literal")); }
@@ -64,7 +72,7 @@ async func restoreParent(context: Context, _next: Next) -> Outcome {
     return Outcome::Respond(reply(200, "restored"))
 }
 async func nestedApp(context: Context, next: Next) -> Outcome {
-    if context.application.name() != "nested-child" || context.application.setting("custom") != null || context.application.parentName() != "" || context.application.mountPath() != "/" {
+    if context.application.name() != "nested-child" || context.application.setting("custom") != null || context.application.parentName() != "" || !mountedAt(context.application, "/") {
         return Outcome::Respond(reply(500, "nested-app-inheritance"))
     }
     return await next(Action::Continue(withTrace(context, "nested-child|none|none|")))
@@ -82,7 +90,7 @@ async func afterNestedRouter(context: Context, _next: Next) -> Outcome {
     return Outcome::Respond(reply(200, `${trace(context)}${context.application.name()}`))
 }
 async func inspectSub(context: Context, next: Next) -> Outcome {
-    if context.application.name() != "child" || (context.application.setting("custom") ?? "") != "parent-value" || context.application.mountPath() != "/sub" || context.application.parentName() != "parent" {
+    if context.application.name() != "child" || (context.application.setting("custom") ?? "") != "parent-value" || !mountedAt(context.application, "/sub") || context.application.parentName() != "parent" {
         return Outcome::Respond(reply(500, "subapp-scope"))
     }
     return await next(Action::Continue(context))

@@ -54,6 +54,7 @@ app.get('/json', (req, res) => res.json({ value: '<snow>&' }));
 app.get('/null', (req, res) => res.send(null));
 app.get('/number', (req, res) => res.send(42));
 app.get('/boolean', (req, res) => res.send(true));
+app.get('/send-object', (req, res) => res.send({ value: '<snow>&' }));
 app.get('/jsonp', (req, res) => res.jsonp({ value: 'snow' }));
 app.get('/redirect', (req, res) => res.redirect('/snow 雪?a=1&b=%20'));
 app.get('/redirect-permanent', (req, res) => res.redirect(308, '../snow'));
@@ -63,15 +64,16 @@ app.get('/empty', (req, res) => res.sendStatus(204));
 app.get('/reset', (req, res) => res.sendStatus(205));
 app.all('/fresh', (req, res) => res.set('ETag', 'W/"manual"').type('txt').send('cached'));
 app.get('/headers', (req, res) => {
-  res.set('X-Custom', 'old');
+  res.set('X-Custom', 'old').header('X-Response-Alias', 'alias');
   const previous = res.get('x-custom');
   res.set({ 'x-custom': 'a', 'X-Remove': 'drop' }).append('X-Custom', ['b', 'c']).removeHeader('x-remove');
-  res.type('txt').send(previous + '|' + res.get('x-custom').join(', '));
+  res.type('txt').send(previous + '|' + res.get('x-custom').join(', ') + '|' + res.get('x-response-alias'));
 });
 app.get('/links', (req, res) => res.links({ next: '/next' }).links({ page: ['/page1', '/page2'] })
   .vary('Accept').vary('accept, X-View').send('links'));
 app.get('/vary-all', (req, res) => res.vary('Accept').vary('*').vary('Cookie').send('all'));
 app.get('/attachment', (req, res) => res.attachment('/folder/report.pdf').end());
+app.get('/attachment-empty', (req, res) => res.attachment().end());
 app.get('/attachment-unicode', (req, res) => res.attachment('雪.txt').end());
 app.get('/signed-cookie', (req, res) => {
   req.secret = 'secret';
@@ -79,6 +81,7 @@ app.get('/signed-cookie', (req, res) => {
 });
 app.get('/cookies', (req, res) => res.cookie('session', 'snow 雪', options).cookie('prefs', { dark: true })
   .clearCookie('session', options).send('cookies'));
+app.get('/clear-cookie-default', (req, res) => res.clearCookie('session').send('cleared'));
 app.get('/format', (req, res) => res.format({ txt: () => res.send('plain'), json: () => res.json({ chosen: 'json' }) }));
 app.get('/format-default', (req, res) => res.format({ txt: () => res.send('plain'),
   default: () => res.status(202).send('default') }));
@@ -88,10 +91,10 @@ app.get('/invalid-header', (req, res) => res.set('X-Test', 'a\nb').end());
 app.use((error, req, res, next) => res.status(error.status || 500).type('txt').send('rejected'));
 
 const fields = ['content-type', 'content-length', 'location', 'content-disposition', 'vary', 'set-cookie',
-  'link', 'x-custom', 'x-remove', 'x-content-type-options', 'etag'];
+  'link', 'x-custom', 'x-remove', 'x-response-alias', 'x-content-type-options', 'etag'];
 const textTag='"9-'+require('node:crypto').createHash('sha1').update('hello 雪').digest('base64').slice(0,27)+'"';
 const cases = [
-  ['/numeric-keys'],
+  ['/numeric-keys'], ['/send-object'],
   ['/jsonp-disabled?callback=run'], ['/jsonp-named?cb=run'], ['/jsonp-named?callback=run'],
   ['/replacer'], ['/replacer/child'], ['/fields'], ['/omitted'],
   ['/tagged/text'], ['/tagged/text',{},'HEAD'], ['/tagged/text',{'if-none-match':'W/'+textTag}],
@@ -104,7 +107,7 @@ const cases = [
   ['/fresh'], ['/fresh', { 'if-none-match': '"manual"' }], ['/fresh', { 'if-none-match': 'W/"manual"' }, 'HEAD'],
   ['/fresh', { 'if-none-match': 'W/"manual"', 'cache-control': 'no-cache' }],
   ['/fresh', { 'if-none-match': 'W/"manual"' }, 'POST'],
-  ['/headers'], ['/links'], ['/vary-all'], ['/attachment'], ['/attachment-unicode'], ['/cookies'], ['/signed-cookie'],
+  ['/headers'], ['/links'], ['/vary-all'], ['/attachment'], ['/attachment-empty'], ['/attachment-unicode'], ['/cookies'], ['/clear-cookie-default'], ['/signed-cookie'],
   ['/format'], ['/format', { accept: 'application/json' }], ['/format', { accept: 'application/json;q=0.9, text/plain;q=0.1' }],
   ['/format', { accept: 'image/png' }], ['/format-default', { accept: 'image/png' }],
   ['/invalid-code'], ['/invalid-header'],

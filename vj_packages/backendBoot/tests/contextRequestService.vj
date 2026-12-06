@@ -1,4 +1,4 @@
-import { Action, Context, Next, Outcome, ParameterLookup, ParameterValue, Path, RouteLookup, Body, createApp } from "backendBoot"
+import { Action, Context, HeaderValues, Next, Outcome, ParameterLookup, ParameterValue, Path, RouteLookup, Body, createApp } from "backendBoot"
 import requests from "backendBoot/contextRequest"
 import { response } from "backendBoot/response"
 import body from "backendBoot/body"
@@ -7,6 +7,7 @@ import json from "std.json"
 import { JsonField, JsonValue } from "std.jsonValue"
 import { QueryParameter } from "std.url"
 import { Response, ServerConfig } from "std.http"
+import { ContentMatch } from "backendBoot/request"
 
 func text(value: string?) -> JsonValue {
     if value == null { return JsonValue::Null; }
@@ -17,6 +18,24 @@ func list(values: [string]) -> JsonValue {
     mut items: [JsonValue] = []
     for item in values { items.append(text(item)); }
     return JsonValue::Array(items)
+}
+
+func contentMatch(value: ContentMatch) -> JsonValue {
+    match value {
+        ContentMatch::NoBody => { return JsonValue::Null; },
+        ContentMatch::Mismatch => { return JsonValue::Bool(false); },
+        ContentMatch::Matched(mediaType) => { return JsonValue::String(mediaType); },
+    }
+}
+
+func distinctHeaders(values: [HeaderValues]) -> JsonValue {
+    mut fields: [JsonField] = []
+    for header in values {
+        mut items: [JsonValue] = []
+        for value in header.values { items.append(JsonValue::String(value)); }
+        fields.append(field(header.name, JsonValue::Array(items)))
+    }
+    return JsonValue::Object(fields)
 }
 
 func field(key: string, value: JsonValue) -> JsonField { return JsonField { key: key, value: value }; }
@@ -68,6 +87,9 @@ async func probe(context: Context, next: Next) -> Outcome {
         field("baseUrl", text(request.baseUrl())),
         field("originalUrl", text(request.originalUrl())),
         field("method", text(request.method())),
+        field("httpVersion", text(request.httpVersion())),
+        field("httpVersionMajor", JsonValue::Integer(request.httpVersionMajor())),
+        field("httpVersionMinor", JsonValue::Integer(request.httpVersionMinor())),
         field("parameter", id),
         field("body", parsedBody),
         field("query", JsonValue::Array(query)),
@@ -80,9 +102,22 @@ async func probe(context: Context, next: Next) -> Outcome {
         field("ips", list(request.ips())),
         field("subdomains", list(request.subdomains())),
         field("xhr", JsonValue::Bool(request.xhr())),
+        field("isSingle", contentMatch(request.is("json"))),
         field("accept", text(request.accepts(["html", "json"]))),
+        field("acceptSingle", text(request.accepts("html"))),
+        field("acceptedTypes", list(request.accepts())),
+        field("acceptCharsetSingle", text(request.acceptsCharsets("utf-8"))),
+        field("acceptedCharsets", list(request.acceptsCharsets())),
+        field("acceptEncodingSingle", text(request.acceptsEncodings("gzip"))),
+        field("acceptedEncodings", list(request.acceptsEncodings())),
+        field("acceptLanguageSingle", text(request.acceptsLanguages("en"))),
+        field("acceptedLanguages", list(request.acceptsLanguages())),
         field("header", text(request.get("X-Probe"))),
         field("rawHeaders", list(request.rawHeaders())),
+        field("headersDistinct", distinctHeaders(request.headersDistinct())),
+        field("trailers", request.trailers()),
+        field("trailersDistinct", request.trailersDistinct()),
+        field("rawTrailers", list(request.rawTrailers())),
     ]))
     return Outcome::Respond(Response { status: 200, headers: [], body: report, filePath: "", removeFileAfterOpen: false })
 }

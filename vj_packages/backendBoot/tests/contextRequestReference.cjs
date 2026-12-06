@@ -17,6 +17,9 @@ function probe(req, res) {
         baseUrl: req.baseUrl,
         originalUrl: req.originalUrl,
         method: req.method,
+        httpVersion: req.httpVersion,
+        httpVersionMajor: req.httpVersionMajor,
+        httpVersionMinor: req.httpVersionMinor,
         parameter: req.params.id ?? null,
         body: req.body ?? null,
         query: req.app.get('query parser') === 'extended' ? Object.entries(require('node:querystring').parse(req.originalUrl.split('?')[1] || '')).flatMap(([name,value])=>Array.isArray(value)?value.map(part=>[name,part]):[[name,value]]) : query,
@@ -29,13 +32,34 @@ function probe(req, res) {
         ips: req.ips,
         subdomains: req.subdomains,
         xhr: req.xhr,
+        isSingle: req.is('json') ?? null,
         accept: req.accepts(['html', 'json']) || null,
+        acceptSingle: req.accepts('html') || null,
+        acceptedTypes: req.accepts(),
+        acceptCharsetSingle: req.acceptsCharsets('utf-8') || null,
+        acceptedCharsets: req.acceptsCharsets(),
+        acceptEncodingSingle: req.acceptsEncodings('gzip') || null,
+        acceptedEncodings: req.acceptsEncodings(),
+        acceptLanguageSingle: req.acceptsLanguages('en') || null,
+        acceptedLanguages: req.acceptsLanguages(),
         header: req.get('X-Probe') ?? null,
-        rawHeaders: req.rawHeaders
+        rawHeaders: req.rawHeaders,
+        headersDistinct: req.headersDistinct,
+        trailers: req.trailers,
+        trailersDistinct: req.trailersDistinct,
+        rawTrailers: req.rawTrailers
     });
 }
 
 const app = express().disable('x-powered-by').set('owner', 'root');
+app.use((req, res, next) => {
+    if (req.headers['transfer-encoding'] === 'chunked') {
+        req.resume();
+        req.on('end', next);
+    } else {
+        next();
+    }
+});
 app.get('/', probe);
 const trustTrue = express().set('owner', 'trustTrue').enable('trust proxy').set('subdomain offset', 1).disable('query parser');
 const inherited = express().set('owner', 'inherited');

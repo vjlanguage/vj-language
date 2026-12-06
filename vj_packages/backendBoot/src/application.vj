@@ -3,21 +3,44 @@ import routes from "./routes"
 import dispatch from "./dispatch"
 import matcher from "./matcher"
 import strings from "std.string"
-import json from "std.json"
+import jsonRuntime from "std.json"
 import { JsonValue } from "std.jsonValue"
 import views from "./views"
+import body from "./body"
+import files from "./files"
 import { ViewEngine } from "./types"
+import { JsonReviver, ParserKind, ParserOptions, Reviver, RevivedValue, TypePredicate, TypeSelector, Verify, VerifyCharset } from "./body"
+import { Dotfiles, FileOptions, FileTransferHandler, FileTransferResult, StaticHeaders, StaticOptions, TransferCallback } from "./files"
 import { TrustProxy, QueryParser, ValueQueryParser } from "./requestTypes"
 import proxy from "./proxy"
 import { JsonReplacer, JsonTransformFunction } from "./jsonTransform"
 import { Action, Application, Context, DispatchNext, EtagEncoding, EtagFunction, EtagFunctionWithEncoding, EtagLookup, ErrorMiddleware, Handler, HandlerGroup, HandlerRegistration, Layer, MethodHandler, Middleware, Next, Outcome, ParameterHandler, ParameterMiddleware, ParentApplication, Path, RouteInfo, RouteMethods, RouteRegistration, RouteState, RouterOptions, RouterState, SettingValue } from "./types"
 export { Request, Response, Header, Server, ServerAddress, ServerConfig, ShutdownResult } from "std.http"
-export { Action, Application, Body, Context, ErrorCause, ErrorMiddleware, FrameworkError, HandlerGroup, Middleware, Next, Outcome, ParameterLookup, ParameterMiddleware, ParameterValue, ParentApplication, Path, PathParameter, RequestState, RouteHandler, RouteInfo, RouteLookup, RouteMethods, RouterOptions, RouterState } from "./types"
+export { Action, Application, Body, Context, ErrorCause, ErrorMiddleware, FrameworkError, HandlerGroup, HeaderValues, Middleware, Next, Outcome, ParameterLookup, ParameterMiddleware, ParameterValue, ParentApplication, Path, PathParameter, RequestState, RouteHandler, RouteInfo, RouteLookup, RouteMethods, RouterOptions, RouterState } from "./types"
 export { ViewEngine } from "./viewTypes"
 export { JsonReplacer, JsonTransform, JsonTransformFunction } from "./jsonTransform"
 export { EtagEncoding, EtagFunction, EtagFunctionWithEncoding, EtagLookup } from "./types"
 export { ValueQueryParser } from "./requestTypes"
+export { JsonReviver, ParserKind, ParserOptions, Reviver, RevivedValue, TypePredicate, TypeSelector, Verify, VerifyCharset } from "./body"
+export { Dotfiles, FileOptions, FileTransferHandler, FileTransferResult, StaticHeaders, StaticOptions, TransferCallback } from "./files"
 export { parameter, parameterValue, removeParameter, setParameter } from "./matcher"
+
+func parserWithKind(kind: ParserKind, options: ParserOptions) -> Middleware {
+    mut configured = options
+    configured.kind = kind
+    return body.parser(configured)
+}
+
+export func json() -> Middleware { return body.jsonParser(); }
+export func json(options: ParserOptions) -> Middleware { return parserWithKind(ParserKind::Json, options); }
+export func raw() -> Middleware { return body.rawParser(); }
+export func raw(options: ParserOptions) -> Middleware { return parserWithKind(ParserKind::Raw, options); }
+export func text() -> Middleware { return body.textParser(); }
+export func text(options: ParserOptions) -> Middleware { return parserWithKind(ParserKind::Text, options); }
+export func urlencoded() -> Middleware { return body.urlencodedParser(); }
+export func urlencoded(options: ParserOptions) -> Middleware { return parserWithKind(ParserKind::Form, options); }
+export func staticFiles(root: string) -> Middleware { return files.serveStatic(root, files.staticOptions()); }
+export func staticFiles(root: string, options: StaticOptions) -> Middleware { return files.serveStatic(root, options); }
 
 func resolvedHandler(registration: HandlerRegistration, parentIsApplication: bool) -> Handler {
     match registration {
@@ -69,12 +92,40 @@ impl Route {
         return self
     }
     func get(handler: Middleware) -> Route { return self.on("GET", handler); }
+    func delete(handler: Middleware) -> Route { return self.on("DELETE", handler); }
     func post(handler: Middleware) -> Route { return self.on("POST", handler); }
     func put(handler: Middleware) -> Route { return self.on("PUT", handler); }
     func patch(handler: Middleware) -> Route { return self.on("PATCH", handler); }
     func head(handler: Middleware) -> Route { return self.on("HEAD", handler); }
     func options(handler: Middleware) -> Route { return self.on("OPTIONS", handler); }
     func query(handler: Middleware) -> Route { return self.on("QUERY", handler); }
+    func acl(handler: Middleware) -> Route { return self.on("ACL", handler); }
+    func bind(handler: Middleware) -> Route { return self.on("BIND", handler); }
+    func checkout(handler: Middleware) -> Route { return self.on("CHECKOUT", handler); }
+    func connect(handler: Middleware) -> Route { return self.on("CONNECT", handler); }
+    func copy(handler: Middleware) -> Route { return self.on("COPY", handler); }
+    func link(handler: Middleware) -> Route { return self.on("LINK", handler); }
+    func lock(handler: Middleware) -> Route { return self.on("LOCK", handler); }
+    func mSearch(handler: Middleware) -> Route { return self.on("M-SEARCH", handler); }
+    func merge(handler: Middleware) -> Route { return self.on("MERGE", handler); }
+    func mkActivity(handler: Middleware) -> Route { return self.on("MKACTIVITY", handler); }
+    func mkCalendar(handler: Middleware) -> Route { return self.on("MKCALENDAR", handler); }
+    func mkCol(handler: Middleware) -> Route { return self.on("MKCOL", handler); }
+    func move(handler: Middleware) -> Route { return self.on("MOVE", handler); }
+    func notify(handler: Middleware) -> Route { return self.on("NOTIFY", handler); }
+    func propfind(handler: Middleware) -> Route { return self.on("PROPFIND", handler); }
+    func proppatch(handler: Middleware) -> Route { return self.on("PROPPATCH", handler); }
+    func purge(handler: Middleware) -> Route { return self.on("PURGE", handler); }
+    func rebind(handler: Middleware) -> Route { return self.on("REBIND", handler); }
+    func report(handler: Middleware) -> Route { return self.on("REPORT", handler); }
+    func search(handler: Middleware) -> Route { return self.on("SEARCH", handler); }
+    func source(handler: Middleware) -> Route { return self.on("SOURCE", handler); }
+    func subscribe(handler: Middleware) -> Route { return self.on("SUBSCRIBE", handler); }
+    func trace(handler: Middleware) -> Route { return self.on("TRACE", handler); }
+    func unbind(handler: Middleware) -> Route { return self.on("UNBIND", handler); }
+    func unlink(handler: Middleware) -> Route { return self.on("UNLINK", handler); }
+    func unlock(handler: Middleware) -> Route { return self.on("UNLOCK", handler); }
+    func unsubscribe(handler: Middleware) -> Route { return self.on("UNSUBSCRIBE", handler); }
     func all(handler: Middleware) -> Route { return self.on("*", handler); }
     func onError(handler: ErrorMiddleware) -> Route {
         self.state.add(MethodHandler { method: "*", handler: Handler::Error(handler), registersMethod: false })
@@ -133,6 +184,7 @@ impl Router {
         return self
     }
     func get(path: string, handler: Middleware) -> Router { return self.on("GET", path, handler); }
+    func delete(path: string, handler: Middleware) -> Router { return self.on("DELETE", path, handler); }
     func get(name: string) -> JsonValue? { return self.state.application.settingValue(name); }
     func post(path: string, handler: Middleware) -> Router { return self.on("POST", path, handler); }
     func put(path: string, handler: Middleware) -> Router { return self.on("PUT", path, handler); }
@@ -140,6 +192,33 @@ impl Router {
     func head(path: string, handler: Middleware) -> Router { return self.on("HEAD", path, handler); }
     func options(path: string, handler: Middleware) -> Router { return self.on("OPTIONS", path, handler); }
     func query(path: string, handler: Middleware) -> Router { return self.on("QUERY", path, handler); }
+    func acl(path: string, handler: Middleware) -> Router { return self.on("ACL", path, handler); }
+    func bind(path: string, handler: Middleware) -> Router { return self.on("BIND", path, handler); }
+    func checkout(path: string, handler: Middleware) -> Router { return self.on("CHECKOUT", path, handler); }
+    func connect(path: string, handler: Middleware) -> Router { return self.on("CONNECT", path, handler); }
+    func copy(path: string, handler: Middleware) -> Router { return self.on("COPY", path, handler); }
+    func link(path: string, handler: Middleware) -> Router { return self.on("LINK", path, handler); }
+    func lock(path: string, handler: Middleware) -> Router { return self.on("LOCK", path, handler); }
+    func mSearch(path: string, handler: Middleware) -> Router { return self.on("M-SEARCH", path, handler); }
+    func merge(path: string, handler: Middleware) -> Router { return self.on("MERGE", path, handler); }
+    func mkActivity(path: string, handler: Middleware) -> Router { return self.on("MKACTIVITY", path, handler); }
+    func mkCalendar(path: string, handler: Middleware) -> Router { return self.on("MKCALENDAR", path, handler); }
+    func mkCol(path: string, handler: Middleware) -> Router { return self.on("MKCOL", path, handler); }
+    func move(path: string, handler: Middleware) -> Router { return self.on("MOVE", path, handler); }
+    func notify(path: string, handler: Middleware) -> Router { return self.on("NOTIFY", path, handler); }
+    func propfind(path: string, handler: Middleware) -> Router { return self.on("PROPFIND", path, handler); }
+    func proppatch(path: string, handler: Middleware) -> Router { return self.on("PROPPATCH", path, handler); }
+    func purge(path: string, handler: Middleware) -> Router { return self.on("PURGE", path, handler); }
+    func rebind(path: string, handler: Middleware) -> Router { return self.on("REBIND", path, handler); }
+    func report(path: string, handler: Middleware) -> Router { return self.on("REPORT", path, handler); }
+    func search(path: string, handler: Middleware) -> Router { return self.on("SEARCH", path, handler); }
+    func source(path: string, handler: Middleware) -> Router { return self.on("SOURCE", path, handler); }
+    func subscribe(path: string, handler: Middleware) -> Router { return self.on("SUBSCRIBE", path, handler); }
+    func trace(path: string, handler: Middleware) -> Router { return self.on("TRACE", path, handler); }
+    func unbind(path: string, handler: Middleware) -> Router { return self.on("UNBIND", path, handler); }
+    func unlink(path: string, handler: Middleware) -> Router { return self.on("UNLINK", path, handler); }
+    func unlock(path: string, handler: Middleware) -> Router { return self.on("UNLOCK", path, handler); }
+    func unsubscribe(path: string, handler: Middleware) -> Router { return self.on("UNSUBSCRIBE", path, handler); }
     func all(path: string, handler: Middleware) -> Router { return self.on("*", path, handler); }
     func at(path: string, handler: Middleware) -> Router {
         return self.atPath(Path::Pattern(path), handler)
@@ -167,6 +246,17 @@ impl Router {
         }
         return self
     }
+    func use(handler: Middleware) -> Router { return self.at("/", handler); }
+    func use(child: Router) -> Router { return self.mount("/", child); }
+    func use(handlers: HandlerGroup) -> Router { return self.atGroup(Path::Pattern("/"), handlers); }
+    func use(path: string, handler: Middleware) -> Router { return self.at(path, handler); }
+    func use(path: string, child: Router) -> Router { return self.mount(path, child); }
+    func use(path: string, handlers: HandlerGroup) -> Router {
+        return self.atGroup(Path::Pattern(path), handlers)
+    }
+    func use(path: Path, handler: Middleware) -> Router { return self.atPath(path, handler); }
+    func use(path: Path, child: Router) -> Router { return self.mountPath(path, child); }
+    func use(path: Path, handlers: HandlerGroup) -> Router { return self.atGroup(path, handlers); }
     func useMiddleware(handler: Middleware) -> Router { return self.at("/", handler); }
     func atError(path: string, handler: ErrorMiddleware) -> Router {
         return self.atGroup(Path::Pattern(path), HandlerGroup::Error(handler))
@@ -198,6 +288,7 @@ impl Router {
     }
     func parent() -> ParentApplication { return self.state.application.parent(); }
     func path() -> string { return self.state.application.path(); }
+    func mountPath() -> Path { return self.state.application.mountPath(); }
     func mountTarget() -> Path { return self.state.application.mountTarget(); }
     func asHandler() -> HandlerGroup { return HandlerGroup::Mount(self.state); }
     func param(name: string, handler: ParameterMiddleware) -> Router {
@@ -205,6 +296,9 @@ impl Router {
         let _ = self.state.options()
         self.state.addParameterHandler(ParameterHandler { name: name, run: handler })
         return self
+    }
+    func param(names: [string], handler: ParameterMiddleware) -> Router {
+        return self.params(names, handler)
     }
     func params(names: [string], handler: ParameterMiddleware) -> Router {
         for name in names { let _ = self.param(name, handler); }
@@ -232,7 +326,7 @@ impl Router {
                 },
                 _ => {},
             }
-            if !valid { throw "Unknown value for " + name + " setting: " + json.stringifyValue(value); }
+            if !valid { throw "Unknown value for " + name + " setting: " + jsonRuntime.stringifyValue(value); }
         }
         if name == "trust proxy" {
             let trust: TrustProxy = match value {
@@ -254,7 +348,7 @@ impl Router {
                         match field {
                             JsonValue::String(key) => { names.append(key); },
                             JsonValue::Integer(key) => { names.append(`${key}`); },
-                            JsonValue::Float(key) => { names.append(json.stringifyValue(JsonValue::Float(key))); },
+                            JsonValue::Float(key) => { names.append(jsonRuntime.stringifyValue(JsonValue::Float(key))); },
                             _ => {},
                         }
                     }
@@ -302,9 +396,11 @@ impl Router {
         return self
     }
     func render(name: string, locals: JsonValue) -> Task<string> { return views.render(self.state.application, name, locals); }
+    func render(name: string) -> Task<string> { return self.render(name, JsonValue::Object([])); }
     func clearViewCache() -> Router { self.state.application.clearViews(); return self; }
     func handle(request: Request) -> Task<Response> { return dispatch.handle(self.state, request); }
     func listenOn(config: ServerConfig) -> Task<Server> { return dispatch.listen(self.state, config); }
+    func listen(config: ServerConfig) -> Task<Server> { return self.listenOn(config); }
     func listen(port: int) -> Task<Server> {
         return self.listenOn(ServerConfig { host: "0.0.0.0", port: port, maxRequestBodyBytes: 1048576 })
     }

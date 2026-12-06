@@ -32,10 +32,10 @@ async function errorKind(app, name) {
   }
   throw Error('Unexpected successful view render');
 }
-function requestChild(app) {
+function requestChild(app, path = '/child') {
   return new Promise((resolve, reject) => {
     const server = app.listen(0, '127.0.0.1', () => {
-      http.get({ host: '127.0.0.1', port: server.address().port, path: '/child' }, res => {
+      http.get({ host: '127.0.0.1', port: server.address().port, path }, res => {
         let text = '';
         res.on('data', part => { text += part; });
         res.on('end', () => server.close(() => resolve(text)));
@@ -81,7 +81,9 @@ async function main() {
   const app = express();
   app.set('views', root).set('view engine', 'txt').engine('txt', engine);
   Object.assign(app.locals, { common: 'application', appOnly: 1 });
-  for (const name of ['hello', 'hello.txt', 'nested', root + '/hello.txt']) {
+  result.push(await render(app, 'hello', { common: 'explicit' }));
+  result.push(await render(app, 'hello'));
+  for (const name of ['hello.txt', 'nested', root + '/hello.txt']) {
     result.push(await render(app, name, { common: 'explicit' }));
   }
   const child = express().set('views', root);
@@ -89,8 +91,13 @@ async function main() {
     Object.assign(res.locals, { common: 'request', requestOnly: true });
     res.render('hello', { common: 'explicit', explicitOnly: 2 });
   });
+  child.get('/default', (_req, res) => {
+    Object.assign(res.locals, { common: 'request', requestOnly: true });
+    res.render('hello');
+  });
   app.use('/child', child);
   result.push(await requestChild(app));
+  result.push(await requestChild(app, '/child/default'));
 
   const cached = express().set('views', root).set('view engine', 'txt').enable('view cache').engine('txt', engine);
   result.push(await render(cached, 'hello'));

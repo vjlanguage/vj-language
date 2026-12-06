@@ -1,7 +1,7 @@
 import boot from "backendBoot"
 import body from "backendBoot/body"
-import { JsonReviver, ParserKind, RevivedValue, TypeSelector, VerifyCharset } from "backendBoot/body"
-import { Body, Context, FrameworkError, Next, Outcome, Response } from "backendBoot"
+import { JsonReviver, ParserKind, ParserOptions, RevivedValue, TypeSelector, VerifyCharset } from "backendBoot/body"
+import { Body, Context, FrameworkError, Middleware, Next, Outcome, Response } from "backendBoot"
 import { JsonField, JsonValue } from "std.jsonValue"
 import json from "std.json"
 import bytes from "std.bytes"
@@ -55,8 +55,17 @@ async func traceReviver(context: Context, next: Next) -> Outcome {
         }
         return RevivedValue::Keep(item)
     })
-    let middleware = body.parser(options)
+    let middleware = configuredParser(options)
     return await middleware(context, next)
+}
+
+func configuredParser(options: ParserOptions) -> Middleware {
+    match options.kind {
+        ParserKind::Json => { return boot.json(options); },
+        ParserKind::Text => { return boot.text(options); },
+        ParserKind::Raw => { return boot.raw(options); },
+        ParserKind::Form => { return boot.urlencoded(options); },
+    }
 }
 async func jsonShape(context: Context, _next: Next) -> Outcome {
     match context.state.readBody() {
@@ -114,27 +123,27 @@ async func main() -> int {
     revised.reviver = JsonReviver::Apply(revise)
     mut removed = body.options(ParserKind::Json)
     removed.reviver = JsonReviver::Apply(removeRoot)
-    let _ = app.mount("/json-shape", boot.createRouter().useMiddleware(body.jsonParser()).all("/", jsonShape))
+    let _ = app.mount("/json-shape", boot.createRouter().useMiddleware(boot.json()).all("/", jsonShape))
     let _ = app.mount("/trace-reviver", boot.createRouter().useMiddleware(traceReviver).all("/", echo))
-    let _ = app.mount("/json", boot.createRouter().useMiddleware(body.jsonParser()).all("/", echo))
-    let _ = app.mount("/text", boot.createRouter().useMiddleware(body.textParser()).all("/", echo))
-    let _ = app.mount("/raw", boot.createRouter().useMiddleware(body.rawParser()).all("/", echo))
-    let _ = app.mount("/form", boot.createRouter().useMiddleware(body.urlencodedParser()).all("/", echo))
-    let _ = app.mount("/small", boot.createRouter().useMiddleware(body.parser(small)).all("/", echo))
-    let _ = app.mount("/loose", boot.createRouter().useMiddleware(body.parser(loose)).all("/", echo))
-    let _ = app.mount("/limited-form", boot.createRouter().useMiddleware(body.parser(limitedForm)).all("/", echo))
-    let _ = app.mount("/verified", boot.createRouter().useMiddleware(body.parser(verified)).all("/", echo))
-    let _ = app.mount("/verify-bytes", boot.createRouter().useMiddleware(body.parser(verifyBytes)).all("/", echo))
-    let _ = app.mount("/verify-status", boot.createRouter().useMiddleware(body.parser(verifyStatus)).all("/", echo))
-    let _ = app.mount("/no-inflate", boot.createRouter().useMiddleware(body.parser(noInflate)).all("/", echo))
-    let _ = app.mount("/extended", boot.createRouter().useMiddleware(body.parser(extended)).all("/", echo))
-    let _ = app.mount("/shallow", boot.createRouter().useMiddleware(body.parser(shallow)).all("/", echo))
-    let _ = app.mount("/latin-text", boot.createRouter().useMiddleware(body.parser(latinText)).all("/", echo))
-    let _ = app.mount("/latin-form", boot.createRouter().useMiddleware(body.parser(latinForm)).all("/", echo))
-    let _ = app.mount("/custom", boot.createRouter().useMiddleware(body.parser(customType)).all("/", echo))
-    let _ = app.mount("/predicate", boot.createRouter().useMiddleware(body.parser(predicates)).all("/", echo))
-    let _ = app.mount("/revived", boot.createRouter().useMiddleware(body.parser(revised)).all("/", echo))
-    let _ = app.mount("/removed", boot.createRouter().useMiddleware(body.parser(removed)).useMiddleware(body.jsonParser()).all("/", echo))
+    let _ = app.mount("/json", boot.createRouter().useMiddleware(boot.json()).all("/", echo))
+    let _ = app.mount("/text", boot.createRouter().useMiddleware(boot.text()).all("/", echo))
+    let _ = app.mount("/raw", boot.createRouter().useMiddleware(boot.raw()).all("/", echo))
+    let _ = app.mount("/form", boot.createRouter().useMiddleware(boot.urlencoded()).all("/", echo))
+    let _ = app.mount("/small", boot.createRouter().useMiddleware(boot.json(small)).all("/", echo))
+    let _ = app.mount("/loose", boot.createRouter().useMiddleware(configuredParser(loose)).all("/", echo))
+    let _ = app.mount("/limited-form", boot.createRouter().useMiddleware(configuredParser(limitedForm)).all("/", echo))
+    let _ = app.mount("/verified", boot.createRouter().useMiddleware(configuredParser(verified)).all("/", echo))
+    let _ = app.mount("/verify-bytes", boot.createRouter().useMiddleware(configuredParser(verifyBytes)).all("/", echo))
+    let _ = app.mount("/verify-status", boot.createRouter().useMiddleware(configuredParser(verifyStatus)).all("/", echo))
+    let _ = app.mount("/no-inflate", boot.createRouter().useMiddleware(boot.raw(noInflate)).all("/", echo))
+    let _ = app.mount("/extended", boot.createRouter().useMiddleware(boot.urlencoded(extended)).all("/", echo))
+    let _ = app.mount("/shallow", boot.createRouter().useMiddleware(configuredParser(shallow)).all("/", echo))
+    let _ = app.mount("/latin-text", boot.createRouter().useMiddleware(boot.text(latinText)).all("/", echo))
+    let _ = app.mount("/latin-form", boot.createRouter().useMiddleware(boot.urlencoded(latinForm)).all("/", echo))
+    let _ = app.mount("/custom", boot.createRouter().useMiddleware(configuredParser(customType)).all("/", echo))
+    let _ = app.mount("/predicate", boot.createRouter().useMiddleware(configuredParser(predicates)).all("/", echo))
+    let _ = app.mount("/revived", boot.createRouter().useMiddleware(configuredParser(revised)).all("/", echo))
+    let _ = app.mount("/removed", boot.createRouter().useMiddleware(configuredParser(removed)).useMiddleware(boot.json()).all("/", echo))
     let _ = app.useError(failed)
     let port = match json.parseValue(env.get("VJ_ROUTE_TEST_PORT")) { JsonValue::Integer(value) => value, _ => 0 }
     let server = await app.listen(port)

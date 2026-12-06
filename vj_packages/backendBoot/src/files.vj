@@ -286,6 +286,32 @@ export func download(draft: ResponseDraft, path: string, name: string, options: 
     return sendSelectedFile(draft, location, options, selected)
 }
 
+impl ResponseDraft {
+    func sendFile(path: string) -> Outcome {
+        return sendFile(self, path, fileOptions())
+    }
+
+    func sendFile(path: string, options: FileOptions) -> Outcome {
+        return sendFile(self, path, options)
+    }
+
+    func download(path: string) -> Outcome {
+        return download(self, path, filename(path), fileOptions())
+    }
+
+    func download(path: string, options: FileOptions) -> Outcome {
+        return download(self, path, filename(path), options)
+    }
+
+    func download(path: string, name: string) -> Outcome {
+        return download(self, path, name, fileOptions())
+    }
+
+    func download(path: string, name: string, options: FileOptions) -> Outcome {
+        return download(self, path, name, options)
+    }
+}
+
 export async func sendFileLive(draft: ResponseDraft, path: string, options: FileOptions, callback: TransferCallback) -> Outcome {
     let handle = draft.context.state.responseHandle
     if handle != null { return await transferLive(draft, handle, path, "", options, false, callback); }

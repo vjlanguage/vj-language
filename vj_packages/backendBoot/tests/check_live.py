@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import time
@@ -54,6 +55,34 @@ def check(port, small, file_data):
     with open_exchange(port, "/headers-only") as conn:
         head = until(conn, b"\r\n\r\n").lower()
         assert b"x-mode: headers-only\r\n" in head
+    with open_exchange(port, "/information") as conn:
+        information = until(conn, b"done")
+    statuses = [int(value) for value in re.findall(rb"HTTP/1\.1 (\d{3}) ", information)]
+    assert statuses == [103, 102, 100, 110, 200], information
+    assert b"link: </app.css>; rel=preload; as=style\r\n" in information.lower(), information
+    assert b"x-progress: 50%\r\n" in information.lower(), information
+    with open_exchange(port, "/early-hints-without-link") as conn:
+        without_link = until(conn, b"done")
+    assert [int(value) for value in re.findall(rb"HTTP/1\.1 (\d{3}) ", without_link)] == [200], without_link
+    assert b"x-trace-id" not in without_link.lower(), without_link
+    with open_exchange(port, "/early-hints-uppercase-link") as conn:
+        uppercase_link = until(conn, b"done")
+    assert [int(value) for value in re.findall(rb"HTTP/1\.1 (\d{3}) ", uppercase_link)] == [200], uppercase_link
+    expect = socket.create_connection(("127.0.0.1", port), timeout=3)
+    try:
+        payload = b"\x00\xffVJ"
+        expect.sendall(("POST /binary HTTP/1.1\r\nHost: localhost\r\n" +
+                        "Expect: 100-continue\r\nContent-Type: application/octet-stream\r\n" +
+                        f"Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n").encode())
+        interim = until(expect, b"\r\n\r\n")
+        assert interim.startswith(b"HTTP/1.1 100 Continue\r\n"), interim
+        expect.sendall(payload)
+        completed = bytearray()
+        while block := expect.recv(4096):
+            completed.extend(block)
+        assert completed.startswith(b"HTTP/1.1 200 OK\r\n") and payload in completed, completed
+    finally:
+        expect.close()
     status, headers, body = request(port, "/fixed")
     assert (status, headers.get("content-length"), headers.get("transfer-encoding"), body) == (
         200, "10", None, b"firstlast!")
@@ -111,7 +140,10 @@ def check(port, small, file_data):
         except ConnectionResetError:
             trailing = b""
         assert not trailing, trailing
-    return {"binaryEtag": binary_etag, "callbacks": [line.decode() for line in lines], "drainedUnfinished": True}
+    return {"binaryEtag": binary_etag, "callbacks": [line.decode() for line in lines],
+            "drainedUnfinished": True, "informationalStatuses": statuses,
+            "earlyHintsWithoutLink": False, "earlyHintsUppercaseLink": False,
+            "expectContinue": True}
 
 
 @contextmanager

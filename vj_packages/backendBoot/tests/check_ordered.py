@@ -193,6 +193,26 @@ def main():
                     if (result.returncode != 1 or result.stdout.splitlines() != ["CHECKING_INVALID_REGISTRATION"]
                             or result.stderr.splitlines() != [expected_error]):
                         mismatches.append({"expected": case, "actual": registration})
+            contract_entry = Path(__file__).with_name("methodAliasesContract.vj").resolve()
+            if args.program:
+                contract_entry = emit_program(contract_entry, "contract-")
+            contract = subprocess.run([str(runtime), "run", str(contract_entry)], env=environment,
+                                      capture_output=True, text=True, timeout=120)
+            record["package_contract"] = {"entry": str(contract_entry), "exit": contract.returncode,
+                                           "stdout": contract.stdout, "stderr": contract.stderr}
+            assert contract.returncode == 0 and contract.stdout.splitlines() == ["HTTP_METHOD_ALIASES_PASS"], \
+                json.dumps(record["package_contract"], ensure_ascii=False, indent=2)
+            use_contract_entry = Path(__file__).with_name("useCallShapesContract.vj").resolve()
+            if args.program:
+                use_contract_entry = emit_program(use_contract_entry, "use-contract-")
+            use_contract = subprocess.run([str(runtime), "run", str(use_contract_entry)], env=environment,
+                                          capture_output=True, text=True, timeout=120)
+            record["use_call_shapes_contract"] = {"entry": str(use_contract_entry),
+                                                    "exit": use_contract.returncode,
+                                                    "stdout": use_contract.stdout,
+                                                    "stderr": use_contract.stderr}
+            assert use_contract.returncode == 0 and use_contract.stdout.splitlines() == ["EXPRESS_USE_CALL_SHAPES_PASS"], \
+                json.dumps(record["use_call_shapes_contract"], ensure_ascii=False, indent=2)
             record["mismatches"] = mismatches
             assert not mismatches, json.dumps(mismatches, ensure_ascii=False, indent=2)
             record["status"] = "passed"

@@ -8,6 +8,7 @@ import strings from "std.string"
 import { JsonValue } from "std.jsonValue"
 import { Application, Context, FrameworkError, Next, Outcome, ParentApplication, Path, Request, Response, Router } from "backendBoot"
 import bytes from "std.bytes"
+import { response } from "backendBoot/response"
 
 async func engine(path: string, locals: JsonValue) -> string {
     mut selected = JsonValue::Object([])
@@ -77,21 +78,32 @@ async func rendered(context: Context, _next: Next) -> Outcome {
     let text = await views.renderContext(context, "hello", json.parseValue("{\"common\":\"explicit\",\"explicitOnly\":2}"))
     return Outcome::Respond(Response { status: 200, body: text, headers: [], filePath: "", removeFileAfterOpen: false })
 }
+async func renderedDefault(context: Context, _next: Next) -> Outcome {
+    context.state.writeLocals(json.parseValue("{\"common\":\"request\",\"requestOnly\":true}"))
+    return await response(context).render("hello")
+}
 async func main() -> int {
     let root = env.get("BOOT_VIEWS_ROOT")
     let app = boot.createApp().set("views", root).set("view engine", "txt").engine(".txt", engine)
         .local("common", JsonValue::String("application")).local("appOnly", JsonValue::Integer(1))
-    let child = boot.createApp().set("views", root).get("/", rendered)
+    let child = boot.createApp().set("views", root).get("/", rendered).get("/default", renderedDefault)
     let _ = app.mount("/child", child)
     let explicit = json.parseValue("{\"common\":\"explicit\"}")
     io.print(await app.render("hello", explicit))
+    io.print(await app.render("hello"))
     io.print(await app.render("hello.txt", explicit))
     io.print(await app.render("nested", explicit))
     io.print(await app.render(`${root}/hello.txt`, explicit))
     let request = Request { method: "GET", path: "/child", query: "", headers: [], body: "", bodyBytes: bytes.fromString(""),
-        multipartParts: [], multipartError: null, remoteAddress: "127.0.0.1", isSecure: false, url: "/child", rawHeaders: [] }
+        multipartParts: [], multipartError: null, remoteAddress: "127.0.0.1", isSecure: false, url: "/child",
+        rawHeaders: [], rawTrailers: [], httpVersion: "1.1", httpVersionMajor: 1, httpVersionMinor: 1 }
     let reply = await app.handle(request)
     io.print(reply.body)
+    let defaultRequest = Request { method: "GET", path: "/child/default", query: "", headers: [], body: "", bodyBytes: bytes.fromString(""),
+        multipartParts: [], multipartError: null, remoteAddress: "127.0.0.1", isSecure: false, url: "/child/default",
+        rawHeaders: [], rawTrailers: [], httpVersion: "1.1", httpVersionMajor: 1, httpVersionMinor: 1 }
+    let defaultReply = await app.handle(defaultRequest)
+    io.print(defaultReply.body)
     let cached = boot.createApp().set("views", root).set("view engine", "txt").enable("view cache").engine("txt", engine)
     io.print(await cached.render("hello", JsonValue::Object([])))
     let _ = cached.engine("txt", replacement)

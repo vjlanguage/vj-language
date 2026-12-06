@@ -85,7 +85,8 @@ func requestPath(request: Request, path: string) -> Request {
     return Request { method: request.method, path: path, query: request.query, headers: request.headers,
         body: request.body, bodyBytes: request.bodyBytes, multipartParts: request.multipartParts,
         multipartError: request.multipartError, remoteAddress: request.remoteAddress, isSecure: request.isSecure, url: url,
-        rawHeaders: request.rawHeaders }
+        rawHeaders: request.rawHeaders, rawTrailers: request.rawTrailers,
+        httpVersion: request.httpVersion, httpVersionMajor: request.httpVersionMajor, httpVersionMinor: request.httpVersionMinor }
 }
 func scoped(context: Context, path: string, baseUrl: string, parameters: [PathParameter], application: Application) -> Context {
     return Context { request: requestPath(context.request, path), baseUrl: baseUrl,

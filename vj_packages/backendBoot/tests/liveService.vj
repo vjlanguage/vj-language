@@ -46,6 +46,24 @@ async func headersOnly(context: Context, _next: Next) -> Outcome {
     let _ = response(context).set("X-Mode", "headers-only").flushHeaders()
     return Outcome::Fallthrough(context)
 }
+async func informational(context: Context, _next: Next) -> Outcome {
+    let draft = response(context)
+    let _ = draft.writeEarlyHints([Header { name: "link", value: "</app.css>; rel=preload; as=style" }])
+    let _ = draft.writeProcessing()
+    let _ = draft.writeContinue()
+    let _ = draft.writeInformation(110, [Header { name: "x-progress", value: "50%" }])
+    return draft.send("done")
+}
+async func earlyHintsWithoutLink(context: Context, _next: Next) -> Outcome {
+    let draft = response(context)
+    let _ = draft.writeEarlyHints([Header { name: "x-trace-id", value: "trace-1" }])
+    return draft.send("done")
+}
+async func earlyHintsUppercaseLink(context: Context, _next: Next) -> Outcome {
+    let draft = response(context)
+    let _ = draft.writeEarlyHints([Header { name: "Link", value: "</upper.css>; rel=preload; as=style" }])
+    return draft.send("done")
+}
 async func fixed(context: Context, _next: Next) -> Outcome {
     let draft = response(context).writeHead(200, [Header { name: "Content-Length", value: "10" }])
     let _ = draft.write("first")
@@ -78,7 +96,9 @@ async func main() -> void {
     let _ = app.mount("/mounted", mount)
     let _ = app.get("/late", lateError).get("/sent", sentThenError).get("/unfinished", unfinished).get("/failed", failed)
     let _ = app.get("/invalid-length", invalidLength)
-    let _ = app.get("/headers-only", headersOnly).get("/fixed", fixed)
+    let _ = app.get("/headers-only", headersOnly).get("/information", informational)
+        .get("/early-hints-without-link", earlyHintsWithoutLink)
+        .get("/early-hints-uppercase-link", earlyHintsUppercaseLink).get("/fixed", fixed)
     let _ = app.post("/binary", binary).post("/binary-chunk", binary)
     let source = env.get("VJ_LIVE_TEST_FILE")
     let large = env.get("VJ_LIVE_TEST_LARGE_FILE")

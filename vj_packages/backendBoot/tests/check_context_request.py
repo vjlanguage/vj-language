@@ -2,8 +2,11 @@
 import argparse
 import json
 import os
+import http.client
 from pathlib import Path
+import socket
 import subprocess
+import time
 
 from check_request import FORWARDED, request, server
 
@@ -15,8 +18,8 @@ CASES = [
     ("extended sparse indices", "GET", "/extended/?items%5B1%5D=one&items%5B0%5D=zero&items%5B22%5D=wide", FORWARDED, None),
     ("extended deep and duplicate query", "GET", "/extended/?a%5Bb%5D%5Bc%5D%5Bd%5D%5Be%5D%5Bf%5D%5Bg%5D=x&x=1&x=2", FORWARDED, None),
     ("default settings", "GET", "/?tag=a&tag=b&x=hello+world", FORWARDED, None),
-    ("raw header casing, duplicate values and wire order", "GET", "/", {
-        "Host": "edge.internal:8080", "X-Probe": ["first", "second"], "x-trace": "third"
+    ("raw header casing, mixed-case duplicates and wire order", "GET", "/", {
+        "Host": "edge.internal:8080", "X-Probe": ["first"], "x-probe": ["second"], "x-trace": "third"
     }, None),
     ("empty query delimiter remains in originalUrl", "GET", "/?", FORWARDED, None),
     ("absolute target and received Host remain intact", "GET", "http://example.test:1234/?a=1",
@@ -41,6 +44,64 @@ CASES = [
         **FORWARDED, "X-Forwarded-For": "203.0.113.7, 198.51.100.8"
     }, None),
 ]
+
+
+def request_chunked(port):
+    prefix = (
+        "GET / HTTP/1.1\r\n"
+        "Host: edge.internal:8080\r\n"
+        "Transfer-Encoding: chunked\r\n"
+        "Trailer: X-Probe, Cookie, Set-Cookie, Authorization, X-Trace\r\n"
+        "Connection: close\r\n\r\n"
+        "3\r\nabc\r\n"
+        "0\r\nX-Probe: fi"
+    ).encode("ascii")
+    suffix = (
+        "rst\r\n"
+        "x-probe: second\r\n"
+        "Cookie: a=1\r\n"
+        "cookie: b=2\r\n"
+        "Set-Cookie: a=1\r\n"
+        "set-cookie: b=2\r\n"
+        "Authorization: first\r\n"
+        "authorization: second\r\n"
+        "X-Trace: end\r\n\r\n"
+    ).encode("ascii")
+    with socket.create_connection(("127.0.0.1", port), timeout=2) as connection:
+        connection.sendall(prefix)
+        time.sleep(0.02)
+        connection.sendall(suffix)
+        response = http.client.HTTPResponse(connection)
+        response.begin()
+        content = response.read()
+        assert response.status == 200, (response.status, content)
+        return json.loads(content)
+
+
+def request_http10(port):
+    with socket.create_connection(("127.0.0.1", port), timeout=2) as connection:
+        connection.sendall(b"GET / HTTP/1.0\r\nHost: edge.internal:8080\r\nConnection: close\r\n\r\n")
+        response = http.client.HTTPResponse(connection)
+        response.begin()
+        content = response.read()
+        try:
+            body = json.loads(content)
+        except json.JSONDecodeError:
+            body = content.decode("utf-8", errors="replace")
+        return {"status": response.status, "body": body}
+
+
+def request_http10_without_host(port):
+    with socket.create_connection(("127.0.0.1", port), timeout=2) as connection:
+        connection.sendall(b"GET / HTTP/1.0\r\nConnection: close\r\n\r\n")
+        response = http.client.HTTPResponse(connection)
+        response.begin()
+        content = response.read()
+        try:
+            body = json.loads(content)
+        except json.JSONDecodeError:
+            body = content.decode("utf-8", errors="replace")
+        return {"status": response.status, "body": body}
 
 
 def main():
@@ -78,12 +139,26 @@ def main():
                         raise AssertionError(name) from exc
                     record["cases"].append({"name": name, "expected": expected, "actual": actual,
                                             "passed": actual == expected})
+                expected = request_chunked(expected_port)
+                actual = request_chunked(actual_port)
+                record["cases"].append({"name": "chunked request trailers including duplicate merge rules",
+                                        "expected": expected, "actual": actual, "passed": actual == expected})
+                expected = request_http10(expected_port)
+                actual = request_http10(actual_port)
+                record["cases"].append({"name": "HTTP/1.0 request version projection",
+                                        "expected": expected, "actual": actual, "passed": actual == expected})
+                expected = request_http10_without_host(expected_port)
+                actual = request_http10_without_host(actual_port)
+                record["cases"].append({"name": "HTTP/1.0 without Host",
+                                        "expected": expected, "actual": actual, "passed": actual == expected})
         mismatches = [case for case in record["cases"] if not case["passed"]]
         assert not mismatches, json.dumps(mismatches, indent=2)
         record["passed"] = True
     finally:
         (args.evidence / "results.json").write_text(json.dumps(record, indent=2) + "\n")
-    print(f"{len(CASES)} Express {versions} context request cases passed over TCP")
+        completed = len(record["cases"])
+        outcome = "passed" if record["passed"] else "completed with failures"
+        print(f"{completed} Express {versions} context request cases {outcome} over TCP")
 
 
 if __name__ == "__main__":

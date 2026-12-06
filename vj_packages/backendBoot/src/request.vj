@@ -5,7 +5,10 @@ import strings from "std.string"
 import time from "std.datetime"
 import mime from "./mime"
 
+import { HeaderValues } from "./types"
 import { TrustProxy, QueryParser } from "./requestTypes"
+import { JsonValue } from "std.jsonValue"
+import json from "std.json"
 export { TrustProxy, QueryParser } from "./requestTypes"
 export enum ContentMatch { NoBody, Mismatch, Matched(string) }
 export struct ByteRange { start: int, end: int }
@@ -47,6 +50,111 @@ export func header(request: Request, name: string) -> string? {
 
 export func get(request: Request, name: string) -> string? {
     return header(request, name)
+}
+
+func appendHeaderValue(headers: [HeaderValues], name: string, value: string) -> [HeaderValues] {
+    mut updated: [HeaderValues] = []
+    mut found = false
+    for header in headers {
+        if header.name == name {
+            mut values = header.values
+            values.append(value)
+            updated.append(HeaderValues { name: name, values: values })
+            found = true
+        } else {
+            updated.append(header)
+        }
+    }
+    if !found { updated.append(HeaderValues { name: name, values: [value] }); }
+    return updated
+}
+
+/// Project Node IncomingMessage.headersDistinct into lower-case typed entries.
+/// Raw fields preserve duplicate values and arrival order; synthetic Requests
+/// without wire metadata use their typed header list.
+export func headersDistinct(request: Request) -> [HeaderValues] {
+    mut result: [HeaderValues] = []
+    if request.rawHeaders.length >= 2 && request.rawHeaders.length % 2 == 0 {
+        mut index = 0
+        while index + 1 < request.rawHeaders.length {
+            result = appendHeaderValue(result, strings.toLower(request.rawHeaders[index]),
+                request.rawHeaders[index + 1])
+            index = index + 2
+        }
+        return result
+    }
+    for header in request.headers {
+        result = appendHeaderValue(result, strings.toLower(header.name), header.value)
+    }
+    return result
+}
+
+func appendTrailerValue(values: JsonValue, name: string, value: string) -> JsonValue {
+    mut entries: [JsonValue] = []
+    if json.objectHas(values, name) {
+        let previous = json.objectGet(values, name)
+        match previous {
+            JsonValue::Array(items) => { entries = items; },
+            _ => { entries.append(previous); },
+        }
+    }
+    entries.append(JsonValue::String(value))
+    return json.objectSet(values, name, JsonValue::Array(entries))
+}
+
+/// Project Node IncomingMessage.trailersDistinct into a JSON object of value arrays.
+export func trailersDistinct(request: Request) -> JsonValue {
+    mut result = JsonValue::Object([])
+    mut index = 0
+    while index + 1 < request.rawTrailers.length {
+        result = appendTrailerValue(result, strings.toLower(request.rawTrailers[index]), request.rawTrailers[index + 1])
+        index = index + 2
+    }
+    return result
+}
+
+func firstTrailerValue(name: string) -> bool {
+    return name == "age" || name == "host" || name == "from" || name == "etag" || name == "server" ||
+        name == "referer" || name == "expires" || name == "location" || name == "user-agent" ||
+        name == "retry-after" || name == "content-type" || name == "max-forwards" ||
+        name == "authorization" || name == "last-modified" || name == "content-length" ||
+        name == "if-modified-since" || name == "proxy-authorization" || name == "if-unmodified-since"
+}
+
+/// Project Node IncomingMessage.trailers with Node's duplicate-field merge rules.
+export func trailers(request: Request) -> JsonValue {
+    mut result = JsonValue::Object([])
+    mut index = 0
+    while index + 1 < request.rawTrailers.length {
+        let name = strings.toLower(request.rawTrailers[index])
+        let value = JsonValue::String(request.rawTrailers[index + 1])
+        if !json.objectHas(result, name) {
+            mut firstValue = value
+            if name == "set-cookie" { firstValue = JsonValue::Array([value]); }
+            result = json.objectSet(result, name, firstValue)
+        } else if name == "set-cookie" {
+            let previous = json.objectGet(result, name)
+            mut values: [JsonValue] = []
+            match previous {
+                JsonValue::Array(items) => { values = items; },
+                _ => { values.append(previous); },
+            }
+            values.append(value)
+            result = json.objectSet(result, name, JsonValue::Array(values))
+        } else if !firstTrailerValue(name) {
+            let previous = json.objectGet(result, name)
+            mut separator: string = ", "
+            if name == "cookie" { separator = "; " }
+            match previous {
+                JsonValue::String(text) => {
+                    result = json.objectSet(result, name, JsonValue::String(`${text}${separator}${request.rawTrailers[index + 1]}`))
+                },
+                _ => {},
+            }
+        }
+        index = index + 2
+    }
+    return result
 }
 
 export func query(request: Request) -> [QueryParameter] {

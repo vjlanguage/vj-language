@@ -15,6 +15,8 @@ export enum Path {
 export enum ParameterValue { Scalar(string), Segments([string]), Utf16([int]) }
 export enum ParameterLookup { Missing, Found(ParameterValue) }
 export struct PathParameter { name: string, value: ParameterValue }
+/// One lower-case request header name and all received values in wire order.
+export struct HeaderValues { name: string, values: [string] }
 export enum PathMatch {
     None,
     Found(string, [PathParameter]),
@@ -43,7 +45,7 @@ export struct Application {
     onMount: func(func(Application) -> void) -> void,
     parent: func() -> ParentApplication,
     path: func() -> string,
-    mountPath: func() -> string,
+    mountPath: func() -> Path,
     mountTarget: func() -> Path,
     parentName: func() -> string,
     readLocals: func() -> JsonValue,

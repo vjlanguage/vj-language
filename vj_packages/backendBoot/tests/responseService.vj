@@ -11,29 +11,31 @@ import { JsonValue } from "std.jsonValue"
 async func routes(context: Context, _next: Next) -> Outcome {
     let draft = response(context)
     let path = context.request.path
-    if path == "/staged" { return draft.cookie("c", "3", cookieOptions()).send("staged"); }
+    if path == "/staged" { return draft.cookie("c", "3").send("staged"); }
     if path == "/health" { return draft.send("ok"); }
     if path == "/html" { return draft.send("<b>雪</b>"); }
     if path == "/text" { return draft.status(201).set("Content-Type", "text/plain; charset=iso-8859-1").send("snow 雪"); }
     if path == "/type" { return draft.type("txt").send("typed"); }
     if path == "/json" { return draft.json(json.parseValue("{\"value\":\"<snow>&\"}")); }
-    if path == "/null" { return draft.sendValue(JsonValue::Null); }
-    if path == "/number" { return draft.sendValue(JsonValue::Integer(42)); }
-    if path == "/boolean" { return draft.sendValue(JsonValue::Bool(true)); }
+    if path == "/null" { return draft.send(JsonValue::Null); }
+    if path == "/number" { return draft.send(JsonValue::Integer(42)); }
+    if path == "/boolean" { return draft.send(JsonValue::Bool(true)); }
+    if path == "/send-object" { return draft.send(json.parseValue("{\"value\":\"<snow>&\"}")); }
     if path == "/jsonp" { return draft.jsonp(json.parseValue("{\"value\":\"snow\"}")); }
     if path == "/redirect" { return draft.redirect("/snow 雪?a=1&b=%20"); }
-    if path == "/redirect-permanent" { return draft.redirectStatus(308, "../snow"); }
+    if path == "/redirect-permanent" { return draft.redirect(308, "../snow"); }
     if path == "/location" { return draft.location("/a%zz /雪").end(); }
     if path == "/status" { return draft.sendStatus(418); }
     if path == "/empty" { return draft.sendStatus(204); }
     if path == "/reset" { return draft.sendStatus(205); }
     if path == "/fresh" { return draft.set("ETag", "W/\"manual\"").contentType("txt").send("cached"); }
     if path == "/headers" {
-        let staged = draft.set("X-Custom", "old")
+        let staged = draft.set("X-Custom", "old").header("X-Response-Alias", "alias")
         let previous = staged.get("x-custom") ?? ""
-        let next = staged.setHeaders([Header { name: "x-custom", value: "a" }, Header { name: "X-Remove", value: "drop" }])
+        let aliasValue = staged.get("x-response-alias") ?? ""
+        let next = staged.set([Header { name: "x-custom", value: "a" }, Header { name: "X-Remove", value: "drop" }])
             .appendAll("X-Custom", ["b", "c"]).remove("x-remove")
-        return next.contentType("txt").send(previous + "|" + (next.get("x-custom") ?? ""))
+        return next.contentType("txt").send(previous + "|" + (next.get("x-custom") ?? "") + "|" + aliasValue)
     }
     if path == "/links" {
         return draft.links([Link { relation: "next", target: "/next" }])
@@ -42,6 +44,7 @@ async func routes(context: Context, _next: Next) -> Outcome {
     }
     if path == "/vary-all" { return draft.vary("Accept").vary("*").vary("Cookie").send("all"); }
     if path == "/attachment" { return draft.attachment("/folder/report.pdf").end(); }
+    if path == "/attachment-empty" { return draft.attachment().end(); }
     if path == "/attachment-unicode" { return draft.attachment("雪.txt").end(); }
     if path == "/signed-cookie" { return draft.signedCookie("session", "snow 雪", "secret", cookieOptions()).send("signed"); }
     if path == "/cookies" {
@@ -50,9 +53,10 @@ async func routes(context: Context, _next: Next) -> Outcome {
             httpOnly: true, secure: true, sameSite: SameSite::Lax,
             priority: CookiePriority::High, partitioned: true,
         }
-        return draft.cookie("session", "snow 雪", options).cookieJson("prefs", json.parseValue("{\"dark\":true}"), cookieOptions())
+        return draft.cookie("session", "snow 雪", options).cookie("prefs", json.parseValue("{\"dark\":true}"))
             .clearCookie("session", options).send("cookies")
     }
+    if path == "/clear-cookie-default" { return draft.clearCookie("session").send("cleared"); }
     if path == "/format" {
         return await draft.format([Representation { mediaType: "txt", render: textRepresentation },
             Representation { mediaType: "json", render: jsonRepresentation }])
@@ -77,12 +81,12 @@ async func routeError(error: FrameworkError, context: Context, _next: Next) -> O
 }
 
 async func stageFirst(context: Context, next: Next) -> Outcome {
-    let _ = response(context).status(202).set("X-Custom", "upstream").cookie("a", "1", cookieOptions())
+    let _ = response(context).status(202).set("X-Custom", "upstream").cookie("a", "1")
     return await next(Action::Continue(context))
 }
 
 async func stageSecond(context: Context, next: Next) -> Outcome {
-    let _ = response(context).append("x-custom", "middle").cookie("b", "2", cookieOptions())
+    let _ = response(context).append("x-custom", "middle").cookie("b", "2")
     return await next(Action::Continue(context))
 }
 

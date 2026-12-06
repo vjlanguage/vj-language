@@ -15,10 +15,14 @@ app.use('/static', express.static(root, { ...common, maxAge: 62000, immutable: t
     res.set('X-File', String(info.size)).set('Cache-Control', 'private, max-age=62, immutable')
   }
 } }))
+app.use('/default-static', express.static(root))
 app.use('/strict', express.static(root, { ...common, dotfiles: 'deny', fallthrough: false, redirect: false }))
 app.use('/allow', express.static(root, { ...common, dotfiles: 'allow' }))
 app.get('/send', (_, res) => res.set('X-Custom', 'file').sendFile('data.bin', { root }))
 app.get('/download', (_, res) => res.download('data.bin', '世界.txt', { root, headers: { 'content-disposition': 'inline', 'X-File': 'download' } }))
+app.get('/download-default', (_, res) => res.download(path.join(root, 'data.bin')))
+app.get('/download-options', (_, res) => res.download('data.bin', { root }))
+app.get('/download-named', (_, res) => res.download(path.join(root, 'data.bin'), 'named.txt'))
 app.get('/missing', (_, res) => res.sendFile('missing.bin', { root }))
 app.get('/directory', (_, res) => res.sendFile('dir', { root }))
 app.get('/absolute', (_, res) => res.sendFile(path.join(root, 'data.bin')))
@@ -35,6 +39,7 @@ const fields = ['content-type', 'content-length', 'content-disposition', 'cache-
 
 const cases = [
   ['GET', '/static/data.bin'], ['HEAD', '/static/data.bin'], ['GET', '/static'],
+  ['GET', '/default-static/data.bin'], ['HEAD', '/default-static/data.bin'],
   ['GET', '/static/dir?q=a&b=c'], ['HEAD', '/static/dir'], ['GET', '/static/dir/'],
   ['GET', '/static/'], ['GET', '/static/landing'], ['GET', '/static/a+b.txt'],
   ['GET', '/static/%E7%95%8C.txt'], ['GET', '/static/a%2Fb.txt'],
@@ -44,6 +49,9 @@ const cases = [
   ['GET', '/strict/%2e%2e/private.txt'], ['GET', '/static/%2e%2e/private.txt'],
   ['GET', '/strict/data.bin%00'], ['GET', '/missing'],
   ['GET', '/send'], ['HEAD', '/send'], ['GET', '/download'], ['HEAD', '/download'],
+  ['GET', '/download-default'], ['HEAD', '/download-default'],
+  ['GET', '/download-options'], ['HEAD', '/download-options'],
+  ['GET', '/download-named'], ['HEAD', '/download-named'],
   ['GET', '/directory'], ['GET', '/absolute']
 ]
 

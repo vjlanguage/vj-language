@@ -1,0 +1,36 @@
+import io from "std.io"
+import boot from "backendBoot"
+import { Context, HandlerGroup, Next, Outcome, Path, Response, RouteInfo, Router, RouteMethods } from "backendBoot"
+
+async func reply(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response { status: 200, body: "ok", headers: [], filePath: "", removeFileAfterOpen: false })
+}
+
+func mountedAt(route: RouteInfo, expected: string) -> bool {
+    if route.router() == null { return false; }
+    match route.path {
+        Path::Pattern(path) => { return path == expected; },
+        _ => { return false; },
+    }
+}
+
+async func main() -> int {
+    let parent: Router = boot.createApp()
+    let child: Router = boot.createRouter().get("/child", reply)
+    let _ = parent.use(reply)
+    let _ = parent.use("/middleware", reply)
+    let _ = parent.use(HandlerGroup::Group([HandlerGroup::Normal(reply), HandlerGroup::Normal(reply)]))
+    let _ = parent.use("/group", HandlerGroup::Normal(reply))
+    let _ = parent.use(child)
+    let _ = parent.use("/mounted", child)
+    let _ = parent.use(Path::Alternatives([Path::Pattern("/a"), Path::Pattern("/b")]), reply)
+    let _ = parent.use(Path::Pattern("/pattern"), child)
+    let routes = parent.listRoutes()
+    if routes.length != 3 { return 1; }
+    if !mountedAt(routes[0], "/") || !mountedAt(routes[1], "/mounted") || !mountedAt(routes[2], "/pattern") { return 2; }
+    for route in routes {
+        match route.methods { RouteMethods::NotApplicable => {}, _ => { return 3; } }
+    }
+    io.print("EXPRESS_USE_CALL_SHAPES_PASS")
+    return 0
+}

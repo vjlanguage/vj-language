@@ -101,6 +101,8 @@ function routing() {
   app.use('/pending-decode', failed).get('/pending-decode/:id', bad).use('/pending-decode', reportError);
   const params = express.Router();
   const traceId = (req, res, next, value, name) => { append(req, `${name}:${value}>`); next(); };
+  app.param(['aliasFirst', 'aliasSecond'], traceId);
+  app.get('/param-alias/:aliasFirst/:aliasSecond', result);
   for (const key of ['0', '1', '2']) params.param(key, traceId);
   params.param('id', (req, res, next, value, name) => {
     if (value === 'skip') return next('route');
@@ -229,6 +231,7 @@ const requests = [
   ['invalid UTF-8 wildcard segment reaches wire error middleware', '/malformed-wild/A/%E0%A4/B'],
   ['capture error preserves earlier pending error', '/pending-decode/%E0%A4'],
   ['parameter callbacks reuse value across routes', '/params/repeat/a'], ['parameter callbacks reset per request', '/params/repeat/a'],
+  ['application parameter callback array', '/param-alias/one/two'],
   ['parameter route skip cached for same value', '/params/same/skip'], ['parameter route skip rechecked on changed value', '/params/retry/skip/good'],
   ['parameter explicit error reaches error middleware', '/params/error/error'], ['wildcard array identity is fresh per layer', '/params/wild/a/b'],
   ['parameter failure persists after recovery and value change', '/params/cached/error/old'],

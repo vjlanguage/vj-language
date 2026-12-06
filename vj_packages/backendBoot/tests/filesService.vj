@@ -1,6 +1,7 @@
 import boot from "backendBoot"
 import { Context, FrameworkError, Action, Next, Outcome } from "backendBoot"
-import { FileOptions, Dotfiles, fileOptions, staticOptions, serveStatic, sendFile, download } from "backendBoot/files"
+import files from "backendBoot/files"
+import { FileOptions, Dotfiles, fileOptions, staticOptions, serveStatic } from "backendBoot/files"
 import { ResponseDraft, response } from "backendBoot/response"
 import { FileMetadata } from "std.fs"
 import strings from "std.string"
@@ -28,22 +29,25 @@ async func direct(context: Context, next: Next) -> Outcome {
     let root = env.get("VJ_FILES_TEST_ROOT")
     let draft = response(context)
     let path = context.request.path
+    if path == "/download-default" { return draft.download(root + "/data.bin"); }
+    if path == "/download-options" { return draft.download("data.bin", options(root, Dotfiles::Ignore, false)); }
+    if path == "/download-named" { return draft.download(root + "/data.bin", "named.txt"); }
     if path == "/download" {
         mut file = options(root, Dotfiles::Ignore, false)
         file.headers = [Header { name: "content-disposition", value: "inline" },
             Header { name: "X-File", value: "download" }]
-        return download(draft, "data.bin", "世界.txt", file)
+        return draft.download("data.bin", "世界.txt", file)
     }
     if path == "/directory" {
-        let outcome = sendFile(draft, "dir", options(root, Dotfiles::Ignore, false))
+        let outcome = draft.sendFile("dir", options(root, Dotfiles::Ignore, false))
         match outcome {
             Outcome::Fallthrough(updated) => { return await next(Action::Continue(updated)); },
             _ => { return outcome; },
         }
     }
-    if path == "/missing" { return sendFile(draft, "missing.bin", options(root, Dotfiles::Ignore, false)); }
-    if path == "/absolute" { return sendFile(draft, root + "/data.bin", fileOptions()); }
-    return sendFile(draft.set("X-Custom", "file"), "data.bin", options(root, Dotfiles::Ignore, false))
+    if path == "/missing" { return draft.sendFile("missing.bin", options(root, Dotfiles::Ignore, false)); }
+    if path == "/absolute" { return draft.sendFile(root + "/data.bin"); }
+    return draft.set("X-Custom", "file").sendFile("data.bin", options(root, Dotfiles::Ignore, false))
 }
 
 async func fallback(context: Context, _next: Next) -> Outcome {
@@ -76,10 +80,12 @@ async func main() -> void {
     strict.redirect = false
     mut allow = staticOptions()
     allow.files = options("", Dotfiles::Allow, false)
-    let _ = app.at("/static", serveStatic(root, assets))
+    let _ = app.at("/static", boot.staticFiles(root, assets))
+    let _ = app.at("/default-static", boot.staticFiles(root))
     let _ = app.at("/strict", serveStatic(root, strict))
     let _ = app.at("/allow", serveStatic(root, allow))
-    let _ = app.get("/send", direct).get("/download", direct).get("/missing", direct)
+    let _ = app.get("/send", direct).get("/download", direct).get("/download-default", direct)
+        .get("/download-options", direct).get("/download-named", direct).get("/missing", direct)
     let _ = app.get("/directory", direct).get("/absolute", direct)
     let _ = app.useMiddleware(fallback).useError(failed)
     let port = match json.parseValue(env.get("VJ_ROUTE_TEST_PORT")) { JsonValue::Integer(value) => value, _ => 0 }

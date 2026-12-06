@@ -1,0 +1,136 @@
+import io from "std.io"
+import boot from "backendBoot"
+import { Context, Next, Outcome, Path, Response, RouteMethods, Router, Server, ServerConfig } from "backendBoot"
+
+async func reply(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response { status: 200, body: "ok", headers: [], filePath: "", removeFileAfterOpen: false })
+}
+
+func checkMethods(router: Router, expected: [string]) -> bool {
+    let routes = router.listRoutes()
+    if routes.length != expected.length { return false; }
+    mut index = 0
+    while index < expected.length {
+        match routes[index].methods {
+            RouteMethods::Methods(methods) => {
+                if methods.length != 1 || methods[0] != expected[index] { return false; }
+            },
+            _ => { return false; },
+        }
+        index = index + 1
+    }
+    return true
+}
+
+func withDelete(methods: [string]) -> [string] {
+    mut result: [string] = []
+    for method in methods { result.append(method); }
+    result.append("DELETE")
+    return result
+}
+
+func listenWithConfiguration(application: Router, config: ServerConfig) -> Task<Server> {
+    return application.listen(config)
+}
+
+async func main() -> int {
+    let methods = ["ACL", "BIND", "CHECKOUT", "CONNECT", "COPY", "LINK", "LOCK", "M-SEARCH", "MERGE",
+        "MKACTIVITY", "MKCALENDAR", "MKCOL", "MOVE", "NOTIFY", "PROPFIND", "PROPPATCH", "PURGE",
+        "REBIND", "REPORT", "SEARCH", "SOURCE", "SUBSCRIBE", "TRACE", "UNBIND", "UNLINK", "UNLOCK", "UNSUBSCRIBE", "QUERY"]
+    let router: Router = boot.createRouter()
+    let _ = router.acl("/acl", reply)
+    let _ = router.bind("/bind", reply)
+    let _ = router.checkout("/checkout", reply)
+    let _ = router.connect("/connect", reply)
+    let _ = router.copy("/copy", reply)
+    let _ = router.link("/link", reply)
+    let _ = router.lock("/lock", reply)
+    let _ = router.mSearch("/m-search", reply)
+    let _ = router.merge("/merge", reply)
+    let _ = router.mkActivity("/mkactivity", reply)
+    let _ = router.mkCalendar("/mkcalendar", reply)
+    let _ = router.mkCol("/mkcol", reply)
+    let _ = router.move("/move", reply)
+    let _ = router.notify("/notify", reply)
+    let _ = router.propfind("/propfind", reply)
+    let _ = router.proppatch("/proppatch", reply)
+    let _ = router.purge("/purge", reply)
+    let _ = router.rebind("/rebind", reply)
+    let _ = router.report("/report", reply)
+    let _ = router.search("/search", reply)
+    let _ = router.source("/source", reply)
+    let _ = router.subscribe("/subscribe", reply)
+    let _ = router.trace("/trace", reply)
+    let _ = router.unbind("/unbind", reply)
+    let _ = router.unlink("/unlink", reply)
+    let _ = router.unlock("/unlock", reply)
+    let _ = router.unsubscribe("/unsubscribe", reply)
+    let _ = router.query("/query", reply)
+    let _ = router.delete("/delete", reply)
+    if !checkMethods(router, withDelete(methods)) { return 1; }
+
+    let routeRouter: Router = boot.createRouter()
+    let route = routeRouter.route("/methods")
+    let _ = route.acl(reply)
+    let _ = route.bind(reply)
+    let _ = route.checkout(reply)
+    let _ = route.connect(reply)
+    let _ = route.copy(reply)
+    let _ = route.link(reply)
+    let _ = route.lock(reply)
+    let _ = route.mSearch(reply)
+    let _ = route.merge(reply)
+    let _ = route.mkActivity(reply)
+    let _ = route.mkCalendar(reply)
+    let _ = route.mkCol(reply)
+    let _ = route.move(reply)
+    let _ = route.notify(reply)
+    let _ = route.propfind(reply)
+    let _ = route.proppatch(reply)
+    let _ = route.purge(reply)
+    let _ = route.rebind(reply)
+    let _ = route.report(reply)
+    let _ = route.search(reply)
+    let _ = route.source(reply)
+    let _ = route.subscribe(reply)
+    let _ = route.trace(reply)
+    let _ = route.unbind(reply)
+    let _ = route.unlink(reply)
+    let _ = route.unlock(reply)
+    let _ = route.unsubscribe(reply)
+    let _ = route.query(reply)
+    let _ = route.delete(reply)
+    let inspected = routeRouter.listRoutes()
+    match inspected[0].methods {
+        RouteMethods::Methods(registered) => {
+            let expected = withDelete(methods)
+            if registered.length != expected.length { return 2; }
+            mut index = 0
+            while index < expected.length {
+                if registered[index] != expected[index] { return 3; }
+                index = index + 1
+            }
+        },
+        _ => { return 4; },
+    }
+
+    let parent = boot.createApp()
+    let child = boot.createApp()
+    let _ = parent.use("/mounted", child)
+    match child.mountPath() {
+        Path::Pattern(path) => { if path != "/mounted" { return 5; } },
+        _ => { return 5; },
+    }
+    let alternatives = Path::Alternatives([Path::Pattern("/one"), Path::Pattern("/two")])
+    let _ = parent.mountPath(alternatives, child)
+    match child.mountPath() {
+        Path::Alternatives(paths) => {
+            if paths.length != 2 { return 6; }
+            match paths[0] { Path::Pattern(path) => { if path != "/one" { return 7; } }, _ => { return 7; } }
+            match paths[1] { Path::Pattern(path) => { if path != "/two" { return 8; } }, _ => { return 8; } }
+        },
+        _ => { return 6; },
+    }
+    io.print("HTTP_METHOD_ALIASES_PASS")
+    return 0
+}

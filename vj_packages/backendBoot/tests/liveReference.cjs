@@ -33,6 +33,21 @@ app.get('/sent', (_req, res, next) => {
 });
 app.get('/unfinished', (_req, res) => { res.write('unfinished'); });
 app.get('/headers-only', (_req, res) => { res.set('X-Mode', 'headers-only').flushHeaders(); });
+app.get('/information', (_req, res) => {
+  res.writeEarlyHints({ link: '</app.css>; rel=preload; as=style' });
+  res.writeProcessing();
+  res.writeContinue();
+  res.writeInformation(110, { 'x-progress': '50%' });
+  res.end('done');
+});
+app.get('/early-hints-without-link', (_req, res) => {
+  res.writeEarlyHints({ 'x-trace-id': 'trace-1' });
+  res.end('done');
+});
+app.get('/early-hints-uppercase-link', (_req, res) => {
+  res.writeEarlyHints({ Link: '</upper.css>; rel=preload; as=style' });
+  res.end('done');
+});
 app.get('/fixed', (_req, res) => {
   res.writeHead(200, { 'Content-Length': '10' });
   res.write('first');

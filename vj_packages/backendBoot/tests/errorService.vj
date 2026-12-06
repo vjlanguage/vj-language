@@ -244,7 +244,9 @@ async func rewriteRequest(database: Database, context: Context, next: Next, path
     let request = context.request
     let changed = Request { method: request.method, path: path, query: request.query, headers: request.headers,
         body: request.body, bodyBytes: request.bodyBytes, multipartParts: request.multipartParts, multipartError: request.multipartError,
-        remoteAddress: request.remoteAddress, isSecure: request.isSecure, url: path, rawHeaders: request.rawHeaders }
+        remoteAddress: request.remoteAddress, isSecure: request.isSecure, url: path,
+        rawHeaders: request.rawHeaders, rawTrailers: request.rawTrailers,
+        httpVersion: request.httpVersion, httpVersionMajor: request.httpVersionMajor, httpVersionMinor: request.httpVersionMinor }
     await record(database, context, "rewrite")
     return await next(Action::Continue(Context { request: changed, originalUrl: context.originalUrl, baseUrl: context.baseUrl,
         parameters: context.parameters, application: context.application, errorCause: context.errorCause, state: context.state }))

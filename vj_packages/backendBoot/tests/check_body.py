@@ -68,6 +68,22 @@ def main():
         encoded_json.decode()
     ])
     case('zstd-json', '/json', zstd, **{'content-encoding':'zstd'})
+    large_json = json.dumps({
+        'records': [
+            {
+                'id': index,
+                'kind': f'kind-{index % 31:02}',
+                'value': (index * 2654435761) % 1000003,
+                'enabled': index % 3 == 0,
+            }
+            for index in range(1024)
+        ]
+    }, separators=(',', ':'))
+    large_zstd = subprocess.check_output([
+        'node', '-e', "process.stdout.write(require('node:zlib').zstdCompressSync(Buffer.from(process.argv[1])))",
+        large_json
+    ])
+    case('zstd-large-json', '/json', large_zstd, **{'content-encoding':'zstd'})
     case('zstd-malformed', '/json', b'not a zstandard frame', **{'content-encoding':'zstd'})
     case('zstd-truncated', '/json', zstd[:-2], **{'content-encoding':'zstd'})
     case('zstd-after-inflate-limit', '/small', zstd, **{'content-encoding':'zstd'})

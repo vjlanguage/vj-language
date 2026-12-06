@@ -10,16 +10,19 @@ not for serving application requests.
 router. Register middleware in order, mount routers or applications, and acquire
 a listener separately from constructing the application.
 
-VJ reserves `use` and `delete`; use `useMiddleware`, `at`, `mount`, and
-`on("DELETE", path, handler)`. `route(path)` retains one registration position
-while methods and callbacks are added. `Path` also represents regular expressions
-and ordered alternatives. The Router API uses VJ Tasks and explicit `Next`
-actions instead of JavaScript callback arity.
+`use()` composes middleware and mounts through typed `HandlerGroup` and `Path`
+overloads. `route(path)` retains one registration position while methods and
+callbacks are added. `Path` also represents regular expressions and ordered
+alternatives. The Router API uses VJ Tasks and explicit `Next` actions instead
+of JavaScript callback arity.
 
 `Router.get(name)` reads a setting; `Router.get(path, handler)` registers a GET
 route. `settingValue(name)` is the explicit JSON-valued form. `listRoutes()`
 returns route and mount registrations in order, expands path alternatives,
 deduplicates methods, and reports automatic `HEAD` for GET routes.
+`Route` and `Router` also provide named helpers for Node's HTTP methods,
+including WebDAV, UPnP, and subscription methods. `delete()` registers DELETE,
+`mSearch()` registers `M-SEARCH`, and `onGroup()` accepts a typed handler group.
 
 Applications provide `set` / `setting` and the explicit typed alias
 `settingValue`, `enable` / `disable`, `enabled` /
@@ -62,6 +65,9 @@ async func main() -> int {
 `request(context)` provides routing context, the application, the raw request
 target through `url()` and `originalUrl()`, parsed body,
 structured `query()`, scalar/segment parameters, and `route()` metadata.
+`httpVersion()`, `httpVersionMajor()`, and `httpVersionMinor()` expose the
+received HTTP version. HTTP/1.0 requests can omit `Host`; HTTP/1.1 requests
+require one valid `Host` field.
 `queryPairs()` is the ordered flat query projection. Header lookup handles
 case-insensitive names and Referer/Referrer aliases. Proxy-aware host, hostname,
 protocol, secure state, IP chains, and subdomains read the current application's
@@ -69,16 +75,34 @@ settings. Named proxy networks and CIDRs are supported. Negotiation helpers
 cover media types, charsets, encodings, and languages; range and freshness
 helpers use the same request metadata. `rawHeaders()` returns Node's alternating
 header-name/header-value sequence with received casing, duplicate fields, and
-wire order; `headers()` remains the normalized typed header view.
+wire order. `headersDistinct()` returns lowercase names with arrays of received
+values in duplicate order; `headers()` remains the normalized typed header view.
+After a chunked request completes, `rawTrailers()` preserves the alternating
+wire names and values, `trailersDistinct()` returns lowercase names with all
+values, and `trailers()` applies Node's duplicate merge rules. Like the other
+request metadata, these are typed `RequestView` methods rather than dynamic
+properties on a JavaScript IncomingMessage.
+`accepts`, `acceptsCharsets`, `acceptsEncodings`, and `acceptsLanguages` accept
+one candidate, a candidate array, or no arguments to return the ordered accepted
+value list. The array form replaces Express's multiple positional candidates in
+VJ's typed call syntax.
 
 `response(context)` shares status, headers, and request-local values across
 middleware. It provides status/header operations, `type()` and `contentType()`, cookies and
 signing, redirects, links, Vary, attachments, JSON, JSONP, and content negotiation.
+`redirect(url)` defaults to 302; `redirect(status, url)` selects an explicit
+status while preserving Express's Location and negotiated response behavior.
+`send(JsonValue)` follows Express `res.send()` dispatch: strings are text, null is
+an empty response, and other JSON values use the JSON response path.
+`header(name, value)` aliases `set`; `set([Header])` is its typed field-map form.
 `app()` and `req()` expose the corresponding views; `req().res()` returns a view
 of the same response state. Application locals and response locals have separate
 lifetimes.
 
 ## Commitment and streaming
+
+`listen(port)` starts a default listener. `listen(ServerConfig)` accepts the
+typed listener configuration and is equivalent to `listenOn(config)`.
 
 A listener supplies a request-scoped native response handle. `send`, `json`,
 `jsonp`, and `end` commit that exchange immediately. `headersSent()` observes
@@ -86,8 +110,10 @@ commitment; subsequent header changes fail. Errors after commitment close the
 connection instead of replacing bytes already sent.
 
 `writeHead`, `flushHeaders`, `write` / `writeBytes`, `endBody` / `endBytes`, and
-`sendBytes` cover streaming and binary responses. A false write result indicates
-backpressure; it does not mean the chunk was discarded. An unfinished response
+`sendBytes` cover streaming and binary responses. `writeInformation(status, headers)`
+sends a 1xx response before final headers; `writeContinue`, `writeProcessing`, and
+`writeEarlyHints` provide the Node-named helpers. A false write result indicates
+backpressure; accepted bytes remain queued. An unfinished response
 remains open after the handler returns and is still subject to client abort and
 server shutdown deadlines.
 
@@ -121,6 +147,13 @@ Files remain binary and transfer through the native file path.
 `FileMetadata.modifiedUnixMilliseconds` retains sub-second timestamps for
 Node-compatible file ETags; `modifiedUnixSeconds` remains the HTTP-date value.
 
+Import `backendBoot/files` to add `sendFile(path[, options])`,
+`download(path[, options])`, and `download(path, name[, options])` to
+`ResponseDraft`. With no options, the path must be absolute; a `FileOptions.root`
+permits a relative path. Forms without a name use the path's final component as
+the attachment filename. These methods return the same `Outcome` as their
+package functions.
+
 `sendFileLive` and `downloadLive` return a Task that settles on the actual file
 transfer result. `TransferCallback::Invoke` receives completion, failure, or abort
 exactly once and may return the next middleware outcome. `TransferCallback::None`
@@ -129,9 +162,11 @@ postcommit failures cannot start another HTTP response.
 
 Register a VJ engine with `engine(extension, callback)`. Configure `views` or
 `setViewRoots`, choose `view engine`, and render with application or response
-locals. Application locals, request locals, and explicit render locals merge in
-that order. View lookup supports ordered roots and directory indexes. Production
-view caching, a render's boolean `cache` override, and `clearViewCache` control
+locals. `app.render(name)` and `res.render(name)` use an empty explicit-local
+object while preserving application and request locals. Application locals,
+request locals, and explicit render locals merge in that order. View lookup
+supports ordered roots and directory indexes. Production view caching, a
+render's boolean `cache` override, and `clearViewCache` control
 lookup caching; rendering output is not cached.
 
 ## Coverage

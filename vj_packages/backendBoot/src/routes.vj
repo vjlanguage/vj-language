@@ -178,9 +178,7 @@ func createApplication(isApplication: bool) -> Application {
                 _ => { return ""; },
             }
         },
-        mountPath: () => {
-            match target { Path::Pattern(path) => { return path; }, _ => { return ""; } }
-        },
+        mountPath: () => target,
         mountTarget: () => target,
         parentName: () => {
             match parent { ParentApplication::Mounted(owner) => { return owner.name(); }, _ => { return ""; } }
