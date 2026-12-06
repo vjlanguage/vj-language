@@ -1,6 +1,6 @@
 # Backend boot
 
-Backend boot is an experimental VJ source package for backend server applications. It follows Express's ordered middleware and mountable router model. It requires a VJ compiler and runtime with public `std.http.Server`, nullable records, Task rejection handling, and joined asynchronous cleanup.
+Backend boot is an experimental VJ source package for backend server applications. It follows Express's ordered middleware and mountable router model. It requires a VJ compiler and runtime with public `std.http.Server`, nullable records, Task rejection handling, joined asynchronous cleanup, live HTTP response handles, std.compression/std.encoding, and SHA1 entity-tag primitives.
 
 Create an app without opening a listener. Compose routers in modules, then let a separate server entrypoint own listening and resources.
 
@@ -36,7 +36,7 @@ Router copies share registration identity. Registering a child route after mount
 | `routePath`, `onPath`, `atPath`, `mountPath` | Register a `Path` with patterns, regular expressions, or ordered alternatives |
 | `onGroup`, `atGroup` | Register ordered callbacks, mounts, and nested `HandlerGroup` values |
 | `param(name, handler)`, `params(names, handler)` | Register callbacks for named captures |
-| `named(name)`, `set(name, value)`, `setting(name)` | Configure application identity and custom string settings |
+| `named(name)`, `set(name, value)`, `setting(name)` | Configure identity and string settings; setValue/settingValue support typed JSON settings |
 | `handle(request)` | Dispatch without opening a socket |
 | `listenOn(config)`, `listen(port)` | Acquire a bound Server |
 
@@ -65,7 +65,7 @@ Router mounts trim and restore the path and base URL. `originalUrl` keeps the or
 
 String paths use Express 5 patterns, including named and quoted parameters, named wildcards such as `/*parts`, optional brace groups, and escaped literals. `Path::Alternatives` tries its members in registration order. `Path::Regex` accepts expressions from `std.regexp.compile` and exposes named and positional captures. Invalid patterns raise registration errors. Method mismatch falls through to 404. HEAD falls back to GET per Route. Automatic OPTIONS advertises matching methods when no handler responds.
 
-`std.http` validates request targets before routing a TCP request. Use `handle(request)` to dispatch a constructed request directly. The conformance comparison records router behavior and TCP target admission separately.
+`backendBoot` accepts Node-style printable origin-form targets; the ordinary `std.http` listener retains strict target validation. Use `handle(request)` to dispatch a constructed request directly. The conformance comparison records router behavior and TCP target admission separately.
 
 Import `Plugin<T>` and `withPlugin` from `backendBoot/plugins`. Nest scopes in dependency order and pass acquired capabilities to route constructors. Each start function owns partial acquisitions until it returns. Successful scopes release in reverse order after their consumer settles.
 

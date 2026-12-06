@@ -1,5 +1,6 @@
 import { Action, Context, Next, Outcome, ParameterLookup, ParameterValue, Path, RouteLookup, Body, createApp } from "backendBoot"
 import requests from "backendBoot/contextRequest"
+import { response } from "backendBoot/response"
 import body from "backendBoot/body"
 import env from "std.env"
 import json from "std.json"
@@ -38,6 +39,10 @@ async func skipRoute(context: Context, next: Next) -> Outcome { return await nex
 
 async func probe(context: Context, next: Next) -> Outcome {
     let request = requests.request(context)
+    let draft = response(context).set("ETag", "W/\"context\"")
+    let fresh = request.fresh()
+    let stale = request.stale()
+    let _ = draft.remove("ETag")
     mut query: [JsonValue] = []
     for pair in request.queryPairs() { query.append(list([pair.name, pair.value])); }
     let id = match request.parameter("id") {
@@ -52,6 +57,9 @@ async func probe(context: Context, next: Next) -> Outcome {
         _ => JsonValue::Null,
     }
     let report = json.stringifyValue(JsonValue::Object([
+        field("poweredBy", text(response(context).get("X-Powered-By"))),
+        field("fresh", JsonValue::Bool(fresh)),
+        field("stale", JsonValue::Bool(stale)),
         field("route", routeJson(context)),
         field("parameterRoute", json.objectGet(context.state.readLocals(), "parameterRoute")),
         field("owner", text(request.app().setting("owner"))),
@@ -78,7 +86,7 @@ async func probe(context: Context, next: Next) -> Outcome {
 }
 
 async func main() -> void {
-    let app = createApp().set("owner", "root")
+    let app = createApp().disable("x-powered-by").set("owner", "root")
     let _ = app.get("/", probe)
     let trustTrue = createApp().set("owner", "trustTrue").enable("trust proxy").set("subdomain offset", "1").disable("query parser")
     let _ = trustTrue.get("/", probe)

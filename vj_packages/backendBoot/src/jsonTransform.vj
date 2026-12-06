@@ -1,5 +1,6 @@
 import { JsonValue, JsonField } from "std.jsonValue"
 import strings from "std.string"
+import normalize from "./jsonNormalize"
 
 export enum JsonTransform { Keep(JsonValue), Omit }
 export type JsonTransformFunction = func(string, JsonValue) -> JsonTransform
@@ -10,7 +11,7 @@ export func revive(key: string, value: JsonValue, transform: JsonTransformFuncti
 }
 export func replace(key: string, value: JsonValue, transform: JsonTransformFunction) -> JsonTransform {
     match transform(key, value) {
-        JsonTransform::Keep(selected) => { return JsonTransform::Keep(children(selected, transform, false)); },
+        JsonTransform::Keep(selected) => { return JsonTransform::Keep(children(normalize.normalize(selected), transform, false)); },
         JsonTransform::Omit => { return JsonTransform::Omit; },
     }
 }

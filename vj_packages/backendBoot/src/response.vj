@@ -11,9 +11,10 @@ import strings from "std.string"
 import requests from "./request"
 import views from "./views"
 import { charset, mimeType } from "./mime"
-import { Application, Body, Context, FrameworkError, Outcome, ParameterLookup, PathParameter, QueryParserLookup, RouteLookup, TrustProxyLookup } from "./types"
+import { Application, Body, Context, EtagLookup, FrameworkError, Outcome, ParameterLookup, PathParameter, QueryParserLookup, RouteLookup, TrustProxyLookup } from "./types"
 import { Request } from "std.http"
 import transforms from "./jsonTransform"
+import jsonNormalize from "./jsonNormalize"
 import { JsonReplacer, JsonTransform } from "./jsonTransform"
 import { QueryParameter } from "std.url"
 import { ContentMatch, RangeResult, TrustProxy } from "./request"
@@ -153,11 +154,13 @@ func checkHeaders(draft: ResponseDraft) -> void {
 }
 
 func finishLive(handle: ResponseHandle, status: int, headers: [Header], body: Bytes) -> void {
+    mut accepted = false
     if http.liveHeadersSent(handle) {
-        let _ = http.liveEnd(handle, body)
+        accepted = http.liveEnd(handle, body)
     } else {
-        let _ = http.liveSend(handle, status, headers, body)
+        accepted = http.liveSend(handle, status, headers, body)
     }
+    if !accepted { throw FrameworkError { status: 500, message: "Response send was rejected" }; }
 }
 
 func result(draft: ResponseDraft, body: string) -> Outcome {
@@ -170,18 +173,28 @@ func result(draft: ResponseDraft, body: string) -> Outcome {
     return Outcome::Respond(raw)
 }
 
-func prepareSend(draft: ResponseDraft, length: int, digest: func() -> string) -> ResponseDraft {
+func prepareSend(draft: ResponseDraft, body: Bytes, digest: func() -> string) -> ResponseDraft {
     checkHeaders(draft)
     let live = draft.context.state.responseHandle != null
     if live {
         if draft.get("Transfer-Encoding") != null { let _ = draft.remove("Content-Length"); }
-        else { let _ = draft.set("Content-Length", strings.fromInt(length)); }
+        else { let _ = draft.set("Content-Length", strings.fromInt(bytes.len(body))); }
     }
-    let setting = draft.context.application.setting("etag") ?? "weak"
-    if draft.get("ETag") == null && setting != "false" {
-        let tag = `"${hexadecimal(length)}-${digest()}"`
-        if setting == "strong" { let _ = draft.set("ETag", tag); }
-        else { let _ = draft.set("ETag", `W/${tag}`); }
+    if draft.get("ETag") == null {
+        match draft.context.application.findEtag() {
+            EtagLookup::Custom(generator) => {
+                let tag = generator(body) ?? ""
+                if tag != "" { let _ = draft.set("ETag", tag); }
+            },
+            EtagLookup::Default => {
+                let setting = draft.context.application.setting("etag") ?? "weak"
+                if setting != "false" {
+                    let tag = `"${hexadecimal(bytes.len(body))}-${digest()}"`
+                    if setting == "strong" { let _ = draft.set("ETag", tag); }
+                    else { let _ = draft.set("ETag", `W/${tag}`); }
+                }
+            },
+        }
     }
     let raw = Response {
         status: draft.statusCode(), headers: draft.context.state.readResponseHeaders(), body: "",
@@ -201,7 +214,8 @@ func discardsBody(status: int) -> bool {
 }
 
 func finish(draft: ResponseDraft, body: string) -> Outcome {
-    let selected = prepareSend(draft, strings.byteLen(body), () => sha1Base64(body))
+    let bodyBytes = bytes.fromString(body)
+    let selected = prepareSend(draft, bodyBytes, () => sha1Base64(body))
     if discardsBody(selected.statusCode()) { return result(selected, ""); }
     return result(selected, body)
 }
@@ -218,17 +232,18 @@ func hexadecimal(value: int) -> string {
     return result
 }
 
-func jsonIndent(value: JsonValue?) -> string {
+func jsonIndent(value: JsonValue) -> string {
     mut count = 0
-    match value ?? JsonValue::Null {
+    match value {
         JsonValue::String(indent) => {
             if strings.scalarLen(indent) > 10 { return strings.sliceScalars(indent, 0, 10); }
             return indent
         },
         JsonValue::Integer(number) => { count = number; },
         JsonValue::Float(number) => {
-            if number >= 10.0 { return "          "; }
-            if number >= 1.0 { count = number as int; }
+            for threshold in [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0] {
+                if number >= threshold { count = count + 1; }
+            }
         },
         _ => {},
     }
@@ -280,19 +295,19 @@ func prettyJson(compact: string, indent: string) -> string {
 }
 
 func jsonBody(context: Context, value: JsonValue) -> string {
-    mut selected = value
+    mut selected = jsonNormalize.normalize(value)
     match context.application.findJsonReplacer() {
         JsonReplacer::None => {},
-        JsonReplacer::Fields(names) => { selected = transforms.selectFields(value, names); },
+        JsonReplacer::Fields(names) => { selected = transforms.selectFields(selected, names); },
         JsonReplacer::Callback(transform) => {
-            match transforms.replace("", value, transform) {
+            match transforms.replace("", selected, transform) {
                 JsonTransform::Keep(updated) => { selected = updated; },
                 JsonTransform::Omit => { return ""; },
             }
         },
     }
     mut body = json.stringifyValue(selected)
-    let indent = jsonIndent(context.application.settingValue("json spaces"))
+    let indent = jsonIndent(context.application.settingValue("json spaces") ?? JsonValue::Null)
     if indent != "" { body = prettyJson(body, indent); }
     if context.application.enabled("json escape") {
         body = strings.replace(strings.replace(strings.replace(body, "<", "\\u003c"), ">", "\\u003e"), "&", "\\u0026")
@@ -542,7 +557,7 @@ impl ResponseDraft {
         let _ = liveHandle(self)
         mut draft = self
         if draft.get("Content-Type") == null { draft = draft.contentType("application/octet-stream"); }
-        let selected = prepareSend(draft, bytes.len(body), () => crypto.sha1Base64Bytes(body))
+        let selected = prepareSend(draft, body, () => crypto.sha1Base64Bytes(body))
         if discardsBody(selected.statusCode()) { return selected.end(); }
         return selected.endBytes(body)
     }

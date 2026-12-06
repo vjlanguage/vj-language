@@ -25,7 +25,9 @@ export struct RouterOptions { caseSensitive: bool, strict: bool, mergeParams: bo
 export struct Setting { name: string, value: JsonValue }
 export type SettingLookup = func(string) -> string?
 export type SettingValueLookup = func(string) -> JsonValue?
-export type JsonValueOrNull = JsonValue?
+export type EtagFunction = func(Bytes) -> string?
+export enum EtagLookup { Default, Custom(EtagFunction) }
+export enum SettingValue { Missing, Found(JsonValue) }
 export enum ParentApplication { Root, Mounted(Application) }
 export struct Application {
     name: func() -> string,
@@ -49,10 +51,12 @@ export struct Application {
     registerEngine: func(string, ViewEngine) -> void,
     findEngine: func(string) -> EngineLookup,
     findTrustProxy: func() -> TrustProxyLookup,
-    writeTrustProxy: func(TrustProxy, JsonValueOrNull) -> void,
+    writeTrustProxy: func(TrustProxy, SettingValue) -> void,
     findQueryParser: func() -> QueryParserLookup,
     writeQueryParser: func(QueryParser) -> void,
     writeValueQueryParser: func(ValueQueryParser) -> void,
+    findEtag: func() -> EtagLookup,
+    writeEtag: func(EtagFunction) -> void,
     findJsonReplacer: func() -> JsonReplacer,
     writeJsonReplacer: func(JsonReplacer) -> void,
     findView: func(string) -> ViewLookup,

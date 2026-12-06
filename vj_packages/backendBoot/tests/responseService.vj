@@ -3,6 +3,7 @@ import boot from "backendBoot"
 import { Context, FrameworkError, Next, Outcome, Action } from "backendBoot"
 import { CookieLifetime, CookieOptions, CookiePriority, Link, Representation, ResponseDraft, SameSite, cookieOptions, response } from "backendBoot/response"
 import env from "std.env"
+import bytes from "std.bytes"
 import { Header } from "std.http"
 import json from "std.json"
 import { JsonValue } from "std.jsonValue"
@@ -60,6 +61,7 @@ async func routes(context: Context, _next: Next) -> Outcome {
     }
     if path == "/status600" { return draft.status(600).send("nonstandard"); }
     if path == "/status999" { return draft.status(999).send("nonstandard"); }
+    if path == "/numeric-keys" { return draft.json(json.parseValue("{\"3\":\"old\",\"1\":\"one\",\"2\":\"two\",\"3\":\"three\"}")); }
     if path == "/invalid-code" { return draft.status(99).end(); }
     if path == "/invalid-header" { return draft.set("X-Test", "a\nb").end(); }
     return draft.sendStatus(404);
@@ -100,9 +102,12 @@ async func main() -> void {
     let _ = app.mount("/jsonp-disabled", noCallback).mount("/jsonp-named", namedCallback)
     let tagged = boot.createApp().get("/text", cachedText).get("/json", cachedJson).get("/empty", cachedEmpty)
     let strong = boot.createApp().set("etag", "strong").get("/text", cachedText)
-    let _ = app.mount("/tagged", tagged).mount("/strong", strong)
+    let customTag = boot.createApp().etagWith((body: Bytes) =>
+        `W/"custom-${bytes.len(body)}"`).get("/text", customEtagText)
+    let _ = app.mount("/tagged", tagged).mount("/strong", strong).mount("/custom", customTag)
     let pretty = boot.createApp().disable("etag").setValue("json spaces", JsonValue::Integer(2)).get("/", indented)
-    let _ = app.mount("/pretty", pretty)
+    let digitIndent = boot.createApp().disable("etag").set("json spaces", "2").get("/", indented)
+    let _ = app.mount("/pretty", pretty).mount("/pretty-digit", digitIndent)
     let _ = app.at("/staged", stageFirst).at("/staged", stageSecond)
     let _ = app.all("/{*path}", routes).useError(routeError)
     let port = match json.parseValue(env.get("VJ_ROUTE_TEST_PORT")) { JsonValue::Integer(value) => value, _ => 0 }
@@ -113,6 +118,7 @@ async func main() -> void {
 async func cachedText(context: Context, _next: Next) -> Outcome { return response(context).send("hello 雪"); }
 async func cachedJson(context: Context, _next: Next) -> Outcome { return response(context).json(json.parseValue("{\"value\":1}")); }
 async func cachedEmpty(context: Context, _next: Next) -> Outcome { return response(context).sendValue(JsonValue::Null); }
+async func customEtagText(context: Context, _next: Next) -> Outcome { return response(context).send("custom"); }
 
 func replaceSecret(key: string, value: JsonValue) -> JsonTransform {
     if key == "secret" { return JsonTransform::Omit; }

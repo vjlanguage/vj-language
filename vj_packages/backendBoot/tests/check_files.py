@@ -24,6 +24,7 @@ FIXTURES = {
     ".hidden": b"hidden",
 }
 TIMESTAMP = 1700000000
+TIMESTAMP_NS = TIMESTAMP * 1_000_000_000 + 789_000_000
 
 
 def populate(root):
@@ -32,10 +33,10 @@ def populate(root):
         target = root / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(contents)
-        os.utime(target, (TIMESTAMP, TIMESTAMP))
+        os.utime(target, ns=(TIMESTAMP_NS, TIMESTAMP_NS))
     private = root.parent / "private.txt"
     private.write_bytes(b"private")
-    os.utime(private, (TIMESTAMP, TIMESTAMP))
+    os.utime(private, ns=(TIMESTAMP_NS, TIMESTAMP_NS))
     (root / "external.txt").symlink_to(private)
 
 

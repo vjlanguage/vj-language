@@ -11,14 +11,67 @@ import bytes from "std.bytes"
 
 async func engine(path: string, locals: JsonValue) -> string {
     mut selected = JsonValue::Object([])
-    for key in ["common", "appOnly", "requestOnly", "explicitOnly"] {
-        match json.objectGet(locals, key) {
-            JsonValue::Null => {},
-            value => { selected = json.objectSet(selected, key, value); },
-        }
+    match locals {
+        JsonValue::Object(fields) => {
+            for key in ["common", "appOnly", "requestOnly", "explicitOnly"] {
+                for field in fields {
+                    if field.key == key { selected = json.objectSet(selected, key, field.value); }
+                }
+            }
+        },
+        _ => {},
     }
     return `${fs.readText(path)}:${json.stringifyValue(selected)}`
 }
+async func optionsEngine(_path: string, options: JsonValue) -> string {
+    let settings = json.objectGet(options, "settings")
+    return json.stringifyValue(JsonValue::Array([
+        json.objectGet(options, "cache"),
+        json.objectGet(settings, "flag"),
+        json.objectGet(settings, "count"),
+        json.objectGet(settings, "label"),
+        json.objectGet(settings, "config"),
+        json.objectGet(settings, "views")
+    ]))
+}
+
+async func typedSettings(root: string) -> int {
+    let empty = JsonValue::Object([])
+    let app = boot.createApp().setViewRoots([root, root + "/second"]).set("view engine", "txt").engine("txt", optionsEngine)
+        .enable("flag").setValue("count", JsonValue::Integer(7)).set("label", "false")
+        .setValue("config", json.parseValue("{\"active\":true}")).setValue("trust proxy", JsonValue::Integer(2))
+    let _ = app.setValue("explicitNull", JsonValue::Null)
+    io.print(json.stringifyValue(JsonValue::Array([
+        JsonValue::Bool(app.settingValue("absent") == null),
+        JsonValue::Bool(app.settingValue("explicitNull") != null)
+    ])))
+    io.print(json.stringifyValue(JsonValue::Array([
+        app.settingValue("x-powered-by") ?? JsonValue::Null, app.settingValue("subdomain offset") ?? JsonValue::Null,
+        app.settingValue("label") ?? JsonValue::Null, JsonValue::Bool(app.enabled("label")),
+        app.settingValue("config") ?? JsonValue::Null
+    ])))
+    io.print(await app.render("hello", empty))
+    let _ = app.local("common", JsonValue::String("application")).setValue("count", JsonValue::Integer(8))
+    io.print(await app.render("hello", json.parseValue("{\"cache\":false}")))
+    io.print(await app.render("hello", json.parseValue("{\"cache\":null}")))
+    let _ = app.disable("view cache")
+    io.print(await app.render("hello", empty))
+    io.print(await app.render("hello", json.parseValue("{\"cache\":true}")))
+    let child = boot.createApp()
+    let explicitChild = boot.createApp().disable("trust proxy")
+    let _ = app.mount("/child", child).mount("/explicit", explicitChild)
+    io.print(json.stringifyValue(JsonValue::Array([
+        child.settingValue("count") ?? JsonValue::Null, child.settingValue("subdomain offset") ?? JsonValue::Null,
+        child.settingValue("trust proxy") ?? JsonValue::Null,
+        json.objectGet(json.objectGet(child.locals(), "settings"), "count"),
+        json.objectGet(json.objectGet(child.locals(), "settings"), "trust proxy"),
+        explicitChild.settingValue("trust proxy") ?? JsonValue::Null
+    ])))
+    let _ = app.local("settings", json.parseValue("{\"label\":\"override\"}")).set("label", "updated")
+    io.print(await app.render("hello", empty))
+    return 0
+}
+
 async func rendered(context: Context, _next: Next) -> Outcome {
     context.state.writeLocals(json.parseValue("{\"common\":\"request\",\"requestOnly\":true}"))
     let text = await views.renderContext(context, "hello", json.parseValue("{\"common\":\"explicit\",\"explicitOnly\":2}"))
@@ -83,6 +136,7 @@ async func main() -> int {
     await showError(production, "missing")
     await showError(boot.createApp(), "hello")
     await showError(boot.createApp(), "hello.definitely-missing-view-engine")
+    let _ = await typedSettings(root)
     return 0
 }
 async func replacement(path: string, _locals: JsonValue) -> string { return "replacement:" + fs.readText(path); }

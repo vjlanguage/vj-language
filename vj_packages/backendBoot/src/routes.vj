@@ -1,6 +1,6 @@
-import { Application, Handler, HandlerGroup, HandlerRegistration, Layer, MethodHandler, ParameterHandler, ParentApplication, Path, RouteState, RouterState, RouterOptions, Setting, SettingValueLookup } from "./types"
+import { Application, EtagFunction, EtagLookup, Handler, HandlerGroup, HandlerRegistration, Layer, MethodHandler, ParameterHandler, ParentApplication, Path, RouteState, RouterState, RouterOptions, Setting, SettingValue, SettingValueLookup } from "./types"
 import json from "std.json"
-import { JsonValue } from "std.jsonValue"
+import { JsonField, JsonValue } from "std.jsonValue"
 import { EngineLookup, ViewEngine } from "./types"
 import { TrustProxy, QueryParser, ValueQueryParser, TrustProxyLookup, QueryParserLookup } from "./requestTypes"
 import env from "std.env"
@@ -28,8 +28,8 @@ func mountPathText(target: Path) -> string {
     }
 }
 
-export func settingEnabled(value: JsonValue?) -> bool {
-    match value ?? JsonValue::Null {
+export func settingEnabled(value: JsonValue) -> bool {
+    match value {
         JsonValue::Null => { return false; },
         JsonValue::Bool(flag) => { return flag; },
         JsonValue::Integer(number) => { return number != 0; },
@@ -40,7 +40,8 @@ export func settingEnabled(value: JsonValue?) -> bool {
 }
 
 func settingText(value: JsonValue?) -> string? {
-    match value ?? JsonValue::Null {
+    let selected = value ?? JsonValue::Null
+    match selected {
         JsonValue::String(text) => { return text; },
         JsonValue::Bool(flag) => { if flag { return "true"; }; return "false"; },
         JsonValue::Integer(number) => { return `${number}`; },
@@ -49,7 +50,7 @@ func settingText(value: JsonValue?) -> string? {
 }
 
 func readApplicationSetting(key: string, settings: [Setting], parent: ParentApplication, ownTrust: bool,
-    ownTrustValue: bool, queryParser: QueryParserLookup) -> JsonValue? {
+    ownTrustValue: bool, queryParser: QueryParserLookup, jsonReplacer: JsonReplacer, etag: EtagLookup) -> JsonValue? {
     if key == "trust proxy" && !ownTrust {
         match parent {
             ParentApplication::Mounted(owner) => { return owner.settingValue(key); },
@@ -61,6 +62,12 @@ func readApplicationSetting(key: string, settings: [Setting], parent: ParentAppl
     }
     if key == "trust proxy" {
         if ownTrust && !ownTrustValue { return null; }
+    }
+    if key == "json replacer" {
+        match jsonReplacer { JsonReplacer::Callback(_) => { return null; }, _ => {} }
+    }
+    if key == "etag" {
+        match etag { EtagLookup::Custom(_) => { return null; }, _ => {} }
     }
     mut index = settings.length
     while index > 0 {
@@ -88,7 +95,8 @@ func createApplication(isApplication: bool) -> Application {
             Setting { name: "jsonp callback name", value: JsonValue::String("callback") }]
         if environment == "production" { settings.append(Setting { name: "view cache", value: JsonValue::Bool(true) }); }
     }
-    mut locals = JsonValue::Object([])
+    mut locals = JsonValue::Object([JsonField { key: "settings", value: JsonValue::Null }])
+    mut settingsLocalOverridden = false
     mut engines: [EngineEntry] = []
     mut cachedViews: [ViewEntry] = []
     mut parent = ParentApplication::Root
@@ -99,9 +107,11 @@ func createApplication(isApplication: bool) -> Application {
     mut ownTrustValue = false
     mut jsonReplacer = JsonReplacer::None
     mut ownJsonReplacer = false
+    mut etag = EtagLookup::Default
+    mut ownEtag = isApplication
     mut target = Path::Pattern("/")
     let readSetting: SettingValueLookup = (key: string) =>
-        readApplicationSetting(key, settings, parent, ownTrust, ownTrustValue, queryParser)
+        readApplicationSetting(key, settings, parent, ownTrust, ownTrustValue, queryParser, jsonReplacer, etag)
     return Application {
         name: () => {
             if name != "" { return name; }
@@ -120,12 +130,29 @@ func createApplication(isApplication: bool) -> Application {
             if key == "query parser" {
                 match queryParser { QueryParserLookup::Default => {}, _ => { return true; } }
             }
-            return settingEnabled(readSetting(key))
+            if key == "json replacer" {
+                match jsonReplacer {
+                    JsonReplacer::Callback(_) => { return true; },
+                    _ => {
+                        if !ownJsonReplacer {
+                            match parent { ParentApplication::Mounted(owner) => { return owner.enabled(key); }, _ => {} }
+                        }
+                    },
+                }
+            }
+            if key == "etag" {
+                match etag { EtagLookup::Custom(_) => { return true; }, _ => {} }
+                if !ownEtag {
+                    match parent { ParentApplication::Mounted(owner) => { return owner.enabled(key); }, _ => {} }
+                }
+            }
+            return settingEnabled(readSetting(key) ?? JsonValue::Null)
         },
         writeSetting: (key: string, value: JsonValue) => {
             settings.append(Setting { name: key, value: value })
             if key == "trust proxy" { trustProxy = TrustProxyLookup::Default; ownTrust = true; ownTrustValue = true; }
             if key == "query parser" { queryParser = QueryParserLookup::Default; }
+            if key == "etag" { etag = EtagLookup::Default; ownEtag = true; }
         },
         attach: (path: Path, owner: Application) => {
             target = path
@@ -151,25 +178,29 @@ func createApplication(isApplication: bool) -> Application {
             match parent { ParentApplication::Mounted(owner) => { return owner.name(); }, _ => { return ""; } }
         },
         readLocals: () => {
-            match locals {
-                JsonValue::Object(fields) => {
-                    for field in fields { if field.key == "settings" { return locals; } }
-                },
-                _ => {},
-            }
+            if settingsLocalOverridden { return locals; }
             mut values = JsonValue::Object([])
             mut showTrust = ownTrustValue || !ownTrust
             match parent { ParentApplication::Mounted(_) => { showTrust = ownTrustValue; }, _ => {} }
             mut showQueryParser = true
             match queryParser { QueryParserLookup::Default => {}, _ => { showQueryParser = false; } }
+            mut showJsonReplacer = true
+            match jsonReplacer { JsonReplacer::Callback(_) => { showJsonReplacer = false; }, _ => {} }
+            mut showEtag = true
+            match etag { EtagLookup::Custom(_) => { showEtag = false; }, _ => {} }
             for setting in settings {
                 if setting.name == "trust proxy" && !showTrust { continue; }
                 if setting.name == "query parser" && !showQueryParser { continue; }
+                if setting.name == "json replacer" && !showJsonReplacer { continue; }
+                if setting.name == "etag" && !showEtag { continue; }
                 values = json.objectSet(values, setting.name, setting.value)
             }
             return json.objectSet(locals, "settings", values)
         },
-        writeLocal: (key: string, value: JsonValue) => { locals = json.objectSet(locals, key, value); },
+        writeLocal: (key: string, value: JsonValue) => {
+            locals = json.objectSet(locals, key, value)
+            if key == "settings" { settingsLocalOverridden = true; }
+        },
         readViewRoots: () => {
             match readSetting("views") ?? JsonValue::Null {
                 JsonValue::String(root) => { return [root]; },
@@ -193,15 +224,28 @@ func createApplication(isApplication: bool) -> Application {
                 _ => { return TrustProxyLookup::Default; },
             }
         },
-        writeTrustProxy: (trust: TrustProxy, value: JsonValue?) => {
+        writeTrustProxy: (trust: TrustProxy, value: SettingValue) => {
             trustProxy = TrustProxyLookup::Custom(trust)
             ownTrust = true
-            ownTrustValue = value != null
-            if value != null { settings.append(Setting { name: "trust proxy", value: value }); }
+            match value {
+                SettingValue::Found(setting) => {
+                    ownTrustValue = true
+                    settings.append(Setting { name: "trust proxy", value: setting })
+                },
+                SettingValue::Missing => { ownTrustValue = false; },
+            }
         },
         findQueryParser: () => queryParser,
         writeQueryParser: (parser: QueryParser) => { queryParser = QueryParserLookup::Custom(parser) },
         writeValueQueryParser: (parser: ValueQueryParser) => { queryParser = QueryParserLookup::ValueCustom(parser) },
+        findEtag: () => {
+            if ownEtag { return etag; }
+            match parent {
+                ParentApplication::Mounted(owner) => { return owner.findEtag(); },
+                _ => { return EtagLookup::Default; },
+            }
+        },
+        writeEtag: (generator: EtagFunction) => { etag = EtagLookup::Custom(generator); ownEtag = true; },
         findJsonReplacer: () => {
             if ownJsonReplacer { return jsonReplacer; }
             match parent {

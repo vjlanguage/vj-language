@@ -62,7 +62,8 @@ struct FileLookup {
 
 func unavailable(status: int) -> FileLookup {
     return FileLookup { status: status, path: "",
-        info: FileMetadata { isFile: false, isDirectory: false, length: 0, modifiedUnixSeconds: null } }
+        info: FileMetadata { isFile: false, isDirectory: false, length: 0,
+            modifiedUnixSeconds: null, modifiedUnixMilliseconds: null } }
 }
 
 func filename(path: string) -> string {
@@ -193,13 +194,15 @@ func transfer(draft: ResponseDraft, file: FileLookup, options: FileOptions, atta
     }
     let modified = info.modifiedUnixSeconds
     let seconds = modified ?? 0
+    let modifiedMilliseconds = info.modifiedUnixMilliseconds
+    let milliseconds = modifiedMilliseconds ?? 0
     if modified != null {
         if options.lastModified && draft.get("Last-Modified") == null {
             let _ = draft.set("Last-Modified", datetime.formatUtc(seconds, "%a, %d %b %Y %H:%M:%S GMT"))
         }
-        if options.etag && draft.get("ETag") == null {
-            let _ = draft.set("ETag", "W/\"" + hex(info.length) + "-" + hex(seconds * 1000) + "\"")
-        }
+    }
+    if options.etag && draft.get("ETag") == null && modifiedMilliseconds != null {
+        let _ = draft.set("ETag", "W/\"" + hex(info.length) + "-" + hex(milliseconds) + "\"")
     }
     if draft.get("Content-Type") == null { let _ = draft.contentType(extension(file.path)); }
     if preconditionFailed(draft) { throw FrameworkError { status: 412, message: "Precondition Failed" }; }

@@ -91,6 +91,8 @@ function routing() {
   app.route('/local-head').get((req, res) => res.set('x-handler', 'get').send('get'))
     .head((req, res) => res.set('x-handler', 'head').send('head'));
   app.options('/explicit-options', done).get('/explicit-options', bad);
+  app.query('/router-query', done);
+  app.route('/route-query').get(done).query(parameters);
   app.get('/all-options', bad).all('/all-options', pass).put('/all-options', bad);
   app.use('/options-exit', express.Router().get('/thing', bad).use((req, res, next) => next('router')));
   app.put('/options-exit/thing', bad);
@@ -217,6 +219,8 @@ const requests = [
   ['router as endpoint callback', '/route-callback'],
   ['rewrite under consumed slash', '/rewriter/value/'], ['HEAD on same Route', '/local-head', 'HEAD'],
   ['explicit OPTIONS', '/explicit-options', 'OPTIONS'], ['OPTIONS skips all registration', '/all-options', 'OPTIONS'],
+  ['QUERY on Router', '/router-query', 'QUERY'], ['QUERY on Route', '/route-query', 'QUERY'],
+  ['OPTIONS advertises QUERY', '/route-query', 'OPTIONS'],
   ['OPTIONS after child router exit', '/options-exit/thing', 'OPTIONS'], ['OPTIONS unknown path', '/nowhere', 'OPTIONS'],
   ['decode error uses error chain', '/malformed/%ZZ/exists'], ['do not decode nonmatching capture', '/malformed/%ZZ/missing'],
   ['wildcard decode error uses error chain', '/malformed-wild/A/%E0%A4%A/B'],

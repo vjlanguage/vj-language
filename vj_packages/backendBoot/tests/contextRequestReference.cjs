@@ -1,9 +1,14 @@
 const express = require('express');
 
 function probe(req, res) {
+    res.set('ETag','W/"context"');
+    const fresh=req.fresh, stale=req.stale;
+    res.removeHeader('ETag');
     const query = Object.entries(req.query).flatMap(([name, value]) =>
         Array.isArray(value) ? value.map(part => [name, part]) : [[name, value]]);
     res.json({
+        fresh, stale,
+        poweredBy:res.get('X-Powered-By')??null,
         route: req.route ? {path:req.route.path,methods:Object.keys(req.route.methods).map(method=>method==='_all'?'*':method.toUpperCase())} : null,
         parameterRoute: res.locals.parameterRoute ?? null,
         owner: req.app.get('owner'),
@@ -28,7 +33,7 @@ function probe(req, res) {
     });
 }
 
-const app = express().set('owner', 'root');
+const app = express().disable('x-powered-by').set('owner', 'root');
 app.get('/', probe);
 const trustTrue = express().set('owner', 'trustTrue').enable('trust proxy').set('subdomain offset', 1).disable('query parser');
 const inherited = express().set('owner', 'inherited');

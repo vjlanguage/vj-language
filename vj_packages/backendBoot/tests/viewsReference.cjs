@@ -44,6 +44,38 @@ function requestChild(app) {
   });
 }
 
+function optionsEngine(_file, options, done) {
+  const { flag, count, label, config, views } = options.settings;
+  done(null, JSON.stringify([options.cache, flag, count, label, config, views]));
+}
+
+async function typedSettings(result) {
+  const app = express().set('views', [root, root + '/second']).set('view engine', 'txt').engine('txt', optionsEngine)
+    .enable('flag').set('count', 7).set('label', 'false').set('config', { active: true }).set('trust proxy', 2);
+  app.set('explicitNull', null);
+  result.push(JSON.stringify([app.get('absent') === undefined, app.get('explicitNull') === null]));
+  result.push(JSON.stringify([app.get('x-powered-by'), app.get('subdomain offset'),
+    app.get('label'), app.enabled('label'), app.get('config')]));
+  result.push(await render(app, 'hello'));
+  app.locals.common = 'application';
+  app.set('count', 8);
+  result.push(await render(app, 'hello', { cache: false }));
+  result.push(await render(app, 'hello', { cache: null }));
+  app.disable('view cache');
+  result.push(await render(app, 'hello'));
+  result.push(await render(app, 'hello', { cache: true }));
+  const child = express();
+  const explicitChild = express().disable('trust proxy');
+  app.use('/child', child).use('/explicit', explicitChild);
+  result.push(JSON.stringify([child.get('count'), child.get('subdomain offset'), child.get('trust proxy'),
+    Object.hasOwn(child.locals.settings, 'count') ? child.locals.settings.count : null,
+    Object.hasOwn(child.locals.settings, 'trust proxy') ? child.locals.settings['trust proxy'] : null,
+    explicitChild.get('trust proxy')]));
+  app.locals.settings = { label: 'override' };
+  app.set('label', 'updated');
+  result.push(await render(app, 'hello'));
+}
+
 async function main() {
   const result = [];
   const app = express();
@@ -100,6 +132,7 @@ async function main() {
   result.push(await errorKind(production, 'missing'));
   result.push(await errorKind(express(), 'hello'));
   result.push(await errorKind(express(), 'hello.definitely-missing-view-engine'));
+  await typedSettings(result);
   console.log(JSON.stringify(result));
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

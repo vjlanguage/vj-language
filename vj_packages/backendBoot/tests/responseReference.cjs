@@ -37,11 +37,15 @@ tagged.get('/json', (req,res)=>res.json({value:1}));
 tagged.get('/empty', (req,res)=>res.send(null));
 app.use('/tagged',tagged);
 const strong=express().set('etag','strong');strong.get('/text',(req,res)=>res.send('hello 雪'));app.use('/strong',strong);
+const custom=express().set('etag',body=>`W/\"custom-${body.length}\"`);custom.get('/text',(req,res)=>res.send('custom'));app.use('/custom',custom);
 app.get('/status600',(req,res)=>res.status(600).send('nonstandard'));
 app.get('/status999',(req,res)=>res.status(999).send('nonstandard'));
 const pretty = express().disable('etag').set('json spaces', 2);
 pretty.get('/', (req, res) => res.json({ nest: [[], { 'a:b': '[,]', empty: {} }] }));
 app.use('/pretty', pretty);
+const digitIndent = express().disable('etag').set('json spaces', '2');
+digitIndent.get('/', (req, res) => res.json({ nest: [[], { 'a:b': '[,]', empty: {} }] }));
+app.use('/pretty-digit', digitIndent);
 app.get('/html', (req, res) => res.send('<b>雪</b>'));
 app.get('/text', (req, res) => res.status(201).set('Content-Type', 'text/plain; charset=iso-8859-1').send('snow 雪'));
 app.get('/json', (req, res) => res.json({ value: '<snow>&' }));
@@ -76,6 +80,7 @@ app.get('/cookies', (req, res) => res.cookie('session', 'snow 雪', options).coo
 app.get('/format', (req, res) => res.format({ txt: () => res.send('plain'), json: () => res.json({ chosen: 'json' }) }));
 app.get('/format-default', (req, res) => res.format({ txt: () => res.send('plain'),
   default: () => res.status(202).send('default') }));
+app.get('/numeric-keys',(req,res)=>res.json(JSON.parse('{"3":"old","1":"one","2":"two","3":"three"}')));
 app.get('/invalid-code', (req, res) => res.status(99).end());
 app.get('/invalid-header', (req, res) => res.set('X-Test', 'a\nb').end());
 app.use((error, req, res, next) => res.status(error.status || 500).type('txt').send('rejected'));
@@ -84,12 +89,13 @@ const fields = ['content-type', 'content-length', 'location', 'content-dispositi
   'link', 'x-custom', 'x-remove', 'x-content-type-options', 'etag'];
 const textTag='"9-'+require('node:crypto').createHash('sha1').update('hello 雪').digest('base64').slice(0,27)+'"';
 const cases = [
+  ['/numeric-keys'],
   ['/jsonp-disabled?callback=run'], ['/jsonp-named?cb=run'], ['/jsonp-named?callback=run'],
   ['/replacer'], ['/replacer/child'], ['/fields'], ['/omitted'],
   ['/tagged/text'], ['/tagged/text',{},'HEAD'], ['/tagged/text',{'if-none-match':'W/'+textTag}],
   ['/tagged/text',{'if-none-match':textTag},'HEAD'], ['/tagged/text',{'if-none-match':'W/'+textTag,'cache-control':'no-cache'}],
-  ['/tagged/json'], ['/tagged/empty'], ['/strong/text'], ['/status600'], ['/status999'],
-  ['/staged'], ['/html'], ['/html', {}, 'HEAD'], ['/text'], ['/json'], ['/pretty'], ['/null'], ['/number'], ['/boolean'], ['/jsonp'], ['/jsonp?callback=lib%5B0%5D%21'],
+  ['/tagged/json'], ['/tagged/empty'], ['/strong/text'], ['/custom/text'], ['/status600'], ['/status999'],
+  ['/staged'], ['/html'], ['/html', {}, 'HEAD'], ['/text'], ['/json'], ['/pretty'], ['/pretty-digit'], ['/null'], ['/number'], ['/boolean'], ['/jsonp'], ['/jsonp?callback=lib%5B0%5D%21'],
   ['/jsonp?callback=first&callback=second'], ['/redirect'], ['/redirect', { accept: 'text/html' }],
   ['/redirect', { accept: 'text/html' }, 'HEAD'], ['/redirect', { accept: 'image/png' }],
   ['/redirect-permanent'], ['/location'], ['/status'], ['/empty'], ['/reset'],

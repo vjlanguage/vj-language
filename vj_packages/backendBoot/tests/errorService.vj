@@ -8,6 +8,7 @@ import { JsonValue } from "std.jsonValue"
 import strings from "std.string"
 import boot from "backendBoot"
 import { Action, Context, ErrorCause, ErrorMiddleware, FrameworkError, Middleware, Next, Outcome, ParameterValue, Router, RouterOptions } from "backendBoot"
+import { response } from "backendBoot/response"
 
 struct InvalidItem { code: int, detail: string }
 
@@ -152,10 +153,36 @@ async func parameterFailure(database: Database, context: Context, _next: Next, v
     await clock.sleep(5)
     throw "param failure"
 }
-async func recoverParameter(database: Database, _error: FrameworkError, context: Context, next: Next) -> Outcome {
-    require(originalText(context) == "param failure", "lost parameter reason")
-    await record(database, context, "first error")
+async func recordAndContinue(database: Database, context: Context, next: Next, event: string) -> Outcome {
+    await record(database, context, event)
     return await next(Action::Continue(context))
+}
+
+async func recoverParameter(database: Database, context: Context, next: Next, reason: string, event: string) -> Outcome {
+    require(originalText(context) == reason, "lost parameter reason")
+    return await recordAndContinue(database, context, next, event)
+}
+
+async func rejectAfterParameterAdvance(database: Database, context: Context, next: Next) -> Outcome {
+    await record(database, context, "first parameter")
+    let _ = await next(Action::Continue(context))
+    await record(database, context, "parameter rejection")
+    throw "late parameter"
+}
+
+async func rejectAfterOptions(database: Database, context: Context, next: Next) -> Outcome {
+    await record(database, context, "before options")
+    let _ = response(context).status(202)
+    let _ = await next(Action::Continue(context))
+    require(response(context).headersSent(), "automatic OPTIONS was not sent before next() returned")
+    await record(database, context, "options rejection")
+    throw "late options"
+}
+
+async func reportOptionsRejection(database: Database, context: Context, next: Next) -> Outcome {
+    require(originalText(context) == "late options", "lost OPTIONS rejection")
+    require(response(context).headersSent(), "automatic OPTIONS reached the error chain before sending")
+    return await recordAndContinue(database, context, next, "options error after send")
 }
 
 async func mountedFailure(database: Database, context: Context, _next: Next) -> Outcome {
@@ -314,9 +341,22 @@ func application(database: Database) -> Router {
 
     let _ = app.param("fragile", (context: Context, next: Next, value: ParameterValue, name: string) => parameterFailure(database, context, next, value, name))
         .get("/param/:fragile", bad)
-        .atError("/param", (error: FrameworkError, context: Context, next: Next) => recoverParameter(database, error, context, next))
+        .atError("/param", (_error: FrameworkError, context: Context, next: Next) => recoverParameter(database, context, next, "param failure", "first error"))
         .get("/param/:fragile", bad)
         .atError("/param", originalReporter(database, "param failure", "cached error", 400))
+
+    let _ = app.param("advanced", (context: Context, next: Next, _value: ParameterValue, _name: string) => rejectAfterParameterAdvance(database, context, next))
+        .param("pending", (context: Context, next: Next, _value: ParameterValue, _name: string) => recordAndContinue(database, context, next, "second parameter"))
+        .get("/param-late/:advanced/:pending", (context: Context, _next: Next) => recordReply(database, context, "first route", 200, "buffered"))
+        .atError("/param-late", (_error: FrameworkError, context: Context, next: Next) => recoverParameter(database, context, next, "late parameter", "recover parameter error"))
+        .get("/param-late/:advanced/two", (context: Context, next: Next) => recordAndContinue(database, context, next, "first parameter reused"))
+        .get("/param-late/:advanced/:pending", bad)
+        .atError("/param-late", originalReporter(database, "late parameter", "second parameter error reused", 409))
+
+    let optionsRouter = boot.createRouter().useMiddleware((context: Context, next: Next) => rejectAfterOptions(database, context, next))
+        .get("/item", bad).post("/item", bad)
+    let _ = app.mount("/options-late", optionsRouter)
+        .atError("/options-late", (_error: FrameworkError, context: Context, next: Next) => reportOptionsRejection(database, context, next))
 
     let options = RouterOptions { caseSensitive: false, strict: false, mergeParams: true }
     let nested = boot.createRouterWithOptions(options)

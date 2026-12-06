@@ -63,6 +63,19 @@ def main():
         encoded_json.decode()
     ])
     case('brotli-json', '/json', brotli, **{'content-encoding':'br'})
+    zstd = subprocess.check_output([
+        'node', '-e', "process.stdout.write(require('node:zlib').zstdCompressSync(Buffer.from(process.argv[1])))",
+        encoded_json.decode()
+    ])
+    case('zstd-json', '/json', zstd, **{'content-encoding':'zstd'})
+    case('zstd-malformed', '/json', b'not a zstandard frame', **{'content-encoding':'zstd'})
+    case('zstd-truncated', '/json', zstd[:-2], **{'content-encoding':'zstd'})
+    case('zstd-after-inflate-limit', '/small', zstd, **{'content-encoding':'zstd'})
+    exact_limit_zstd = subprocess.check_output([
+        'node', '-e', "process.stdout.write(require('node:zlib').zstdCompressSync(Buffer.from(process.argv[1])))",
+        '{"x":12}'
+    ])
+    case('zstd-exact-inflated-limit', '/small', exact_limit_zstd, **{'content-encoding':'zstd'})
     case('gzip-malformed', '/json', b'not compressed', **{'content-encoding':'gzip'})
     case('gzip-truncated', '/json', gzip.compress(encoded_json, mtime=0)[:-2], **{'content-encoding':'gzip'})
     case('gzip-after-inflate-limit', '/small', gzip.compress(encoded_json, mtime=0), **{'content-encoding':'gzip'})
@@ -86,6 +99,10 @@ def main():
     case('text-default-latin1', '/latin-text', b'caf\xe9', 'text/plain')
     case('text-charset-override', '/latin-text', '世界', 'text/plain; charset=UTF-8')
     case('text-windows1252', '/text', b'\x80', 'text/plain; charset=windows-1252')
+    case('text-gbk', '/text', '中文'.encode('gbk'), 'text/plain; charset=gbk')
+    case('text-shift-jis', '/text', '日本語'.encode('shift_jis'), 'text/plain; charset=shift_jis')
+    case('text-windows1251', '/text', 'Привет'.encode('cp1251'), 'text/plain; charset=windows-1251')
+    case('text-invalid-gbk', '/text', b'\x81', 'text/plain; charset=gbk')
     case('text-invalid-charset', '/text', b'raw', 'text/plain; charset=unrecognized')
     case('raw-ignores-charset', '/raw', b'raw', binary_type + '; charset=unrecognized')
     case('form-extended-nested', '/extended', 'user[name]=Lin&user[roles][]=a&user[roles][]=b&users[2][id]=z&users[0][id]=x', form_type)

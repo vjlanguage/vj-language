@@ -228,6 +228,8 @@ func routing() -> Router {
     let _ = app.at("/rewriter{/:id/}", rewriteWithinMount).get("/rewriter/value/changed", done)
     let _ = app.route("/local-head").get(methodGet).head(methodHead)
     let _ = app.options("/explicit-options", done).get("/explicit-options", bad)
+    let _ = app.query("/router-query", done)
+    let _ = app.route("/route-query").get(done).query(parameters)
     let _ = app.get("/all-options", bad).all("/all-options", pass).put("/all-options", bad)
     let optionsChild = boot.createRouter().get("/thing", bad).useMiddleware(exitRouter)
     let _ = app.mount("/options-exit", optionsChild).put("/options-exit/thing", bad)

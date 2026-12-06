@@ -16,12 +16,16 @@ while methods and callbacks are added. `Path` also represents regular expression
 and ordered alternatives. The Router API uses VJ Tasks and explicit `Next`
 actions instead of JavaScript callback arity.
 
-Applications provide `set` / `setting`, `enable` / `disable`, `enabled` /
+Applications provide `set` / `setting` and the explicit typed alias
+`settingValue`, `enable` / `disable`, `enabled` /
 `disabled`, JSON `locals` / `local`, `onMount`, `parent`, `path`, and
 `mountTarget`. Parent relationships are `ParentApplication::Root` or
 `ParentApplication::Mounted(Application)`. Mount callbacks receive the parent.
 Custom trust and query callbacks use `trustProxyWith` and `queryParserWith`.
 JSON replacement uses `jsonReplacerWith` or `jsonReplacerFields`.
+Custom response validators use `etagWith` with a typed byte callback.
+`settingValue(name)` returns `JsonValue?`: `null` means the setting is absent,
+while `JsonValue::Null` is a present setting whose value is JSON null.
 
 ## Request and response views
 
@@ -93,6 +97,9 @@ The parsed `Body` distinguishes unparsed input, a parsed undefined root, JSON,
 text, bytes, and forms. Matching middleware parses an entity once across router
 mounts. Verification receives the inflated bytes before parsing. JSON duplicate
 keys and integer-key traversal are normalized before revivers run.
+Inflation supports gzip, deflate, Brotli, and Zstandard. Charset decoding uses
+built-in UTF profiles and the host `iconv` catalog on POSIX; Windows currently
+has only the built-in profiles.
 
 ## Files and views
 
@@ -100,6 +107,8 @@ keys and integer-key traversal are normalized before revivers run.
 option factories. Static middleware handles roots, dotfiles, index and extension
 lookup, redirects, fallthrough, cache validators, ranges, and header callbacks.
 Files remain binary and transfer through the native file path.
+`FileMetadata.modifiedUnixMilliseconds` retains sub-second timestamps for
+Node-compatible file ETags; `modifiedUnixSeconds` remains the HTTP-date value.
 
 `sendFileLive` and `downloadLive` return a Task that settles on the actual file
 transfer result. `TransferCallback::Invoke` receives completion, failure, or abort
@@ -120,3 +129,11 @@ The [API inventory](vj-express-api-parity.md) distinguishes implemented behavior
 qualified workloads, and remaining contracts. The [streaming contract](vj-express-streaming-contract.md)
 records the native ownership and completion boundary. Passing selected tests does
 not establish JavaScript prototype or complete Node HTTP implementation parity.
+
+Application settings use `setValue`/`settingValue` for JSON values and
+`set`/`setting` for strings. Numeric `json spaces` specifies indentation width;
+a string supplies the indentation text. `app.locals` includes the live own
+settings projection unless explicitly replaced. Request-view `fresh()` and
+`stale()` read the current staged response status and validators. The default
+transport body limit is 1 MiB and is independent of parser limits; configure
+`ServerConfig.maxRequestBodyBytes` for larger accepted requests.

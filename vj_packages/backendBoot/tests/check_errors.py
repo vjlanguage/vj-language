@@ -17,7 +17,7 @@ def request(port, method, path):
         connection.request(method, path)
         response = connection.getresponse()
         return {"status": response.status, "body": response.read().decode(),
-                "contentType": response.getheader("content-type")}
+                "contentType": response.getheader("content-type"), "allow": response.getheader("allow")}
     finally:
         connection.close()
 
@@ -41,18 +41,23 @@ def main():
     runtime = args.runtime.resolve()
     source = Path(__file__).with_name("errorService.vj").resolve()
     oracle = json.loads(args.oracle.read_text())
+    def error_page(message):
+        return ('<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+                '<title>Error</title>\n</head>\n<body>\n<pre>' + message +
+                '</pre>\n</body>\n</html>\n')
+
     extra_cases = [
-        {"name": "unhandled native rejection preserves the HTTP fallback", "method": "POST",
-         "path": "/unhandled", "status": 500, "body": '{"error":"internal_error"}',
-         "contentType": "application/json", "events": ["cleanup"], "writes": 0},
+        {"name": "unhandled native rejection uses the framework final handler", "method": "POST",
+         "path": "/unhandled", "status": 500, "body": error_page("no such table: deliberately_missing_table"),
+         "contentType": "text/html; charset=utf-8", "events": ["cleanup"], "writes": 0},
         {"name": "unhandled typed rejection preserves its HTTP status", "method": "GET",
-         "path": "/unhandled-typed", "status": 429, "body": "retry later", "events": [], "writes": 0},
+         "path": "/unhandled-typed", "status": 429, "body": error_page("retry later"), "contentType": "text/html; charset=utf-8", "events": [], "writes": 0},
         {"name": "repeated user next does not replace the late rejection", "method": "GET",
          "path": "/late?double", "status": 409, "body": "late",
          "events": ["first error", "late rejection", "next error"], "writes": 1},
         {"name": "error middleware continuation admits one downstream call", "method": "GET",
-         "path": "/duplicate-error", "status": 500, "body": '{"error":"continuation_already_called"}',
-         "contentType": "application/json", "events": ["admitted once"], "writes": 1},
+         "path": "/duplicate-error", "status": 500, "body": error_page("continuation_already_called"),
+         "contentType": "text/html; charset=utf-8", "events": ["admitted once"], "writes": 1},
     ]
     cases = extra_cases[:2] + oracle["cases"] + extra_cases[2:]
     record = {"runtime": str(runtime), "source": str(source), "program": args.program,
@@ -91,7 +96,14 @@ def main():
                             break
                     for case in cases:
                         path = case["path"]
-                        actual = {**request(port, case["method"], path), **effects(database, path)}
+                        response = request(port, case["method"], path)
+                        observed = effects(database, path)
+                        if case.get("allow") is not None:
+                            deadline = time.monotonic() + 3
+                            while len(observed["events"]) < len(case["events"]) and time.monotonic() < deadline:
+                                time.sleep(0.02)
+                                observed = effects(database, path)
+                        actual = {**response, **observed}
                         record["cases"].append({"name": case["name"], "path": path, **actual})
                         if any(actual[key] != case[key] for key in actual if key in case):
                             record["mismatches"].append({"expected": case, "actual": actual})

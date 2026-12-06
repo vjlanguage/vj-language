@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { once } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
@@ -93,6 +94,51 @@ app.use('/param', (err, req, res, next) => {
   next();
 });
 app.get('/param/:fragile', forbidden).use('/param', original('param failure', 'cached error', 400));
+
+app.param('advanced', async (req, res, next, value) => {
+  assert.equal(value, 'one');
+  mark(req, 'first parameter');
+  next();
+  await delay(5);
+  mark(req, 'parameter rejection');
+  throw 'late parameter';
+});
+app.param('pending', (req, res, next, value) => {
+  assert.equal(value, 'two');
+  mark(req, 'second parameter');
+  next();
+});
+app.get('/param-late/:advanced/:pending', req => mark(req, 'first route'));
+app.use('/param-late', (err, req, res, next) => {
+  assert.equal(err, 'late parameter');
+  mark(req, 'recover parameter error');
+  next();
+});
+app.get('/param-late/:advanced/two', (req, res, next) => {
+  mark(req, 'first parameter reused');
+  next();
+});
+app.get('/param-late/:advanced/:pending', forbidden)
+  .use('/param-late', original('late parameter', 'second parameter error reused', 409));
+
+const optionsRouter = express.Router();
+optionsRouter.use(async (req, res, next) => {
+  mark(req, 'before options');
+  res.status(202);
+  const finished = once(res, 'finish');
+  next();
+  await finished;
+  assert.equal(res.headersSent, true);
+  mark(req, 'options rejection');
+  throw 'late options';
+});
+optionsRouter.get('/item', forbidden).post('/item', forbidden);
+app.use('/options-late', optionsRouter);
+app.use('/options-late', (err, req, res, next) => {
+  assert.equal(err, 'late options');
+  assert.equal(res.headersSent, true);
+  mark(req, 'options error after send');
+});
 
 const child = express();
 // The sub-app scope belongs to Express; mergeParams applies to its lazily created Router.
@@ -268,6 +314,11 @@ const cases = [
   ['following write', 'POST', '/write', 201, 'saved', []],
   ['error handler rejection replaces explicit failure', 'GET', '/replace', 424, 'replacement', ['initial', 'replacement error']],
   ['parameter rejection memo after recovery', 'GET', '/param/x', 400, 'param failure', ['param', 'first error', 'cached error']],
+  ['late parameter rejection memo follows the active parameter', 'GET', '/param-late/one/two', 409, 'late parameter',
+    ['first parameter', 'second parameter', 'first route', 'parameter rejection', 'recover parameter error',
+      'first parameter reused', 'second parameter error reused']],
+  ['late middleware rejection follows automatic OPTIONS send', 'OPTIONS', '/options-late/item', 202, 'GET, HEAD, POST',
+    ['before options', 'options rejection', 'options error after send'], 'GET, HEAD, POST'],
   ['nested router and application restoration', 'GET', '/mount/acme/v1/items/42?q=1', 409, 'parent restored', ['child route', 'nested error', 'child error', 'parent error']],
   ['route rejection after next(error)', 'GET', '/late', 409, 'late', ['first error', 'late rejection', 'next error']],
   ['error handler rejection after next()', 'GET', '/late-recovery', 409, 'late recovery', ['recover', 'normal after recovery', 'recovery rejection', 'next recovery error']],
@@ -292,7 +343,7 @@ function request(server, method, pathname) {
       let body = '';
       res.setEncoding('utf8');
       res.on('data', chunk => { body += chunk; });
-      res.on('end', () => resolve({ status: res.statusCode, body }));
+      res.on('end', () => resolve({ status: res.statusCode, body, allow: res.headers.allow ?? null }));
     });
     req.on('error', reject);
     req.setTimeout(3000, () => req.destroy(new Error(`timed out: ${method} ${pathname}`)));
@@ -305,9 +356,11 @@ async function main() {
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   try {
     const observations = [];
-    for (const [name, method, pathname, status, body, events] of cases) {
+    for (const [name, method, pathname, status, body, events, allow = null] of cases) {
       const actual = await request(server, method, pathname);
-      assert.deepEqual(actual, { status, body }, name);
+      assert.deepEqual(actual, { status, body, allow }, name);
+      const deadline = performance.now() + 3000;
+      while (allow !== null && effects.get(pathname).length < events.length && performance.now() < deadline) await delay(2);
       assert.deepEqual(effects.get(pathname), events, name);
       observations.push({ name, method, path: pathname, ...actual, events: effects.get(pathname),
         writes: database.prepare('SELECT count(*) AS total FROM writes').get().total });

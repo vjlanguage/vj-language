@@ -9,11 +9,15 @@ from check_request import FORWARDED, request, server
 
 
 CASES = [
+    ("freshness uses current staged response", "GET", "/", {**FORWARDED, "If-None-Match": 'W/"context"'}, None),
     ("route metadata survives route exit", "GET", "/route-meta/item", FORWARDED, None),
     ("extended nested query", "GET", "/extended/?user%5Bname%5D=Ada&list%5B%5D=a&list%5B%5D=b", FORWARDED, None),
     ("extended sparse indices", "GET", "/extended/?items%5B1%5D=one&items%5B0%5D=zero&items%5B22%5D=wide", FORWARDED, None),
     ("extended deep and duplicate query", "GET", "/extended/?a%5Bb%5D%5Bc%5D%5Bd%5D%5Be%5D%5Bf%5D%5Bg%5D=x&x=1&x=2", FORWARDED, None),
     ("default settings", "GET", "/?tag=a&tag=b&x=hello+world", FORWARDED, None),
+    ("empty query delimiter remains in originalUrl", "GET", "/?", FORWARDED, None),
+    ("absolute target and received Host remain intact", "GET", "http://example.test:1234/?a=1",
+     {**FORWARDED, "Host": "wire-host"}, None),
     ("all addresses and a subdomain offset of one", "GET", "/all/?x=1", FORWARDED, None),
     ("child inherits trust and has its own default subdomain offset", "GET", "/all/inherited/?x=1", FORWARDED, None),
     ("child disables inherited trust and query parsing", "GET", "/all/disabled/?x=1", FORWARDED, None),

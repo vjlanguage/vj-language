@@ -7,6 +7,7 @@ import { Body, RequestState } from "./types"
 import { RouteLookup } from "./types"
 import matcher from "./matcher"
 import finalHandler from "./finalHandler"
+import { response as responseView } from "./response"
 import { Action, Application, Context, DispatchMode, DispatchNext, DispatchView, ErrorCause, FrameworkError, Handler, Layer, Middleware, Next, Outcome, ParameterHandler, ParameterLookup, ParameterValue, PathMatch, PathParameter, RouteState, RouterState } from "./types"
 
 enum ParameterDecision { Continue, SkipRoute, ExitRouter, Fail(FrameworkError, ErrorCause) }
@@ -39,10 +40,22 @@ struct RouteDispatch {
     method: string,
     outer: DispatchNext,
 }
+struct ActiveParameter {
+    index: int,
+    name: string,
+    matched: ParameterValue,
+    context: Context,
+}
+enum ParameterPosition { Inactive, Active(ActiveParameter) }
+struct ParameterCursor {
+    read: func() -> ParameterPosition,
+    write: func(ActiveParameter) -> void,
+}
 struct ParameterPass {
     names: [string],
     handlers: [ParameterHandler],
     cache: ParameterCache,
+    cursor: ParameterCursor,
     finish: DispatchNext,
 }
 
@@ -128,7 +141,7 @@ func advertised(route: RouteState, previous: [string]) -> [string] {
     }
     return methods
 }
-func optionsResponse(methods: [string]) -> Response {
+func optionsResponse(methods: [string], status: int) -> Response {
     mut sorted = methods
     mut i = 0
     while i < sorted.length {
@@ -153,7 +166,8 @@ func optionsResponse(methods: [string]) -> Response {
         }
     }
     let allow = strings.concatParts(parts)
-    return response(200, allow, [Header { name: "allow", value: allow }, Header { name: "content-type", value: "text/plain" },
+    return response(status, allow, [Header { name: "allow", value: allow },
+        Header { name: "content-length", value: strings.fromInt(strings.byteLen(allow)) }, Header { name: "content-type", value: "text/plain" },
         Header { name: "x-content-type-options", value: "nosniff" }])
 }
 async func repeated(context: Context) -> Outcome {
@@ -257,8 +271,17 @@ async func invoke(handler: Handler, mode: DispatchMode, context: Context, next: 
 }
 async func finishRouter(scope: RouterDispatch, context: Context) -> Outcome {
     let allowed = scope.allowed()
-    if allowed.length > 0 { return Outcome::Respond(optionsResponse(allowed)); }
-    return await scope.cursor.finish(Action::Continue(context))
+    if allowed.length == 0 { return await scope.cursor.finish(Action::Continue(context)); }
+    let value = optionsResponse(allowed, context.state.readResponseStatus())
+    let handle = context.state.responseHandle
+    if handle != null {
+        let live = stagedResponse(value, context.state)
+        if !http.liveSend(handle, live.status, live.headers, bytes.fromString(live.body)) {
+            let error = FrameworkError { status: 500, message: "Automatic OPTIONS response send was rejected" }
+            return await scope.cursor.finish(Action::Fail(error, withCause(context, ErrorCause::Explicit)))
+        }
+    }
+    return Outcome::Respond(value)
 }
 async func rejectRouter(scope: RouterDispatch, error: FrameworkError, cause: ErrorCause) -> Outcome {
     mut current = scope.cursor.context()
@@ -290,6 +313,11 @@ func createParameterCache() -> ParameterCache {
     }
 }
 
+func createParameterCursor() -> ParameterCursor {
+    mut active = ParameterPosition::Inactive
+    return ParameterCursor { read: () => active, write: (parameter: ActiveParameter) => { active = ParameterPosition::Active(parameter); } }
+}
+
 func actionContext(action: Action) -> Context {
     return match action {
         Action::Continue(context) => context,
@@ -317,43 +345,49 @@ async func afterParameter(pass: ParameterPass, index: int, context: Context, dec
     }
 }
 
-func rememberParameter(pass: ParameterPass, index: int, value: ParameterValue, context: Context, decision: ParameterDecision) -> void {
-    let name = pass.names[index]
-    pass.cache.write(ParameterMemo { name: name, matched: value, value: matcher.parameterValue(context.parameters, name), decision: decision })
+func rememberParameter(pass: ParameterPass, active: ActiveParameter, context: Context, decision: ParameterDecision) -> void {
+    pass.cache.write(ParameterMemo { name: active.name, matched: active.matched,
+        value: matcher.parameterValue(context.parameters, active.name), decision: decision })
 }
-async func continueParameter(pass: ParameterPass, index: int, value: ParameterValue, callback: int, action: Action) -> Outcome {
+async func continueParameter(pass: ParameterPass, parameter: ActiveParameter, callback: int, action: Action) -> Outcome {
     let context = actionContext(action)
     let decision = actionDecision(action)
-    rememberParameter(pass, index, value, context, decision)
+    let active = match pass.cursor.read() { ParameterPosition::Active(current) => current, _ => parameter }
+    let updated = ActiveParameter { index: active.index, name: active.name, matched: active.matched, context: context }
+    pass.cursor.write(updated)
+    rememberParameter(pass, updated, context, decision)
     pass.finish.update(context)
     match decision {
-        ParameterDecision::Continue => { return await runParameter(pass, index, value, callback, context); },
-        _ => { return await afterParameter(pass, index, context, decision); },
+        ParameterDecision::Continue => { return await runParameter(pass, updated, callback); },
+        _ => { return await afterParameter(pass, updated.index, context, decision); },
     }
 }
-async func rejectParameter(pass: ParameterPass, index: int, value: ParameterValue, context: Context, error: FrameworkError, cause: ErrorCause) -> Outcome {
-    rememberParameter(pass, index, value, context, ParameterDecision::Fail(error, cause))
+async func rejectParameter(pass: ParameterPass, error: FrameworkError, cause: ErrorCause) -> Outcome {
+    match pass.cursor.read() {
+        ParameterPosition::Active(active) => { rememberParameter(pass, active, pass.finish.view.read(), ParameterDecision::Fail(error, cause)); },
+        _ => {},
+    }
     return await pass.finish.reject(error, cause)
 }
 
-async func runParameter(pass: ParameterPass, index: int, value: ParameterValue, callback: int, context: Context) -> Outcome {
-    let name = pass.names[index]
+async func runParameter(pass: ParameterPass, active: ActiveParameter, callback: int) -> Outcome {
     mut position = callback
     while position < pass.handlers.length {
         let handler = pass.handlers[position]
-        if handler.name == name {
+        if handler.name == active.name {
+            pass.cursor.write(active)
             let next = DispatchNext {
-                proceed: (action: Action) => continueParameter(pass, index, value, position + 1, action),
-                reject: (error: FrameworkError, cause: ErrorCause) => rejectParameter(pass, index, value, context, error, cause),
+                proceed: (action: Action) => continueParameter(pass, active, position + 1, action),
+                reject: (error: FrameworkError, cause: ErrorCause) => rejectParameter(pass, error, cause),
                 update: pass.finish.update,
                 view: pass.finish.view,
             }
-            let run: Middleware = (current: Context, proceed: Next) => handler.run(current, proceed, value, name)
-            return await invoke(Handler::Normal(run), DispatchMode::Request, context, next)
+            let run: Middleware = (current: Context, proceed: Next) => handler.run(current, proceed, active.matched, active.name)
+            return await invoke(Handler::Normal(run), DispatchMode::Request, active.context, next)
         }
         position = position + 1
     }
-    return await processParameters(pass, index + 1, context)
+    return await processParameters(pass, active.index + 1, active.context)
 }
 
 func sameParameter(left: ParameterValue, right: ParameterValue) -> bool {
@@ -398,10 +432,12 @@ async func processParameters(pass: ParameterPass, index: int, context: Context) 
                         ParameterLookup::Found(updated) => matcher.setParameter(context.parameters, name, updated),
                         ParameterLookup::Missing => matcher.removeParameter(context.parameters, name),
                     }
-                    return await afterParameter(pass, index, updatedParameters(context, parameters), entry.decision)
+                    let updated = updatedParameters(context, parameters)
+                    pass.cursor.write(ActiveParameter { index: index, name: name, matched: entry.matched, context: updated })
+                    return await afterParameter(pass, index, updated, entry.decision)
                 }
             }
-            return await runParameter(pass, index, value, 0, context)
+            return await runParameter(pass, ActiveParameter { index: index, name: name, matched: value, context: context }, 0)
         },
     }
 }
@@ -471,7 +507,8 @@ async func advance(scope: RouterDispatch, context: Context, mode: DispatchMode) 
         update: (updated: Context) => scope.cursor.update(updatedParameters(updated, context.parameters)),
         view: scope.outer.view,
     }
-    let pass = ParameterPass { names: matcher.captureKeys(captures), handlers: handlers, cache: scope.parameterCache, finish: finish }
+    let pass = ParameterPass { names: matcher.captureKeys(captures), handlers: handlers,
+        cache: scope.parameterCache, cursor: createParameterCursor(), finish: finish }
     return await processParameters(pass, 0, incoming)
 }
 async func rejectAfterParameters(scope: RouterDispatch, parent: Context, mode: DispatchMode, error: FrameworkError, cause: ErrorCause) -> Outcome {
@@ -594,6 +631,9 @@ async func leaveMount(application: Application, next: Next, action: Action) -> O
     }
 }
 export async func mounted(child: RouterState, parentIsApplication: bool, context: Context, next: DispatchNext) -> Outcome {
+    if child.isApplication && child.application.enabled("x-powered-by") {
+        let _ = responseView(context).set("X-Powered-By", "Express")
+    }
     mut application = context.application
     if child.isApplication { application = child.application; }
     let incoming = scoped(context, context.request.path, context.baseUrl, context.parameters, application)
