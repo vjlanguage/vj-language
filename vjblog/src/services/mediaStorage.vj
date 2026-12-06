@@ -1,31 +1,120 @@
 import local from "vjblog/src/services/localMediaStorage"
 import oss from "vjblog/src/services/ossMediaStorage"
 
-export func publicPath(provider: string, key: string) -> string {
-    if provider == "local" { return local.publicPath(key); }
-    if provider == "oss" { return oss.publicPath(key); }
-    return ""
+export enum MediaProvider {
+    Local,
+    Oss,
+    Unsupported,
+    Unconfigured,
 }
 
-export async func store(root: string, provider: string, key: string, path: string, mime: string, payload: Bytes, expiresAt: string) -> bool {
-    if provider == "local" { return await local.store(root, path, payload); }
-    if provider == "oss" { return await oss.store(root, key, mime, payload, expiresAt); }
-    return false
+export interface MediaStorage {
+    func publicPath(key: string) -> string;
+    func maxWordPressUploadBytes() -> int;
+    func store(root: string, key: string, path: string, mime: string, payload: Bytes, expiresAt: string) -> Task<bool>;
+    func commit(root: string, path: string) -> Task<bool>;
+    func replace(root: string, key: string, path: string, mime: string, payload: Bytes) -> Task<bool>;
+    func remove(root: string, key: string, path: string) -> Task<bool>;
 }
 
-export async func commit(root: string, provider: string, path: string) -> bool {
-    if provider == "local" { return await local.commit(root, path); }
-    return provider == "oss"
+struct LocalMediaStorage {}
+struct OssMediaStorage {}
+struct UnsupportedMediaStorage {}
+
+async func completed(value: bool) -> bool {
+    return value;
 }
 
-export async func replace(root: string, provider: string, key: string, path: string, mime: string, payload: Bytes) -> bool {
-    if provider == "local" { return await local.replace(root, path, payload); }
-    if provider == "oss" { return await oss.replace(root, key, mime, payload); }
-    return false
+impl MediaStorage for LocalMediaStorage {
+    func publicPath(self: LocalMediaStorage, key: string) -> string {
+        return local.publicPath(key);
+    }
+
+    func maxWordPressUploadBytes(self: LocalMediaStorage) -> int {
+        return 10 * 1024 * 1024;
+    }
+
+    func store(self: LocalMediaStorage, root: string, key: string, path: string, mime: string, payload: Bytes, expiresAt: string) -> Task<bool> {
+        return local.store(root, path, payload);
+    }
+
+    func commit(self: LocalMediaStorage, root: string, path: string) -> Task<bool> {
+        return local.commit(root, path);
+    }
+
+    func replace(self: LocalMediaStorage, root: string, key: string, path: string, mime: string, payload: Bytes) -> Task<bool> {
+        return local.replace(root, path, payload);
+    }
+
+    func remove(self: LocalMediaStorage, root: string, key: string, path: string) -> Task<bool> {
+        return local.remove(root, path);
+    }
 }
 
-export async func remove(root: string, provider: string, key: string, path: string) -> bool {
-    if provider == "local" { return await local.remove(root, path); }
-    if provider == "oss" { return await oss.remove(root, key); }
-    return false
+impl MediaStorage for OssMediaStorage {
+    func publicPath(self: OssMediaStorage, key: string) -> string {
+        return oss.publicPath(key);
+    }
+
+    func maxWordPressUploadBytes(self: OssMediaStorage) -> int {
+        return 32 * 1024 * 1024;
+    }
+
+    func store(self: OssMediaStorage, root: string, key: string, path: string, mime: string, payload: Bytes, expiresAt: string) -> Task<bool> {
+        return oss.store(root, key, mime, payload, expiresAt);
+    }
+
+    func commit(self: OssMediaStorage, root: string, path: string) -> Task<bool> {
+        return completed(true);
+    }
+
+    func replace(self: OssMediaStorage, root: string, key: string, path: string, mime: string, payload: Bytes) -> Task<bool> {
+        return oss.replace(root, key, mime, payload);
+    }
+
+    func remove(self: OssMediaStorage, root: string, key: string, path: string) -> Task<bool> {
+        return oss.remove(root, key);
+    }
+}
+
+impl MediaStorage for UnsupportedMediaStorage {
+    func publicPath(self: UnsupportedMediaStorage, key: string) -> string {
+        return "";
+    }
+
+    func maxWordPressUploadBytes(self: UnsupportedMediaStorage) -> int {
+        return 10 * 1024 * 1024;
+    }
+
+    func store(self: UnsupportedMediaStorage, root: string, key: string, path: string, mime: string, payload: Bytes, expiresAt: string) -> Task<bool> {
+        return completed(false);
+    }
+
+    func commit(self: UnsupportedMediaStorage, root: string, path: string) -> Task<bool> {
+        return completed(false);
+    }
+
+    func replace(self: UnsupportedMediaStorage, root: string, key: string, path: string, mime: string, payload: Bytes) -> Task<bool> {
+        return completed(false);
+    }
+
+    func remove(self: UnsupportedMediaStorage, root: string, key: string, path: string) -> Task<bool> {
+        return completed(false);
+    }
+}
+
+export func providerFor(providerName: string) -> MediaProvider {
+    if providerName == "local" { return MediaProvider::Local; }
+    if providerName == "oss" { return MediaProvider::Oss; }
+    if providerName == "" { return MediaProvider::Unconfigured; }
+    return MediaProvider::Unsupported;
+}
+
+export func forProvider(provider: MediaProvider) -> MediaStorage {
+    match provider {
+        MediaProvider::Local => { return LocalMediaStorage {}; }
+        MediaProvider::Oss => { return OssMediaStorage {}; }
+        MediaProvider::Unsupported => { return UnsupportedMediaStorage {}; }
+        MediaProvider::Unconfigured => { return UnsupportedMediaStorage {}; }
+    }
 }

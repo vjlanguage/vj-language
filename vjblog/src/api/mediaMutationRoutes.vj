@@ -10,6 +10,7 @@ import { LoginConfig } from "vjblog/src/api/authLoginRoutes"
 import bytes from "std.bytes"
 import crypto from "std.crypto"
 import storage from "vjblog/src/services/mediaStorage"
+import { MediaProvider, MediaStorage } from "vjblog/src/services/mediaStorage"
 import ossStorage from "vjblog/src/services/ossMediaStorage"
 import plugins from "vjblog/src/api/pluginRoutes"
 import mediaSupport from "vjblog/src/api/mediaSupport"
@@ -381,16 +382,19 @@ func intrinsicWidth(mime: string, payload: Bytes) -> SqlValue {
     return SqlValue::Integer(width)
 }
 
-async func insertMedia(database: Database, provider: string, key: string, path: string, name: string, mime: string, payload: Bytes, altText: string, caption: string, attachmentPrefix: string) -> int {
+async func insertMedia(database: Database, provider: MediaProvider, providerName: string, key: string, path: string, name: string, mime: string, payload: Bytes, altText: string, caption: string, attachmentPrefix: string) -> int {
     let transaction: Transaction = await db.begin(database)
-    if provider == "oss" {
-        let claimed = await db.executeTransactionOrNull(transaction,
-            "DELETE FROM media_upload_reservations WHERE object_key = ? AND expires_at > unixepoch()",
-            [SqlValue::String(key)])
-        if (claimed ?? 0) != 1 {
-            await db.rollback(transaction)
-            return 0
+    match provider {
+        MediaProvider::Oss => {
+            let claimed = await db.executeTransactionOrNull(transaction,
+                "DELETE FROM media_upload_reservations WHERE object_key = ? AND expires_at > unixepoch()",
+                [SqlValue::String(key)])
+            if (claimed ?? 0) != 1 {
+                await db.rollback(transaction)
+                return 0
+            }
         }
+        _ => {}
     }
     let inserted = await db.queryTransactionOrNull(transaction,
         "INSERT INTO media (storage_path, original_name, mime_type, size_bytes, alt_text, caption, intrinsic_width) SELECT ?, ?, ?, ?, ?, ?, ? WHERE ? = '' OR NOT EXISTS (SELECT 1 FROM media WHERE substr(original_name, 1, length(?)) = ?) RETURNING id",
@@ -402,7 +406,7 @@ async func insertMedia(database: Database, provider: string, key: string, path: 
     let id = sqlInteger(inserted[0][0])
     let saved = await db.executeTransactionOrNull(transaction,
         "INSERT INTO media_storage (media_id, provider, object_key) VALUES (?, ?, ?)",
-        [SqlValue::Integer(id), SqlValue::String(provider), SqlValue::String(key)])
+        [SqlValue::Integer(id), SqlValue::String(providerName), SqlValue::String(key)])
     if saved == null {
         await db.rollback(transaction)
         return 0
@@ -411,31 +415,37 @@ async func insertMedia(database: Database, provider: string, key: string, path: 
     return id
 }
 
-async func storeUpload(database: Database, rootDir: string, provider: string, key: string, originalName: string, mime: string, altText: string, caption: string, payload: Bytes, attachmentPrefix: string) -> StoreResult {
-    let storagePath = storage.publicPath(provider, key)
+async func storeUpload(database: Database, rootDir: string, provider: MediaProvider, providerName: string, mediaStorage: MediaStorage, key: string, originalName: string, mime: string, altText: string, caption: string, payload: Bytes, attachmentPrefix: string) -> StoreResult {
+    let storagePath = mediaStorage.publicPath(key)
     mut expiresAt = ""
-    if provider == "oss" {
-        let reserved = await db.queryOrNull(database,
-            "INSERT INTO media_upload_reservations (object_key, expires_at) VALUES (?, unixepoch() + 120) RETURNING expires_at",
-            [SqlValue::String(key)]) ?? []
-        if reserved.length != 1 { return StoreResult { outcome: 2, id: 0, row: [] }; }
-        expiresAt = sqlString(reserved[0][0])
+    match provider {
+        MediaProvider::Oss => {
+            let reserved = await db.queryOrNull(database,
+                "INSERT INTO media_upload_reservations (object_key, expires_at) VALUES (?, unixepoch() + 120) RETURNING expires_at",
+                [SqlValue::String(key)]) ?? []
+            if reserved.length != 1 { return StoreResult { outcome: 2, id: 0, row: [] }; }
+            expiresAt = sqlString(reserved[0][0])
+        }
+        _ => {}
     }
-    if !await storage.store(rootDir, provider, key, storagePath, mime, payload, expiresAt) {
+    if !await mediaStorage.store(rootDir, key, storagePath, mime, payload, expiresAt) {
         return StoreResult { outcome: 1, id: 0, row: [] }
     }
-    let id = await insertMedia(database, provider, key, storagePath, originalName, mime, payload, altText, caption, attachmentPrefix)
+    let id = await insertMedia(database, provider, providerName, key, storagePath, originalName, mime, payload, altText, caption, attachmentPrefix)
     if id == 0 {
-        let removed = await storage.remove(rootDir, provider, key, storagePath)
-        if provider == "oss" {
-            mut cleanup = "UPDATE media_upload_reservations SET expires_at = 0 WHERE object_key = ?"
-            if removed { cleanup = "DELETE FROM media_upload_reservations WHERE object_key = ?"; }
-            let _ = await db.executeOrNull(database, cleanup, [SqlValue::String(key)])
+        let removed = await mediaStorage.remove(rootDir, key, storagePath)
+        match provider {
+            MediaProvider::Oss => {
+                mut cleanup = "UPDATE media_upload_reservations SET expires_at = 0 WHERE object_key = ?"
+                if removed { cleanup = "DELETE FROM media_upload_reservations WHERE object_key = ?"; }
+                let _ = await db.executeOrNull(database, cleanup, [SqlValue::String(key)])
+            }
+            _ => {}
         }
         return StoreResult { outcome: 2, id: 0, row: [] }
     }
     // A durable media row owns the local provisional file from this point.
-    if !await storage.commit(rootDir, provider, storagePath) { return StoreResult { outcome: 3, id: id, row: [] }; }
+    if !await mediaStorage.commit(rootDir, storagePath) { return StoreResult { outcome: 3, id: id, row: [] }; }
     let read = await findMedia(database, id)
     if read.failed || read.row.length == 0 { return StoreResult { outcome: 3, id: id, row: [] }; }
     return StoreResult { outcome: 0, id: id, row: read.row }
@@ -462,17 +472,24 @@ async func createMedia(database: Database, rootDir: string, config: LoginConfig,
         return errorResponse(409, "plugin_disabled", "Enable the WordPress importer before transferring attachments.")
     }
     let destination = await plugins.mediaStorageDestination(database)
-    if destination.provider == "" {
-        return errorResponse(500, "internal_error", "Could not read the selected storage provider.")
+    match destination.provider {
+        MediaProvider::Unconfigured => { return errorResponse(500, "internal_error", "Could not read the selected storage provider."); }
+        _ => {}
     }
+    let destinationStorage = storage.forProvider(destination.provider)
     mut created: [JsonValue] = []
     for file in files {
         let originalName = strings.trim(file.fileName ?? "")
         let payload = file.bytes
         if originalName == "" { return errorResponse(400, "validation_error", "Every uploaded file must have a browser-provided filename."); }
         if bytes.len(payload) == 0 { return errorResponse(400, "validation_error", "The uploaded file payload was empty."); }
-        if isWordPressTransfer && destination.provider == "oss" {
-            if bytes.len(payload) > mediaSupport.wordpressAttachmentLimit(destination.provider) { return errorResponse(413, "payload_too_large", "WordPress attachment exceeds the 32 MiB OSS import limit."); }
+        mut isOssImport = false
+        match destination.provider {
+            MediaProvider::Oss => { isOssImport = isWordPressTransfer; }
+            _ => {}
+        }
+        if isOssImport {
+            if bytes.len(payload) > destinationStorage.maxWordPressUploadBytes() { return errorResponse(413, "payload_too_large", "WordPress attachment exceeds the 32 MiB OSS import limit."); }
         } else if bytes.len(payload) > MAX_FILE_BYTES {
             return errorResponse(413, "payload_too_large", "Uploaded file exceeds the 10 MB limit.")
         }
@@ -491,8 +508,11 @@ async func createMedia(database: Database, rootDir: string, config: LoginConfig,
             attachmentPrefix = strings.substring(storedName, 0, dot + 1)
         }
         mut key = storageFileName(storedName)
-        if destination.provider == "oss" && destination.uploadFolder != "" {
-            key = `${destination.uploadFolder}/${key}`
+        match destination.provider {
+            MediaProvider::Oss => {
+                if destination.uploadFolder != "" { key = `${destination.uploadFolder}/${key}`; }
+            }
+            _ => {}
         }
         if isWordPressTransfer {
             let claimed = await db.executeOrNull(database,
@@ -518,7 +538,7 @@ ON CONFLICT(prefix) DO UPDATE SET owner = excluded.owner, expires_at = excluded.
                 return errorResponse(409, "attachment_upload_in_progress", "This attachment upload is in progress. Retry after it finishes.")
             }
         }
-        let stored = await storeUpload(database, rootDir, destination.provider, key, storedName, validation.mime, altText, caption, payload, attachmentPrefix)
+        let stored = await storeUpload(database, rootDir, destination.provider, destination.providerName, destinationStorage, key, storedName, validation.mime, altText, caption, payload, attachmentPrefix)
         if isWordPressTransfer {
             let _ = await db.executeOrNull(database, "DELETE FROM wxr_attachment_upload_claims WHERE prefix = ? AND owner = ?",
                 [SqlValue::String(attachmentPrefix), SqlValue::String(key)])
@@ -531,7 +551,7 @@ ON CONFLICT(prefix) DO UPDATE SET owner = excluded.owner, expires_at = excluded.
         if stored.id > 0 { mediaId = SqlValue::Integer(stored.id); }
         let _ = await db.executeOrNull(database,
             "INSERT INTO media_upload_history (original_name, provider, outcome, media_id) VALUES (?, ?, ?, ?)",
-            [SqlValue::String(storedName), SqlValue::String(destination.provider), SqlValue::String(outcome), mediaId])
+            [SqlValue::String(storedName), SqlValue::String(destination.providerName), SqlValue::String(outcome), mediaId])
         if stored.outcome == 1 { return errorResponse(503, "storage_unavailable", "Could not write the uploaded file to the selected storage provider."); }
         if stored.outcome == 2 { return errorResponse(500, "internal_error", "Could not persist media metadata."); }
         if stored.outcome == 3 { return errorResponse(500, "internal_error", "Could not read the uploaded media metadata."); }
@@ -605,13 +625,15 @@ async func updateMedia(database: Database, rootDir: string, config: LoginConfig,
         let validation = validateUpload(name, replacement.contentType ?? "", payload)
         if !validation.ok { return errorResponse(415, "unsupported_media_type", "Unsupported upload type. Allowed types: PNG, JPEG, WEBP, GIF, PDF, ZIP, TXT, JSON, CSV, MP3, WAV, OGG, MP4, WEBM, MOV up to 10 MB"); }
         if validation.mime != sqlString(current[3]) { return errorResponse(400, "validation_error", "Replacement file must keep the same MIME type as the current asset."); }
-        if !await storage.replace(rootDir, sqlString(current[7]), sqlString(current[8]), sqlString(current[1]), validation.mime, payload) { return errorResponse(500, "internal_error", "Could not write the replacement file."); }
+        let currentProvider = storage.providerFor(sqlString(current[7]))
+        let currentStorage = storage.forProvider(currentProvider)
+        if !await currentStorage.replace(rootDir, sqlString(current[8]), sqlString(current[1]), validation.mime, payload) { return errorResponse(500, "internal_error", "Could not write the replacement file."); }
         let saved = await db.executeOrNull(database,
             "UPDATE media SET alt_text = ?, size_bytes = ?, intrinsic_width = ? WHERE id = ?",
             [SqlValue::String(altText), SqlValue::Integer(bytes.len(payload)), intrinsicWidth(validation.mime, payload), SqlValue::Integer(id)])
         if saved == null { return errorResponse(500, "internal_error", "Could not update media metadata after replacing the file."); }
         if (saved ?? 0) == 0 {
-            let removed = await storage.remove(rootDir, sqlString(current[7]), sqlString(current[8]), sqlString(current[1]))
+            let removed = await currentStorage.remove(rootDir, sqlString(current[8]), sqlString(current[1]))
             if !removed { return errorResponse(500, "internal_error", "Could not remove the replacement of a deleted media item."); }
             return errorResponse(404, "not_found", "Media not found.")
         }
@@ -665,23 +687,29 @@ LEFT JOIN media_storage ON media_storage.media_id = selected.id WHERE selected.i
         await db.rollback(transaction)
         return "referenced"
     }
-    let provider = sqlString(selected[1])
+    let provider = storage.providerFor(sqlString(selected[1]))
     let key = sqlString(selected[2])
     if !await deleteReferencesAndRow(transaction, id) {
         await db.rollback(transaction)
         return "failed"
     }
-    if provider == "oss" {
-        let queued = await db.executeTransactionOrNull(transaction,
-            "INSERT INTO media_upload_reservations(object_key,expires_at) VALUES (?,0) ON CONFLICT(object_key) DO UPDATE SET expires_at = 0",
-            [SqlValue::String(key)])
-        if key == "" || (queued ?? 0) != 1 {
-            await db.rollback(transaction)
-            return "failed"
+    match provider {
+        MediaProvider::Oss => {
+            let queued = await db.executeTransactionOrNull(transaction,
+                "INSERT INTO media_upload_reservations(object_key,expires_at) VALUES (?,0) ON CONFLICT(object_key) DO UPDATE SET expires_at = 0",
+                [SqlValue::String(key)])
+            if key == "" || (queued ?? 0) != 1 {
+                await db.rollback(transaction)
+                return "failed"
+            }
         }
-    } else if !await storage.remove(rootDir, provider, key, sqlString(selected[0])) {
-        await db.rollback(transaction)
-        return "failed"
+        _ => {
+            let mediaStorage = storage.forProvider(provider)
+            if !await mediaStorage.remove(rootDir, key, sqlString(selected[0])) {
+                await db.rollback(transaction)
+                return "failed"
+            }
+        }
     }
     await db.commit(transaction)
     return "deleted"
@@ -814,7 +842,7 @@ async func createPrivateAttachment(database: Database, rootDir: string, config: 
         `INSERT INTO media_upload_reservations (object_key, expires_at) SELECT ?, unixepoch() + 120 \
 WHERE COALESCE((SELECT oss_enabled FROM media_plugin_settings WHERE id = 1), 1) = 1 RETURNING expires_at`,
         [objectKey]) ?? []
-    if reserved.length != 1 || !await storage.store(rootDir, "oss", key, "", validation.mime, file.bytes, sqlString(reserved[0][0])) {
+    if reserved.length != 1 || !await ossStorage.store(rootDir, key, validation.mime, file.bytes, sqlString(reserved[0][0])) {
         return errorResponse(503, "storage_unavailable", "Could not store the private attachment in OSS.")
     }
     let saved = await db.queryOrNull(database,

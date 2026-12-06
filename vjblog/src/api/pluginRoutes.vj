@@ -10,7 +10,8 @@ import admin from "vjblog/src/api/adminReadRoutes"
 import strings from "std.string"
 import localStorage from "vjblog/src/services/localMediaStorage"
 import ossStorage from "vjblog/src/services/ossMediaStorage"
-import mediaSupport from "vjblog/src/api/mediaSupport"
+import storage from "vjblog/src/services/mediaStorage"
+import { MediaProvider } from "vjblog/src/services/mediaStorage"
 import env from "std.env"
 
 func stringField(key: string, value: string) -> JsonField {
@@ -65,11 +66,13 @@ struct MediaPluginSelection {
     localEnabled: bool,
     ossEnabled: bool,
     defaultStorage: string,
+    defaultProvider: MediaProvider,
     ossUploadFolder: string,
 }
 
 export struct MediaStorageDestination {
-    provider: string,
+    provider: MediaProvider,
+    providerName: string,
     uploadFolder: string,
 }
 
@@ -89,9 +92,9 @@ async func mediaPluginSelection(database: Database) -> MediaPluginSelection {
     let rows = await db.queryOrNull(database, "SELECT local_enabled, oss_enabled, default_provider, oss_upload_prefix FROM media_plugin_settings WHERE id = 1", []) ?? [[]]
     if rows.length == 0 {
         if ossStorage.configured() {
-            return MediaPluginSelection { localEnabled: true, ossEnabled: true, defaultStorage: "oss", ossUploadFolder: "" }
+            return MediaPluginSelection { localEnabled: true, ossEnabled: true, defaultStorage: "oss", defaultProvider: MediaProvider::Oss, ossUploadFolder: "" }
         }
-        return MediaPluginSelection { localEnabled: true, ossEnabled: false, defaultStorage: "local", ossUploadFolder: "" }
+        return MediaPluginSelection { localEnabled: true, ossEnabled: false, defaultStorage: "local", defaultProvider: MediaProvider::Local, ossUploadFolder: "" }
     }
     if rows[0].length == 4 {
         let row = rows[0]
@@ -99,7 +102,7 @@ async func mediaPluginSelection(database: Database) -> MediaPluginSelection {
             SqlValue::String(provider) => {
                 match row[3] {
                     SqlValue::String(folder) => {
-                        return MediaPluginSelection { localEnabled: sqlFlag(row[0]), ossEnabled: sqlFlag(row[1]), defaultStorage: provider, ossUploadFolder: folder }
+                        return MediaPluginSelection { localEnabled: sqlFlag(row[0]), ossEnabled: sqlFlag(row[1]), defaultStorage: provider, defaultProvider: storage.providerFor(provider), ossUploadFolder: folder }
                     }
                     _ => {}
                 }
@@ -107,12 +110,16 @@ async func mediaPluginSelection(database: Database) -> MediaPluginSelection {
             _ => {}
         }
     }
-    return MediaPluginSelection { localEnabled: false, ossEnabled: false, defaultStorage: "", ossUploadFolder: "" }
+    return MediaPluginSelection { localEnabled: false, ossEnabled: false, defaultStorage: "", defaultProvider: MediaProvider::Unconfigured, ossUploadFolder: "" }
 }
 
 export async func mediaStorageDestination(database: Database) -> MediaStorageDestination {
     let selection = await mediaPluginSelection(database)
-    return MediaStorageDestination { provider: selection.defaultStorage, uploadFolder: selection.ossUploadFolder }
+    return MediaStorageDestination {
+        provider: selection.defaultProvider,
+        providerName: selection.defaultStorage,
+        uploadFolder: selection.ossUploadFolder,
+    }
 }
 
 func boolField(key: string, value: bool) -> JsonField {
@@ -227,7 +234,10 @@ async func listPlugins(database: Database, root: string, config: LoginConfig, re
     let checked = await pluginAccess(database, config, request)
     if checked.status != 200 { return checked; }
     let selection = await mediaPluginSelection(database)
-    if selection.defaultStorage == "" { return errorResponse(500, "internal_error", "Could not read the media plugin settings."); }
+    match selection.defaultProvider {
+        MediaProvider::Unconfigured => { return errorResponse(500, "internal_error", "Could not read the media plugin settings."); }
+        _ => {}
+    }
     return await pluginResponse(database, root, selection)
 }
 
@@ -289,8 +299,12 @@ async func patchPlugins(database: Database, root: string, config: LoginConfig, r
     if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
     let body = json.parseValue(request.body)
     let current = await mediaPluginSelection(database)
-    if current.defaultStorage == "" { return errorResponse(500, "internal_error", "Could not read the media plugin settings."); }
-    let provider = fieldText(body, "default_media_storage")
+    match current.defaultProvider {
+        MediaProvider::Unconfigured => { return errorResponse(500, "internal_error", "Could not read the media plugin settings."); }
+        _ => {}
+    }
+    let providerName = fieldText(body, "default_media_storage")
+    let provider = storage.providerFor(providerName)
     let requestedLocal = pluginFlag(body, "local_enabled", 2)
     let ossEnabled = pluginFlag(body, "oss_enabled", -1)
     let localEnabled = requestedLocal == 1 || (requestedLocal == 2 && current.localEnabled)
@@ -298,16 +312,28 @@ async func patchPlugins(database: Database, root: string, config: LoginConfig, r
     if strings.byteLen(folder) > 64 || (folder != "" && !strings.allAsciiIn(folder, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")) {
         return errorResponse(400, "invalid_upload_folder", "Use at most 64 letters, numbers, underscores, or hyphens for the OSS upload folder.")
     }
-    if requestedLocal < 0 || ossEnabled < 0 || (provider != "local" && provider != "oss") {
+    if requestedLocal < 0 || ossEnabled < 0 {
         return errorResponse(400, "invalid_request", "Supply an OSS enabled flag and a valid default media provider.")
     }
-    if (provider == "local" && !localEnabled) || (provider == "oss" && ossEnabled == 0) {
+    mut isLocal = false
+    mut isOss = false
+    match provider {
+        MediaProvider::Local => { isLocal = true; }
+        MediaProvider::Oss => { isOss = true; }
+        _ => { return errorResponse(400, "invalid_request", "Supply an OSS enabled flag and a valid default media provider."); }
+    }
+    if (isLocal && !localEnabled) || (isOss && ossEnabled == 0) {
         return errorResponse(409, "default_provider_disabled", "The default media provider must remain enabled.")
     }
-    if provider == "local" && !await localStorage.ready(root) {
+    if isLocal && !await localStorage.ready(root) {
         return errorResponse(503, "storage_unavailable", "The local uploads directory is unavailable.")
     }
-    if ossEnabled == 1 && (!current.ossEnabled || (provider == "oss" && current.defaultStorage != "oss")) {
+    mut currentIsOss = false
+    match current.defaultProvider {
+        MediaProvider::Oss => { currentIsOss = true; }
+        _ => {}
+    }
+    if ossEnabled == 1 && (!current.ossEnabled || (isOss && !currentIsOss)) {
         if !ossStorage.configured() {
             return errorResponse(503, "storage_unavailable", "Configure Alibaba Cloud OSS on the server before enabling it.")
         }
@@ -317,21 +343,22 @@ async func patchPlugins(database: Database, root: string, config: LoginConfig, r
     }
     let saved = await db.executeOrNull(database,
         "INSERT INTO media_plugin_settings (id, local_enabled, oss_enabled, default_provider, oss_upload_prefix) VALUES (1, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET local_enabled = excluded.local_enabled, oss_enabled = excluded.oss_enabled, default_provider = excluded.default_provider, oss_upload_prefix = excluded.oss_upload_prefix WHERE local_enabled = ? AND oss_enabled = ? AND default_provider = ? AND oss_upload_prefix = ?",
-        [SqlValue::Integer(flagInteger(localEnabled)), SqlValue::Integer(ossEnabled), SqlValue::String(provider), SqlValue::String(folder),
+        [SqlValue::Integer(flagInteger(localEnabled)), SqlValue::Integer(ossEnabled), SqlValue::String(providerName), SqlValue::String(folder),
          SqlValue::Integer(flagInteger(current.localEnabled)), SqlValue::Integer(flagInteger(current.ossEnabled)), SqlValue::String(current.defaultStorage), SqlValue::String(current.ossUploadFolder)])
     let affected = saved ?? -1
     if affected < 0 { return errorResponse(500, "internal_error", "Could not save the media plugin settings."); }
     if affected == 0 { return errorResponse(409, "plugin_settings_changed", "Plugin settings changed while saving. Refresh and try again."); }
-    return await pluginResponse(database, root, MediaPluginSelection { localEnabled: localEnabled, ossEnabled: ossEnabled == 1, defaultStorage: provider, ossUploadFolder: folder })
+    return await pluginResponse(database, root, MediaPluginSelection { localEnabled: localEnabled, ossEnabled: ossEnabled == 1, defaultStorage: providerName, defaultProvider: provider, ossUploadFolder: folder })
 }
 
 async func getWordPressImporter(database: Database, config: LoginConfig, request: Request) -> Response {
     let checked = await auth.authorize(database, config, request)
     if checked.status != 200 { return checked; }
     let destination = await mediaStorageDestination(database)
+    let selectedStorage = storage.forProvider(destination.provider)
     return response(200, object([
         boolField("enabled", await wordpressImporterEnabled(database)),
-        JsonField { key: "max_upload_bytes", value: JsonValue::Integer(mediaSupport.wordpressAttachmentLimit(destination.provider)) },
+        JsonField { key: "max_upload_bytes", value: JsonValue::Integer(selectedStorage.maxWordPressUploadBytes()) },
     ]))
 }
 
