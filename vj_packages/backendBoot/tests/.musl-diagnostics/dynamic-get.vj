@@ -1,0 +1,5 @@
+import env from "std.env"
+import boot from "backendBoot"
+import { Context, Next, Outcome } from "backendBoot"
+async func middleware(_context: Context, _next: Next) -> Outcome { return Outcome::Fallthrough(_context); }
+func main() -> int { let app = boot.createApp(); let pattern = env.get("VJ_ROUTE_INVALID"); let _ = app.get(pattern, middleware); return 0; }
