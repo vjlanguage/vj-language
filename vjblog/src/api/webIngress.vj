@@ -18,10 +18,15 @@ struct WebSite {
 }
 
 func getRequest(request: Request, path: string, query: string) -> Request {
+    mut requestUrl = path
+    if query != "" { requestUrl = `${path}?${query}`; }
     return Request {
         method: "GET", path: path, query: query, headers: request.headers,
         body: "", bodyBytes: bytes.fromString(""), multipartParts: [],
         multipartError: null, remoteAddress: request.remoteAddress, isSecure: request.isSecure,
+        url: requestUrl, rawHeaders: request.rawHeaders, rawTrailers: [],
+        httpVersion: request.httpVersion, httpVersionMajor: request.httpVersionMajor,
+        httpVersionMinor: request.httpVersionMinor,
     }
 }
 
