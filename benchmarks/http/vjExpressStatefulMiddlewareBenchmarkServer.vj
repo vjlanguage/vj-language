@@ -18,8 +18,7 @@ func jsonHeaders() -> [Header] {
     return [Header { name: "content-type", value: "application/json; charset=utf-8" }];
 }
 
-async func counted(next: Handler, request: Request) -> Response {
-    if request.path != "/middleware/count" {
+async func counted(next: Handler, request: Request) -> Response { if request.path != "/middleware/count" {
         middlewareRequestCount = middlewareRequestCount + 1;
     }
     return await next(request);
@@ -29,13 +28,11 @@ func counting(next: Handler) -> Handler {
     return (request: Request) => counted(next, request);
 }
 
-async func health(_request: Request, _parameters: [PathParameter]) -> Response {
-    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: jsonHeaders(), body: "{\"status\":\"ok\"}" };
+async func health(_request: Request, _parameters: [PathParameter]) -> Response { return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 200, headers: jsonHeaders(), body: "{\"status\":\"ok\"}" };
 }
 
-async func item(_request: Request, parameters: [PathParameter]) -> Response {
-    let id = httpRouter.parameter(parameters, "id");
-    return Response {
+async func item(_request: Request, parameters: [PathParameter]) -> Response { let id = httpRouter.parameter(parameters, "id");
+    return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: jsonHeaders(),
@@ -43,9 +40,8 @@ async func item(_request: Request, parameters: [PathParameter]) -> Response {
     };
 }
 
-async func echo(request: Request, _parameters: [PathParameter]) -> Response {
-    if !json.isValid(request.body) {
-        return Response {
+async func echo(request: Request, _parameters: [PathParameter]) -> Response { if !json.isValid(request.body) {
+        return Response { bodyBytes: null,
             filePath: "", removeFileAfterOpen: false,
             status: 400,
             headers: [Header { name: "content-type", value: "application/json" }],
@@ -61,11 +57,10 @@ async func echo(request: Request, _parameters: [PathParameter]) -> Response {
         JsonField { key: "echo", value: JsonValue::String(name) },
         JsonField { key: "status", value: JsonValue::String("ok") },
     ]);
-    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: jsonHeaders(), body: json.stringifyValue(payload) };
+    return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 200, headers: jsonHeaders(), body: json.stringifyValue(payload) };
 }
 
-async func count(_request: Request, _parameters: [PathParameter]) -> Response {
-    return Response {
+async func count(_request: Request, _parameters: [PathParameter]) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: jsonHeaders(),
