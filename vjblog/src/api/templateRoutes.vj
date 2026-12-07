@@ -9,8 +9,7 @@ import { LoginConfig } from "vjblog/src/api/authLoginRoutes"
 import auth from "vjblog/src/api/authLoginRoutes"
 import admin from "vjblog/src/api/adminReadRoutes"
 
-func response(status: int, body: string) -> Response {
-    return Response {
+func response(status: int, body: string) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" },
@@ -26,8 +25,7 @@ func text(value: SqlValue) -> string {
     }
 }
 
-async func listTemplates(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authorizePostWriter(database, config, request)
+async func listTemplates(database: Database, config: LoginConfig, request: Request) -> Response { let checked = await auth.authorizePostWriter(database, config, request)
     if checked.access.status != 200 { return checked.access; }
     let query = admin.adminListQuery(request.query)
     let search = SqlValue::String(query.search)
@@ -36,8 +34,7 @@ async func listTemplates(database: Database, config: LoginConfig, request: Reque
         "name COLLATE NOCASE ASC, id ASC", [search, search], ["id", "name"])
 }
 
-async func saveTemplate(database: Database, config: LoginConfig, request: Request, id: string) -> Response {
-    let checked = await auth.authorize(database, config, request)
+async func saveTemplate(database: Database, config: LoginConfig, request: Request, id: string) -> Response { let checked = await auth.authorize(database, config, request)
     if checked.status != 200 { return checked; }
     let body = json.parseValue(request.body)
     let name = strings.trim(json.objectGetString(body, "name"))
@@ -66,8 +63,7 @@ async func saveTemplate(database: Database, config: LoginConfig, request: Reques
     ])))
 }
 
-async func templateDetail(database: Database, config: LoginConfig, request: Request, id: string) -> Response {
-    let checked = await auth.authorizePostWriter(database, config, request)
+async func templateDetail(database: Database, config: LoginConfig, request: Request, id: string) -> Response { let checked = await auth.authorizePostWriter(database, config, request)
     if checked.access.status != 200 { return checked.access; }
     let queried = await db.queryOrNull(database,
         "SELECT json_object('id',CAST(id AS TEXT),'name',name,'body_source',body_source) FROM markdown_templates WHERE id = ?", [SqlValue::String(id)])
@@ -77,8 +73,7 @@ async func templateDetail(database: Database, config: LoginConfig, request: Requ
     return response(200, text(rows[0][0]))
 }
 
-async func deleteTemplate(database: Database, config: LoginConfig, request: Request, id: string) -> Response {
-    let checked = await auth.authorize(database, config, request)
+async func deleteTemplate(database: Database, config: LoginConfig, request: Request, id: string) -> Response { let checked = await auth.authorize(database, config, request)
     if checked.status != 200 { return checked; }
     let body = json.parseValue(request.body)
     let expectedName = json.objectGetString(body, "expected_name")

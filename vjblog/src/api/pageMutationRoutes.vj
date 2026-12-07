@@ -35,8 +35,7 @@ func jsonString(key: string, value: string) -> JsonField {
     return JsonField { key: key, value: JsonValue::String(value) }
 }
 
-func response(status: int, value: JsonValue) -> Response {
-    return Response {
+func response(status: int, value: JsonValue) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -44,8 +43,7 @@ func response(status: int, value: JsonValue) -> Response {
     }
 }
 
-func errorResponse(status: int, code: string, message: string) -> Response {
-    return response(status, JsonValue::Object([jsonString("error", code), jsonString("message", message)]))
+func errorResponse(status: int, code: string, message: string) -> Response { return response(status, JsonValue::Object([jsonString("error", code), jsonString("message", message)]))
 }
 
 func isObject(value: JsonValue) -> bool {
@@ -151,8 +149,7 @@ func invalidBody(request: Request) -> bool {
     return !json.isValid(request.body) || !isObject(json.parseValue(request.body))
 }
 
-async func createPage(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authorizeUserId(database, config, request)
+async func createPage(database: Database, config: LoginConfig, request: Request) -> Response { let checked = await auth.authorizeUserId(database, config, request)
     if checked.status != 200 { return checked; }
     if invalidBody(request) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
     let form = pageForm(json.parseValue(request.body))
@@ -192,15 +189,13 @@ async func createPage(database: Database, config: LoginConfig, request: Request)
     return response(201, JsonValue::Object([JsonField { key: "page", value: pagePayload(checkedCreated[0]) }]))
 }
 
-async func batchPageStatus(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authorizeUserId(database, config, request)
+async func batchPageStatus(database: Database, config: LoginConfig, request: Request) -> Response { let checked = await auth.authorizeUserId(database, config, request)
     if checked.status != 200 { return checked; }
     if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
     return await quick.saveStatuses(database, checked.body, request.body, false, PAGE_REVISION_SQL)
 }
 
-async func quickEditPage(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let checked = await auth.authorizeUserId(database, config, request)
+async func quickEditPage(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response { let checked = await auth.authorizeUserId(database, config, request)
     if checked.status != 200 { return checked; }
     if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
     let body = json.parseValue(request.body)
@@ -215,8 +210,7 @@ async func quickEditPage(database: Database, config: LoginConfig, request: Reque
     }, false, PAGE_REVISION_SQL)
 }
 
-async func updateNavigation(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let checked = await auth.authorizeUserId(database, config, request)
+async func updateNavigation(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response { let checked = await auth.authorizeUserId(database, config, request)
     if checked.status != 200 { return checked; }
     let id = routeId(parameter(parameters, "id"))
     if id <= 0 { return errorResponse(404, "not_found", "Page not found."); }
@@ -253,8 +247,7 @@ AND NOT EXISTS (SELECT 1 FROM pages child WHERE child.nav_parent_id = pages.id))
     return response(200, JsonValue::Object([jsonString("id", strings.fromInt(id))]))
 }
 
-async func updatePage(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let checked = await auth.authorizeUserId(database, config, request)
+async func updatePage(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response { let checked = await auth.authorizeUserId(database, config, request)
     if checked.status != 200 { return checked; }
     let id = routeId(parameter(parameters, "id"))
     if invalidBody(request) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
@@ -262,8 +255,7 @@ async func updatePage(database: Database, config: LoginConfig, request: Request,
     return await savePageEdit(database, id, pageForm(payload), bodyString(payload, "expected_updated_at"), checked.body)
 }
 
-async func savePageEdit(database: Database, id: int, form: PageForm, expectedUpdatedAt: string, editorId: string) -> Response {
-    if id <= 0 { return errorResponse(404, "not_found", "Page not found."); }
+async func savePageEdit(database: Database, id: int, form: PageForm, expectedUpdatedAt: string, editorId: string) -> Response { if id <= 0 { return errorResponse(404, "not_found", "Page not found."); }
     let existing = await db.queryOrNull(database, "SELECT id FROM pages WHERE id = ? LIMIT 1", [SqlValue::Integer(id)])
     if existing == null { return errorResponse(500, "internal_error", "The page could not be loaded."); }
     if (existing ?? []).length == 0 { return errorResponse(404, "not_found", "Page not found."); }
@@ -323,8 +315,7 @@ async func savePageEdit(database: Database, id: int, form: PageForm, expectedUpd
     return response(200, JsonValue::Object([JsonField { key: "page", value: pagePayload(rows[0]) }]))
 }
 
-async func restorePageRevision(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let checked = await auth.authorizeUserId(database, config, request)
+async func restorePageRevision(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response { let checked = await auth.authorizeUserId(database, config, request)
     if checked.status != 200 { return checked; }
     let id = routeId(parameter(parameters, "id"))
     let revisionId = routeId(parameter(parameters, "revisionId"))
@@ -346,8 +337,7 @@ async func restorePageRevision(database: Database, config: LoginConfig, request:
     return await savePageEdit(database, id, pageForm(body), expected, checked.body)
 }
 
-async func changePageTrash(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter], recover: bool) -> Response {
-    let checked = await auth.authorize(database, config, request)
+async func changePageTrash(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter], recover: bool) -> Response { let checked = await auth.authorize(database, config, request)
     if checked.status != 200 { return checked; }
     let id = routeId(parameter(parameters, "id"))
     let expected = bodyString(json.parseValue(request.body), "expected_updated_at")
@@ -355,8 +345,7 @@ async func changePageTrash(database: Database, config: LoginConfig, request: Req
     return await updatePageTrash(database, id, expected, recover)
 }
 
-async func batchPageTrash(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authorize(database, config, request)
+async func batchPageTrash(database: Database, config: LoginConfig, request: Request) -> Response { let checked = await auth.authorize(database, config, request)
     if checked.status != 200 { return checked; }
     if invalidBody(request) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
     let parsed = json.parseValue(request.body)
@@ -374,8 +363,7 @@ async func batchPageTrash(database: Database, config: LoginConfig, request: Requ
     return quick.batchResponse(results)
 }
 
-async func updatePageTrash(database: Database, id: int, expected: string, recover: bool) -> Response {
-    let key = SqlValue::Integer(id)
+async func updatePageTrash(database: Database, id: int, expected: string, recover: bool) -> Response { let key = SqlValue::Integer(id)
     let version = SqlValue::String(expected)
     let transaction = await db.begin(database)
     if !recover {
@@ -408,8 +396,7 @@ async func updatePageTrash(database: Database, id: int, expected: string, recove
     return response(200, JsonValue::Object([jsonString("id", strings.fromInt(id))]))
 }
 
-async func deletePage(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let checked = await auth.authenticate(database, config, request)
+async func deletePage(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response { let checked = await auth.authenticate(database, config, request)
     if checked.status != 200 { return checked; }
     let id = routeId(parameter(parameters, "id"))
     if id <= 0 { return errorResponse(404, "not_found", "Page not found."); }

@@ -35,8 +35,7 @@ func jsonIntegerField(key: string, value: int) -> JsonField {
     return JsonField { key: key, value: JsonValue::Integer(value) }
 }
 
-func errorResponse(status: int, code: string, message: string) -> Response {
-    return Response {
+func errorResponse(status: int, code: string, message: string) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -431,26 +430,24 @@ export async func authorizePostWriter(database: Database, config: LoginConfig, r
     if role != "author" && !publishingStaff(role) {
         return PostWriter { access: errorResponse(403, "forbidden", "The account is not authorized."), userId: 0, author: false }
     }
-    return PostWriter { access: Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: "" }, userId: sqlInteger(checked.row[0]), author: role == "author" }
+    return PostWriter { access: Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: "" }, userId: sqlInteger(checked.row[0]), author: role == "author" }
 }
 
-export async func postReadScope(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await lookupAuthorizedUser(database, config, request)
+export async func postReadScope(database: Database, config: LoginConfig, request: Request) -> Response { let checked = await lookupAuthorizedUser(database, config, request)
     if checked.status != 200 { return errorResponse(checked.status, checked.code, checked.message); }
     let role = sqlText(checked.row[1])
-    if publishingStaff(role) { return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: "" }; }
-    if role == "author" { return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: sqlText(checked.row[0]) }; }
+    if publishingStaff(role) { return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: "" }; }
+    if role == "author" { return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: sqlText(checked.row[0]) }; }
     return errorResponse(403, "forbidden", "The account is not authorized.")
 }
 
-func authenticatedResponse(checked: AuthLookup, staffOnly: bool) -> Response {
-    if checked.status != 200 {
+func authenticatedResponse(checked: AuthLookup, staffOnly: bool) -> Response { if checked.status != 200 {
         return errorResponse(checked.status, checked.code, checked.message)
     }
     if staffOnly && !publishingStaff(sqlText(checked.row[2])) {
         return errorResponse(403, "forbidden", "Publishing staff access is required.")
     }
-    return Response {
+    return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -460,43 +457,39 @@ func authenticatedResponse(checked: AuthLookup, staffOnly: bool) -> Response {
     }
 }
 
-export async func authenticate(database: Database, config: LoginConfig, request: Request) -> Response {
-    return authenticatedResponse(await lookupAuthenticatedUser(database, config, request), true)
+export async func authenticate(database: Database, config: LoginConfig, request: Request) -> Response { return authenticatedResponse(await lookupAuthenticatedUser(database, config, request), true)
 }
 
 /// Internal authorization boundary for routes that do not need session data.
 /// It preserves the same failure contract while avoiding discarded user JSON.
-export async func authorize(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await lookupAuthorizedUser(database, config, request)
+export async func authorize(database: Database, config: LoginConfig, request: Request) -> Response { let checked = await lookupAuthorizedUser(database, config, request)
     if checked.status != 200 {
         return errorResponse(checked.status, checked.code, checked.message)
     }
     if !publishingStaff(sqlText(checked.row[1])) {
         return errorResponse(403, "forbidden", "Publishing staff access is required.")
     }
-    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: "" }
+    return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: "" }
 }
 
 /// Internal mutation boundary that retains only the authenticated identity.
 /// It avoids materializing the public session profile when a mutation needs the
 /// user id for an audit revision.
-export async func authorizeUserId(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await lookupAuthorizedUser(database, config, request)
+export async func authorizeUserId(database: Database, config: LoginConfig, request: Request) -> Response { let checked = await lookupAuthorizedUser(database, config, request)
     if checked.status != 200 {
         return errorResponse(checked.status, checked.code, checked.message)
     }
     if !publishingStaff(sqlText(checked.row[1])) {
         return errorResponse(403, "forbidden", "Publishing staff access is required.")
     }
-    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: strings.fromInt(sqlInteger(checked.row[0])) }
+    return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: strings.fromInt(sqlInteger(checked.row[0])) }
 }
 
 /// Internal mutation boundary that retains only the authenticated identity.
 /// It avoids materializing the public session profile when a mutation needs the
 /// user id for an audit revision.
 
-async func session(database: Database, config: LoginConfig, request: Request) -> Response {
-    return authenticatedResponse(await lookupAuthenticatedUser(database, config, request), false)
+async func session(database: Database, config: LoginConfig, request: Request) -> Response { return authenticatedResponse(await lookupAuthenticatedUser(database, config, request), false)
 }
 
 func requestHeader(request: Request, name: string) -> string {
@@ -526,8 +519,7 @@ func refreshCookie(token: string, lifetime: int) -> Header {
     return Header { name: "set-cookie", value: `vjblog_refresh=${token}; Path=/api/auth; HttpOnly; Secure; SameSite=Strict; Max-Age=${strings.fromInt(lifetime)}` }
 }
 
-func tokenResponse(config: LoginConfig, request: Request, row: [SqlValue], token: string) -> Response {
-    mut fields = [
+func tokenResponse(config: LoginConfig, request: Request, row: [SqlValue], token: string) -> Response { mut fields = [
         JsonField { key: "user", value: publicUser(row) },
         jsonStringField("access_token", accessToken(config, sqlInteger(row[0]), sqlText(row[3]), sqlInteger(row[11]))),
     ]
@@ -538,7 +530,7 @@ func tokenResponse(config: LoginConfig, request: Request, row: [SqlValue], token
     } else {
         fields.append(jsonStringField("refresh_token", token))
     }
-    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: headers, body: json.stringifyValue(JsonValue::Object(fields)) }
+    return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 200, headers: headers, body: json.stringifyValue(JsonValue::Object(fields)) }
 }
 
 func refreshTokenFromRequest(request: Request) -> string {
@@ -565,12 +557,10 @@ func expectedUser(request: Request) -> string {
     return objectText(json.parseValue(request.body), "expected_user_id")
 }
 
-func browserSessionChanged() -> Response {
-    return errorResponse(401, "session_changed", "The browser session changed. Sign in again.")
+func browserSessionChanged() -> Response { return errorResponse(401, "session_changed", "The browser session changed. Sign in again.")
 }
 
-async func refresh(database: Database, config: LoginConfig, request: Request, restoreBrowser: bool) -> Response {
-    if (restoreBrowser && !browserAuth(request)) || (browserAuth(request) && !allowBrowserAuth(request)) {
+async func refresh(database: Database, config: LoginConfig, request: Request, restoreBrowser: bool) -> Response { if (restoreBrowser && !browserAuth(request)) || (browserAuth(request) && !allowBrowserAuth(request)) {
         return errorResponse(403, "invalid_origin", "Browser authentication requires a same-origin request.")
     }
     if !loginConfigIsReady(config) {
@@ -642,8 +632,7 @@ async func refresh(database: Database, config: LoginConfig, request: Request, re
     return tokenResponse(config, request, user, replacement)
 }
 
-async func logout(database: Database, request: Request) -> Response {
-    if browserAuth(request) && !allowBrowserAuth(request) {
+async func logout(database: Database, request: Request) -> Response { if browserAuth(request) && !allowBrowserAuth(request) {
         return errorResponse(403, "invalid_origin", "Browser authentication requires a same-origin request.")
     }
     let presented = refreshTokenFromRequest(request)
@@ -666,11 +655,10 @@ async func logout(database: Database, request: Request) -> Response {
     if browserAuth(request) {
         headers.append(refreshCookie("", 0))
     }
-    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: headers, body: "{\"ok\":true}" }
+    return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 200, headers: headers, body: "{\"ok\":true}" }
 }
 
-func loginIpBlocked() -> Response {
-    return errorResponse(429, "login_ip_blocked", "Sign-in is blocked for this IP. Contact the site administrator.")
+func loginIpBlocked() -> Response { return errorResponse(429, "login_ip_blocked", "Sign-in is blocked for this IP. Contact the site administrator.")
 }
 
 async func loginIpBlockStatus(database: Database, address: string) -> int {
@@ -682,8 +670,7 @@ async func loginIpBlockStatus(database: Database, address: string) -> int {
     return active.length
 }
 
-async func recordLoginFailure(database: Database, address: string) -> Response {
-    let expired = await db.execute(database, "DELETE FROM login_ip_failures WHERE failures < 3 AND expires_at <= unixepoch()", [])
+async func recordLoginFailure(database: Database, address: string) -> Response { let expired = await db.execute(database, "DELETE FROM login_ip_failures WHERE failures < 3 AND expires_at <= unixepoch()", [])
     if expired < 0 { return errorResponse(503, "service_unavailable", "Authentication is temporarily unavailable."); }
     let rows = await db.queryOrNull(database,
         `INSERT INTO login_ip_failures(address, failures, expires_at) VALUES (?, 1, unixepoch() + 900) \
@@ -697,8 +684,7 @@ RETURNING failures`,
     return errorResponse(401, "invalid_credentials", "Invalid username or password.")
 }
 
-async func login(database: Database, config: LoginConfig, request: Request, environment: string, publicOrigin: string) -> Response {
-    if browserAuth(request) && !allowBrowserAuth(request) {
+async func login(database: Database, config: LoginConfig, request: Request, environment: string, publicOrigin: string) -> Response { if browserAuth(request) && !allowBrowserAuth(request) {
         return errorResponse(403, "invalid_origin", "Browser authentication requires a same-origin request.")
     }
     if !loginConfigIsReady(config) {

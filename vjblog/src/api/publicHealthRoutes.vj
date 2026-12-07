@@ -86,8 +86,7 @@ func sameReadiness(left: HealthReadiness, right: HealthReadiness) -> bool {
         left.uploads == right.uploads && left.derived == right.derived
 }
 
-func healthResponse(paths: HealthPaths, environment: string, requiredTables: bool, counts: HealthCounts, readiness: HealthReadiness) -> Response {
-    let schemaReady = requiredTables && counts.schema > 0 &&
+func healthResponse(paths: HealthPaths, environment: string, requiredTables: bool, counts: HealthCounts, readiness: HealthReadiness) -> Response { let schemaReady = requiredTables && counts.schema > 0 &&
         counts.admins > 0 && counts.title > 0
     let appReady = readiness.content && readiness.media && readiness.uploads && readiness.derived
     let dbUrl = paths.dbUrl
@@ -123,7 +122,7 @@ func healthResponse(paths: HealthPaths, environment: string, requiredTables: boo
         JsonField { key: "published_post_count", value: JsonValue::Integer(counts.posts) },
         JsonField { key: "site_title_present", value: JsonValue::Bool(counts.title > 0) },
     ])
-    return Response {
+    return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: httpStatus,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -173,7 +172,7 @@ ELSE (SELECT COUNT(*) FROM posts WHERE status='published') + \
         key: "",
         counts: HealthCounts { admins: 0, posts: 0, title: 0, schema: 0 },
         readiness: HealthReadiness { content: false, media: false, uploads: false, derived: false },
-        response: Response { filePath: "", removeFileAfterOpen: false, status: 500, headers: [], body: "" },
+        response: Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 500, headers: [], body: "" },
         observed: -1, earliest: UNBOUNDED_HEALTH_EARLIEST, latest: UNBOUNDED_HEALTH_LATEST,
     }
     mut snapshotTemplate = healthSnapshotSql

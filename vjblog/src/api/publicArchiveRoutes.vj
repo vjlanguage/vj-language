@@ -39,12 +39,11 @@ func field(key: string, value: string) -> JsonField {
     return JsonField { key: key, value: JsonValue::String(value) }
 }
 
-func errorResponse(status: int, code: string, message: string) -> Response {
-    let payload = JsonValue::Object([
+func errorResponse(status: int, code: string, message: string) -> Response { let payload = JsonValue::Object([
         field("error", code),
         field("message", message),
     ])
-    return Response {
+    return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -98,8 +97,7 @@ export func archivePost(row: [SqlValue]) -> JsonValue {
     ])
 }
 
-func archivePage(rows: [[SqlValue]], page: int, pageSize: int, total: int, year: string, month: string) -> Response {
-    let totalPages = (total + pageSize - 1) / pageSize
+func archivePage(rows: [[SqlValue]], page: int, pageSize: int, total: int, year: string, month: string) -> Response { let totalPages = (total + pageSize - 1) / pageSize
     mut items: [JsonValue] = []
     for row in rows {
         items.append(archivePost(row))
@@ -113,7 +111,7 @@ func archivePage(rows: [[SqlValue]], page: int, pageSize: int, total: int, year:
         field("year", year),
         field("month", month),
     ])
-    return Response {
+    return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -121,8 +119,7 @@ func archivePage(rows: [[SqlValue]], page: int, pageSize: int, total: int, year:
     }
 }
 
-async func handleArchiveIndex(database: Database, request: Request) -> Response {
-    let periods = `SELECT strftime('%Y', COALESCE(posts.published_at, posts.created_at)) AS year, strftime('%m', COALESCE(posts.published_at, posts.created_at)) AS month, COUNT(*) AS post_count FROM posts WHERE ${feed.publicFeedPostCondition()} GROUP BY year, month`
+async func handleArchiveIndex(database: Database, request: Request) -> Response { let periods = `SELECT strftime('%Y', COALESCE(posts.published_at, posts.created_at)) AS year, strftime('%m', COALESCE(posts.published_at, posts.created_at)) AS month, COUNT(*) AS post_count FROM posts WHERE ${feed.publicFeedPostCondition()} GROUP BY year, month`
     let options = paging.directoryPaging(request)
     let countRows = await db.query(database, `SELECT COUNT(*) FROM (${periods})`, [])
     let total = paging.countValue(countRows)
@@ -141,7 +138,7 @@ async func handleArchiveIndex(database: Database, request: Request) -> Response 
     }
     mut fields: [JsonField] = [JsonField { key: "items", value: JsonValue::Array(items) }]
     for field in paging.directoryFields(options, total) { fields.append(field); }
-    return Response {
+    return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -149,8 +146,7 @@ async func handleArchiveIndex(database: Database, request: Request) -> Response 
     }
 }
 
-async func handleArchivePeriod(database: Database, request: Request, year: string, month: string) -> Response {
-    let normalizedYear = strings.trim(year)
+async func handleArchivePeriod(database: Database, request: Request, year: string, month: string) -> Response { let normalizedYear = strings.trim(year)
     let hasMonth = month != ""
     if !validYear(normalizedYear) || (hasMonth && !validMonth(month)) {
         if hasMonth {
@@ -202,12 +198,10 @@ WHERE ${feed.publicFeedPostCondition()} AND strftime('%Y', COALESCE(posts.publis
     return archivePage(rows, page, pageSize, total, normalizedYear, responseMonth)
 }
 
-async func handleArchiveYear(database: Database, request: Request, parameters: [PathParameter]) -> Response {
-    return await handleArchivePeriod(database, request, httpRouter.parameter(parameters, "year"), "")
+async func handleArchiveYear(database: Database, request: Request, parameters: [PathParameter]) -> Response { return await handleArchivePeriod(database, request, httpRouter.parameter(parameters, "year"), "")
 }
 
-async func handleArchiveMonth(database: Database, request: Request, parameters: [PathParameter]) -> Response {
-    return await handleArchivePeriod(database, request, httpRouter.parameter(parameters, "year"), httpRouter.parameter(parameters, "month"))
+async func handleArchiveMonth(database: Database, request: Request, parameters: [PathParameter]) -> Response { return await handleArchivePeriod(database, request, httpRouter.parameter(parameters, "year"), httpRouter.parameter(parameters, "month"))
 }
 
 export func publicArchiveRoutes(database: Database) -> [Route] {

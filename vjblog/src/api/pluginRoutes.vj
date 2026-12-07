@@ -22,8 +22,7 @@ func object(fields: [JsonField]) -> JsonValue {
     return JsonValue::Object(fields)
 }
 
-func response(status: int, value: JsonValue) -> Response {
-    return Response {
+func response(status: int, value: JsonValue) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -31,8 +30,7 @@ func response(status: int, value: JsonValue) -> Response {
     }
 }
 
-func errorResponse(status: int, code: string, message: string) -> Response {
-    return response(status, object([stringField("error", code), stringField("message", message)]))
+func errorResponse(status: int, code: string, message: string) -> Response { return response(status, object([stringField("error", code), stringField("message", message)]))
 }
 
 func fieldText(value: JsonValue, key: string) -> string {
@@ -173,8 +171,7 @@ const PENDING_OSS_CLEANUP: string = "FROM media_upload_reservations AS reservati
 
 const OSS_CLEANUP_FAILED: string = "EXISTS (SELECT 1 FROM media_cleanup_failures WHERE object_key = reservation.object_key)"
 
-async func pluginResponse(database: Database, root: string, selection: MediaPluginSelection) -> Response {
-    let localReady = await localStorage.ready(root)
+async func pluginResponse(database: Database, root: string, selection: MediaPluginSelection) -> Response { let localReady = await localStorage.ready(root)
     let local = object(pluginDescriptor("local", "Local filesystem", "media-storage", selection.localEnabled, localReady, false))
     mut ossFields = pluginDescriptor("oss", "Alibaba Cloud OSS", "media-storage", selection.ossEnabled, ossStorage.configured(), false)
     let cleanup = await db.queryOrNull(database,
@@ -221,8 +218,7 @@ func authenticatedUser(checked: Response) -> JsonValue {
     return user
 }
 
-async func pluginAccess(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authenticate(database, config, request)
+async func pluginAccess(database: Database, config: LoginConfig, request: Request) -> Response { let checked = await auth.authenticate(database, config, request)
     if checked.status != 200 { return checked; }
     if fieldText(authenticatedUser(checked), "role") != "admin" {
         return errorResponse(403, "forbidden", "Only admin users can manage plugins.")
@@ -230,8 +226,7 @@ async func pluginAccess(database: Database, config: LoginConfig, request: Reques
     return checked
 }
 
-async func listPlugins(database: Database, root: string, config: LoginConfig, request: Request) -> Response {
-    let checked = await pluginAccess(database, config, request)
+async func listPlugins(database: Database, root: string, config: LoginConfig, request: Request) -> Response { let checked = await pluginAccess(database, config, request)
     if checked.status != 200 { return checked; }
     let selection = await mediaPluginSelection(database)
     match selection.defaultProvider {
@@ -241,8 +236,7 @@ async func listPlugins(database: Database, root: string, config: LoginConfig, re
     return await pluginResponse(database, root, selection)
 }
 
-async func ossCleanupQueue(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await pluginAccess(database, config, request)
+async func ossCleanupQueue(database: Database, config: LoginConfig, request: Request) -> Response { let checked = await pluginAccess(database, config, request)
     if checked.status != 200 { return checked; }
     let query = admin.adminListQuery(request.query)
     let search = SqlValue::String(query.search)
@@ -293,8 +287,7 @@ func requestedUploadFolder(body: JsonValue, current: string) -> string {
     return current
 }
 
-async func patchPlugins(database: Database, root: string, config: LoginConfig, request: Request) -> Response {
-    let checked = await pluginAccess(database, config, request)
+async func patchPlugins(database: Database, root: string, config: LoginConfig, request: Request) -> Response { let checked = await pluginAccess(database, config, request)
     if checked.status != 200 { return checked; }
     if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
     let body = json.parseValue(request.body)
@@ -351,8 +344,7 @@ async func patchPlugins(database: Database, root: string, config: LoginConfig, r
     return await pluginResponse(database, root, MediaPluginSelection { localEnabled: localEnabled, ossEnabled: ossEnabled == 1, defaultStorage: providerName, defaultProvider: provider, ossUploadFolder: folder })
 }
 
-async func getWordPressImporter(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authorize(database, config, request)
+async func getWordPressImporter(database: Database, config: LoginConfig, request: Request) -> Response { let checked = await auth.authorize(database, config, request)
     if checked.status != 200 { return checked; }
     let destination = await mediaStorageDestination(database)
     let selectedStorage = storage.forProvider(destination.provider)
@@ -362,8 +354,7 @@ async func getWordPressImporter(database: Database, config: LoginConfig, request
     ]))
 }
 
-async func patchPluginEnabled(database: Database, config: LoginConfig, request: Request, id: string) -> Response {
-    let checked = await pluginAccess(database, config, request)
+async func patchPluginEnabled(database: Database, config: LoginConfig, request: Request, id: string) -> Response { let checked = await pluginAccess(database, config, request)
     if checked.status != 200 { return checked; }
     let setting = activationSetting(id)
     if setting == "" { return errorResponse(404, "not_found", "Plugin does not support independent activation."); }
@@ -376,8 +367,7 @@ async func patchPluginEnabled(database: Database, config: LoginConfig, request: 
     return response(200, object([boolField("enabled", enabled == 1)]))
 }
 
-async func testStoragePlugin(database: Database, root: string, config: LoginConfig, request: Request, id: string) -> Response {
-    let checked = await pluginAccess(database, config, request)
+async func testStoragePlugin(database: Database, root: string, config: LoginConfig, request: Request, id: string) -> Response { let checked = await pluginAccess(database, config, request)
     if checked.status != 200 { return checked; }
     if id == "local" {
         if !await localStorage.probe(root) { return errorResponse(503, "storage_unavailable", "The local storage check failed. Verify that the uploads directory is writable."); }
@@ -390,8 +380,7 @@ async func testStoragePlugin(database: Database, root: string, config: LoginConf
     return response(200, object([boolField("ok", true)]))
 }
 
-async func runOssCleanup(database: Database, root: string, config: LoginConfig, request: Request) -> Response {
-    let checked = await pluginAccess(database, config, request)
+async func runOssCleanup(database: Database, root: string, config: LoginConfig, request: Request) -> Response { let checked = await pluginAccess(database, config, request)
     if checked.status != 200 { return checked; }
     if !await ossStorage.runCleanup(database, root, "") {
         return errorResponse(503, "storage_unavailable", "Could not run the OSS cleanup worker.")
@@ -416,8 +405,7 @@ async func runOssCleanup(database: Database, root: string, config: LoginConfig, 
     return errorResponse(500, "internal_error", "The cleanup pass finished, but the remaining queue could not be read.")
 }
 
-async func retryOssCleanup(database: Database, root: string, config: LoginConfig, request: Request) -> Response {
-    let checked = await pluginAccess(database, config, request)
+async func retryOssCleanup(database: Database, root: string, config: LoginConfig, request: Request) -> Response { let checked = await pluginAccess(database, config, request)
     if checked.status != 200 { return checked; }
     let key = fieldText(json.parseValue(request.body), "object_key")
     if key == "" || strings.len(key) > 512 {

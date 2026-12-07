@@ -42,8 +42,7 @@ func boolField(key: string, value: bool) -> JsonField {
     return JsonField { key: key, value: JsonValue::Bool(value) }
 }
 
-func response(status: int, value: JsonValue) -> Response {
-    return Response {
+func response(status: int, value: JsonValue) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -51,8 +50,7 @@ func response(status: int, value: JsonValue) -> Response {
     }
 }
 
-func errorResponse(status: int, code: string, message: string) -> Response {
-    return response(status, JsonValue::Object([stringField("error", code), stringField("message", message)]))
+func errorResponse(status: int, code: string, message: string) -> Response { return response(status, JsonValue::Object([stringField("error", code), stringField("message", message)]))
 }
 
 func sqlString(value: SqlValue) -> string {
@@ -148,8 +146,7 @@ func isMultipart(request: Request) -> bool {
     return strings.startsWith(contentType(request), "multipart/form-data")
 }
 
-func multipartFailure(request: Request, replacement: bool) -> Response {
-    let code = request.multipartError ?? ""
+func multipartFailure(request: Request, replacement: bool) -> Response { let code = request.multipartError ?? ""
     if code == "file_too_large" || code == "body_too_large" {
         if replacement {
             return errorResponse(413, "payload_too_large", "Replacement file exceeds the 10 MB limit.")
@@ -451,8 +448,7 @@ async func storeUpload(database: Database, rootDir: string, provider: MediaProvi
     return StoreResult { outcome: 0, id: id, row: read.row }
 }
 
-async func createMedia(database: Database, rootDir: string, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authorizePostWriter(database, config, request)
+async func createMedia(database: Database, rootDir: string, config: LoginConfig, request: Request) -> Response { let checked = await auth.authorizePostWriter(database, config, request)
     if checked.access.status != 200 { return checked.access; }
     if !isMultipart(request) { return errorResponse(400, "invalid_request", "Multipart form data is required."); }
     if request.multipartError != null { return multipartFailure(request, false); }
@@ -560,8 +556,7 @@ ON CONFLICT(prefix) DO UPDATE SET owner = excluded.owner, expires_at = excluded.
     return response(201, JsonValue::Object([JsonField { key: "media", value: JsonValue::Array(created) }]))
 }
 
-async func updateMedia(database: Database, rootDir: string, config: LoginConfig, request: Request, idText: string) -> Response {
-    let checked = await auth.authenticate(database, config, request)
+async func updateMedia(database: Database, rootDir: string, config: LoginConfig, request: Request, idText: string) -> Response { let checked = await auth.authenticate(database, config, request)
     if checked.status != 200 { return checked; }
     let id = positiveId(idText)
     let existing = await findMedia(database, id)
@@ -715,8 +710,7 @@ LEFT JOIN media_storage ON media_storage.media_id = selected.id WHERE selected.i
     return "deleted"
 }
 
-async func deleteMedia(database: Database, rootDir: string, config: LoginConfig, request: Request, idText: string) -> Response {
-    let checked = await auth.authenticate(database, config, request)
+async func deleteMedia(database: Database, rootDir: string, config: LoginConfig, request: Request, idText: string) -> Response { let checked = await auth.authenticate(database, config, request)
     if checked.status != 200 { return checked; }
     let id = positiveId(idText)
     let result = await retireMedia(database, rootDir, id)
@@ -761,8 +755,7 @@ func jsonIds(value: JsonValue) -> [int] {
     return ids
 }
 
-async func bulkMedia(database: Database, rootDir: string, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authenticate(database, config, request)
+async func bulkMedia(database: Database, rootDir: string, config: LoginConfig, request: Request) -> Response { let checked = await auth.authenticate(database, config, request)
     if checked.status != 200 { return checked; }
     if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
     let body = json.parseValue(request.body)
@@ -807,8 +800,7 @@ async func bulkMediaItem(database: Database, rootDir: string, id: int, operation
     return await retireMedia(database, rootDir, id)
 }
 
-async func createPrivateAttachment(database: Database, rootDir: string, config: LoginConfig, request: Request, kind: string, idText: string) -> Response {
-    let access = await auth.authorize(database, config, request)
+async func createPrivateAttachment(database: Database, rootDir: string, config: LoginConfig, request: Request, kind: string, idText: string) -> Response { let access = await auth.authorize(database, config, request)
     if access.status != 200 { return access; }
     let id = positiveId(idText)
     if id == 0 || (kind != "post" && kind != "page") {
@@ -858,8 +850,7 @@ WHERE COALESCE((SELECT oss_enabled FROM media_plugin_settings WHERE id = 1), 1) 
     ]))
 }
 
-async func retirePrivateAttachment(database: Database, config: LoginConfig, request: Request, idText: string) -> Response {
-    let access = await auth.authorize(database, config, request)
+async func retirePrivateAttachment(database: Database, config: LoginConfig, request: Request, idText: string) -> Response { let access = await auth.authorize(database, config, request)
     if access.status != 200 { return access; }
     let id = positiveId(idText)
     if id <= 0 { return errorResponse(404, "not_found", "Private attachment not found."); }

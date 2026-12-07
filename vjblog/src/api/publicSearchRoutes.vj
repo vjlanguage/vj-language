@@ -34,8 +34,7 @@ func field(key: string, value: string) -> JsonField {
     return JsonField { key: key, value: JsonValue::String(value) }
 }
 
-func errorResponse(status: int, code: string, message: string) -> Response {
-    return Response {
+func errorResponse(status: int, code: string, message: string) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -109,8 +108,7 @@ func searchParameters(query: string, kind: string, pageSize: int, page: int) -> 
     return [SqlValue::Integer(page), SqlValue::Integer(pageSize), SqlValue::String(query), SqlValue::String(kind)]
 }
 
-func response(rows: [[SqlValue]], query: string, page: int, pageSize: int, total: int) -> Response {
-    mut totalPages = 1
+func response(rows: [[SqlValue]], query: string, page: int, pageSize: int, total: int) -> Response { mut totalPages = 1
     if total > 0 { totalPages = 1 + (total - 1) / pageSize; }
     mut items: [JsonValue] = []
     for row in rows {
@@ -127,7 +125,7 @@ func response(rows: [[SqlValue]], query: string, page: int, pageSize: int, total
         field("total_items", strings.fromInt(total)),
         field("total_pages", strings.fromInt(totalPages)),
     ])
-    return Response {
+    return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -135,8 +133,7 @@ func response(rows: [[SqlValue]], query: string, page: int, pageSize: int, total
     }
 }
 
-async func handleSearch(database: Database, request: Request) -> Response {
-    let query = strings.trim(queryValue(request, "q"))
+async func handleSearch(database: Database, request: Request) -> Response { let query = strings.trim(queryValue(request, "q"))
     if query == "" {
         return errorResponse(400, "invalid_query", "Search query is required.")
     }

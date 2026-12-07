@@ -12,8 +12,7 @@ func field(key: string, value: string) -> JsonField {
     return JsonField { key: key, value: JsonValue::String(value) }
 }
 
-func response(status: int, fields: [JsonField]) -> Response {
-    return Response {
+func response(status: int, fields: [JsonField]) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [
@@ -63,8 +62,7 @@ func validColumns(collection: string, hidden: string) -> bool {
     return true
 }
 
-async func preference(database: Database, config: LoginConfig, request: Request, collection: string, option: string) -> Response {
-    let access = await auth.authorizePostWriter(database, config, request)
+async func preference(database: Database, config: LoginConfig, request: Request, collection: string, option: string) -> Response { let access = await auth.authorizePostWriter(database, config, request)
     if access.access.status != 200 { return access.access; }
     if access.author && collection != "posts" {
         return response(403, [field("error", "forbidden"), field("message", "Publishing staff access is required.")])

@@ -24,8 +24,7 @@ func field(key: string, value: string) -> JsonField {
     return JsonField { key: key, value: JsonValue::String(value) }
 }
 
-func response(status: int, payload: JsonValue) -> Response {
-    return Response {
+func response(status: int, payload: JsonValue) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -33,8 +32,7 @@ func response(status: int, payload: JsonValue) -> Response {
     }
 }
 
-func errorResponse(status: int, code: string, message: string) -> Response {
-    return response(status, JsonValue::Object([field("error", code), field("message", message)]))
+func errorResponse(status: int, code: string, message: string) -> Response { return response(status, JsonValue::Object([field("error", code), field("message", message)]))
 }
 
 func positiveId(raw: string) -> int {
@@ -129,8 +127,7 @@ async func authorized(database: Database, config: LoginConfig, request: Request)
     return AccessCheck { authorized: true, response: checked }
 }
 
-async func create(database: Database, config: LoginConfig, request: Request, kind: string) -> Response {
-    let access = await authorized(database, config, request)
+async func create(database: Database, config: LoginConfig, request: Request, kind: string) -> Response { let access = await authorized(database, config, request)
     if !access.authorized { return access.response; }
     if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
     let body = json.parseValue(request.body)
@@ -160,8 +157,7 @@ async func create(database: Database, config: LoginConfig, request: Request, kin
     return response(201, JsonValue::Object([JsonField { key: "item", value: item(id, name, slug, itemDescription) }]))
 }
 
-async func update(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter], kind: string) -> Response {
-    let access = await authorized(database, config, request)
+async func update(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter], kind: string) -> Response { let access = await authorized(database, config, request)
     if !access.authorized { return access.response; }
     let id = positiveId(parameter(parameters, "id"))
     let target = table(kind)
@@ -206,8 +202,7 @@ async func update(database: Database, config: LoginConfig, request: Request, par
     return response(200, JsonValue::Object([JsonField { key: "item", value: item(strings.fromInt(id), name, slug, itemDescription) }]))
 }
 
-async func remove(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter], kind: string) -> Response {
-    let access = await authorized(database, config, request)
+async func remove(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter], kind: string) -> Response { let access = await authorized(database, config, request)
     if !access.authorized { return access.response; }
     let id = positiveId(parameter(parameters, "id"))
     let target = table(kind)

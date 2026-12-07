@@ -10,8 +10,7 @@ func field(key: string, value: string) -> JsonField {
     return JsonField { key: key, value: JsonValue::String(value) }
 }
 
-func response(status: int, fields: [JsonField]) -> Response {
-    return Response {
+func response(status: int, fields: [JsonField]) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -19,8 +18,7 @@ func response(status: int, fields: [JsonField]) -> Response {
     }
 }
 
-func failure(status: int, code: string, message: string) -> Response {
-    return response(status, [field("error", code), field("message", message)])
+func failure(status: int, code: string, message: string) -> Response { return response(status, [field("error", code), field("message", message)])
 }
 
 export struct QuickEdit {
@@ -32,8 +30,7 @@ export struct QuickEdit {
     requiresApproval: bool,
 }
 
-export async func save(database: Database, id: int, editor: string, edit: QuickEdit, isPost: bool, revisionSql: string) -> Response {
-    if id <= 0 { return failure(404, "not_found", "Content not found."); }
+export async func save(database: Database, id: int, editor: string, edit: QuickEdit, isPost: bool, revisionSql: string) -> Response { if id <= 0 { return failure(404, "not_found", "Content not found."); }
     if edit.version == "" || (!edit.statusOnly && (edit.title == "" || edit.slug == "")) {
         return failure(400, "validation_error", "Title, slug and current version are required.")
     }
@@ -194,8 +191,7 @@ func batchRows(value: JsonValue) -> [JsonValue] {
     return []
 }
 
-export async func saveStatuses(database: Database, editor: string, body: string, isPost: bool, revisionSql: string) -> Response {
-    let parsed = json.parseValue(body)
+export async func saveStatuses(database: Database, editor: string, body: string, isPost: bool, revisionSql: string) -> Response { let parsed = json.parseValue(body)
     let status = jsonText(parsed, "status")
     if status != "draft" && status != "published" && !(isPost && status == "archived") {
         return failure(400, "validation_error", "Choose a supported batch status.")
@@ -244,8 +240,7 @@ export func batchTargetsWithVersionKey(parsed: JsonValue, versionKey: string) ->
     return targets
 }
 
-export func invalidBatch() -> Response {
-    return failure(400, "validation_error", "Provide 1 to 100 distinct content IDs with versions.")
+export func invalidBatch() -> Response { return failure(400, "validation_error", "Provide 1 to 100 distinct content IDs with versions.")
 }
 
 export func batchResult(id: int, result: Response) -> JsonValue {
@@ -262,6 +257,5 @@ export func batchResult(id: int, result: Response) -> JsonValue {
     return JsonValue::Object(fields)
 }
 
-export func batchResponse(results: [JsonValue]) -> Response {
-    return response(200, [JsonField { key: "results", value: JsonValue::Array(results) }])
+export func batchResponse(results: [JsonValue]) -> Response { return response(200, [JsonField { key: "results", value: JsonValue::Array(results) }])
 }

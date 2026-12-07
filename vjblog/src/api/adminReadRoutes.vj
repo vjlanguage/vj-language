@@ -31,8 +31,7 @@ func stringField(key: string, value: string) -> JsonField {
     return JsonField { key: key, value: JsonValue::String(value) }
 }
 
-func object(fields: [JsonField], status: int) -> Response {
-    return Response {
+func object(fields: [JsonField], status: int) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -40,8 +39,7 @@ func object(fields: [JsonField], status: int) -> Response {
     }
 }
 
-func errorResponse(status: int, code: string, message: string) -> Response {
-    return object([stringField("error", code), stringField("message", message)], status)
+func errorResponse(status: int, code: string, message: string) -> Response { return object([stringField("error", code), stringField("message", message)], status)
 }
 
 func mediaValue(row: [SqlValue]) -> JsonValue {
@@ -231,12 +229,10 @@ export func adminListQuery(raw: string) -> AdminListQuery {
     }
 }
 
-export async func adminListPage(database: Database, query: AdminListQuery, selection: string, order: string, filters: [SqlValue], keys: [string]) -> Response {
-    return await listPage(database, query, selection, order, filters, keys, "plain")
+export async func adminListPage(database: Database, query: AdminListQuery, selection: string, order: string, filters: [SqlValue], keys: [string]) -> Response { return await listPage(database, query, selection, order, filters, keys, "plain")
 }
 
-async func listPage(database: Database, query: AdminListQuery, selection: string, order: string, filters: [SqlValue], keys: [string], mode: string) -> Response {
-    mut matched = `matched AS MATERIALIZED (${selection}), `
+async func listPage(database: Database, query: AdminListQuery, selection: string, order: string, filters: [SqlValue], keys: [string], mode: string) -> Response { mut matched = `matched AS MATERIALIZED (${selection}), `
     mut countsColumn = ""
     mut referenceColumn = ""
     if mode == "media_references" {
@@ -296,14 +292,12 @@ SELECT selected.*${referenceColumn}, stats.page, stats.total, stats.pages${count
     return object(responseFields, 200)
 }
 
-async func posts(database: Database, config: LoginConfig, request: Request) -> Response {
-    let access = await auth.postReadScope(database, config, request)
+async func posts(database: Database, config: LoginConfig, request: Request) -> Response { let access = await auth.postReadScope(database, config, request)
     if access.status != 200 { return access; }
     return await postSummaries(database, request.query, access.body)
 }
 
-async func postSummaries(database: Database, raw: string, ownerId: string) -> Response {
-    let query = adminListQuery(raw)
+async func postSummaries(database: Database, raw: string, ownerId: string) -> Response { let query = adminListQuery(raw)
     let parameters = url.parseQuery(raw)
     let visibility = SqlValue::String(url.first(parameters, "visibility"))
     let categoryId = url.first(parameters, "category_id")
@@ -347,8 +341,7 @@ AND (? = '' OR datetime(posts.published_at) >= datetime(?)) AND (? = '' OR date(
         ["id", "title", "slug", "status", "updated_at", "accepting_comments", "review_state", "author_id", "author_name", "is_private"], "status")
 }
 
-async func post(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let access = await auth.postReadScope(database, config, request)
+async func post(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response { let access = await auth.postReadScope(database, config, request)
     if access.status != 200 { return access; }
     let id = positiveRouteId(parameter(parameters, "id"))
     mut rows: [[SqlValue]] = []
@@ -384,8 +377,7 @@ async func post(database: Database, config: LoginConfig, request: Request, param
     return object([JsonField { key: "post", value: JsonValue::Object(fields) }], 200)
 }
 
-async func previewContent(database: Database, config: LoginConfig, request: Request) -> Response {
-    let access = await auth.postReadScope(database, config, request)
+async func previewContent(database: Database, config: LoginConfig, request: Request) -> Response { let access = await auth.postReadScope(database, config, request)
     if access.status != 200 { return access; }
     match json.parseValue(request.body) {
         JsonValue::Object(fields) => {
@@ -405,8 +397,7 @@ async func previewContent(database: Database, config: LoginConfig, request: Requ
     return errorResponse(400, "invalid_request", "Provide body_source as a Markdown string.")
 }
 
-async func pages(database: Database, config: LoginConfig, request: Request) -> Response {
-    let access = await auth.authorize(database, config, request)
+async func pages(database: Database, config: LoginConfig, request: Request) -> Response { let access = await auth.authorize(database, config, request)
     if access.status != 200 { return access; }
     let query = adminListQuery(request.query)
     let params = url.parseQuery(request.query)
@@ -432,8 +423,7 @@ AND (? != 'top-level' OR pages.nav_parent_id IS NULL)`
         ["id", "title", "slug", "status", "updated_at", "show_in_nav", "nav_order", "nav_label", "is_private", "nav_parent_slug"], "status")
 }
 
-async func page(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let access = await auth.authorize(database, config, request)
+async func page(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response { let access = await auth.authorize(database, config, request)
     if access.status != 200 { return access; }
     let id = positiveRouteId(parameter(parameters, "id"))
     mut rows: [[SqlValue]] = []
@@ -445,8 +435,7 @@ async func page(database: Database, config: LoginConfig, request: Request, param
     return object([JsonField { key: "page", value: pageValue(rows[0]) }], 200)
 }
 
-async func taxonomyList(database: Database, raw: string, selection: string) -> Response {
-    let query = adminListQuery(raw)
+async func taxonomyList(database: Database, raw: string, selection: string) -> Response { let query = adminListQuery(raw)
     let search = SqlValue::String(query.search)
     mut order = "name COLLATE NOCASE ASC, id ASC"
     if query.sort == "name_desc" { order = "name COLLATE NOCASE DESC, id DESC"; }
@@ -476,14 +465,12 @@ async func taxonomyList(database: Database, raw: string, selection: string) -> R
         ["id", "name", "slug", "description"])
 }
 
-async func categories(database: Database, config: LoginConfig, request: Request) -> Response {
-    let access = await auth.postReadScope(database, config, request)
+async func categories(database: Database, config: LoginConfig, request: Request) -> Response { let access = await auth.postReadScope(database, config, request)
     if access.status != 200 { return access; }
     return await taxonomyList(database, request.query, "SELECT id, name, slug, description FROM categories")
 }
 
-async func tags(database: Database, config: LoginConfig, request: Request) -> Response {
-    let access = await auth.postReadScope(database, config, request)
+async func tags(database: Database, config: LoginConfig, request: Request) -> Response { let access = await auth.postReadScope(database, config, request)
     if access.status != 200 { return access; }
     return await taxonomyList(database, request.query, "SELECT id, name, slug, '' AS description FROM tags")
 }
@@ -501,13 +488,11 @@ export async func dateRangeStatus(database: Database, fromDay: string, throughDa
     return 200
 }
 
-export func dateRangeError(status: int) -> Response {
-    if status == 500 { return errorResponse(500, "internal_error", "Dates could not be validated."); }
+export func dateRangeError(status: int) -> Response { if status == 500 { return errorResponse(500, "internal_error", "Dates could not be validated."); }
     return errorResponse(400, "invalid_date_range", "Use an ordered UTC date range in YYYY-MM-DD format.")
 }
 
-async func media(database: Database, config: LoginConfig, request: Request) -> Response {
-    let access = await auth.postReadScope(database, config, request)
+async func media(database: Database, config: LoginConfig, request: Request) -> Response { let access = await auth.postReadScope(database, config, request)
     if access.status != 200 { return access; }
     let author = access.body != ""
     let query = adminListQuery(request.query)
@@ -557,14 +542,12 @@ AND (? = '' OR datetime(created_at) >= datetime(?)) AND (? = '' OR date(created_
     return await adminListPage(database, query, selection, order, filters, keys)
 }
 
-async func settings(database: Database, config: LoginConfig, request: Request) -> Response {
-    let access = await auth.authorizeUserId(database, config, request)
+async func settings(database: Database, config: LoginConfig, request: Request) -> Response { let access = await auth.authorizeUserId(database, config, request)
     if access.status != 200 { return access; }
     return object([JsonField { key: "settings", value: await settingsValue(database, access.body) }], 200)
 }
 
-async func mediaPreview(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let access = await auth.postReadScope(database, config, request)
+async func mediaPreview(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response { let access = await auth.postReadScope(database, config, request)
     if access.status != 200 { return access; }
     let id = positiveRouteId(parameter(parameters, "id"))
     mut rows: [[SqlValue]] = []
@@ -578,8 +561,7 @@ async func mediaPreview(database: Database, config: LoginConfig, request: Reques
     ], 200)
 }
 
-async func mediaReferences(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let access = await auth.authorize(database, config, request)
+async func mediaReferences(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response { let access = await auth.authorize(database, config, request)
     if access.status != 200 { return access; }
     let id = positiveRouteId(parameter(parameters, "id"))
     let media = await db.queryOrNull(database, "SELECT 1 FROM media WHERE id = ?", [SqlValue::Integer(id)])
@@ -603,8 +585,7 @@ CASE WHEN document_kind = 'posts' THEN 'Article working copy' ELSE 'Page working
         "kind ASC, id ASC", [SqlValue::Integer(id)], ["kind", "id", "label", "state"])
 }
 
-async func wordpressAttachmentTransfers(database: Database, config: LoginConfig, request: Request) -> Response {
-    let access = await auth.authorize(database, config, request)
+async func wordpressAttachmentTransfers(database: Database, config: LoginConfig, request: Request) -> Response { let access = await auth.authorize(database, config, request)
     if access.status != 200 { return access; }
     if request.method == "POST" {
         match json.parseValue(request.body) {
@@ -653,8 +634,7 @@ AND (? = '' OR (status = 'failed' AND failure_stage = ?))`,
         ["source", "source_id", "status", "failure_stage", "updated_at"])
 }
 
-async func wordpressImports(database: Database, config: LoginConfig, request: Request) -> Response {
-    let access = await auth.authorize(database, config, request)
+async func wordpressImports(database: Database, config: LoginConfig, request: Request) -> Response { let access = await auth.authorize(database, config, request)
     if access.status != 200 { return access; }
     let query = adminListQuery(request.query)
     let parameters = url.parseQuery(request.query)
@@ -674,8 +654,7 @@ AND (? = '' OR instr(lower(source), lower(?)) > 0 OR source_id = ? OR instr(lowe
         ["source", "source_id", "kind", "content_id", "source_status", "source_published_at", "title", "current_status"])
 }
 
-async func publicationRuns(database: Database, config: LoginConfig, request: Request) -> Response {
-    let access = await auth.authorize(database, config, request)
+async func publicationRuns(database: Database, config: LoginConfig, request: Request) -> Response { let access = await auth.authorize(database, config, request)
     if access.status != 200 { return access; }
     let query = adminListQuery(request.query)
     let status = SqlValue::String(query.status)
@@ -697,15 +676,13 @@ AND (? = '' OR datetime(created_at) >= datetime(?)) AND (? = '' OR date(created_
         ["id", "status", "published_count", "message", "created_at"])
 }
 
-async func retryPublication(database: Database, config: LoginConfig, request: Request) -> Response {
-    let access = await auth.authorize(database, config, request)
+async func retryPublication(database: Database, config: LoginConfig, request: Request) -> Response { let access = await auth.authorize(database, config, request)
     if access.status != 200 { return access; }
     let result = await publisher.runOnceOnDatabase(database, true)
-    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: json.stringifyValue(result) }
+    return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 200, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: json.stringifyValue(result) }
 }
 
-async func mediaUploadHistory(database: Database, config: LoginConfig, request: Request) -> Response {
-    let access = await auth.authorize(database, config, request)
+async func mediaUploadHistory(database: Database, config: LoginConfig, request: Request) -> Response { let access = await auth.authorize(database, config, request)
     if access.status != 200 { return access; }
     let query = adminListQuery(request.query)
     let status = SqlValue::String(query.status)
@@ -729,8 +706,7 @@ AND (? = '' OR datetime(created_at) >= datetime(?)) AND (? = '' OR date(created_
         ["id", "original_name", "provider", "outcome", "media_id", "created_at"])
 }
 
-export async func privateAttachmentAccess(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let access = await auth.authorize(database, config, request)
+export async func privateAttachmentAccess(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response { let access = await auth.authorize(database, config, request)
     if access.status != 200 { return access; }
     let id = positiveRouteId(parameter(parameters, "id"))
     let rows = await queryRows(database,
@@ -740,7 +716,7 @@ WHERE private_attachments.id = ? AND ((posts.is_private = 1 AND NOT EXISTS (SELE
 OR (pages.is_private = 1 AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id)))`,
         [SqlValue::Integer(id)])
     if rows.length != 1 { return errorResponse(404, "not_found", "Private attachment not found."); }
-    return Response {
+    return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }, Header { name: "cache-control", value: "private, no-store" }],
@@ -748,8 +724,7 @@ OR (pages.is_private = 1 AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id 
     }
 }
 
-async func privateAttachmentList(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let access = await auth.authorize(database, config, request)
+async func privateAttachmentList(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response { let access = await auth.authorize(database, config, request)
     if access.status != 200 { return access; }
     let kind = parameter(parameters, "kind")
     let id = positiveRouteId(parameter(parameters, "id"))
@@ -766,8 +741,7 @@ ${owners} AND document.id = ? AND (? = '' OR instr(lower(original_name), lower(?
         "id DESC", [SqlValue::Integer(id), search, search], ["id", "original_name", "mime_type", "size_bytes", "storage_path"])
 }
 
-async func adminOverview(database: Database, config: LoginConfig, request: Request) -> Response {
-    let access = await auth.authorize(database, config, request)
+async func adminOverview(database: Database, config: LoginConfig, request: Request) -> Response { let access = await auth.authorize(database, config, request)
     if access.status != 200 { return access; }
     let rows = await db.queryOrNull(database,
         `SELECT COUNT(CASE WHEN status = 'draft' THEN 1 END), COUNT(CASE WHEN status = 'scheduled' THEN 1 END), \

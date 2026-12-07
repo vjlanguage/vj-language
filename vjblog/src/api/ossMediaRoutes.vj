@@ -13,15 +13,13 @@ import { ObjectResponse } from "vjblog/src/services/ossMediaStorage"
 import env from "std.env"
 import fs from "std.fs"
 
-func terminal(status: int) -> Response {
-    return Response {
+func terminal(status: int) -> Response { return Response { bodyBytes: null,
         status: status, headers: [Header { name: "Cache-Control", value: "no-store" }],
         body: "", filePath: "", removeFileAfterOpen: false,
     }
 }
 
-func privateTerminal(status: int) -> Response {
-    return Response {
+func privateTerminal(status: int) -> Response { return Response { bodyBytes: null,
         status: status, headers: [Header { name: "Cache-Control", value: "private, no-store" },
             Header { name: "X-Content-Type-Options", value: "nosniff" }],
         body: "", filePath: "", removeFileAfterOpen: false,
@@ -80,10 +78,9 @@ func approvedStyle(key: string, query: string, styles: [string]) -> string {
     return ""
 }
 
-func fileResponse(reply: ObjectResponse, fallbackMime: string, privateMedia: bool, head: bool) -> Response {
-    let status = reply.status
+func fileResponse(reply: ObjectResponse, fallbackMime: string, privateMedia: bool, head: bool) -> Response { let status = reply.status
     if status == 307 && reply.location != "" && !privateMedia {
-        return Response {
+        return Response { bodyBytes: null,
             status: 307, body: "", filePath: "", removeFileAfterOpen: false,
             headers: [Header { name: "Location", value: reply.location },
                 Header { name: "Cache-Control", value: "private, no-store" },
@@ -105,13 +102,12 @@ func fileResponse(reply: ObjectResponse, fallbackMime: string, privateMedia: boo
     if reply.acceptRanges != "" { headers.append(Header { name: "Accept-Ranges", value: reply.acceptRanges }); }
     if reply.etag != "" && !privateMedia { headers.append(Header { name: "ETag", value: reply.etag }); }
     if reply.modified != "" && !privateMedia { headers.append(Header { name: "Last-Modified", value: reply.modified }); }
-    return Response {
+    return Response { bodyBytes: null,
         status: status, headers: headers, body: "", filePath: reply.file, removeFileAfterOpen: reply.file != "",
     }
 }
 
-async func publicMedia(database: Database, root: string, request: Request, key: string, head: bool, styles: [string]) -> Response {
-    let rows = await db.queryOrNull(database,
+async func publicMedia(database: Database, root: string, request: Request, key: string, head: bool, styles: [string]) -> Response { let rows = await db.queryOrNull(database,
         `SELECT media.mime_type FROM media_storage JOIN media ON media.id = media_storage.media_id \
 WHERE provider = 'oss' AND object_key = ? LIMIT 1`, [SqlValue::String(key)])
     if rows == null { return terminal(503); }
@@ -124,8 +120,7 @@ WHERE provider = 'oss' AND object_key = ? LIMIT 1`, [SqlValue::String(key)])
     return fileResponse(reply, mime, false, head)
 }
 
-async func privateMedia(database: Database, root: string, config: LoginConfig, request: Request, parameters: [PathParameter], head: bool) -> Response {
-    if requestHeader(request, "authorization") == "" { return privateTerminal(404); }
+async func privateMedia(database: Database, root: string, config: LoginConfig, request: Request, parameters: [PathParameter], head: bool) -> Response { if requestHeader(request, "authorization") == "" { return privateTerminal(404); }
     let access = await admin.privateAttachmentAccess(database, config, request, parameters)
     let details = json.parseValue(access.body)
     if access.status != 200 {

@@ -19,8 +19,7 @@ func field(key: string, value: string) -> JsonField {
     return JsonField { key: key, value: JsonValue::String(value) }
 }
 
-func response(status: int, fields: [JsonField]) -> Response {
-    return Response {
+func response(status: int, fields: [JsonField]) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -28,12 +27,10 @@ func response(status: int, fields: [JsonField]) -> Response {
     }
 }
 
-func errorResponse(status: int, code: string, message: string) -> Response {
-    return response(status, [field("error", code), field("message", message)])
+func errorResponse(status: int, code: string, message: string) -> Response { return response(status, [field("error", code), field("message", message)])
 }
 
-func conflict() -> Response {
-    return errorResponse(409, "draft_conflict", "This working copy changed in another editor. Reload before saving again.")
+func conflict() -> Response { return errorResponse(409, "draft_conflict", "This working copy changed in another editor. Reload before saving again.")
 }
 
 func text(value: SqlValue) -> string {
@@ -43,8 +40,7 @@ func text(value: SqlValue) -> string {
     }
 }
 
-func draftResponse(rows: [[SqlValue]]) -> Response {
-    mut draft = JsonValue::Null
+func draftResponse(rows: [[SqlValue]]) -> Response { mut draft = JsonValue::Null
     if rows.length > 0 {
         let row = rows[0]
         draft = JsonValue::Object([
@@ -96,8 +92,7 @@ func validDocumentKey(key: string) -> bool {
 
 const editableAuthorPost: string = "SELECT 1 FROM posts WHERE id = ?3 AND author_id = ?1 AND status = 'draft' AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id) AND NOT EXISTS (SELECT 1 FROM post_reviews WHERE post_id = posts.id AND post_version = posts.updated_at AND state IN ('submitted','approved'))"
 
-async func saveCopy(database: Database, owner: string, kind: string, key: string, input: DraftInput, author: bool) -> Response {
-    if input.version == "" || !input.hasContent {
+async func saveCopy(database: Database, owner: string, kind: string, key: string, input: DraftInput, author: bool) -> Response { if input.version == "" || !input.hasContent {
         return errorResponse(400, "invalid_request", "Provide a working copy version and a content object.")
     }
 
@@ -121,8 +116,7 @@ async func saveCopy(database: Database, owner: string, kind: string, key: string
     return draftResponse(saved)
 }
 
-async func workingCopy(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let checked = await auth.authorizePostWriter(database, config, request)
+async func workingCopy(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response { let checked = await auth.authorizePostWriter(database, config, request)
     if checked.access.status != 200 { return checked.access; }
     let kind = parameter(parameters, "kind")
     let key = parameter(parameters, "id")

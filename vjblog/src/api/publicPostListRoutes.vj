@@ -91,8 +91,7 @@ async func countPublicPosts(database: Database) -> int {
     return integer(rows[0][0])
 }
 
-func response(rows: [[SqlValue]], page: int, pageSize: int, total: int) -> Response {
-    mut totalPages = 1
+func response(rows: [[SqlValue]], page: int, pageSize: int, total: int) -> Response { mut totalPages = 1
     if total > 0 { totalPages = (total + pageSize - 1) / pageSize; }
     let keys: [string] = ["id", "title", "slug", "excerpt", "published_at", "author_username", "author_display_name", "cover_media_id", "cover_storage_path", "cover_alt_text", "cover_mime_type", "updated_at", "cover_intrinsic_width"]
     mut items: [JsonValue] = []
@@ -109,8 +108,7 @@ func response(rows: [[SqlValue]], page: int, pageSize: int, total: int) -> Respo
     return postListResponse(json.stringifyValue(payload))
 }
 
-func postListResponse(body: string) -> Response {
-    return Response {
+func postListResponse(body: string) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -118,8 +116,7 @@ func postListResponse(body: string) -> Response {
     }
 }
 
-async func handlePosts(database: Database, requestedPage: int, requestedSize: int) -> Response {
-    mut pageSize = requestedSize
+async func handlePosts(database: Database, requestedPage: int, requestedSize: int) -> Response { mut pageSize = requestedSize
     if pageSize == 0 { pageSize = await paging.publicArticlePageSize(database); }
     if pageSize > 50 { pageSize = 50; }
     mut page = requestedPage
@@ -159,8 +156,7 @@ func legacyPageSize(raw: SqlValue) -> int {
     return 10
 }
 
-async func projectedPostsPage(database: Database, pagination: PostPagination, sql: string, packedSql: string) -> Response {
-    mut size = pagination.pageSize
+async func projectedPostsPage(database: Database, pagination: PostPagination, sql: string, packedSql: string) -> Response { mut size = pagination.pageSize
     if size > 50 { size = 50; }
     mut packed = await db.queryOrNull(database, packedSql,
         [SqlValue::Integer(size), SqlValue::Integer(pagination.page)]) ?? []

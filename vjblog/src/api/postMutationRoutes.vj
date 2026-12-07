@@ -41,8 +41,7 @@ func nonnegative(value: int) -> int {
     return value
 }
 
-func response(status: int, value: JsonValue) -> Response {
-    return Response {
+func response(status: int, value: JsonValue) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -50,8 +49,7 @@ func response(status: int, value: JsonValue) -> Response {
     }
 }
 
-func errorResponse(status: int, code: string, message: string) -> Response {
-    return response(status, JsonValue::Object([jsonString("error", code), jsonString("message", message)]))
+func errorResponse(status: int, code: string, message: string) -> Response { return response(status, JsonValue::Object([jsonString("error", code), jsonString("message", message)]))
 }
 
 func fieldString(value: JsonValue, key: string) -> string {
@@ -297,8 +295,7 @@ async func replaceAssociations(transaction: Transaction, postId: int, values: [J
 
 const POST_REVISION_SQL: string = "INSERT INTO post_revisions (post_id, title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, published_at, category_ids_csv, tag_ids_csv, editor_user_id, editor_username, editor_display_name, previous_status) SELECT p.id, p.title, p.slug, p.excerpt, p.body_source, p.body_html, p.status, COALESCE(p.cover_media_id, 0), p.seo_title, p.seo_description, COALESCE(p.published_at, ''), COALESCE((SELECT group_concat(category_id) FROM post_categories WHERE post_id = p.id), ''), COALESCE((SELECT group_concat(tag_id) FROM post_tags WHERE post_id = p.id), ''), u.id, u.username, u.display_name, COALESCE(?, p.status) FROM posts p JOIN users u ON u.id = ? WHERE p.id = ?"
 
-async func validate(database: Database, value: PostForm, excludeId: int) -> Response {
-    if value.title == "" || value.slug == "" { return errorResponse(400, "validation_error", "Title and slug are required."); }
+async func validate(database: Database, value: PostForm, excludeId: int) -> Response { if value.title == "" || value.slug == "" { return errorResponse(400, "validation_error", "Title and slug are required."); }
     if value.coverMediaId < 0 { return errorResponse(400, "validation_error", "Cover media id must be a positive integer."); }
     if value.coverMediaId > 0 && value.stateError == "" {
         let validation = await db.queryOrNull(database,
@@ -341,8 +338,7 @@ async func writeDiscussion(transaction: Transaction, id: SqlValue, enabled: stri
     return await db.executeTransactionOrNull(transaction, "DELETE FROM post_discussion WHERE post_id = ?", [id])
 }
 
-async func createPost(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authorizePostWriter(database, config, request)
+async func createPost(database: Database, config: LoginConfig, request: Request) -> Response { let checked = await auth.authorizePostWriter(database, config, request)
     if checked.access.status != 200 { return checked.access; }
     let value = parsePostForm(request.body)
     if value.stateError == INVALID_POST_BODY { return errorResponse(400, "invalid_request", "A JSON object is required."); }
@@ -405,15 +401,13 @@ async func createPost(database: Database, config: LoginConfig, request: Request)
     return response(201, JsonValue::Object([JsonField { key: "post", value: payload(inserted[0]) }]))
 }
 
-async func batchPostStatus(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authorizeUserId(database, config, request)
+async func batchPostStatus(database: Database, config: LoginConfig, request: Request) -> Response { let checked = await auth.authorizeUserId(database, config, request)
     if checked.status != 200 { return checked; }
     if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
     return await quick.saveStatuses(database, checked.body, request.body, true, POST_REVISION_SQL)
 }
 
-async func quickEditPost(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter], publishReview: bool) -> Response {
-    let checked = await auth.authorizeUserId(database, config, request)
+async func quickEditPost(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter], publishReview: bool) -> Response { let checked = await auth.authorizeUserId(database, config, request)
     if checked.status != 200 { return checked; }
     if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
     let body = json.parseValue(request.body)
@@ -430,8 +424,7 @@ async func quickEditPost(database: Database, config: LoginConfig, request: Reque
     }, true, POST_REVISION_SQL)
 }
 
-async func updatePost(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let checked = await auth.authorizePostWriter(database, config, request)
+async func updatePost(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response { let checked = await auth.authorizePostWriter(database, config, request)
     if checked.access.status != 200 { return checked.access; }
     let rawId = strings.trim(parameter(parameters, "id"))
     let postId = safeInteger(rawId)
@@ -439,8 +432,7 @@ async func updatePost(database: Database, config: LoginConfig, request: Request,
     return await savePostEdit(database, postId, value, checked.userId, checked.author)
 }
 
-async func savePostEdit(database: Database, postId: int, value: PostForm, editorId: int, author: bool) -> Response {
-    if postId <= 0 { return errorResponse(404, "not_found", "Post not found."); }
+async func savePostEdit(database: Database, postId: int, value: PostForm, editorId: int, author: bool) -> Response { if postId <= 0 { return errorResponse(404, "not_found", "Post not found."); }
     if author && (value.status != "draft" || value.publishedAt != "" || value.privacy != "" || value.expectedUpdatedAt == "") {
         return errorResponse(403, "forbidden", "Authors can only edit a draft using its current version.")
     }
@@ -546,8 +538,7 @@ func revisionAssociationCount(values: string) -> string {
     return strings.fromInt(strings.split(values, ",").length)
 }
 
-async func restorePostRevision(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let checked = await auth.authorizePostWriter(database, config, request)
+async func restorePostRevision(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response { let checked = await auth.authorizePostWriter(database, config, request)
     if checked.access.status != 200 { return checked.access; }
     let postId = safeInteger(parameter(parameters, "id"))
     let revisionId = safeInteger(parameter(parameters, "revisionId"))
@@ -584,8 +575,7 @@ async func restorePostRevision(database: Database, config: LoginConfig, request:
     return await savePostEdit(database, postId, form(body), checked.userId, checked.author)
 }
 
-async func changePostTrash(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter], recover: bool) -> Response {
-    let checked = await auth.authorizePostWriter(database, config, request)
+async func changePostTrash(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter], recover: bool) -> Response { let checked = await auth.authorizePostWriter(database, config, request)
     if checked.access.status != 200 { return checked.access; }
     let id = safeInteger(parameter(parameters, "id"))
     if id <= 0 { return errorResponse(404, "not_found", "Post not found."); }
@@ -596,8 +586,7 @@ async func changePostTrash(database: Database, config: LoginConfig, request: Req
     return await updateTrash(database, id, expected, recover, owner)
 }
 
-async func setDiscussion(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let checked = await auth.authorize(database, config, request)
+async func setDiscussion(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response { let checked = await auth.authorize(database, config, request)
     if checked.status != 200 { return checked; }
     let id = safeInteger(parameter(parameters, "id"))
     let body = json.parseValue(request.body)
@@ -639,8 +628,7 @@ async func setDiscussion(database: Database, config: LoginConfig, request: Reque
     return response(200, JsonValue::Object([jsonString("accepting_comments", enabled)]))
 }
 
-async func batchPostTaxonomy(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authorizeUserId(database, config, request)
+async func batchPostTaxonomy(database: Database, config: LoginConfig, request: Request) -> Response { let checked = await auth.authorizeUserId(database, config, request)
     if checked.status != 200 { return checked; }
     if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
     let body = json.parseValue(request.body)
@@ -672,8 +660,7 @@ async func batchPostTaxonomy(database: Database, config: LoginConfig, request: R
     return quick.batchResponse(results)
 }
 
-async func changePostTerm(database: Database, targetId: int, version: string, editor: SqlValue, terms: string, term: SqlValue, statement: string) -> Response {
-    let id = SqlValue::Integer(targetId)
+async func changePostTerm(database: Database, targetId: int, version: string, editor: SqlValue, terms: string, term: SqlValue, statement: string) -> Response { let id = SqlValue::Integer(targetId)
     let transaction: Transaction = await db.begin(database)
     let available = await db.queryTransactionOrNull(transaction, `SELECT 1 FROM ${terms} WHERE id = ?`, [term])
     if available == null {
@@ -710,8 +697,7 @@ async func changePostTerm(database: Database, targetId: int, version: string, ed
     return response(200, JsonValue::Object([jsonString("id", strings.fromInt(targetId))]))
 }
 
-async func batchPostTrash(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authorize(database, config, request)
+async func batchPostTrash(database: Database, config: LoginConfig, request: Request) -> Response { let checked = await auth.authorize(database, config, request)
     if checked.status != 200 { return checked; }
     if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
     let parsed = json.parseValue(request.body)
@@ -729,8 +715,7 @@ async func batchPostTrash(database: Database, config: LoginConfig, request: Requ
     return quick.batchResponse(results)
 }
 
-async func updateTrash(database: Database, id: int, expected: string, recover: bool, owner: int) -> Response {
-    let idParam = SqlValue::Integer(id)
+async func updateTrash(database: Database, id: int, expected: string, recover: bool, owner: int) -> Response { let idParam = SqlValue::Integer(id)
     let transaction: Transaction = await db.begin(database)
     if owner > 0 {
         let allowed = await db.queryTransactionOrNull(transaction,
@@ -775,8 +760,7 @@ AND NOT EXISTS (SELECT 1 FROM post_reviews WHERE post_id = posts.id AND post_ver
     return response(200, JsonValue::Object([JsonField { key: "post", value: payload(row) }]))
 }
 
-async func deletePost(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let checked = await auth.authorizeUserId(database, config, request)
+async func deletePost(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response { let checked = await auth.authorizeUserId(database, config, request)
     if checked.status != 200 { return checked; }
     let postId = safeInteger(strings.trim(parameter(parameters, "id")))
     if postId <= 0 { return errorResponse(404, "not_found", "Post not found."); }
@@ -803,8 +787,7 @@ async func deletePost(database: Database, config: LoginConfig, request: Request,
 }
 
 /// Register post mutations with atomic content, taxonomy and revision writes.
-async func setPostAuthor(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let checked = await auth.authorizeUserId(database, config, request)
+async func setPostAuthor(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response { let checked = await auth.authorizeUserId(database, config, request)
     if checked.status != 200 { return checked; }
     let id = safeInteger(parameter(parameters, "id"))
     let body = json.parseValue(request.body)

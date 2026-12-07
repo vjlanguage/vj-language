@@ -18,8 +18,7 @@ func object(fields: [JsonField]) -> JsonValue {
     return JsonValue::Object(fields)
 }
 
-func response(status: int, value: JsonValue) -> Response {
-    return Response {
+func response(status: int, value: JsonValue) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -27,8 +26,7 @@ func response(status: int, value: JsonValue) -> Response {
     }
 }
 
-func errorResponse(status: int, code: string, message: string) -> Response {
-    return response(status, object([stringField("error", code), stringField("message", message)]))
+func errorResponse(status: int, code: string, message: string) -> Response { return response(status, object([stringField("error", code), stringField("message", message)]))
 }
 
 func fieldText(value: JsonValue, key: string) -> string {
@@ -164,8 +162,7 @@ func navigationLinks(raw: string) -> string {
     }
 }
 
-async func patchSettings(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authenticate(database, config, request)
+async func patchSettings(database: Database, config: LoginConfig, request: Request) -> Response { let checked = await auth.authenticate(database, config, request)
     if checked.status != 200 { return checked; }
     let user = authenticatedUser(checked)
     if fieldText(user, "role") != "admin" {

@@ -14,12 +14,10 @@ import batch from "vjblog/src/api/quickEdit"
 
 const COMMENT_VERSION: string = "json_array(posts.slug, comments.post_id, comments.created_at, COALESCE(comment_moderation.status, comments.status), COALESCE((SELECT version FROM comment_moderation_versions WHERE comment_id = comments.id), 0))"
 
-func failure(status: int, body: string) -> Response {
-    return Response { filePath: "", removeFileAfterOpen: false, status: status, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: body }
+func failure(status: int, body: string) -> Response { return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: status, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: body }
 }
 
-async func queue(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authorize(database, config, request)
+async func queue(database: Database, config: LoginConfig, request: Request) -> Response { let checked = await auth.authorize(database, config, request)
     if checked.status != 200 { return checked; }
     let query = lists.adminListQuery(request.query)
     let parameters = url.parseQuery(request.query)
@@ -53,8 +51,7 @@ func field(value: JsonValue, key: string) -> string {
     return ""
 }
 
-async func change(database: Database, id: int, expected: string, status: string) -> Response {
-    let current = SqlValue::String(expected)
+async func change(database: Database, id: int, expected: string, status: string) -> Response { let current = SqlValue::String(expected)
     let key = SqlValue::Integer(id)
     let transaction: Transaction = await db.begin(database)
     mut assignments = "status = CASE WHEN ? = 'approved' THEN 'approved' ELSE 'pending' END"
@@ -94,8 +91,7 @@ async func change(database: Database, id: int, expected: string, status: string)
     return failure(200, "{}")
 }
 
-async func moderate(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authorize(database, config, request)
+async func moderate(database: Database, config: LoginConfig, request: Request) -> Response { let checked = await auth.authorize(database, config, request)
     if checked.status != 200 { return checked; }
     let body = json.parseValue(request.body)
     let targets = batch.batchTargetsWithVersionKey(body, "expected_version")
@@ -113,8 +109,7 @@ async func moderate(database: Database, config: LoginConfig, request: Request) -
     return batch.batchResponse(results)
 }
 
-async func reply(database: Database, config: LoginConfig, request: Request, rawId: string) -> Response {
-    let checked = await auth.authorizeUserId(database, config, request)
+async func reply(database: Database, config: LoginConfig, request: Request, rawId: string) -> Response { let checked = await auth.authorizeUserId(database, config, request)
     if checked.status != 200 { return checked; }
     let id = url.positiveQueryInteger(rawId, 0)
     let payload = json.parseValue(request.body)
@@ -138,8 +133,7 @@ WHERE comments.id = ? AND comments.parent_comment_id = 0 AND comments.status = '
     return failure(201, "{\"status\":\"approved\"}")
 }
 
-async func requireAdministrator(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authenticate(database, config, request)
+async func requireAdministrator(database: Database, config: LoginConfig, request: Request) -> Response { let checked = await auth.authenticate(database, config, request)
     if checked.status != 200 { return checked; }
     match json.parseValue(checked.body) {
         JsonValue::Object(fields) => {
@@ -156,8 +150,7 @@ async func requireAdministrator(database: Database, config: LoginConfig, request
     return checked
 }
 
-async func erase(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await requireAdministrator(database, config, request)
+async func erase(database: Database, config: LoginConfig, request: Request) -> Response { let checked = await requireAdministrator(database, config, request)
     if checked.status != 200 { return checked; }
     let targets = batch.batchTargetsWithVersionKey(json.parseValue(request.body), "expected_version")
     if targets.length == 0 {
@@ -170,8 +163,7 @@ async func erase(database: Database, config: LoginConfig, request: Request) -> R
     return batch.batchResponse(results)
 }
 
-async func exportComments(database: Database, config: LoginConfig, request: Request, rawPost: string) -> Response {
-    let checked = await requireAdministrator(database, config, request)
+async func exportComments(database: Database, config: LoginConfig, request: Request, rawPost: string) -> Response { let checked = await requireAdministrator(database, config, request)
     if checked.status != 200 { return checked; }
     let postId = url.positiveQueryInteger(rawPost, 0)
     if postId <= 0 || strings.fromInt(postId) != rawPost {
@@ -189,7 +181,7 @@ FROM posts WHERE posts.id = ?`, [SqlValue::Integer(postId)])
     if result.length == 0 { return failure(404, "{\"error\":\"not_found\",\"message\":\"Post not found.\"}"); }
     match result[0][0] {
         SqlValue::String(body) => {
-            return Response {
+            return Response { bodyBytes: null,
                 filePath: "", removeFileAfterOpen: false,
                 status: 200,
                 headers: [Header { name: "content-type", value: "application/json; charset=utf-8" },

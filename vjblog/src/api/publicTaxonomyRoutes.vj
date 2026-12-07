@@ -69,8 +69,7 @@ func taxonomyItem(row: [SqlValue]) -> JsonValue {
     ])
 }
 
-func taxonomyResponse(status: int, fields: [JsonField]) -> Response {
-    return Response {
+func taxonomyResponse(status: int, fields: [JsonField]) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -78,8 +77,7 @@ func taxonomyResponse(status: int, fields: [JsonField]) -> Response {
     }
 }
 
-async func handleTaxonomy(database: Database, kind: TaxonomyKind, request: Request) -> Response {
-    let query = taxonomyQuery(kind)
+async func handleTaxonomy(database: Database, kind: TaxonomyKind, request: Request) -> Response { let query = taxonomyQuery(kind)
     let source = `${query.joins} WHERE ${feed.publicFeedPostCondition()}`
     let options = paging.directoryPaging(request)
     let countRows = await db.query(database, `SELECT COUNT(DISTINCT ${query.slug})${source}`, [])
@@ -93,8 +91,7 @@ async func handleTaxonomy(database: Database, kind: TaxonomyKind, request: Reque
     return taxonomyResponse(200, fields)
 }
 
-async func handleTerm(database: Database, kind: TaxonomyKind, request: Request, parameters: [PathParameter]) -> Response {
-    let query = taxonomyQuery(kind)
+async func handleTerm(database: Database, kind: TaxonomyKind, request: Request, parameters: [PathParameter]) -> Response { let query = taxonomyQuery(kind)
     let slug = httpRouter.parameter(parameters, "slug")
     let eligibility = ` WHERE ${feed.publicFeedPostCondition()} AND ${query.slug} = ?`
     let termRows = await db.query(database,

@@ -10,8 +10,7 @@ import auth from "vjblog/src/api/authLoginRoutes"
 import { LoginConfig } from "vjblog/src/api/authLoginRoutes"
 import lists from "vjblog/src/api/adminReadRoutes"
 
-func response(status: int, body: string) -> Response {
-    return Response {
+func response(status: int, body: string) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }, Header { name: "cache-control", value: "no-store" }],
@@ -36,8 +35,7 @@ func field(value: JsonValue, key: string) -> string {
     return ""
 }
 
-async func adminId(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authenticate(database, config, request)
+async func adminId(database: Database, config: LoginConfig, request: Request) -> Response { let checked = await auth.authenticate(database, config, request)
     if checked.status != 200 { return checked; }
     match json.parseValue(checked.body) {
         JsonValue::Object(fields) => {
@@ -52,8 +50,7 @@ async func adminId(database: Database, config: LoginConfig, request: Request) ->
     return response(403, "{\"error\":\"forbidden\",\"message\":\"Only administrators can manage users.\"}")
 }
 
-async func users(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await adminId(database, config, request)
+async func users(database: Database, config: LoginConfig, request: Request) -> Response { let checked = await adminId(database, config, request)
     if checked.status != 200 { return checked; }
     let query = lists.adminListQuery(request.query)
     let status = SqlValue::String(query.status)
@@ -71,8 +68,7 @@ AND (? = '' OR role = ?)`,
         ["id", "username", "display_name", "role", "is_active", "created_at"])
 }
 
-async func authors(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authorize(database, config, request)
+async func authors(database: Database, config: LoginConfig, request: Request) -> Response { let checked = await auth.authorize(database, config, request)
     if checked.status != 200 { return checked; }
     let query = lists.adminListQuery(request.query)
     let search = SqlValue::String(query.search)
@@ -92,8 +88,7 @@ func validPasswordHash(value: string) -> bool {
         strings.allAsciiIn(strings.substring(value, 7, 60), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789./")
 }
 
-async func createUser(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await adminId(database, config, request)
+async func createUser(database: Database, config: LoginConfig, request: Request) -> Response { let checked = await adminId(database, config, request)
     if checked.status != 200 { return checked; }
     let body = json.parseValue(request.body)
     let username = strings.trim(field(body, "username"))
@@ -115,8 +110,7 @@ async func createUser(database: Database, config: LoginConfig, request: Request)
     return response(201, "{}")
 }
 
-async func setActive(database: Database, config: LoginConfig, request: Request, rawId: string) -> Response {
-    let checked = await adminId(database, config, request)
+async func setActive(database: Database, config: LoginConfig, request: Request, rawId: string) -> Response { let checked = await adminId(database, config, request)
     if checked.status != 200 { return checked; }
     let id = url.positiveQueryInteger(rawId, 0)
     let active = field(json.parseValue(request.body), "is_active")
@@ -150,8 +144,7 @@ WHERE id = ? AND EXISTS (SELECT 1 FROM users AS actor WHERE actor.id = ? AND act
     return response(200, "{}")
 }
 
-async func setRole(database: Database, config: LoginConfig, request: Request, rawId: string) -> Response {
-    let checked = await adminId(database, config, request)
+async func setRole(database: Database, config: LoginConfig, request: Request, rawId: string) -> Response { let checked = await adminId(database, config, request)
     if checked.status != 200 { return checked; }
     let id = url.positiveQueryInteger(rawId, 0)
     let body = json.parseValue(request.body)
@@ -186,8 +179,7 @@ WHERE id = ? AND role = ? AND EXISTS (SELECT 1 FROM users AS actor WHERE actor.i
     return response(200, "{}")
 }
 
-async func resetPassword(database: Database, config: LoginConfig, request: Request, rawId: string) -> Response {
-    let checked = await adminId(database, config, request)
+async func resetPassword(database: Database, config: LoginConfig, request: Request, rawId: string) -> Response { let checked = await adminId(database, config, request)
     if checked.status != 200 { return checked; }
     let id = url.positiveQueryInteger(rawId, 0)
     let passwordHash = field(json.parseValue(request.body), "password_hash")

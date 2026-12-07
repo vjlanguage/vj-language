@@ -20,8 +20,7 @@ func hasUnsupportedContentCoding(headers: [Header]) -> bool {
     return false
 }
 
-async func rejectContentCoding() -> Response {
-    return Response {
+async func rejectContentCoding() -> Response { return Response { bodyBytes: null,
         status: 415,
         headers: [
             Header { name: "accept-encoding", value: "identity" },
@@ -67,8 +66,7 @@ func isLocalDevelopmentOrigin(value: string) -> bool {
         strings.startsWith(origin, "http://127.0.0.1:") || strings.startsWith(origin, "http://[::1]:")
 }
 
-func errorResponse(status: int, code: string, message: string) -> Response {
-    return Response {
+func errorResponse(status: int, code: string, message: string) -> Response { return Response { bodyBytes: null,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
         body: `{"error":"${code}","message":"${message}"}`,
@@ -207,18 +205,16 @@ func isCommentSubmission(request: Request) -> bool {
         strings.endsWith(request.path, "/comments")
 }
 
-func rateLimited(retryAfterMilliseconds: int) -> Response {
-    let retrySeconds = (retryAfterMilliseconds + 999) / 1000
+func rateLimited(retryAfterMilliseconds: int) -> Response { let retrySeconds = (retryAfterMilliseconds + 999) / 1000
     let denied = errorResponse(429, "rate_limited", "Too many requests, please try again later")
-    return Response {
+    return Response { bodyBytes: null,
         status: denied.status,
         headers: appendHeader(denied.headers, "retry-after", strings.fromInt(retrySeconds)),
         body: denied.body, filePath: "", removeFileAfterOpen: false,
     }
 }
 
-async func applyApiPolicies(next: Handler, request: Request, policy: ApiResponsePolicy, corsOrigin: string, publicOrigin: string, rateLimitMaximum: int, commentRateLimitMaximum: int) -> Response {
-    let isProduction = policy.production
+async func applyApiPolicies(next: Handler, request: Request, policy: ApiResponsePolicy, corsOrigin: string, publicOrigin: string, rateLimitMaximum: int, commentRateLimitMaximum: int) -> Response { let isProduction = policy.production
     mut suppliedId = ""
     mut hasSuppliedId = false
     mut correlationId = ""
@@ -279,7 +275,7 @@ async func applyApiPolicies(next: Handler, request: Request, policy: ApiResponse
                 response = rateLimited(decision.retryAfterMilliseconds)
             } else {
                 if request.method == "OPTIONS" && corsEnabled {
-                    response = Response { status: 204, headers: [], body: "", filePath: "", removeFileAfterOpen: false }
+                    response = Response { bodyBytes: null, status: 204, headers: [], body: "", filePath: "", removeFileAfterOpen: false }
                 } else {
                     mut routed: Response
                     if commentRateLimitMaximum > 0 && isCommentSubmission(request) {
@@ -298,7 +294,7 @@ async func applyApiPolicies(next: Handler, request: Request, policy: ApiResponse
             }
         } else {
             if request.method == "OPTIONS" && corsEnabled {
-                response = Response { status: 204, headers: [], body: "", filePath: "", removeFileAfterOpen: false }
+                response = Response { bodyBytes: null, status: 204, headers: [], body: "", filePath: "", removeFileAfterOpen: false }
             } else {
                 mut routed: Response
                 if commentRateLimitMaximum > 0 && isCommentSubmission(request) {
@@ -340,7 +336,7 @@ async func applyApiPolicies(next: Handler, request: Request, policy: ApiResponse
             headers.append(header)
         }
     }
-    return Response {
+    return Response { bodyBytes: null,
         status: response.status, headers: headers, body: response.body,
         filePath: response.filePath, removeFileAfterOpen: response.removeFileAfterOpen,
     }

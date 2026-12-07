@@ -44,16 +44,14 @@ func meta(property: string, value: string) -> string {
     return `<meta property="${property}" content="${escape(value)}" />\n`
 }
 
-func htmlResponse(status: int, body: string) -> Response {
-    return Response { status: status, headers: [
+func htmlResponse(status: int, body: string) -> Response { return Response { bodyBytes: null, status: status, headers: [
         Header { name: "content-type", value: "text/html; charset=utf-8" },
         Header { name: "cache-control", value: "no-cache" },
         Header { name: "x-content-type-options", value: "nosniff" },
     ], body: body, filePath: "", removeFileAfterOpen: false }
 }
 
-func render(site: WebSite, canonicalPath: string, kind: string, title: string, description: string, article: JsonValue) -> Response {
-    let seoTitle = nonempty(json.objectGetString(article, "seo_title"), title)
+func render(site: WebSite, canonicalPath: string, kind: string, title: string, description: string, article: JsonValue) -> Response { let seoTitle = nonempty(json.objectGetString(article, "seo_title"), title)
     let seoDescription = nonempty(json.objectGetString(article, "seo_description"), description)
     mut tags = `${meta("og:type", kind)}${meta("og:title", seoTitle)}${meta("og:description", seoDescription)}`
     if site.origin != "" {
@@ -103,15 +101,13 @@ async func legacyTarget(next: Handler, request: Request, path: string) -> string
     return location
 }
 
-func redirectResponse(location: string) -> Response {
-    return Response { status: 301, headers: [
+func redirectResponse(location: string) -> Response { return Response { bodyBytes: null, status: 301, headers: [
         Header { name: "location", value: location },
         Header { name: "cache-control", value: "no-cache" },
     ], body: "", filePath: "", removeFileAfterOpen: false }
 }
 
-async func article(next: Handler, request: Request, site: WebSite, path: string, kind: string, home: bool) -> Response {
-    let response = await next(getRequest(request, `/api${path}`, request.query))
+async func article(next: Handler, request: Request, site: WebSite, path: string, kind: string, home: bool) -> Response { let response = await next(getRequest(request, `/api${path}`, request.query))
     if response.status == 404 {
         if !home && json.objectGetString(json.parseValue(response.body), "error") != "body_page_not_found" {
             let parts = strings.split(path, "/")
@@ -144,8 +140,7 @@ func requestedPageQuery(request: Request) -> string {
     return "page=1"
 }
 
-async func homePage(next: Handler, request: Request, site: WebSite, path: string) -> Response {
-    let metadata = await next(getRequest(request, "/api/metadata", ""))
+async func homePage(next: Handler, request: Request, site: WebSite, path: string) -> Response { let metadata = await next(getRequest(request, "/api/metadata", ""))
     if metadata.status != 200 { return htmlResponse(metadata.status, site.html); }
     let data = json.parseValue(metadata.body)
     let homeSlug = json.objectGetString(data, "home_page_slug")
@@ -164,8 +159,7 @@ async func homePage(next: Handler, request: Request, site: WebSite, path: string
         nonempty(json.objectGetString(data, "site_description"), json.objectGetString(data, "site_tagline")), JsonValue::Null)
 }
 
-async func directory(next: Handler, request: Request, site: WebSite, path: string, parts: [string]) -> Response {
-    let response = await next(getRequest(request, `/api${path}`, requestedPageQuery(request)))
+async func directory(next: Handler, request: Request, site: WebSite, path: string, parts: [string]) -> Response { let response = await next(getRequest(request, `/api${path}`, requestedPageQuery(request)))
     if response.status != 200 { return htmlResponse(response.status, site.html); }
     let data = json.parseValue(response.body)
     mut canonical = path
@@ -206,17 +200,16 @@ func mimeType(name: string) -> string {
     return "application/octet-stream"
 }
 
-async func fileResponse(request: Request, directory: string, name: string, mime: string, cache: string) -> Response {
-    if request.method != "GET" && request.method != "HEAD" {
-        return Response { status: 405, headers: [Header { name: "allow", value: "GET, HEAD" }], body: "", filePath: "", removeFileAfterOpen: false }
+async func fileResponse(request: Request, directory: string, name: string, mime: string, cache: string) -> Response { if request.method != "GET" && request.method != "HEAD" {
+        return Response { bodyBytes: null, status: 405, headers: [Header { name: "allow", value: "GET, HEAD" }], body: "", filePath: "", removeFileAfterOpen: false }
     }
     let path = `${directory}/${name}`
     if name == "" || strings.startsWith(name, ".") ||
         !strings.allAsciiIn(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-") ||
         !await fs.isFileAsync(path) {
-        return Response { status: 404, headers: [], body: "", filePath: "", removeFileAfterOpen: false }
+        return Response { bodyBytes: null, status: 404, headers: [], body: "", filePath: "", removeFileAfterOpen: false }
     }
-    return Response { status: 200, headers: [
+    return Response { bodyBytes: null, status: 200, headers: [
         Header { name: "content-type", value: mime },
         Header { name: "cache-control", value: cache },
         Header { name: "x-content-type-options", value: "nosniff" },
@@ -227,8 +220,7 @@ func pathAfter(path: string, prefix: string) -> string {
     return strings.substring(path, strings.len(prefix), strings.len(path))
 }
 
-async func handle(next: Handler, secured: Handler, request: Request, site: WebSite) -> Response {
-    let rawPath = request.path
+async func handle(next: Handler, secured: Handler, request: Request, site: WebSite) -> Response { let rawPath = request.path
     if strings.startsWith(rawPath, "/media/oss/") { return await next(request); }
     if rawPath == "/health" || rawPath == "/api" ||
         rawPath == "/rss.xml" || rawPath == "/feed.xml" || rawPath == "/sitemap.xml" || rawPath == "/robots.txt" ||
@@ -241,7 +233,7 @@ async func handle(next: Handler, secured: Handler, request: Request, site: WebSi
     if strings.startsWith(rawPath, "/media/uploads/") {
         let name = pathAfter(rawPath, "/media/uploads/")
         if !strings.contains(name, ".") {
-            return Response { status: 404, headers: [], body: "", filePath: "", removeFileAfterOpen: false }
+            return Response { bodyBytes: null, status: 404, headers: [], body: "", filePath: "", removeFileAfterOpen: false }
         }
         return await fileResponse(request, `${site.root}/media/uploads`, name, mediaSupport.guessMimeType(name), "no-cache")
     }

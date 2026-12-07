@@ -20,12 +20,10 @@ func port() -> int {
     return value > 0 ? value : 39428;
 }
 
-async func health(_request: Request, _parameters: [PathParameter]) -> Response {
-    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: "{\"status\":\"ok\"}" };
+async func health(_request: Request, _parameters: [PathParameter]) -> Response { return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: "{\"status\":\"ok\"}" };
 }
 
-async func asyncSuccess(request: Request, _parameters: [PathParameter]) -> Response {
-    return Response {
+async func asyncSuccess(request: Request, _parameters: [PathParameter]) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: [],
@@ -33,8 +31,7 @@ async func asyncSuccess(request: Request, _parameters: [PathParameter]) -> Respo
     };
 }
 
-async func asyncPathParameters(_request: Request, parameters: [PathParameter]) -> Response {
-    return Response {
+async func asyncPathParameters(_request: Request, parameters: [PathParameter]) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: [],
@@ -42,14 +39,12 @@ async func asyncPathParameters(_request: Request, parameters: [PathParameter]) -
     };
 }
 
-async func asyncFailure(_request: Request, _parameters: [PathParameter]) -> Response {
-    throw "VJBLOG_ASYNC_REJECTED";
+async func asyncFailure(_request: Request, _parameters: [PathParameter]) -> Response { throw "VJBLOG_ASYNC_REJECTED";
 }
 
-async func asyncAbort(_request: Request, _parameters: [PathParameter]) -> Response {
-    await clock.sleep(100);
+async func asyncAbort(_request: Request, _parameters: [PathParameter]) -> Response { await clock.sleep(100);
     io.print("VJBLOG_ASYNC_ABORT_LATE_COMMIT");
-    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: "{\"route\":\"vjblog_async_abort_late_commit\"}" };
+    return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: "{\"route\":\"vjblog_async_abort_late_commit\"}" };
 }
 
 async func main() -> void {

@@ -28,8 +28,7 @@ func field(key: string, value: string) -> JsonField {
     return JsonField { key: key, value: JsonValue::String(value) }
 }
 
-func errorResponse(status: int, code: string, message: string) -> Response {
-    return Response {
+func errorResponse(status: int, code: string, message: string) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -83,8 +82,7 @@ func bodyPages(html: string) -> [string] {
     return pages
 }
 
-async func handlePost(database: Database, request: Request, parameters: [PathParameter]) -> Response {
-    let slug = strings.trim(httpRouter.parameter(parameters, "slug"))
+async func handlePost(database: Database, request: Request, parameters: [PathParameter]) -> Response { let slug = strings.trim(httpRouter.parameter(parameters, "slug"))
     if strings.len(slug) == 0 {
         return errorResponse(400, "invalid_slug", "Post slug is required.")
     }
@@ -128,7 +126,7 @@ async func handlePost(database: Database, request: Request, parameters: [PathPar
         JsonField { key: "categories", value: json.parseValue(text(row[16])) },
         JsonField { key: "tags", value: json.parseValue(text(row[17])) },
     ])
-    return Response {
+    return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -136,8 +134,7 @@ async func handlePost(database: Database, request: Request, parameters: [PathPar
     }
 }
 
-async func handlePage(database: Database, request: Request, parameters: [PathParameter]) -> Response {
-    let slug = strings.trim(httpRouter.parameter(parameters, "slug"))
+async func handlePage(database: Database, request: Request, parameters: [PathParameter]) -> Response { let slug = strings.trim(httpRouter.parameter(parameters, "slug"))
     if strings.len(slug) == 0 {
         return errorResponse(400, "invalid_slug", "Page slug is required.")
     }
@@ -177,7 +174,7 @@ async func handlePage(database: Database, request: Request, parameters: [PathPar
         field("cover_intrinsic_width", text(row[17])),
         JsonField { key: "body_image_widths", value: await bodyImageWidths(database, body) },
     ])
-    return Response {
+    return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],

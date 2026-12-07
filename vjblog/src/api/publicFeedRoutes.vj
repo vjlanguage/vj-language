@@ -48,8 +48,7 @@ func postSummary(row: [SqlValue]) -> JsonValue {
     ])
 }
 
-async func handleFeed(database: Database, _request: Request) -> Response {
-    let settings = await db.query(database,
+async func handleFeed(database: Database, _request: Request) -> Response { let settings = await db.query(database,
         "SELECT COALESCE((SELECT value FROM site_settings WHERE key = 'site_title'), '') AS site_title, COALESCE((SELECT value FROM site_settings WHERE key = 'site_description'), (SELECT value FROM site_settings WHERE key = 'site_tagline'), '') AS site_description",
         [])
     mut siteTitle = ""
@@ -71,7 +70,7 @@ async func handleFeed(database: Database, _request: Request) -> Response {
         field("limit", "20"),
         JsonField { key: "items", value: JsonValue::Array(items) },
     ])
-    return Response {
+    return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -88,16 +87,14 @@ struct MetadataSnapshot {
     observed: int,
 }
 
-async func handleMetadata(database: Database) -> Response {
-    let queried = await db.queryOrNull(database, METADATA_PROJECTION, [])
+async func handleMetadata(database: Database) -> Response { let queried = await db.queryOrNull(database, METADATA_PROJECTION, [])
     if queried == null { return siteReadUnavailable(); }
     let rows = queried ?? []
     if rows.length == 0 { return siteReadUnavailable(); }
     return metadataResponse(text(rows[0][0]))
 }
 
-func metadataResponse(body: string) -> Response {
-    return Response {
+func metadataResponse(body: string) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -105,8 +102,7 @@ func metadataResponse(body: string) -> Response {
     }
 }
 
-func siteReadUnavailable() -> Response {
-    return Response {
+func siteReadUnavailable() -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: 503,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -114,8 +110,7 @@ func siteReadUnavailable() -> Response {
     }
 }
 
-async func handleNavigation(database: Database, _request: Request) -> Response {
-    let rows = await db.queryOrNull(database,
+async func handleNavigation(database: Database, _request: Request) -> Response { let rows = await db.queryOrNull(database,
         `SELECT slug, COALESCE(NULLIF(trim(nav_label), ''), title), nav_order, COALESCE((SELECT slug FROM pages parent WHERE parent.id = pages.nav_parent_id), '') FROM pages \
 WHERE status = 'published' AND is_private = 0 AND show_in_nav <> 0 \
 AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id) \
@@ -169,7 +164,7 @@ WHERE ? = 'tags' AND tags.slug = ? AND ${PUBLIC_POST} LIMIT 1`,
             _ => {}
         }
     }
-    return Response {
+    return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -177,8 +172,7 @@ WHERE ? = 'tags' AND tags.slug = ? AND ${PUBLIC_POST} LIMIT 1`,
     }
 }
 
-async func legacyRedirect(database: Database, request: Request) -> Response {
-    let path = url.first(url.parseQuery(request.query), "path")
+async func legacyRedirect(database: Database, request: Request) -> Response { let path = url.first(url.parseQuery(request.query), "path")
     let rows = await db.queryOrNull(database,
         `SELECT json_object('kind', redirects.kind, 'slug', COALESCE(posts.slug, pages.slug)) FROM (\
 SELECT path,kind,content_id,0 AS priority FROM permalink_redirects WHERE path = ? UNION ALL \
@@ -191,9 +185,9 @@ ORDER BY redirects.priority LIMIT 1`, [SqlValue::String(path), SqlValue::String(
     if rows == null { return siteReadUnavailable(); }
     let matches = rows ?? []
     if matches.length == 0 {
-        return Response { filePath: "", removeFileAfterOpen: false, status: 404, headers: [], body: "" }
+        return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 404, headers: [], body: "" }
     }
-    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: text(matches[0][0]) }
+    return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 200, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: text(matches[0][0]) }
 }
 
 export func publicFeedRoutes(database: Database, snapshotAvailable: bool) -> [Route] {

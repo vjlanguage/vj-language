@@ -9,8 +9,7 @@ import url from "std.url"
 import feed from "vjblog/src/api/publicFeedRoutes"
 import { requestClientAddress } from "vjblog/src/api/httpPolicies"
 
-func response(status: int, body: string) -> Response {
-    return Response {
+func response(status: int, body: string) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -18,8 +17,7 @@ func response(status: int, body: string) -> Response {
     }
 }
 
-async func postComments(database: Database, request: Request, slug: string) -> Response {
-    let query = url.parseQuery(request.query)
+async func postComments(database: Database, request: Request, slug: string) -> Response { let query = url.parseQuery(request.query)
     let values = url.getAll(query, "page")
     let focus = url.positiveQueryInteger(url.first(query, "focus"), 0)
     mut page = 1
@@ -75,8 +73,7 @@ func field(value: JsonValue, name: string) -> string {
     return ""
 }
 
-async func submitComment(database: Database, request: Request, slug: string, environment: string, publicOrigin: string) -> Response {
-    if strings.byteLen(request.body) > 32768 {
+async func submitComment(database: Database, request: Request, slug: string, environment: string, publicOrigin: string) -> Response { if strings.byteLen(request.body) > 32768 {
         return response(413, "{\"error\":\"comment_too_large\",\"message\":\"The comment submission is too large.\"}")
     }
     let payload = json.parseValue(request.body)

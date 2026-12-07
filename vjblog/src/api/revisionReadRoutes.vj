@@ -16,8 +16,7 @@ func field(key: string, value: string) -> JsonField {
     return JsonField { key: key, value: JsonValue::String(value) }
 }
 
-func response(status: int, fields: [JsonField]) -> Response {
-    return Response {
+func response(status: int, fields: [JsonField]) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
@@ -25,8 +24,7 @@ func response(status: int, fields: [JsonField]) -> Response {
     }
 }
 
-func readFailed() -> Response {
-    return response(500, [field("error", "internal_error"), field("message", "Revisions could not be loaded.")])
+func readFailed() -> Response { return response(500, [field("error", "internal_error"), field("message", "Revisions could not be loaded.")])
 }
 
 func text(value: SqlValue) -> string {
@@ -53,8 +51,7 @@ func revisionValue(row: [SqlValue]) -> JsonValue {
     ])
 }
 
-async func revisions(database: Database, config: LoginConfig, request: Request, id: string, kind: string) -> Response {
-    let access = await auth.postReadScope(database, config, request)
+async func revisions(database: Database, config: LoginConfig, request: Request, id: string, kind: string) -> Response { let access = await auth.postReadScope(database, config, request)
     if access.status != 200 { return access; }
     mut parameters = [SqlValue::String(id)]
     mut source = revisionSource(kind)
@@ -73,8 +70,7 @@ async func revisions(database: Database, config: LoginConfig, request: Request, 
         ["id", "title", "slug", "status", "created_at", "editor_display_name", "editor_username", "excerpt"])
 }
 
-async func revision(database: Database, config: LoginConfig, request: Request, id: string, revisionId: string, kind: string) -> Response {
-    let access = await auth.postReadScope(database, config, request)
+async func revision(database: Database, config: LoginConfig, request: Request, id: string, revisionId: string, kind: string) -> Response { let access = await auth.postReadScope(database, config, request)
     if access.status != 200 { return access; }
     mut source = revisionSource(kind)
     mut parameters = [SqlValue::String(id)]
@@ -94,8 +90,7 @@ async func revision(database: Database, config: LoginConfig, request: Request, i
     return response(200, [JsonField { key: "item", value: revisionValue(rows[0]) }])
 }
 
-async func publicationActivity(database: Database, config: LoginConfig, request: Request) -> Response {
-    let access = await auth.authorize(database, config, request)
+async func publicationActivity(database: Database, config: LoginConfig, request: Request) -> Response { let access = await auth.authorize(database, config, request)
     if access.status != 200 { return access; }
     let query = admin.adminListQuery(request.query)
     let filters = url.parseQuery(request.query)

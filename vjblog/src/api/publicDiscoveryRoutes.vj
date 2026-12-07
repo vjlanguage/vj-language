@@ -70,8 +70,7 @@ func integer(value: SqlValue) -> int {
     }
 }
 
-func content(status: int, mime: string, body: string) -> Response {
-    return Response {
+func content(status: int, mime: string, body: string) -> Response { return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: mime }],
@@ -79,19 +78,16 @@ func content(status: int, mime: string, body: string) -> Response {
     }
 }
 
-func discoveryError(status: int, code: string, message: string) -> Response {
-    return content(status, "application/json; charset=utf-8", json.stringifyValue(JsonValue::Object([
+func discoveryError(status: int, code: string, message: string) -> Response { return content(status, "application/json; charset=utf-8", json.stringifyValue(JsonValue::Object([
         JsonField { key: "error", value: JsonValue::String(code) },
         JsonField { key: "message", value: JsonValue::String(message) },
     ])))
 }
 
-func originUnavailable() -> Response {
-    return discoveryError(503, "public_origin_unavailable", "Set VJBLOG_PUBLIC_ORIGIN to the public site origin.")
+func originUnavailable() -> Response { return discoveryError(503, "public_origin_unavailable", "Set VJBLOG_PUBLIC_ORIGIN to the public site origin.")
 }
 
-func databaseUnavailable() -> Response {
-    return discoveryError(503, "database_unavailable", "The discovery document could not be read.")
+func databaseUnavailable() -> Response { return discoveryError(503, "database_unavailable", "The discovery document could not be read.")
 }
 
 func xmlTag(name: string, value: string) -> string {
@@ -114,8 +110,7 @@ func rssItem(row: [SqlValue], origin: string) -> string {
     return strings.concatParts(parts)
 }
 
-async func handleRss(database: Database, origin: string) -> Response {
-    if origin == "" { return originUnavailable(); }
+async func handleRss(database: Database, origin: string) -> Response { if origin == "" { return originUnavailable(); }
     let settings = await db.queryOrNull(database,
         "SELECT COALESCE((SELECT value FROM site_settings WHERE key = 'site_title'), ''), COALESCE((SELECT value FROM site_settings WHERE key = 'site_description'), (SELECT value FROM site_settings WHERE key = 'site_tagline'), '')",
         [])
@@ -140,8 +135,7 @@ func sitemapEntry(location: string, updatedAt: string) -> string {
     return `<url>\n${xmlTag("loc", location)}${xmlTag("lastmod", updatedAt)}</url>\n`
 }
 
-func sitemapIndex(origin: string, totalPages: int) -> Response {
-    mut parts = [XML_HEADER, `<sitemapindex xmlns="${SITEMAP_NS}">\n`]
+func sitemapIndex(origin: string, totalPages: int) -> Response { mut parts = [XML_HEADER, `<sitemapindex xmlns="${SITEMAP_NS}">\n`]
     mut page = 1
     while page <= totalPages {
         parts.append(`<sitemap>\n${xmlTag("loc", `${origin}/sitemap.xml?page=${strings.fromInt(page)}`)}</sitemap>\n`)
@@ -151,8 +145,7 @@ func sitemapIndex(origin: string, totalPages: int) -> Response {
     return content(200, "application/xml; charset=utf-8", strings.concatParts(parts))
 }
 
-async func handleSitemap(database: Database, origin: string, request: Request) -> Response {
-    if origin == "" { return originUnavailable(); }
+async func handleSitemap(database: Database, origin: string, request: Request) -> Response { if origin == "" { return originUnavailable(); }
     let sitePaths = ["/", "/archive", "/categories", "/tags"]
     let pageValues = url.getAll(url.parseQuery(request.query), "page")
     mut page = 1
@@ -211,8 +204,7 @@ UNION ALL SELECT 5, 0, strftime('%Y/%m', published), '' FROM listed_posts WHERE 
     return content(200, "application/xml; charset=utf-8", strings.concatParts(parts))
 }
 
-async func handleRobots(origin: string) -> Response {
-    if origin == "" { return originUnavailable(); }
+async func handleRobots(origin: string) -> Response { if origin == "" { return originUnavailable(); }
     return content(200, "text/plain; charset=utf-8",
         `User-agent: *\nDisallow: /admin\nDisallow: /api/\nSitemap: ${origin}/sitemap.xml\n`)
 }
