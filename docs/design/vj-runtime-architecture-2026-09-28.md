@@ -7,10 +7,10 @@ This 2026-09-28 Rust replacement design and migration sequence is historical.
 It does not describe current product selection or establish runtime acceptance.
 
 The Rust/Cargo package has its own launcher and checked execution path. Its
-current source owners include [`checked_program.rs`](../../engine/src/checked_program.rs),
-[`cfg_ir.rs`](../../engine/src/cfg_ir.rs),
-[`execution.rs`](../../engine/src/execution.rs), and
-[`driver.rs`](../../engine/src/driver.rs). The ordinary selected product path
+current source owners include [`checked_program.rs`](../../engine/rust/src/checked_program.rs),
+[`cfg_ir.rs`](../../engine/rust/src/cfg_ir.rs),
+[`execution.rs`](../../engine/rust/src/execution.rs), and
+[`driver.rs`](../../engine/rust/src/driver.rs). The ordinary selected product path
 and separate Rust scope are shown in the
 [current architecture map](vj-current-architecture-2026-11-09.md).
 

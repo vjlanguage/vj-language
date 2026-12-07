@@ -10,9 +10,9 @@ Aliases are transparent and their complete dependency graph must be acyclic. Nom
 
 ## Owners and regression coverage
 
-- [`type_resolver.rs`](../../engine/src/type_resolver.rs) resolves type paths, generic parameters, and constructor names.
-- [`type_definitions.rs`](../../engine/src/type_definitions.rs) lowers aliases and declaration types.
-- [`type_layout.rs`](../../engine/src/type_layout.rs) checks finite nominal layouts.
+- [`type_resolver.rs`](../../engine/rust/src/type_resolver.rs) resolves type paths, generic parameters, and constructor names.
+- [`type_definitions.rs`](../../engine/rust/src/type_definitions.rs) lowers aliases and declaration types.
+- [`type_layout.rs`](../../engine/rust/src/type_layout.rs) checks finite nominal layouts.
 - Focused tests cover qualified exports, visibility, generic arity, parameter identity, duplicate parameters, struct constructors, alias cycles, layout recursion, and failed publication.
 
 Body typing is a separate, incomplete boundary; unsupported forms fail with diagnostics. This record does not establish complete language coverage, C++ product parity, or performance acceptance.

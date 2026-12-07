@@ -24,7 +24,7 @@ standard-library modules. Do not infer methods from host-language conventions.
 
 Arrays are native VJ values. Their core syntax is `array.length`, indexing, and
 assignment to a mutable binding. The generic helpers are declared in
-[`stdlib/std/array.vj`](../../stdlib/std/array.vj).
+[`stdlib/std/array.vj`](../../engine/vj/cpp/std/array.vj).
 
 | Function | Signature |
 |---|---|
@@ -47,20 +47,20 @@ declarations are its API authority. These links point to the maintained source:
 
 | Module | Source |
 |---|---|
-| `std.array` | [`array.vj`](../../stdlib/std/array.vj) |
-| `std.bytes` | [`bytes.vj`](../../stdlib/std/bytes.vj) |
-| `std.collections` | [`collections.vj`](../../stdlib/std/collections.vj) |
-| `std.crypto` | [`crypto.vj`](../../stdlib/std/crypto.vj) |
-| `std.fs` | [`fs.vj`](../../stdlib/std/fs.vj) |
-| `std.http` | [`http.vj`](../../stdlib/std/http.vj) |
-| `std.json` | [`json.vj`](../../stdlib/std/json.vj) |
-| `std.math` | [`math.vj`](../../stdlib/std/math.vj) |
-| `std.re` | [`re.vj`](../../stdlib/std/re.vj) |
-| `std.reflect` | [`reflect.vj`](../../stdlib/std/reflect.vj) |
-| `std.string` | [`string.vj`](../../stdlib/std/string.vj) |
-| `std.time` | [`time.vj`](../../stdlib/std/time.vj) |
+| `std.array` | [`array.vj`](../../engine/vj/cpp/std/array.vj) |
+| `std.bytes` | [`bytes.vj`](../../engine/vj/cpp/std/bytes.vj) |
+| `std.collections` | [`collections.vj`](../../engine/vj/cpp/std/collections.vj) |
+| `std.crypto` | [`crypto.vj`](../../engine/vj/cpp/std/crypto.vj) |
+| `std.fs` | [`fs.vj`](../../engine/vj/cpp/std/fs.vj) |
+| `std.http` | [`http.vj`](../../engine/vj/cpp/std/http.vj) |
+| `std.json` | [`json.vj`](../../engine/vj/cpp/std/json.vj) |
+| `std.math` | [`math.vj`](../../engine/vj/cpp/std/math.vj) |
+| `std.re` | [`re.vj`](../../engine/vj/cpp/std/re.vj) |
+| `std.reflect` | [`reflect.vj`](../../engine/vj/cpp/std/reflect.vj) |
+| `std.string` | [`string.vj`](../../engine/vj/cpp/std/string.vj) |
+| `std.time` | [`time.vj`](../../engine/vj/cpp/std/time.vj) |
 
-Other maintained modules are listed by the [`stdlib/std` directory](../../stdlib/std).
+Other maintained modules are listed by the [`stdlib/std` directory](../../engine/vj/cpp/std).
 
 `std.regex` is not the module name; the regular-expression API is `std.re` and
 uses integer handles. `std.http` exposes body-oriented client helpers and an
@@ -71,7 +71,7 @@ ID/poll/reply server interface. These interfaces do not have the `Response`,
 
 `std.reflect` exposes artifact-profile-dependent metadata queries. Its exported
 signatures and documentation are maintained in
-[`reflect.vj`](../../stdlib/std/reflect.vj). Metadata and CLI inspection
+[`reflect.vj`](../../engine/vj/cpp/std/reflect.vj). Metadata and CLI inspection
 contracts are covered by `tests/misc/testReflect*.vj` and the compiler's
 metadata inspection implementation.
 
@@ -79,7 +79,7 @@ metadata inspection implementation.
 
 `std.collections` exports handle-based typed maps and sets, legacy string maps,
 sets and vectors. The exact functions and argument types are declared in
-[`collections.vj`](../../stdlib/std/collections.vj). These are not generic
+[`collections.vj`](../../engine/vj/cpp/std/collections.vj). These are not generic
 `Map<K, V>` or `Set<T>` source types.
 
 ## API Verification

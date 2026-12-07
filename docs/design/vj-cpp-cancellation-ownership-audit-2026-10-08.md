@@ -20,7 +20,7 @@ unit test. It is not wired into the component scheduler's current job scopes.
 
 | Boundary | Current owner | Limit |
 | --- | --- | --- |
-| Pending task cancellation and independent tokens | [`stdlib/std/task.vj`](../../stdlib/std/task.vj), Task runtime and [`vj-task-api.md`](../reference/vj-task-api.md) | A token affects only operations that consume it; `task.cancel` does not stop running VJ code |
+| Pending task cancellation and independent tokens | [`stdlib/std/task.vj`](../../stdlib/std/task.vj) (unavailable), Task runtime and [`vj-task-api.md`](../reference/vj-task-api.md) | A token affects only operations that consume it; `task.cancel` does not stop running VJ code |
 | Job and shared-scope cancellation | [`component_job_scheduler.hpp`](../../engine/cpp/include/vj/component_job_scheduler.hpp) | Internal scheduler API; not a general source-level structured scope |
 | HTTP request abort | [`component_http_job_coordinator.hpp`](../../engine/cpp/include/vj/component_http_job_coordinator.hpp) | Cancels the request execution scope; does not define cancellation for unrelated native work |
 | Cancellation domain registry | [`cancellation_domains.hpp`](../../engine/cpp/include/vj/cancellation_domains.hpp), [`cancellation_domains_test.cpp`](../../tests/doctest/engine/cancellation_domains_test.cpp) | Standalone registry coverage; no current product session-root integration |
@@ -44,7 +44,7 @@ closed socket or terminal task handle proves native cleanup has finished.
 
 ## Source and test owners
 
-- Task functions: [`task.vj`](../../stdlib/std/task.vj)
+- Task functions: [`task.vj`](../../stdlib/std/task.vj) (unavailable)
 - HTTP cancellation cases: [`testNetHttpGetResultCancellation.vj`](../../tests/misc/testNetHttpGetResultCancellation.vj), [`testNetHttpGetResultInFlightCancellation.vj`](../../tests/misc/testNetHttpGetResultInFlightCancellation.vj), [`testNetHttpPostResultInFlightCancellation.vj`](../../tests/misc/testNetHttpPostResultInFlightCancellation.vj), [`testNetHttpRequestResultInFlightCancellation.vj`](../../tests/misc/testNetHttpRequestResultInFlightCancellation.vj), and [`testNetHttpStatusResultInFlightCancellation.vj`](../../tests/misc/testNetHttpStatusResultInFlightCancellation.vj); the VM/native runner is [`check_vj_libuv_http_client_result.py`](../../scripts/checks/runtime/check_vj_libuv_http_client_result.py)
 - Scheduler scope transition: [`component_job_scheduler.hpp`](../../engine/cpp/include/vj/component_job_scheduler.hpp)
 - HTTP abort transition: [`component_http_job_coordinator.hpp`](../../engine/cpp/include/vj/component_http_job_coordinator.hpp)

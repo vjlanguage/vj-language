@@ -3,8 +3,8 @@
 <!-- VJ-DOC-SCOPE: current source map; reviewed 2026-12-06 -->
 
 The selected product uses the Zig-built C++ runtime. The public VJ service API
-and route composition are in [`std.http`](../../engine/stdlib/std/http.vj) and
-[`std.httpRouter`](../../engine/stdlib/std/httpRouter.vj). Native transport is
+and route composition are in [`std.http`](../../engine/vj/cpp/std/http.vj) and
+[`std.httpRouter`](../../engine/stdlib/std/httpRouter.vj) (unavailable). Native transport is
 implemented by [`http_transport.cpp`](../../engine/cpp/src/http_transport.cpp);
 the checked component callback coordinator is
 [`component_http_job_coordinator.hpp`](../../engine/cpp/include/vj/component_http_job_coordinator.hpp).

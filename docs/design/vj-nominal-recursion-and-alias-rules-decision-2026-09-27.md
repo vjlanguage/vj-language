@@ -18,19 +18,19 @@ legacy C++ JSON compatibility contract.
 
 ## Current implementation and evidence
 
-- [`type_resolver.rs`](../../engine/src/type_resolver.rs) rejects direct,
+- [`type_resolver.rs`](../../engine/rust/src/type_resolver.rs) rejects direct,
   mutual, generic, structurally guarded, and cross-module alias cycles; its
   focused tests also cover recursive nominal types and transparent generic
   aliases.
-- [`type_definitions.rs`](../../engine/src/type_definitions.rs) lowers aliases
+- [`type_definitions.rs`](../../engine/rust/src/type_definitions.rs) lowers aliases
   to canonical types and recursive nominals by declaration identity.
-- [`type_layout.rs`](../../engine/src/type_layout.rs) validates finite inline
+- [`type_layout.rs`](../../engine/rust/src/type_layout.rs) validates finite inline
   layouts. Its tests reject inline cycles and accept array-, pointer-, and
   function-broken recursion.
-- [`std/jsonValue.vj`](../../engine/stdlib/std/jsonValue.vj) defines the Rust
+- [`std/jsonValue.vj`](../../engine/vj/cpp/std/jsonValue.vj) defines the Rust
   package's recursive JSON value. The cold-source and cached-artifact round
   trip is covered by
-  [`ordinary_run_round_trips_recursive_json_nominals_on_cold_and_cached_paths`](../../engine/tests/cli.rs).
+  [`ordinary_run_round_trips_recursive_json_nominals_on_cold_and_cached_paths`](../../engine/rust/tests/cli.rs).
 - The ordinary C++ product uses separate type owners. Its recursive-alias
   handling is not qualified by the Rust tests; do not infer cross-runtime
   parity from this record.

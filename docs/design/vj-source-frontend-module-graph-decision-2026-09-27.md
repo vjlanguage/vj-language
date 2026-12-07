@@ -20,17 +20,17 @@ artifact format. Dynamic loading is outside this decision.
 
 ## Owners and regression coverage
 
-- [`ModuleGraph`](../../engine/src/module_graph.rs) loads canonical source
+- [`ModuleGraph`](../../engine/rust/src/module_graph.rs) loads canonical source
   identities once and records imports.
-- [`plan_module_initialization`](../../engine/src/module_initialization.rs)
+- [`plan_module_initialization`](../../engine/rust/src/module_initialization.rs)
   defines cycle rejection and dependency-first order.
-- [`CheckedProgram`](../../engine/src/checked_program.rs) is the atomic
-  graph-wide checking and publication boundary; [`module analysis`](../../engine/src/module_analysis.rs)
+- [`CheckedProgram`](../../engine/rust/src/checked_program.rs) is the atomic
+  graph-wide checking and publication boundary; [`module analysis`](../../engine/rust/src/module_analysis.rs)
   resolves declarations and types before body analysis.
 - Graph fixtures cover canonical aliases, dependency ordering, and cycle
-  rejection in [`module_graph.rs`](../../engine/src/module_graph.rs).
+  rejection in [`module_graph.rs`](../../engine/rust/src/module_graph.rs).
 - The ordinary CLI test
-  [`ordinary_run_rejects_an_invalid_uncalled_function_before_output`](../../engine/tests/cli.rs)
+  [`ordinary_run_rejects_an_invalid_uncalled_function_before_output`](../../engine/rust/tests/cli.rs)
   verifies that an uncalled body error prevents output.
 
 Legacy timing claims are not current frontend performance evidence.

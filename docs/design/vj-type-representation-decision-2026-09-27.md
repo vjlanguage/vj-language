@@ -10,10 +10,10 @@ The Rust checker interns normalized types in a session-owned `TypeStore`. Struct
 
 ## Owners and regression coverage
 
-- [`types.rs`](../../engine/src/types.rs): `TypeId`, `TypeStore`, structural interning, foreign-arena rejection, and portable type rows.
-- [`type_resolver.rs`](../../engine/src/type_resolver.rs), [`type_definitions.rs`](../../engine/src/type_definitions.rs), and [`type_layout.rs`](../../engine/src/type_layout.rs): name resolution, alias lowering, and finite layouts.
-- [`body_analysis.rs`](../../engine/src/body_analysis.rs): assignability and contextual/payload generic enum construction.
-- [`cfg_artifact.rs`](../../engine/src/cfg_artifact.rs): portable artifact conversion and fresh-store restoration.
+- [`types.rs`](../../engine/rust/src/types.rs): `TypeId`, `TypeStore`, structural interning, foreign-arena rejection, and portable type rows.
+- [`type_resolver.rs`](../../engine/rust/src/type_resolver.rs), [`type_definitions.rs`](../../engine/rust/src/type_definitions.rs), and [`type_layout.rs`](../../engine/rust/src/type_layout.rs): name resolution, alias lowering, and finite layouts.
+- [`body_analysis.rs`](../../engine/rust/src/body_analysis.rs): assignability and contextual/payload generic enum construction.
+- [`cfg_artifact.rs`](../../engine/rust/src/cfg_artifact.rs): portable artifact conversion and fresh-store restoration.
 - Focused tests cover structural interning, cross-store ID rejection, portable round trips, alias cycles, generic enum construction, and non-recursive `Any` compatibility.
 
 The Rust engine remains separate from the ordinary C++ product. These boundaries do not establish complete language coverage, runtime value layout, or an end-to-end performance result; see the [current architecture map](vj-current-architecture-2026-11-09.md).

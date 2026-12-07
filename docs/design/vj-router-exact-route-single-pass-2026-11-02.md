@@ -5,7 +5,7 @@ with `:` and sets `exact` when that list is empty. The array is the owner of
 parameter positions and also supplies exactness; route construction does not
 need a second route-pattern scan.
 
-The implementation is in [`httpRouter.vj`](../../engine/stdlib/std/httpRouter.vj).
+The implementation is in [`httpRouter.vj`](../../engine/stdlib/std/httpRouter.vj) (unavailable).
 [`routeIndexBoundaries.vj`](../../tests/integration/routeIndexBoundaries.vj)
 checks overlapping exact and parameter routes, empty route tables, trailing and
 empty segments, a bare colon, percent-encoded paths, and method mismatches. The

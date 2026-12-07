@@ -13,4 +13,4 @@ and HTTP transport are in
 [`cpp_product_runner.cpp`](../../engine/cpp/src/cpp_product_runner.cpp) and
 [`http_transport.cpp`](../../engine/cpp/src/http_transport.cpp). Maintained
 ordinary-run coverage includes captured async HTTP handlers and an HTTP handler
-awaiting SQLite in [`cli.rs`](../../engine/tests/cli.rs).
+awaiting SQLite in [`cli.rs`](../../engine/rust/tests/cli.rs).

@@ -22,7 +22,7 @@ import std.math.{ PI, E, sin, cos, sqrt }  // ✅ Works
 ```
 
 ### 2. ✅ Fixed Stdlib Module Compilation
-**Problem**: [stdlib/std/math.vj](../../stdlib/std/math.vj) had incomplete `acos()` function
+**Problem**: [stdlib/std/math.vj](../../stdlib/std/math.vj) (unavailable) had incomplete `acos()` function
 
 **Solution**: Added proper function closing brace
 

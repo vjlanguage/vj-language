@@ -8,9 +8,9 @@ expressions, and source-backed spans for syntax names. The module graph derives
 static imports from parsed AST items so parsing and import discovery share one
 syntax owner. Unsupported syntax fails parsing instead of being skipped.
 
-The current Rust owners are [`syntax.rs`](../../engine/src/syntax.rs),
-[`source_parser.rs`](../../engine/src/source_parser.rs), and
-[`module_graph.rs`](../../engine/src/module_graph.rs). Focused parser tests in
+The current Rust owners are [`syntax.rs`](../../engine/rust/src/syntax.rs),
+[`source_parser.rs`](../../engine/rust/src/source_parser.rs), and
+[`module_graph.rs`](../../engine/rust/src/module_graph.rs). Focused parser tests in
 those files cover declarations, precedence, spans, templates, imports, and
 malformed syntax. The parser returns no partial module after a syntax error;
 the maintained malformed-module fixture observes the first error.

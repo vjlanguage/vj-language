@@ -10,12 +10,12 @@ use the interpreter-owned activation stack.
 
 Owners and probes:
 
-- [Capture analysis](../../engine/src/semantic.rs)
-- [Execution state, closure invocation, and roots](../../engine/src/execution.rs)
-- [Managed heap](../../engine/src/managed_heap.rs)
-- [Native baseline closure support](../../engine/src/native_baseline.rs)
-- [Closure and heap tests](../../engine/src/execution.rs)
-- [Async capturing route test](../../engine/tests/cli.rs)
+- [Capture analysis](../../engine/rust/src/semantic.rs)
+- [Execution state, closure invocation, and roots](../../engine/rust/src/execution.rs)
+- [Managed heap](../../engine/rust/src/managed_heap.rs)
+- [Native baseline closure support](../../engine/rust/src/native_baseline.rs)
+- [Closure and heap tests](../../engine/rust/src/execution.rs)
+- [Async capturing route test](../../engine/rust/tests/cli.rs)
 
 Current tests cover lexical and forwarded captures, shared mutable cells,
 selected native callbacks, closure roots across a pending await, and a capturing

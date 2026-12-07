@@ -7,9 +7,9 @@ Its prototype limits, test counts, benchmark results, and migration sequence
 describe dated snapshots and are not current product or performance guidance.
 
 The Rust backend remains a separate Cargo feature in
-[`engine/Cargo.toml`](../../engine/Cargo.toml), implemented by
-[`native_baseline.rs`](../../engine/src/native_baseline.rs) over the typed CFG
-in [`cfg_ir.rs`](../../engine/src/cfg_ir.rs). The ordinary product route is
+[`engine/Cargo.toml`](../../engine/rust/Cargo.toml), implemented by
+[`native_baseline.rs`](../../engine/rust/src/native_baseline.rs) over the typed CFG
+in [`cfg_ir.rs`](../../engine/rust/src/cfg_ir.rs). The ordinary product route is
 the Zig-built C++ `component-runtime` described in the
 [`current architecture map`](vj-current-architecture-2026-11-09.md).
 

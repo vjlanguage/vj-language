@@ -10,9 +10,9 @@ Template literals are parsed, including nested interpolation expressions. The ea
 
 ## Owners and regression coverage
 
-- [`lexer.rs`](../../engine/src/lexer.rs) defines token kinds and source spans, Unicode identifier rules, maximal-munch operators, numeric forms, and source-offset errors.
-- [`syntax.rs`](../../engine/src/syntax.rs) parses modules and template expressions and applies newline-aware statement termination.
-- [`module_graph.rs`](../../engine/src/module_graph.rs) admits parsed modules into the Rust compilation graph.
+- [`lexer.rs`](../../engine/rust/src/lexer.rs) defines token kinds and source spans, Unicode identifier rules, maximal-munch operators, numeric forms, and source-offset errors.
+- [`syntax.rs`](../../engine/rust/src/syntax.rs) parses modules and template expressions and applies newline-aware statement termination.
+- [`module_graph.rs`](../../engine/rust/src/module_graph.rs) admits parsed modules into the Rust compilation graph.
 - Lexer and parser fixtures cover borrowed spans, operators, malformed forms, nested templates, source offsets, and newline-terminated statements.
 
 These implementation facts do not establish complete language coverage or an end-to-end performance gain. Current product selection and Rust/C++ scope are documented in the [architecture map](vj-current-architecture-2026-11-09.md).

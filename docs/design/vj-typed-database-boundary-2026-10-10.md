@@ -19,8 +19,8 @@ does not assert a particular benchmark outcome.
 
 Current implementation owners and focused tests:
 
-- [Database API](../../engine/stdlib/std/db.vj)
-- [SQL value schema](../../engine/stdlib/std/dbTypes.vj)
+- [Database API](../../engine/vj/cpp/std/db.vj)
+- [SQL value schema](../../engine/stdlib/std/dbTypes.vj) (unavailable)
 - [Typed SQL codec](../../engine/cpp/include/vj/component_sql_codec.hpp)
 - [Database service](../../engine/cpp/include/vj/component_database_service.hpp)
 - [Native database operations](../../engine/cpp/include/vj/native_database_operations.hpp)

@@ -21,13 +21,13 @@ can address the correct arena.
 
 Owners and focused tests:
 
-- [Database API](../../engine/stdlib/std/db.vj)
+- [Database API](../../engine/vj/cpp/std/db.vj)
 - [Database service](../../engine/cpp/include/vj/component_database_service.hpp)
 - [Database host dispatch](../../engine/cpp/include/vj/component_host_executor.hpp)
 - [VJBlog health handler](../../vjblog/src/api/publicHealthRoutes.vj)
 - [Continuation frame owner](../../engine/cpp/include/vj/component_job_frames.hpp)
 - [Database service fixture](../../tests/doctest/engine/component_database_service_test.cpp)
-- [Language-level synchronous-read fixtures](../../engine/tests/cli.rs)
+- [Language-level synchronous-read fixtures](../../engine/rust/tests/cli.rs)
 - [Product frame fixture](../../tests/doctest/engine/component_product_session_test.cpp)
 
 The language-level synchronous-read fixture exercises the specialized Rust

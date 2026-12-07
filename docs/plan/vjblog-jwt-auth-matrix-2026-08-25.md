@@ -568,7 +568,7 @@ The JWT refactor is complete only when all of the following are true:
 
 - [`docs/design/crypto-selection.md`](../design/crypto-selection.md)
 - [`include/vj/crypto.hpp`](../../include/vj/crypto.hpp)
-- [`stdlib/std/crypto.vj`](../../stdlib/std/crypto.vj)
+- [`stdlib/std/crypto.vj`](../../stdlib/std/crypto.vj) (unavailable)
 - [`vjblog/API_CONTRACT.md`](../../vjblog/API_CONTRACT.md)
 - [`vjblog/FRONTEND_ARCHITECTURE.md`](../../vjblog/FRONTEND_ARCHITECTURE.md)
 - [`vjblog/OPERATIONS.md`](../../vjblog/OPERATIONS.md)

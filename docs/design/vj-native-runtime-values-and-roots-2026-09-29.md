@@ -9,12 +9,12 @@ closures are created and invoked through the native baseline backend.
 
 Current owners and focused probes:
 
-- [Execution state, native roots, and task arena](../../engine/src/execution.rs)
-- [Managed heap](../../engine/src/managed_heap.rs)
-- [Native baseline backend](../../engine/src/native_baseline.rs)
-- [Native float closure test](../../engine/src/native_float_closure_test.rs)
-- [Native unit-enum closure test](../../engine/src/native_unit_enum_closure_test.rs)
-- [CLI closure and async route tests](../../engine/tests/cli.rs)
+- [Execution state, native roots, and task arena](../../engine/rust/src/execution.rs)
+- [Managed heap](../../engine/rust/src/managed_heap.rs)
+- [Native baseline backend](../../engine/rust/src/native_baseline.rs)
+- [Native float closure test](../../engine/rust/src/native_float_closure_test.rs)
+- [Native unit-enum closure test](../../engine/rust/src/native_unit_enum_closure_test.rs)
+- [CLI closure and async route tests](../../engine/rust/tests/cli.rs)
 
 These sources cover selected closure, root, and task paths. They do not by
 themselves establish full VJBlog native parity or collection safety for every

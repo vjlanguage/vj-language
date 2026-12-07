@@ -9,12 +9,12 @@ nested, struct, range, and OR patterns as well.
 
 Current owners:
 
-- Rust parser and body checker: [syntax.rs](../../engine/src/syntax.rs),
-  [body_analysis.rs](../../engine/src/body_analysis.rs).
+- Rust parser and body checker: [syntax.rs](../../engine/rust/src/syntax.rs),
+  [body_analysis.rs](../../engine/rust/src/body_analysis.rs).
 - C++ product semantic checking and lowering:
   [type_checker.cpp](../../src/semantic/type_checker.cpp),
   [ir_builder.cpp](../../src/ir/ir_builder.cpp).
-- Rust enum-match dispatch: [execution.rs](../../engine/src/execution.rs).
+- Rust enum-match dispatch: [execution.rs](../../engine/rust/src/execution.rs).
 - Example fixtures: [testPatternRuntimeContract.vj](../../tests/bugs/testPatternRuntimeContract.vj),
   [testMatchExhaustivenessContract.vj](../../tests/misc/testMatchExhaustivenessContract.vj),
   [testCrossModuleNestedGenericEnumJsonPayloadContract.vj](../../tests/misc/testCrossModuleNestedGenericEnumJsonPayloadContract.vj).

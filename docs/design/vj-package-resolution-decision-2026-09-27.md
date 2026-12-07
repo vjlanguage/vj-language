@@ -20,8 +20,8 @@ package's own exported subpaths, explicitly declared workspace dependencies,
 modules imported by standard-library sources. The `std` name is reserved.
 Package imports cannot reach private exports, undeclared dependencies, or
 toolchain sources through application paths. See
-[`resolver.rs`](../../engine/src/resolver.rs) and
-[`module_graph.rs`](../../engine/src/module_graph.rs).
+[`resolver.rs`](../../engine/rust/src/resolver.rs) and
+[`module_graph.rs`](../../engine/rust/src/module_graph.rs).
 
 ## Maintained coverage
 
@@ -31,7 +31,7 @@ undeclared dependencies, private exports, reserved standard-library imports,
 host intrinsic boundaries, and preventing application imports from reaching
 toolchain sources. The ordinary replacement driver constructs the resolver
 before loading the compilation session; see
-[`driver.rs`](../../engine/src/driver.rs).
+[`driver.rs`](../../engine/rust/src/driver.rs).
 
 The resolver does not implement remote dependencies, version selection,
 lockfiles, or network installation. These are unsupported inputs, not pending

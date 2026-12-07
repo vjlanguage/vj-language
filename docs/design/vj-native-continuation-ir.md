@@ -9,11 +9,11 @@ parked native activations and routes settled results back to them.
 
 Owners and probes:
 
-- [Continuation frame ABI](../../engine/src/native_abi.rs)
-- [Frame planning, spill layout, and generated resume dispatch](../../engine/src/native_baseline.rs)
-- [Task-owned continuation, settlement, roots, and resume](../../engine/src/execution.rs)
-- [Native continuation tests](../../engine/src/native_baseline.rs)
-- [Suspended task and root tests](../../engine/src/execution.rs)
+- [Continuation frame ABI](../../engine/rust/src/native_abi.rs)
+- [Frame planning, spill layout, and generated resume dispatch](../../engine/rust/src/native_baseline.rs)
+- [Task-owned continuation, settlement, roots, and resume](../../engine/rust/src/execution.rs)
+- [Native continuation tests](../../engine/rust/src/native_baseline.rs)
+- [Suspended task and root tests](../../engine/rust/src/execution.rs)
 
 The former LLVM-oriented `NativeContinuationPlan` proposal is not a current
 type or implementation contract. Existing state/slot machinery does not by

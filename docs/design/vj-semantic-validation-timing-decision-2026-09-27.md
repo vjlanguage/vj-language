@@ -119,7 +119,7 @@ The Rust CLI fixture requires a type error, exit status 1, and empty standard
 output for an invalid uncalled function. The C++ semantic fixtures check
 expression and block lambdas inside uncalled functions. The C++ launcher
 checks the source frontend before compiling it for execution.
-[Rust CLI fixture](../../engine/tests/cli.rs) ·
+[Rust CLI fixture](../../engine/rust/tests/cli.rs) ·
 [C++ semantic fixtures](../../tests/doctest/semantic/lambda_semantic_test.cpp) ·
 [C++ launcher](../../src/main.cpp)
 

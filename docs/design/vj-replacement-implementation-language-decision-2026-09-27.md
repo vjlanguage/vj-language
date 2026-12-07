@@ -9,4 +9,4 @@ Rust/Cargo remains the selected host for the independent replacement engine. The
 
 The decision favored explicit ownership boundaries for compiler state and runtime resources. The dated Go, Swift, Zig, and C++ comparison informed that choice; it is not a current technology scorecard or a product acceptance record.
 
-See the [current architecture map](vj-current-architecture-2026-11-09.md), [Cargo manifest](../../engine/Cargo.toml), and [Rust launcher](../../engine/src/main.rs).
+See the [current architecture map](vj-current-architecture-2026-11-09.md), [Cargo manifest](../../engine/rust/Cargo.toml), and [Rust launcher](../../engine/rust/src/main.rs).

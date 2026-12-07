@@ -29,7 +29,7 @@
 ```
 
 ### 2. ✅ Fixed Stdlib Module Syntax Errors
-**Problem**: [stdlib/std/math.vj](../../../stdlib/std/math.vj) had incomplete last function causing parse errors.
+**Problem**: [stdlib/std/math.vj](../../../stdlib/std/math.vj) (unavailable) had incomplete last function causing parse errors.
 
 **Root Cause**: File was truncated at line 112, missing the closing brace for `acos()` function.
 
@@ -109,7 +109,7 @@ z = 8.53973
   - Lines 160-175: Reordered import path parsing logic
   - Lines 163-168: Moved `TOKEN_LBRACE` check before dot insertion
 
-- [stdlib/std/math.vj](../../../stdlib/std/math.vj#L110-114)
+- [stdlib/std/math.vj](../../../stdlib/std/math.vj#L110-114) (unavailable)
   - Fixed incomplete `acos()` function definition
 
 ### New Files
