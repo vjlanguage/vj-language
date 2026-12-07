@@ -250,6 +250,10 @@ AND NOT EXISTS (SELECT 1 FROM pages child WHERE child.nav_parent_id = pages.id))
 async func updatePage(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response { let checked = await auth.authorizeUserId(database, config, request)
     if checked.status != 200 { return checked; }
     let id = routeId(parameter(parameters, "id"))
+    if id <= 0 { return errorResponse(404, "not_found", "Page not found."); }
+    let existing = await db.queryOrNull(database, "SELECT id FROM pages WHERE id = ? LIMIT 1", [SqlValue::Integer(id)])
+    if existing == null { return errorResponse(500, "internal_error", "The page could not be loaded."); }
+    if (existing ?? []).length == 0 { return errorResponse(404, "not_found", "Page not found."); }
     if invalidBody(request) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
     let payload = json.parseValue(request.body)
     return await savePageEdit(database, id, pageForm(payload), bodyString(payload, "expected_updated_at"), checked.body)
@@ -340,6 +344,7 @@ async func restorePageRevision(database: Database, config: LoginConfig, request:
 async func changePageTrash(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter], recover: bool) -> Response { let checked = await auth.authorize(database, config, request)
     if checked.status != 200 { return checked; }
     let id = routeId(parameter(parameters, "id"))
+    if invalidBody(request) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
     let expected = bodyString(json.parseValue(request.body), "expected_updated_at")
     if id <= 0 || expected == "" { return errorResponse(400, "validation_error", "Provide the page ID and current version."); }
     return await updatePageTrash(database, id, expected, recover)
@@ -400,6 +405,7 @@ async func deletePage(database: Database, config: LoginConfig, request: Request,
     if checked.status != 200 { return checked; }
     let id = routeId(parameter(parameters, "id"))
     if id <= 0 { return errorResponse(404, "not_found", "Page not found."); }
+    if invalidBody(request) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
     let expected = bodyString(json.parseValue(request.body), "expected_updated_at")
     if expected == "" { return errorResponse(400, "validation_error", "Provide the current page version."); }
     let deleted = await db.executeOrNull(database,

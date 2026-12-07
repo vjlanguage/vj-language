@@ -667,17 +667,16 @@ async func deleteReferencesAndRow(transaction: Transaction, id: int) -> bool {
 
 async func retireMedia(database: Database, rootDir: string, id: int) -> string {
     let transaction: Transaction = await db.begin(database)
-    let rows = await db.queryTransactionOrNull(transaction,
+    let rows = await db.queryTransaction(transaction,
         `SELECT selected.storage_path, COALESCE(media_storage.provider, 'local'), COALESCE(media_storage.object_key, ''), \
 CASE WHEN ${currentMediaReferences()} OR ${revisionMediaReferences()} THEN 1 ELSE 0 END FROM media AS selected \
 LEFT JOIN media_storage ON media_storage.media_id = selected.id WHERE selected.id = ?`,
         [SqlValue::Integer(id)])
-    if (rows ?? []).length != 1 {
+    if rows.length != 1 {
         await db.rollback(transaction)
-        if rows == null { return "failed"; }
         return "not_found"
     }
-    let selected = (rows ?? [])[0]
+    let selected = rows[0]
     if sqlInteger(selected[3]) == 1 {
         await db.rollback(transaction)
         return "referenced"
