@@ -2,7 +2,7 @@
 
 use std::io;
 
-use http::header::{CONTENT_LENGTH, DATE, HeaderName, HeaderValue, SET_COOKIE, TRANSFER_ENCODING};
+use http::header::{CONTENT_LENGTH, DATE, HeaderName, HeaderValue, TRANSFER_ENCODING};
 
 pub(crate) fn validate(
     headers: &[(String, String)],
@@ -19,21 +19,6 @@ pub(crate) fn validate(
             return Err(invalid_response_header());
         }
         validated.push((name, value));
-    }
-
-    let mut names = Vec::with_capacity(validated.len());
-    for (index, (name, _)) in validated.iter().enumerate() {
-        if name != SET_COOKIE {
-            names.push((name.as_str(), index));
-        }
-    }
-    names.sort_unstable_by(|(left_name, left_index), (right_name, right_index)| {
-        left_name
-            .cmp(right_name)
-            .then_with(|| left_index.cmp(right_index))
-    });
-    if names.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(invalid_response_header());
     }
 
     Ok(validated)
@@ -116,25 +101,30 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_fields_are_rejected_except_set_cookie() {
+    fn duplicate_fields_preserve_values() {
         crate::isolated_test_process::run(
-            "http-response-headers-duplicate_fields_are_rejected_except_set_cookie",
-            "http_response_headers::tests::duplicate_fields_are_rejected_except_set_cookie",
+            "http-response-headers-duplicate_fields_preserve_values",
+            "http_response_headers::tests::duplicate_fields_preserve_values",
             || {
-                let duplicate_content_type = vec![
-                    ("content-type".to_owned(), "text/plain".to_owned()),
-                    ("Content-Type".to_owned(), "application/json".to_owned()),
+                let repeated_fields = vec![
+                    ("X-Repeated".to_owned(), "first".to_owned()),
+                    ("Set-Cookie".to_owned(), "a=1".to_owned()),
+                    ("x-repeated".to_owned(), "second".to_owned()),
+                    ("set-cookie".to_owned(), "b=2".to_owned()),
                 ];
-                assert_eq!(
-                    validate(&duplicate_content_type).unwrap_err().kind(),
-                    ErrorKind::InvalidInput
-                );
-
-                let set_cookie = vec![
-                    ("set-cookie".to_owned(), "a=1; Path=/".to_owned()),
-                    ("Set-Cookie".to_owned(), "b=2; Path=/".to_owned()),
-                ];
-                assert_eq!(validate(&set_cookie).unwrap().len(), 2);
+                let validated = validate(&repeated_fields).unwrap();
+                let repeated: Vec<&str> = validated
+                    .iter()
+                    .filter(|(name, _)| name.as_str() == "x-repeated")
+                    .map(|(_, value)| value.to_str().unwrap())
+                    .collect();
+                let cookies: Vec<&str> = validated
+                    .iter()
+                    .filter(|(name, _)| name.as_str() == "set-cookie")
+                    .map(|(_, value)| value.to_str().unwrap())
+                    .collect();
+                assert_eq!(repeated, vec!["first", "second"]);
+                assert_eq!(cookies, vec!["a=1", "b=2"]);
 
                 let mut many_unique_headers: Vec<(String, String)> = (0..4096)
                     .map(|index| (format!("x-{index}"), "value".to_owned()))
@@ -142,10 +132,7 @@ mod tests {
                 assert!(validate(&many_unique_headers).is_ok());
 
                 many_unique_headers.push(("X-0".to_owned(), "duplicate".to_owned()));
-                assert_eq!(
-                    validate(&many_unique_headers).unwrap_err().kind(),
-                    ErrorKind::InvalidInput
-                );
+                assert!(validate(&many_unique_headers).is_ok());
             },
         );
     }

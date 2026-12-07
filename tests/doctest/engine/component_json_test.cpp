@@ -33,10 +33,15 @@ TEST_CASE("Component JSON validates types and preserves encoded values") {
     auto field = node(IR_TYPE_STRUCT, {0, 5}); field.field_names = {"value", "key"};
     field.name = "JsonField"; field.defining_module = value.defining_module;
     field.has_declaration_offset = true; field.declaration_offset = 8;
+    auto dynamic_error = node(IR_TYPE_STRUCT, {3, 5, 0});
+    dynamic_error.name = "DynamicError"; dynamic_error.field_names = {"status", "stack", "headers"};
     auto graph = CheckedTypeGraph::admit_owned({value, node(IR_TYPE_VOID), node(IR_TYPE_I1),
         node(IR_TYPE_I64), node(IR_TYPE_F64), node(IR_TYPE_STRING), field,
-        node(IR_TYPE_ARRAY, {0}), node(IR_TYPE_ARRAY, {6})}, {0}, error); REQUIRE_UNARY(graph);
+        node(IR_TYPE_ARRAY, {0}), node(IR_TYPE_ARRAY, {6}), node(IR_TYPE_ARRAY, {5}),
+        dynamic_error, node(IR_TYPE_ANY)}, {0}, error); REQUIRE_UNARY(graph);
     const auto value_word = *graph->identity(0), field_word = *graph->identity(6);
+    const auto json_field_array_word = *graph->identity(8), dynamic_error_word = *graph->identity(10);
+    const auto any_word = *graph->identity(11), string_word = *graph->identity(5);
     ValueStore old_values;
     auto old_layouts = CheckedAggregateLayouts::bind(*graph, old_values, error); REQUIRE_UNARY(old_layouts);
     auto old_codec = JsonValueHost::bind_checked(0, 6, *graph, *old_layouts, old_values, error); REQUIRE_UNARY(old_codec);
@@ -53,8 +58,34 @@ TEST_CASE("Component JSON validates types and preserves encoded values") {
     std::shared_ptr<ComponentFrame> frame(ComponentFrame::create(ComponentFrameLayout::freeze(shapes, words, 128, error), refs, error)); REQUIRE_UNARY(frame);
     auto token = RegisteredComponentFrame::create(roots, frame, error); REQUIRE_UNARY(token);
     auto codec = ComponentJson::bind(heap, refs, value_word, field_word, error); REQUIRE_UNARY(codec);
+    auto dynamic_codec = ComponentJson::bind_dynamic(heap, refs, value_word, field_word, error); REQUIRE_UNARY(dynamic_codec);
     REQUIRE_UNARY(!ComponentJson::bind(heap, refs, 0, field_word, error));
     REQUIRE_UNARY(!ComponentJson::bind(heap, refs, value_word, value_word, error));
+    const auto message = heap->make_string(string_word, "typed error stack: primary", error); REQUIRE_UNARY(message);
+    const auto header = heap->make_string(string_word, "X-Error-Metadata", error); REQUIRE_UNARY(header);
+    const auto string_case = static_cast<std::size_t>(std::find(value.field_names.begin(), value.field_names.end(), "String") - value.field_names.begin());
+    const auto object_case = static_cast<std::size_t>(std::find(value.field_names.begin(), value.field_names.end(), "Object") - value.field_names.begin());
+    std::vector<std::uint64_t> field_words(shapes->layouts()[6].words);
+    const auto& field_layout = shapes->layouts()[6];
+    const auto field_key = static_cast<std::size_t>(std::find(field.field_names.begin(), field.field_names.end(), "key") - field.field_names.begin());
+    const auto field_value = static_cast<std::size_t>(std::find(field.field_names.begin(), field.field_names.end(), "value") - field.field_names.begin());
+    field_words[field_layout.child_offsets[field_key]] = header->payload;
+    field_words[field_layout.child_offsets[field_value] + shapes->layouts()[0].child_offsets[string_case]] = message->payload;
+    field_words[field_layout.child_offsets[field_value]] = static_cast<std::uint64_t>(value.variant_tags[string_case]);
+    auto fields = heap->make_array_owned(json_field_array_word, 1, std::move(field_words), error); REQUIRE_UNARY(fields);
+    std::array<std::uint64_t, 2> headers{};
+    headers[0] = static_cast<std::uint64_t>(value.variant_tags[object_case]);
+    headers[shapes->layouts()[0].child_offsets[object_case]] = fields->payload;
+    std::vector<std::uint64_t> error_words(shapes->layouts()[10].words);
+    const auto& error_layout = shapes->layouts()[10];
+    error_words[error_layout.child_offsets[0]] = 409;
+    error_words[error_layout.child_offsets[1]] = message->payload;
+    std::copy(headers.begin(), headers.end(), error_words.begin() + error_layout.child_offsets[2]);
+    const auto boxed_error = heap->make_any(any_word, dynamic_error_word, error_words, error); REQUIRE_UNARY(boxed_error);
+    std::string dynamic_output;
+    REQUIRE_UNARY(dynamic_codec->stringify_dynamic(any_word - 1,
+        std::array<std::uint64_t, 1>{boxed_error->payload}, dynamic_output, error));
+    CHECK(dynamic_output == R"({"status":409,"stack":"typed error stack: primary","headers":{"X-Error-Metadata":"typed error stack: primary"}})");
     const auto make = [&] { auto result = ValueConstruction::create(shapes, roots, value_word, error); REQUIRE_UNARY(result); return result; };
     const auto parse = [&](std::string_view text) {
         auto result = make();

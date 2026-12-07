@@ -2,6 +2,7 @@
 #include "vj/checked_type_graph.hpp"
 #include "vj/checked_value_layout.hpp"
 #include "vj/checked_function_signature_admission.hpp"
+#include "vj/checked_cfg_host_admission.hpp"
 
 #include <cstdio>
 #include <vector>
@@ -9,6 +10,33 @@
 #include <unordered_set>
 
 using vj::engine::cpp::CheckedTypeGraph;
+
+TEST_CASE("checked type graph admits open object values") {
+    Type any{};
+    any.kind = TypeKind::TYPE_ANY;
+    Type nullable_any = any;
+    nullable_any.flags = static_cast<uint32_t>(TypeFlags::TYPE_FLAG_NULLABLE);
+    Type object{};
+    object.kind = TypeKind::TYPE_OBJECT;
+    Type nullable_object = object;
+    nullable_object.flags = static_cast<uint32_t>(TypeFlags::TYPE_FLAG_NULLABLE);
+    const Type* roots[]{&any, &nullable_any, &object, &nullable_object};
+    std::string error;
+    auto source = CheckedTypeGraph::capture_source(roots, error);
+    REQUIRE((source && error.empty()));
+    REQUIRE((source->nodes()[source->roots()[0]].kind == IR_TYPE_ANY));
+    REQUIRE((source->nodes()[source->roots()[2]].kind == IR_TYPE_ANY));
+    for (const auto index : {1U, 3U}) {
+        const auto& nullable = source->nodes()[source->roots()[index]];
+        REQUIRE((nullable.kind == IR_TYPE_NULLABLE && nullable.children.size() == 1));
+        REQUIRE((source->nodes()[nullable.children[0]].kind == IR_TYPE_ANY));
+    }
+}
+
+TEST_CASE("checked host dynamic Any values use handle storage") {
+    REQUIRE((vj::engine::cpp::compiler_host_storage(VJCompilerHostType::Any) ==
+             vj::engine::cpp::ScalarType::Handle));
+}
 
 TEST_CASE("checked type graph preserves interface vtable identity") {
     std::string error;

@@ -60,7 +60,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func liveDestroy(response: ResponseHandle) -> void { _vjHttpLiveDestroy(response); }\n"
         "export func liveSendFile(response: ResponseHandle, file: Response) -> Task<TransferResult> { return _vjHttpLiveSendFile(response, file); }\n"
         "export func liveSend(response: ResponseHandle, status: int, headers: [Header], bytes: Bytes) -> bool { return _vjHttpLiveSend(response, status, headers, bytes); }\n"
-        "export func liveWriteInformation(response: ResponseHandle, status: int, headers: [Header]) -> bool { return _vjHttpLiveWriteInformation(response, status, headers); }\n"
+        "export func liveWriteInformation(response: ResponseHandle, status: int, headers: [Header]) -> Task<void> { return _vjHttpLiveWriteInformation(response, status, headers); }\n"
         "export func liveAddTrailers(response: ResponseHandle, headers: [Header]) -> bool { return _vjHttpLiveAddTrailers(response, headers); }\n"
         "export func serverAddress(server: ServerHandle) -> ServerAddress? { return _vjHttpServerAddress(server); }\n"
         "export func closeServer(server: ServerHandle, deadlineMilliseconds: int) -> Task<ShutdownResult> { return _vjHttpServerClose(server, deadlineMilliseconds); }\n"

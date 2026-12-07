@@ -8,6 +8,10 @@ export struct Server {
 }
 
 impl Server {
+    func listening() -> bool {
+        return self.address() != null
+    }
+
     func address() -> ServerAddress? {
         return serverAddress(self.handle)
     }
@@ -74,8 +78,8 @@ export func liveSend(response: ResponseHandle, status: int, headers: [Header], b
     return sendHost(response, status, headers, bytes)
 }
 
-/// Send an HTTP/1.1 informational response before the final response headers.
-export func liveWriteInformation(response: ResponseHandle, status: int, headers: [Header]) -> bool {
+/// Send an informational response and complete after its bytes are written.
+export func liveWriteInformation(response: ResponseHandle, status: int, headers: [Header]) -> Task<void> {
     return writeInformationHost(response, status, headers)
 }
 

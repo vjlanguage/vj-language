@@ -1,5 +1,6 @@
 #include "vj/component_json.hpp"
 #include "vj/checked_host_nominal_shapes.hpp"
+#include "vj/component_value_walk.hpp"
 #include "vj/json_number.hpp"
 #include "vj/json_string.hpp"
 #include "yyjson.h"
@@ -87,6 +88,13 @@ std::unique_ptr<ComponentJson> ComponentJson::bind(std::shared_ptr<ComponentHeap
     result->value_offset_ = result->heap_->shapes()->layouts()[field].child_offsets[child];
     if (!result->heap_->array_component_count(*graph.identity(result->payloads_[5]), 0, error)) return {};
     return result;
+}
+
+std::unique_ptr<ComponentJson> ComponentJson::bind_dynamic(
+    std::shared_ptr<ComponentHeap> heap,
+    std::shared_ptr<const ComponentReferenceOwner> references,
+    std::uint32_t value_word, std::uint32_t field_word, std::string& error) {
+    return bind(std::move(heap), std::move(references), value_word, field_word, error);
 }
 
 bool ComponentJson::is_valid(std::string_view text, bool& output, std::string& error) {
@@ -215,6 +223,184 @@ bool ComponentJson::stringify(std::span<const std::uint64_t> value, std::string&
         output.swap(pending); return true;
     } catch (const std::bad_alloc&) { error = "JSON serialization allocation failed"; return false; }
     catch (const std::length_error&) { error = "JSON serialization exceeds the container size limit"; return false; }
+}
+
+bool ComponentJson::stringify_dynamic(std::uint32_t shape,
+    std::span<const std::uint64_t> value, std::string& output, std::string& error) {
+    error.clear(); if (!enter(error)) return false; Busy guard(busy_);
+    try {
+        std::string pending;
+        if (!encode_dynamic(shape, value, pending, 0, error)) return false;
+        output.swap(pending); return true;
+    } catch (const std::bad_alloc&) { error = "JSON serialization allocation failed"; return false; }
+    catch (const std::length_error&) { error = "JSON serialization exceeds the container size limit"; return false; }
+}
+
+bool ComponentJson::encode_dynamic(std::uint32_t shape, std::span<const std::uint64_t> value,
+    std::string& output, unsigned depth, std::string& error) const {
+    const auto& layouts = *heap_->shapes();
+    const auto& graph = layouts.graph();
+    if (depth > 512) { error = "dynamic JSON nesting exceeds the serialization depth limit"; return false; }
+    if (shape >= graph.nodes().size() || value.size() != layouts.layouts()[shape].words) {
+        error = "dynamic JSON value differs from its checked shape"; return false;
+    }
+    const auto& node = graph.nodes()[shape];
+    const auto& layout = layouts.layouts()[shape];
+    const auto reference = [&](std::uint64_t payload) {
+        return VjValue{VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), payload};
+    };
+    switch (node.kind) {
+    case IR_TYPE_NULL:
+        output += "null"; return true;
+    case IR_TYPE_I1:
+        if (value[0] > 1) { error = "dynamic JSON Bool payload is invalid"; return false; }
+        output += value[0] ? "true" : "false"; return true;
+    case IR_TYPE_I8: case IR_TYPE_I16: case IR_TYPE_I32: case IR_TYPE_I64: {
+        std::int64_t number = 0;
+        if (node.kind == IR_TYPE_I8) number = std::bit_cast<std::int8_t>(static_cast<std::uint8_t>(value[0]));
+        else if (node.kind == IR_TYPE_I16) number = std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(value[0]));
+        else if (node.kind == IR_TYPE_I32) number = std::bit_cast<std::int32_t>(static_cast<std::uint32_t>(value[0]));
+        else number = std::bit_cast<std::int64_t>(value[0]);
+        char buffer[32];
+        const auto formatted = std::to_chars(buffer, buffer + sizeof(buffer), number);
+        if (formatted.ec != std::errc{}) { error = "dynamic JSON integer formatting failed"; return false; }
+        output.append(buffer, formatted.ptr); return true;
+    }
+    case IR_TYPE_F32: case IR_TYPE_F64: {
+        const auto number = node.kind == IR_TYPE_F32
+            ? static_cast<double>(std::bit_cast<float>(static_cast<std::uint32_t>(value[0])))
+            : std::bit_cast<double>(value[0]);
+        if (!std::isfinite(number)) { error = "JSON cannot encode a non-finite number"; return false; }
+        char buffer[64];
+        const auto formatted = format_json_float(number, buffer, buffer + sizeof(buffer));
+        if (formatted.ec != std::errc{}) { error = "dynamic JSON number formatting failed"; return false; }
+        output.append(buffer, formatted.ptr); return true;
+    }
+    case IR_TYPE_STRING: {
+        const auto text = heap_->string(reference(value[0]), error); if (!text) return false;
+        if (!append_json_string(*text, output)) { error = "dynamic JSON string contains invalid UTF-8"; return false; }
+        return true;
+    }
+    case IR_TYPE_ARRAY: {
+        if (node.children.size() != 1) { error = "dynamic JSON array has no checked element shape"; return false; }
+        const auto array = heap_->array_view(shape, reference(value[0]), error); if (!array) return false;
+        output.push_back('[');
+        for (std::size_t index = 0; index < array->size(); ++index) {
+            if (index) output.push_back(',');
+            const auto element = array->get(index);
+            if (!element || !encode_dynamic(node.children[0], *element, output, depth + 1, error)) return false;
+        }
+        output.push_back(']'); return true;
+    }
+    case IR_TYPE_ANY: {
+        const auto boxed = heap_->any_view(shape, reference(value[0]), error); if (!boxed) return false;
+        return encode_dynamic(boxed->dynamic_type_word - 1, boxed->words, output, depth + 1, error);
+    }
+    case IR_TYPE_STRUCT: {
+        if (node.is_variant) {
+            const auto alternative = component_alternative(node, value[0], error); if (!alternative) return false;
+            const auto index = *alternative;
+            if (index >= node.children.size() || index >= node.field_names.size()) {
+                error = "dynamic JSON variant differs from its checked alternatives"; return false;
+            }
+            if (shape == value_) {
+                const auto& name = node.field_names[index];
+                if (name == "Null") { output += "null"; return true; }
+                const auto child = node.children[index];
+                const auto offset = layout.child_offsets[index];
+                const auto child_words = layouts.layouts()[child].words;
+                if (offset > value.size() || child_words > value.size() - offset) {
+                    error = "dynamic JsonValue payload is outside its checked layout"; return false;
+                }
+                const auto payload = value.subspan(offset, child_words);
+                if (name != "Object")
+                    return encode_dynamic(child, payload, output, depth + 1, error);
+                const auto fields = heap_->array_view(child, reference(payload[0]), error);
+                if (!fields) return false;
+                const auto& field_node = graph.nodes()[field_];
+                const auto& field_layout = layouts.layouts()[field_];
+                const auto value_index = static_cast<std::size_t>(std::find(
+                    field_node.field_names.begin(), field_node.field_names.end(), "value") - field_node.field_names.begin());
+                if (value_index >= field_node.children.size() || key_offset_ >= field_layout.words ||
+                    value_offset_ > field_layout.words ||
+                    layouts.layouts()[field_node.children[value_index]].words > field_layout.words - value_offset_) {
+                    error = "dynamic JsonField value differs from its checked layout"; return false;
+                }
+                output.push_back('{');
+                for (std::size_t field_index = 0; field_index < fields->size(); ++field_index) {
+                    if (field_index) output.push_back(',');
+                    const auto field = fields->get(field_index);
+                    if (!field || field->size() != field_layout.words) {
+                        error = "dynamic JsonField differs from its checked layout"; return false;
+                    }
+                    const auto key = heap_->string(reference((*field)[key_offset_]), error);
+                    if (!key || !append_json_string(*key, output)) {
+                        if (error.empty()) error = "dynamic JSON object key contains invalid UTF-8";
+                        return false;
+                    }
+                    output.push_back(':');
+                    const auto value_shape = field_node.children[value_index];
+                    const auto value_words = layouts.layouts()[value_shape].words;
+                    if (!encode_dynamic(value_shape, field->subspan(value_offset_, value_words),
+                        output, depth + 1, error)) return false;
+                }
+                output.push_back('}'); return true;
+            }
+            output += "{\"tag\":";
+            if (!append_json_string(node.field_names[index], output)) {
+                error = "dynamic JSON variant name contains invalid UTF-8"; return false;
+            }
+            const auto child = node.children[index];
+            const auto child_words = layouts.layouts()[child].words;
+            if (child_words) {
+                const auto offset = layout.child_offsets[index];
+                if (offset > value.size() || child_words > value.size() - offset) {
+                    error = "dynamic JSON variant payload is outside its checked layout"; return false;
+                }
+                output += ",\"payload\":";
+                if (!encode_dynamic(child, value.subspan(offset, child_words), output, depth + 1, error)) return false;
+            }
+            output.push_back('}'); return true;
+        }
+        if (node.children.size() != node.field_names.size() || node.children.size() != layout.child_offsets.size()) {
+            error = "dynamic JSON record differs from its checked fields"; return false;
+        }
+        output.push_back('{');
+        bool first = true;
+        for (std::size_t index = 0; index < node.children.size(); ++index) {
+            const auto& name = node.field_names[index];
+            if (name.empty()) continue;
+            if (!first) output.push_back(',');
+            if (!append_json_string(name, output)) { error = "dynamic JSON field name contains invalid UTF-8"; return false; }
+            output.push_back(':');
+            const auto child = node.children[index];
+            const auto offset = layout.child_offsets[index];
+            const auto child_words = layouts.layouts()[child].words;
+            if (offset > value.size() || child_words > value.size() - offset ||
+                !encode_dynamic(child, value.subspan(offset, child_words), output, depth + 1, error)) return false;
+            first = false;
+        }
+        output.push_back('}'); return true;
+    }
+    case IR_TYPE_NULLABLE: case IR_TYPE_UNION: {
+        const auto alternative = component_alternative(node, value[0], error); if (!alternative) return false;
+        if (*alternative == UINT32_MAX) { output += "null"; return true; }
+        const auto index = *alternative;
+        if (index >= node.children.size() || index >= layout.child_offsets.size()) {
+            error = "dynamic JSON union differs from its checked alternatives"; return false;
+        }
+        const auto child = node.children[index];
+        const auto offset = layout.child_offsets[index];
+        const auto child_words = layouts.layouts()[child].words;
+        if (offset > value.size() || child_words > value.size() - offset) {
+            error = "dynamic JSON union payload is outside its checked layout"; return false;
+        }
+        return encode_dynamic(child, value.subspan(offset, child_words), output, depth + 1, error);
+    }
+    default:
+        error = "dynamic JSON does not support this checked VJ value";
+        return false;
+    }
 }
 
 bool ComponentJson::encode(std::span<const std::uint64_t> value, std::string& output, unsigned depth, std::string& error) const {

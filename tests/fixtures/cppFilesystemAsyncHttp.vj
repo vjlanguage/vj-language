@@ -1,13 +1,12 @@
 import fs from "std.fs"
 import { ServerConfig, Request, Response, serve } from "std.http"
-async func respond(request: Request) -> Response {
-    if request.path == "/fail" {
+async func respond(request: Request) -> Response { if request.path == "/fail" {
         let created = await fs.createDirectoryAsync("/definitelyMissingVjDirectory/child")
-        if created { return Response { filePath: "", removeFileAfterOpen: false, status: 500, headers: [], body: "unexpected" } }
+        if created { return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 500, headers: [], body: "unexpected" } }
     }
     let found = await fs.existsAsync("/definitelyMissingVjFile")
-    if found { return Response { filePath: "", removeFileAfterOpen: false, status: 500, headers: [], body: "unexpected" } }
-    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: request.body }
+    if found { return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 500, headers: [], body: "unexpected" } }
+    return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: request.body }
 }
 async func main() -> int {
     let found = await fs.existsAsync("/definitelyMissingVjFile")

@@ -10,12 +10,10 @@ import io from "std.io"
 import json from "std.json"
 import { JsonValue } from "std.jsonValue"
 
-func response(status: int, body: string) -> Response {
-    return Response { status: status, headers: [], body: body, filePath: "", removeFileAfterOpen: false }
+func response(status: int, body: string) -> Response { return Response { bodyBytes: null, status: status, headers: [], body: body, filePath: "", removeFileAfterOpen: false }
 }
 
-async func dispatch(database: Database, request: Request) -> Response {
-    if request.path == "/health" { return response(200, "ok"); }
+async func dispatch(database: Database, request: Request) -> Response { if request.path == "/health" { return response(200, "ok"); }
     defer {
         let _ = await fs.writeBytesAsync(env.get("HTTP_CLEANUP_PATH"), bytes.fromString("request-cleanup"))
         io.print("request-cleanup")

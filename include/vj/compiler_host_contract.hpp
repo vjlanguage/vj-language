@@ -306,7 +306,7 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
             {T::HttpResponseHandle, T::HttpResponse}, P::SourceIntrinsic},
         {I::HttpLiveSend, "_vjHttpLiveSend", vj_http_host_module, T::Bool,
             {T::HttpResponseHandle, T::Int, T::HttpHeaderArray, T::Bytes}, P::SourceIntrinsic},
-        {I::HttpLiveWriteInformation, "_vjHttpLiveWriteInformation", vj_http_host_module, T::Bool,
+        {I::HttpLiveWriteInformation, "_vjHttpLiveWriteInformation", vj_http_host_module, T::VoidTask,
             {T::HttpResponseHandle, T::Int, T::HttpHeaderArray}, P::SourceIntrinsic},
         {I::HttpLiveAddTrailers, "_vjHttpLiveAddTrailers", vj_http_host_module, T::Bool,
             {T::HttpResponseHandle, T::HttpHeaderArray}, P::SourceIntrinsic},

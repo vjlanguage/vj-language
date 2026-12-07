@@ -1,7 +1,7 @@
 /// HTTP protocol values shared by the public API and transport host.
 /// This module owns their nominal declarations and has no host dependency.
 
-/// An IPv4 or IPv6 literal and TCP port for an HTTP listener.
+/// A host name or IPv4/IPv6 literal and TCP port for an HTTP listener.
 export struct ServerConfig {
     host: string,
     port: int,
@@ -13,9 +13,10 @@ export struct ServerHandle {
     token: int,
 }
 
-/// The actual bound endpoint of an open listener.
+/// The actual local IP address of an open HTTP listener.
 export struct ServerAddress {
-    host: string,
+    address: string,
+    family: string,
     port: int,
 }
 
@@ -67,11 +68,12 @@ export struct MultipartPart {
     bytes: Bytes,
 }
 
-/// An HTTP response with a text body or a local file representation.
+/// An HTTP response with a text body, a byte body, or a local file representation.
 export struct Response {
     status: int,
     headers: [Header],
     body: string,
+    bodyBytes: Bytes? = null,
     filePath: string,
     // Transfer ownership of a temporary file to the HTTP transport.
     removeFileAfterOpen: bool,

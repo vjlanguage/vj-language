@@ -52,8 +52,8 @@ public:
             error = "HTTP listener address, port, or request limit is invalid";
             return std::nullopt;
         }
-        if (!is_http_listen_ip_literal(*text)) {
-            error = "HTTP host must be an IP address";
+        if (!is_valid_http_listen_host(*text)) {
+            error = "HTTP host must be non-empty and contain no NUL bytes";
             return std::nullopt;
         }
         try { return HttpListenConfig{std::string(*text), static_cast<unsigned>(number), static_cast<std::size_t>(bytes)}; }

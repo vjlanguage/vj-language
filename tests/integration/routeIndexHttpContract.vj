@@ -16,23 +16,18 @@ func portNumber() -> int {
     }
     return value
 }
-async func first(request: Request, parameters: [PathParameter]) -> Response {
-    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [Header { name: "content-type", value: "text/plain" }], body: "first:" + router.parameter(parameters, "x") }
+async func first(request: Request, parameters: [PathParameter]) -> Response { return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 200, headers: [Header { name: "content-type", value: "text/plain" }], body: "first:" + router.parameter(parameters, "x") }
 }
-async func second(request: Request, parameters: [PathParameter]) -> Response {
-    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [Header { name: "content-type", value: "text/plain" }], body: "second:" + router.parameter(parameters, "y") }
+async func second(request: Request, parameters: [PathParameter]) -> Response { return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 200, headers: [Header { name: "content-type", value: "text/plain" }], body: "second:" + router.parameter(parameters, "y") }
 }
-async func literal(request: Request, parameters: [PathParameter]) -> Response {
-    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [Header { name: "content-type", value: "text/plain" }], body: "literal" }
+async func literal(request: Request, parameters: [PathParameter]) -> Response { return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 200, headers: [Header { name: "content-type", value: "text/plain" }], body: "literal" }
 }
-async func decoded(request: Request, parameters: [PathParameter]) -> Response {
-    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [Header { name: "content-type", value: "text/plain" }], body: router.parameter(parameters, "value") }
+async func decoded(request: Request, parameters: [PathParameter]) -> Response { return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 200, headers: [Header { name: "content-type", value: "text/plain" }], body: router.parameter(parameters, "value") }
 }
-async func decorate(next: Handler, request: Request) -> Response {
-    let response = await next(request)
+async func decorate(next: Handler, request: Request) -> Response { let response = await next(request)
     mut headers = response.headers
     headers.append(Header { name: "x-route-middleware", value: "present" })
-    return Response { filePath: "", removeFileAfterOpen: false, status: response.status, headers: headers, body: response.body }
+    return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: response.status, headers: headers, body: response.body }
 }
 func middleware(next: Handler) -> Handler {
     return (request: Request) => decorate(next, request)

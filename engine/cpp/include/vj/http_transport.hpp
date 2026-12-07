@@ -21,6 +21,7 @@ struct HttpTransportRequest {
     std::vector<std::pair<std::string, std::string>> raw_headers;
     std::vector<std::pair<std::string, std::string>> raw_trailers;
     std::string body;
+    bool close_after_response = false;
 };
 // The socket owns either the supplied bytes or an immutable backing lease.
 class HttpTransportText final {
@@ -75,6 +76,7 @@ public:
     using AbortCallback = std::function<void(std::uint64_t)>;
     using ResponseCompletion = std::function<void(HttpTransportTerminal)>;
     using FileCompletion = std::function<void(HttpTransportFileResult)>;
+    using InformationCompletion = std::function<void(bool)>;
     HttpTransport(HostLoop& loop, RequestCallback request, AbortCallback aborted,
                   HttpRequestTargetMode targetMode = HttpRequestTargetMode::strict);
     static std::unique_ptr<HttpTransport> listen_on_reactor(
@@ -96,6 +98,8 @@ public:
     bool adopt_configured_connection(int descriptor, std::string& error);
 #endif
     unsigned port() const noexcept;
+    std::string_view address() const noexcept;
+    std::string_view family() const noexcept;
     void run();
     bool respond(std::uint64_t request, HttpTransportResponse response, std::string& error);
     // Select live response operations before writing. Completion runs on the caller's owner loop.
@@ -108,7 +112,7 @@ public:
              std::string& error);
     bool write_information(std::uint64_t request, std::int64_t status,
                            std::vector<std::pair<HttpTransportText, HttpTransportText>> headers,
-                           std::string& error);
+                           std::string& error, InformationCompletion callback = {});
     bool add_trailers(std::uint64_t request,
                       std::vector<std::pair<HttpTransportText, HttpTransportText>> headers,
                       std::string& error);

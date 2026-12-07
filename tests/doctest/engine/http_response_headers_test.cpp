@@ -19,19 +19,19 @@ TEST_CASE("HTTP response headers preserve UTF-8 strings") {
 
 TEST_CASE("HTTP transport validates retained header bytes after their source is released") {
     using vj::engine::cpp::HttpTransportText;
-    auto storage=std::make_shared<const std::string>("abcdefghijklmnopqrstuvwxyz雪");
-    const auto size=storage->size();
-    const auto* pointer=storage->data();
-    HttpTransportText text(std::shared_ptr<const char>(storage,pointer),size);
+    auto storage = std::make_shared<const std::string>("abcdefghijklmnopqrstuvwxyz雪");
+    const auto size = storage->size();
+    const auto* pointer = storage->data();
+    HttpTransportText text(std::shared_ptr<const char>(storage, pointer), size);
     storage.reset();
-    std::vector<std::pair<HttpTransportText,HttpTransportText>> headers;
-    headers.emplace_back("x-text",std::move(text));
-    CHECK(headers[0].second.view().data()==pointer);
+    std::vector<std::pair<HttpTransportText, HttpTransportText>> headers;
+    headers.emplace_back("x-text", std::move(text));
+    CHECK(headers[0].second.view().data() == pointer);
     CHECK(validate_http_response_headers(headers).valid);
-    headers.emplace_back("X-Text","duplicate");
-    const auto duplicate=validate_http_response_headers(headers);
-    CHECK_FALSE(duplicate.valid);
-    CHECK(duplicate.invalid_header_index==1);
+    headers.emplace_back("X-Text", "duplicate");
+    const auto repeated = validate_http_response_headers(headers);
+    CHECK(repeated.valid);
+    CHECK(repeated.invalid_header_index == headers.size());
 }
 
 TEST_CASE("HTTP response framing fields remain transport-owned for HEAD") {
@@ -52,12 +52,13 @@ TEST_CASE("HTTP response headers reject invalid syntax and transport-owned frami
     CHECK_FALSE(validate_http_response_headers(Headers{{"transfer-encoding", "chunked"}}).valid);
 }
 
-TEST_CASE("HTTP response headers reject ambiguous duplicates and retain Set-Cookie") {
-    CHECK_FALSE(validate_http_response_headers(
-                    Headers{{"content-type", "text/plain"}, {"Content-Type", "application/json"}})
-                    .valid);
+TEST_CASE("HTTP response headers preserve repeated ordinary fields and Set-Cookie") {
     CHECK(validate_http_response_headers(
-              Headers{{"set-cookie", "a=1; Path=/"}, {"Set-Cookie", "b=2; Path=/"}})
+              Headers{{"content-type", "text/plain"}, {"Content-Type", "application/json"}})
+              .valid);
+    CHECK(validate_http_response_headers(
+              Headers{{"x-custom", "one"}, {"X-CUSTOM", "two"},
+                      {"set-cookie", "a=1; Path=/"}, {"Set-Cookie", "b=2; Path=/"}})
               .valid);
     CHECK_FALSE(validate_http_response_headers(Headers{{"Date", "caller-value"}}).valid);
     CHECK(validate_http_response_headers(Headers{{"uWebSockets", "caller-value"}}).valid);
@@ -70,21 +71,22 @@ TEST_CASE("HTTP response headers reject ambiguous duplicates and retain Set-Cook
     CHECK(many_unique_result.valid);
 
     many_unique_headers.emplace_back("X-0", "duplicate");
-    const auto duplicate = validate_http_response_headers(many_unique_headers);
-    CHECK_FALSE(duplicate.valid);
-    CHECK(duplicate.invalid_header_index == 4096);
+    const auto repeated = validate_http_response_headers(many_unique_headers);
+    CHECK(repeated.valid);
+    CHECK(repeated.invalid_header_index == many_unique_headers.size());
 }
 
-
-TEST_CASE("HTTP response headers keep the first duplicate across name representations") {
+TEST_CASE("HTTP response headers retain invalid field indexes after repeated fields") {
     const Headers common_first{{"x-custom", "a"}, {"Cache-Control", "no-store"},
         {"CACHE-CONTROL", "private"}, {"X-CUSTOM", "b"}};
-    CHECK(validate_http_response_headers(common_first).invalid_header_index == 2);
+    CHECK(validate_http_response_headers(common_first).valid);
 
     auto unknown_first = common_first;
     std::swap(unknown_first[2], unknown_first[3]);
-    CHECK(validate_http_response_headers(unknown_first).invalid_header_index == 2);
+    CHECK(validate_http_response_headers(unknown_first).valid);
 
     unknown_first.emplace_back("x-invalid", "line\nbreak");
-    CHECK(validate_http_response_headers(unknown_first).invalid_header_index == 4);
+    const auto invalid = validate_http_response_headers(unknown_first);
+    CHECK_FALSE(invalid.valid);
+    CHECK(invalid.invalid_header_index == 4);
 }

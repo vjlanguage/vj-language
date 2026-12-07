@@ -6,14 +6,14 @@ import {
 } from "./namedTypePatternCrossModuleGenericAnyHelper"
 
 func verifyTypedStructJson(value: ImportedAnyBox<int>) -> int {
-    let encoded = json.stringifyValue(value.value)
+    let encoded = json.stringify(value.value)
     assert(encoded == "{\"count\":8,\"label\":\"typed\"}",
            "generic any typed struct JSON encoding mismatch")
 
-    let decoded: any = json.parseValue(encoded)
+    let decoded = json.parseValue(encoded)
     assert(json.nodeType(decoded) == "object",
            "generic any typed struct JSON decode must be an object")
-    assert(json.objectGetInt(decoded, "count") == 8,
+    assert(json.objectGetInteger(decoded, "count") == 8,
            "generic any typed struct JSON count mismatch")
     assert(json.objectGetString(decoded, "label") == "typed",
            "generic any typed struct JSON label mismatch")
@@ -23,5 +23,3 @@ func verifyTypedStructJson(value: ImportedAnyBox<int>) -> int {
 func main() -> int {
     return verifyTypedStructJson(makeImportedAnyBoxStruct())
 }
-
-main()

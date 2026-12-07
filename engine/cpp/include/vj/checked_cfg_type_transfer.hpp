@@ -352,6 +352,7 @@ struct CheckedTypeTransferResult {
         case IR_TYPE_F32: case IR_TYPE_F64: return 3;
         case IR_TYPE_STRING: return 4;
         case IR_TYPE_BYTES: return 5;
+        case IR_TYPE_ANY: return 6;
         case IR_TYPE_STRUCT:
         case IR_TYPE_ARRAY: {
             const auto layout = plan.layout(node);
@@ -362,6 +363,12 @@ struct CheckedTypeTransferResult {
         }
     };
     std::pmr::unordered_map<uint32_t, uint32_t> optional_roots{scratch};
+    for (uint32_t node = 0; node < nodes.size(); ++node) if (nodes[node].kind == IR_TYPE_ANY) {
+        auto& identity = optional_roots[6];
+        const auto candidate = word(node);
+        if (!identity) identity = candidate;
+        else if (identity != candidate) identity = ambiguous;
+    }
     for (uint32_t node = 0; node < nodes.size(); ++node) if (const auto child = optional_child(node)) {
         if (const auto encoding = optional_encoding(*child)) {
             auto& identity = optional_roots[*encoding];
@@ -381,7 +388,8 @@ struct CheckedTypeTransferResult {
         auto identity = identities[root(at)];
         const auto operation = static_cast<OptionalOperation>(op.host_function_ordinal);
         if (operation == OptionalOperation::None && op.host_result_type_index == 0) {
-            if (identity && nodes[identity - 1].kind != IR_TYPE_NULL && !optional_child(identity - 1)) {
+            if (identity && nodes[identity - 1].kind != IR_TYPE_NULL &&
+                nodes[identity - 1].kind != IR_TYPE_ANY && !optional_child(identity - 1)) {
                 error = "checked canonical absence has a nonnullable type"; return false;
             }
             solved = true; return true;
@@ -391,6 +399,12 @@ struct CheckedTypeTransferResult {
             if (found == optional_roots.end() || found->second == ambiguous) { solved = false; return true; }
             identity = found->second;
             if (!bind(at, identity)) return false;
+        }
+        if (op.host_result_type_index == 6 && identity && identity - 1 < nodes.size() &&
+            nodes[identity - 1].kind == IR_TYPE_ANY) {
+            if (operation == OptionalOperation::Unwrap && !bind(value(f, op.result), identity)) return false;
+            solved = true;
+            return true;
         }
         const auto child = optional_child(identity - 1);
         if (!child || optional_encoding(*child) != op.host_result_type_index) {

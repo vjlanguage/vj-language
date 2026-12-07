@@ -28,7 +28,7 @@ class ComponentHttpValues final {
     Record<16> request_;
     Record<2> header_;
     Record<5> part_;
-    Record<5> response_;
+    Record<6> response_;
     Record<3> config_;
     Record<4> transfer_;
     unsigned headers_=0,parts_=0;
@@ -276,12 +276,12 @@ class ComponentHttpValues final {
         const auto value=heap_->make_string(word(type.children[layout->child]),*input,error);if(!value)return false;
         out[offset+layout->payload_offset]=value->payload;return true;
     }
-    template<std::size_t N> bool freeze_optional(Record<N>& record,unsigned field,std::string& error){
+    template<std::size_t N> bool freeze_optional(Record<N>& record,unsigned field,IRTypeKind payloadKind,std::string& error){
         auto layout=component_optional_layout(*program_->shapes(),record.children[field],error);
         if(!layout)return false;
         const auto& type=program_->shapes()->graph().nodes()[record.children[field]];
-        if(program_->shapes()->graph().nodes()[type.children[layout->child]].kind!=IR_TYPE_STRING){
-            error="HTTP optional payload is not its admitted String";return false;}
+        if(program_->shapes()->graph().nodes()[type.children[layout->child]].kind!=payloadKind){
+            error="HTTP optional payload differs from its admitted field type";return false;}
         record.optionals[field]=*layout;return true;
     }
 
@@ -305,10 +305,11 @@ public:
         if(!owner->select(VJCompilerHostType::HttpRequest,std::array<std::string_view,16>{"method","path","query","headers","body","bodyBytes","multipartParts","multipartError","remoteAddress","isSecure","url","rawHeaders","rawTrailers","httpVersion","httpVersionMajor","httpVersionMinor"},owner->request_,error) ||
             !owner->select(VJCompilerHostType::HttpHeader,std::array<std::string_view,2>{"name","value"},owner->header_,error) ||
             !owner->select(VJCompilerHostType::HttpMultipartPart,std::array<std::string_view,5>{"fieldName","fileName","contentType","text","bytes"},owner->part_,error) ||
-            !owner->select(VJCompilerHostType::HttpResponse,std::array<std::string_view,5>{"status","headers","body","filePath","removeFileAfterOpen"},owner->response_,error) ||
+            !owner->select(VJCompilerHostType::HttpResponse,std::array<std::string_view,6>{"status","headers","body","filePath","removeFileAfterOpen","bodyBytes"},owner->response_,error) ||
             !owner->select(VJCompilerHostType::HttpServerConfig,std::array<std::string_view,3>{"host","port","maxRequestBodyBytes"},owner->config_,error))return {};
-        if(!owner->freeze_optional(owner->request_,7,error))return {};
-        for(unsigned field:{1u,2u,3u})if(!owner->freeze_optional(owner->part_,field,error))return {};
+        if(!owner->freeze_optional(owner->request_,7,IR_TYPE_STRING,error))return {};
+        for(unsigned field:{1u,2u,3u})if(!owner->freeze_optional(owner->part_,field,IR_TYPE_STRING,error))return {};
+        if(!owner->freeze_optional(owner->response_,5,IR_TYPE_BYTES,error))return {};
         owner->headers_=owner->request_.children[3];owner->parts_=owner->request_.children[6];
         owner->request_constants_roots_.source = {nullptr, owner.get(), enumerate_request_constants};
         owner->roots_->attach(owner->request_constants_roots_);
@@ -376,7 +377,7 @@ public:
             if(!input.borrow([&](auto words,auto& detail){const auto host=heap_->string(reference(words[config_.offsets[0]]),detail);if(!host)return false;
                 const auto port=std::bit_cast<std::int64_t>(words[config_.offsets[1]]),bytes=std::bit_cast<std::int64_t>(words[config_.offsets[2]]);
                 if(bytes<=0 || std::uint64_t(bytes)>SIZE_MAX || !valid_http_request_body_limit(static_cast<std::size_t>(bytes))){detail="HTTP maxRequestBodyBytes must be in the range 1..67108864";return false;}
-                if(!is_http_listen_ip_literal(*host)){detail="HTTP host must be an IP address";return false;}
+                if(!is_valid_http_listen_host(*host)){detail="HTTP host must be non-empty and contain no NUL bytes";return false;}
                 if(port<0 || port>65535){detail="HTTP listen port is invalid";return false;}
                 result=ListenConfig{std::string(*host),static_cast<unsigned>(port),static_cast<std::size_t>(bytes)};return true;
             },error))return {};
@@ -449,8 +450,24 @@ public:
         if (!body) return {};
         const auto file = heap_->string(reference(words[response_.offsets[3]]),error);
         if (!file) return {};
-        return HttpTransportResponse{head->status,std::move(head->headers),
-            HttpTransportText(body->share_data(),body->text().size()),std::string(*file),
+        const auto& optional = response_.optionals[5];
+        if (!optional) { error="HTTP response byte-body layout was not frozen"; return {}; }
+        const auto body_bytes_tag = words[response_.offsets[5]];
+        if (body_bytes_tag != optional->absent && body_bytes_tag != optional->present) {
+            error="HTTP response byte-body discriminator is invalid"; return {};
+        }
+        HttpTransportText response_body(body->share_data(),body->text().size());
+        if (body_bytes_tag == optional->present) {
+            if (!body->text().empty() || !file->empty()) {
+                error="HTTP response cannot combine byte body with text or file body"; return {};
+            }
+            const auto payload = heap_->bytes(reference(words[response_.offsets[5] + optional->payload_offset]),error);
+            if (!payload) return {};
+            std::string data;
+            if (!payload->empty()) data.assign(reinterpret_cast<const char*>(payload->data()),payload->size());
+            response_body = HttpTransportText(std::move(data));
+        }
+        return HttpTransportResponse{head->status,std::move(head->headers),std::move(response_body),std::string(*file),
             words[response_.offsets[4]] != 0};
     }
 

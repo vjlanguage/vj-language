@@ -37,7 +37,8 @@ public:
     enum class Phase { Listening, Draining, Cancelling, Closed };
     struct Server final {
         std::size_t id = 0;
-        std::string host;
+        std::string address;
+        std::string family;
         unsigned port = 0;
         Phase phase = Phase::Listening;
         std::optional<std::chrono::steady_clock::time_point> deadline;
@@ -90,12 +91,13 @@ public:
         if (const auto shape = program_->source()->host_nominal_node(VJCompilerHostType::HttpServerHandle))
             handle_word_ = *program_->shapes()->graph().identity(*shape);
     }
-    std::shared_ptr<Server> create(std::string host, unsigned port, std::string& error) {
+    std::shared_ptr<Server> create(std::string address, std::string family,
+        unsigned port, std::string& error) {
         if (!owner(error)) return {};
         auto server = std::make_shared<Server>();
         const auto available = std::find_if(servers_.begin(), servers_.end(), [](const auto& slot) { return slot.expired(); });
         server->id = static_cast<std::size_t>(available - servers_.begin());
-        server->host = std::move(host); server->port = port;
+        server->address = std::move(address); server->family = std::move(family); server->port = port;
         if (available == servers_.end()) servers_.push_back(server); else *available = server;
         return server;
     }
@@ -139,8 +141,12 @@ public:
             const auto& layout = shapes.layouts()[address_shape];
             for (std::size_t i = 0; i < address.field_names.size(); ++i) {
                 const auto offset = optional->payload_offset + layout.child_offsets[i];
-                if (address.field_names[i] == "host") {
-                    auto text = heap_->make_string(*shapes.graph().identity(address.children[i]), server->host, error);
+                if (address.field_names[i] == "address") {
+                    auto text = heap_->make_string(*shapes.graph().identity(address.children[i]), server->address, error);
+                    if (!text) return false;
+                    words[offset] = text->payload;
+                } else if (address.field_names[i] == "family") {
+                    auto text = heap_->make_string(*shapes.graph().identity(address.children[i]), server->family, error);
                     if (!text) return false;
                     words[offset] = text->payload;
                 } else if (address.field_names[i] == "port") words[offset] = server->port;

@@ -121,6 +121,35 @@ class ComponentAggregateExecutor final {
         }
         const bool none = operation == Kind::OptionalNone;
         if (none && type.kind == IR_TYPE_NULL) { output.clear(); return true; }
+        if (type.kind == IR_TYPE_ANY) {
+            if (layout.words != 1) { error = "component dynamic optional requires its one-word Any handle"; return false; }
+            if (operation == Kind::OptionalNone) {
+                output.assign(1, 0); return true;
+            }
+            if (arguments.size() != 1 || arguments.front().size() != 1) {
+                error = "component dynamic optional requires one checked Any handle"; return false;
+            }
+            const auto handle = arguments.front()[0];
+            if (operation == Kind::OptionalHas) {
+                if (!handle) { output = {0}; return true; }
+                if (!heap_->any_view(shape, {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), handle}, error)) return false;
+                output = {1}; return true;
+            }
+            if (operation == Kind::OptionalWrap || operation == Kind::OptionalUnwrap) {
+                if (!handle) {
+                    error = operation == Kind::OptionalWrap
+                        ? "component dynamic optional wrap requires a present value"
+                        : "component dynamic optional unwrap requires a present value";
+                    return false;
+                }
+                if (!heap_->any_view(shape, {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), handle}, error)) return false;
+                if (operation == Kind::OptionalUnwrap) {
+                    projection = UINT32_MAX; projected_words = arguments.front();
+                } else output.assign(arguments.front().begin(), arguments.front().end());
+                return true;
+            }
+            error = "component dynamic optional operation is unsupported"; return false;
+        }
         const auto optional = component_optional_layout(shapes, shape, error);
         if (!optional) return false;
         const auto [absent, present, child, payload_offset] = *optional;

@@ -21,9 +21,10 @@ struct Record {
     }
 };
 TEST_CASE("HTTP prepared values enforce session owner schemas") {
-    IRType text{}, integer{}, boolean{}, bytes{}, optional{}, headers{}, parts{}, raw_headers{};
+    IRType text{}, integer{}, boolean{}, bytes{}, optional{}, optional_bytes{}, headers{}, parts{}, raw_headers{};
     text.kind = IR_TYPE_STRING; integer.kind = IR_TYPE_I64; boolean.kind = IR_TYPE_I1; bytes.kind = IR_TYPE_BYTES;
     optional.kind = IR_TYPE_NULLABLE; optional.nullable_inner = &text;
+    optional_bytes.kind = IR_TYPE_NULLABLE; optional_bytes.nullable_inner = &bytes;
     Record header("Header", 1, {{"name", &text}, {"value", &text}});
     Record part("MultipartPart", 2, {{"fieldName", &text}, {"fileName", &optional},
         {"contentType", &optional}, {"text", &optional}, {"bytes", &bytes}});
@@ -34,7 +35,7 @@ TEST_CASE("HTTP prepared values enforce session owner schemas") {
         {"multipartError", &optional}, {"remoteAddress", &text}, {"isSecure", &boolean},
         {"url", &text}, {"rawHeaders", &raw_headers}});
     Record response("Response", 4, {{"status", &integer}, {"headers", &headers}, {"body", &text},
-        {"filePath", &text}, {"removeFileAfterOpen", &boolean}});
+        {"filePath", &text}, {"removeFileAfterOpen", &boolean}, {"bodyBytes", &optional_bytes}});
     Record config("ServerConfig", 5, {{"host", &text}, {"port", &integer}, {"maxRequestBodyBytes", &integer}});
     const IRType* roots[]{&request.type, &response.type, &config.type};
     std::string error; std::unordered_map<const IRType*, std::uint32_t> ids;
@@ -80,7 +81,7 @@ TEST_CASE("HTTP prepared values enforce session owner schemas") {
     REQUIRE((values.bytes_view(*binary, error)->size() == 3 && (*values.bytes_view(*binary, error))[1] == 0));
     auto header_values = values.inspect_record_field(*native_request, request_layout, 3, error); REQUIRE((header_values));
     const VjValue reply_fields[]{VjValue{VJ_VALUE_INT,0,201}, *header_values, *body,
-        *values.make_string("", error), {VJ_VALUE_BOOL, 0, 0}};
+        *values.make_string("", error), {VJ_VALUE_BOOL, 0, 0}, {VJ_VALUE_NULL, 0, 0}};
     auto reply = values.make_record(response_layout, reply_fields, error); REQUIRE((reply));
     auto output = responses->read(values, *reply, error); REQUIRE((output));
     REQUIRE((output->status == 201 && output->body == input.body_text && output->headers == input.headers));

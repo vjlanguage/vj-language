@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as FmtWrite;
 use std::io::{self, Write as IoWrite};
-use std::net::{IpAddr, SocketAddr};
+use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::sync::OnceLock;
@@ -1411,12 +1411,13 @@ impl ProcessHost {
         let max_request_body_bytes = runtime_integer_field(config_fields, "maxRequestBodyBytes")?;
         let max_request_body_bytes =
             crate::http_request_limits::configured_limit(max_request_body_bytes)?;
-        let host: IpAddr = host
-            .parse()
-            .map_err(|error| format!("HTTP host must be an IP address: {error}"))?;
         let port = u16::try_from(port)
             .map_err(|_| "HTTP port must be in the range 0..65535".to_owned())?;
-        let address = SocketAddr::new(host, port);
+        let address = (host.as_str(), port)
+            .to_socket_addrs()
+            .map_err(|error| format!("could not resolve HTTP listen host '{host}': {error}"))?
+            .next()
+            .ok_or_else(|| format!("HTTP listen host '{host}' resolved to no addresses"))?;
         let task = tasks
             .create_pending_task_for_call()
             .map_err(|error| format!("could not create HTTP service task: {:?}", error.kind))?;

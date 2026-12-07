@@ -18,12 +18,33 @@ inline VjStatus call_optional_runtime(ValueStore& values, OptionalOperation oper
     }
     if (inner_identity < 1)
         return fail("C++ optional runtime inner identity is invalid");
-    if (inner_identity >= 6 && (inner_identity == 6 ||
-            inner_identity - 6 > values.aggregate_layout_count()))
+    if (inner_identity > 6 && inner_identity - 6 > values.aggregate_layout_count())
         return fail("C++ optional aggregate has an unknown checked layout");
     if (operation == OptionalOperation::None) {
         if (!arguments.empty()) return fail("C++ optional None requires no arguments");
         result = {VJ_VALUE_NULL, 0, 0};
+        return VJ_STATUS_OK;
+    }
+    if (inner_identity == 6) {
+        if (arguments.size() != 1)
+            return fail("C++ dynamic optional argument count mismatch");
+        if (operation != OptionalOperation::Wrap && operation != OptionalOperation::HasValue &&
+            operation != OptionalOperation::Unwrap)
+            return fail("C++ dynamic optional operation is invalid");
+        const VjValue value = arguments[0];
+        if (value.tag == VJ_VALUE_NULL) {
+            if (value.auxiliary != 0 || value.payload != 0)
+                return fail("C++ dynamic optional has malformed absence");
+            if (operation == OptionalOperation::Unwrap)
+                return fail("C++ dynamic optional operation requires a present value");
+            result = operation == OptionalOperation::HasValue
+                ? VjValue{VJ_VALUE_BOOL, 0, 0} : value;
+            return VJ_STATUS_OK;
+        }
+        const auto checked = values.copy_value(value, error);
+        if (!checked) return VJ_STATUS_FAILED;
+        result = operation == OptionalOperation::HasValue
+            ? VjValue{VJ_VALUE_BOOL, 0, 1} : *checked;
         return VJ_STATUS_OK;
     }
     // Reference optionals retain their ordinary checked handles when present.

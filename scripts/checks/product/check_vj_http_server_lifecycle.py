@@ -85,7 +85,7 @@ def run_case(args, entry, name):
             def marker(value):
                 return wait_until(lambda: value in lines(), process)
             def address(label):
-                pattern = re.compile(rf"^ready:{label}:127\.0\.0\.1:(\d+)$")
+                pattern = re.compile(rf"^ready:{label}:127\.0\.0\.1:IPv4:(\d+)$")
                 def announced():
                     ports = [int(m.group(1)) for line in lines() if (m := pattern.fullmatch(line))]
                     return ports if len(ports) == args.workers else None
@@ -203,7 +203,7 @@ def run_case(args, entry, name):
                     assert observed.index("write-committed") < observed.index("storage-stopped")
             for label, expected in (("A", first), ("B", result.get("secondPort"))):
                 observed_ports = [int(match.group(1)) for line in lines()
-                                  if (match := re.fullmatch(rf"ready:{label}:127\.0\.0\.1:(\d+)", line))]
+                                  if (match := re.fullmatch(rf"ready:{label}:127\.0\.0\.1:IPv4:(\d+)", line))]
                 if expected is not None:
                     assert len(observed_ports) == args.workers and set(observed_ports) == {expected}, observed_ports
             result["passed"] = True

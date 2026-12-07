@@ -16,11 +16,15 @@ template<class NominalMap>
     const NominalMap& anchors, std::string& error) {
     error.clear();
     using T = VJCompilerHostType;
-    struct Field { std::string_view name; T type; bool array = false; };
+    struct Field { std::string_view name; T type; bool array = false; bool nullable = false; };
     const auto nodes = graph.nodes();
     const auto matches = [&](std::uint32_t child, const Field& field) {
         if (field.array) {
             if (nodes[child].kind != IR_TYPE_ARRAY || nodes[child].array_fixed_length) return false;
+            child = nodes[child].children[0];
+        }
+        if (field.nullable) {
+            if (nodes[child].kind != IR_TYPE_NULLABLE || nodes[child].children.size() != 1) return false;
             child = nodes[child].children[0];
         }
         return checked_graph_matches_host_type(graph, child, field.type, anchors);
@@ -67,7 +71,7 @@ template<class NominalMap>
         bool valid = false;
         switch (static_cast<T>(identity)) {
         case T::HttpServerConfig: valid = record(node, {{"host", T::String}, {"port", T::Int}, {"maxRequestBodyBytes", T::Int}}); break;
-        case T::HttpServerAddress: valid = record(node, {{"host", T::String}, {"port", T::Int}}); break;
+        case T::HttpServerAddress: valid = record(node, {{"address", T::String}, {"family", T::String}, {"port", T::Int}}); break;
         case T::HttpShutdownResult: {
             valid = node.is_variant && node.children.size() == 2 &&
                 node.field_names.size() == 2 && node.variant_tags.size() == 2 &&
@@ -87,7 +91,7 @@ template<class NominalMap>
             {"httpVersion", T::String}, {"httpVersionMajor", T::Int}, {"httpVersionMinor", T::Int}}); break;
         case T::HttpMultipartPart: valid = record(node, {{"fieldName", T::String}, {"fileName", T::NullableString},
             {"contentType", T::NullableString}, {"text", T::NullableString}, {"bytes", T::Bytes}}); break;
-        case T::HttpResponse: valid = record(node, {{"status", T::Int}, {"headers", T::HttpHeader, true}, {"body", T::String}, {"filePath", T::String}, {"removeFileAfterOpen", T::Bool}}); break;
+        case T::HttpResponse: valid = record(node, {{"status", T::Int}, {"headers", T::HttpHeader, true}, {"body", T::String}, {"filePath", T::String}, {"removeFileAfterOpen", T::Bool}, {"bodyBytes", T::Bytes, false, true}}); break;
         case T::FsMetadata: valid = record(node, {{"isFile", T::Bool}, {"isDirectory", T::Bool}, {"length", T::Int}, {"modifiedUnixSeconds", T::NullableInt}, {"modifiedUnixMilliseconds", T::NullableInt}}); break;
         case T::HttpTransferResult: valid = record(node, {{"status", T::Int}, {"httpStatus", T::Int}, {"error", T::String}, {"headersSent", T::Bool}}); break;
         case T::HttpResponseHandle: case T::HttpServerHandle: case T::DbDatabase: case T::DbTransaction: case T::CryptoSigningKey: case T::CryptoVerificationKey:

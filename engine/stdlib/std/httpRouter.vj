@@ -127,8 +127,7 @@ export func parameter(parameters: [PathParameter], name: string) -> string {
     return ""
 }
 
-async func dispatch(router: Router, request: Request) -> Response {
-    let selectedIndex = resolveRouteIndex(router.index, request.method, request.path)
+async func dispatch(router: Router, request: Request) -> Response { let selectedIndex = resolveRouteIndex(router.index, request.method, request.path)
     if selectedIndex >= 0 {
         let route = router.routes[selectedIndex]
         if route.exact {
@@ -137,7 +136,7 @@ async func dispatch(router: Router, request: Request) -> Response {
         let pathParts = stringSplit(request.path, "/")
         let decoded = routeParameters(route, pathParts)
         if !decoded.valid {
-            return Response {
+            return Response { bodyBytes: null,
                 filePath: "", removeFileAfterOpen: false,
                 status: 400,
                 headers: [Header { name: "content-type", value: "text/plain; charset=utf-8" }],
@@ -155,7 +154,7 @@ async func dispatch(router: Router, request: Request) -> Response {
                 allowed.append(method)
             }
         }
-        return Response {
+        return Response { bodyBytes: null,
             filePath: "", removeFileAfterOpen: false,
             status: 405,
             headers: [Header { name: "content-type", value: "text/plain; charset=utf-8" },
@@ -163,7 +162,7 @@ async func dispatch(router: Router, request: Request) -> Response {
             body: "method not allowed",
         }
     }
-    return Response {
+    return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: 404,
         headers: [Header { name: "content-type", value: "text/plain; charset=utf-8" }],

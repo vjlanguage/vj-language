@@ -59,13 +59,23 @@ TEST_CASE("HTTP server configuration validates nominal fields and listener bindi
     const auto invalid_host = *values.make_string(std::string("host\0suffix", 11), error);
     REQUIRE((values.record_set(source, layout, 2, invalid_host, error)));
     REQUIRE((!contract->read(values, source, error)));
-    for (const auto invalid : {"localhost", "[::1]", "127.0.0.256"}) {
-        const auto host_value = values.make_string(invalid, error);
-        REQUIRE((host_value));
-        REQUIRE((values.record_set(source, layout, 2, *host_value, error)));
-        REQUIRE((!contract->read(values, source, error)));
-        REQUIRE((error == "HTTP host must be an IP address"));
-    }
+    const auto empty_host = values.make_string("", error);
+    REQUIRE((empty_host));
+    REQUIRE((values.record_set(source, layout, 2, *empty_host, error)));
+    REQUIRE((!contract->read(values, source, error)));
+    REQUIRE((error == "HTTP host must be non-empty and contain no NUL bytes"));
+    const auto hostname = values.make_string("localhost", error);
+    REQUIRE((hostname));
+    REQUIRE((values.record_set(source, layout, 2, *hostname, error)));
+    result = contract->read(values, source, error);
+    REQUIRE((result && result->host == "localhost"));
+#if defined(__unix__) || defined(__APPLE__)
+    HttpTransport hostname_transport(loop, [](auto, auto) {}, [](auto) {});
+    REQUIRE_MESSAGE(hostname_transport.listen(result->host, 0, 1024, error), error);
+    REQUIRE((hostname_transport.port() != 0));
+    hostname_transport.close();
+    hostname_transport.run();
+#endif
     const auto ipv6_host = values.make_string("::1", error);
     REQUIRE((ipv6_host));
     REQUIRE((values.record_set(source, layout, 2, *ipv6_host, error)));

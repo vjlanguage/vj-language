@@ -16,9 +16,9 @@ public:
     static std::optional<HttpResponseValues> bind_checked(std::uint32_t response_node, std::uint32_t header_node,
         const CheckedTypeGraph& graph, const CheckedAggregateLayouts& layouts,
         const ValueStore& values, std::string& error) {
-        auto response = CheckedHostRecordBinding<5>::bind_node(response_node, graph, layouts, values,
-            {"status", "headers", "body", "filePath", "removeFileAfterOpen"},
-            {IR_TYPE_I64, IR_TYPE_ARRAY, IR_TYPE_STRING, IR_TYPE_STRING, IR_TYPE_I1}, error);
+        auto response = CheckedHostRecordBinding<6>::bind_node(response_node, graph, layouts, values,
+            {"status", "headers", "body", "filePath", "removeFileAfterOpen", "bodyBytes"},
+            {IR_TYPE_I64, IR_TYPE_ARRAY, IR_TYPE_STRING, IR_TYPE_STRING, IR_TYPE_I1, IR_TYPE_NULLABLE}, error);
         if (!response) return std::nullopt;
         auto header = CheckedHostRecordBinding<2>::bind_node(header_node, graph, layouts, values,
             {"name", "value"}, {IR_TYPE_STRING, IR_TYPE_STRING}, error);
@@ -29,9 +29,9 @@ public:
     static std::optional<HttpResponseValues> bind_prepared(std::uint32_t response_node, std::uint32_t header_node,
         const CheckedTypeGraph& graph, const SessionAggregateLayouts& owner,
         const SessionAggregateLayouts::Prepared& layouts, std::string& error) {
-        auto response = CheckedHostRecordBinding<5>::bind_prepared_node(response_node, graph, owner, layouts,
-            {"status", "headers", "body", "filePath", "removeFileAfterOpen"},
-            {IR_TYPE_I64, IR_TYPE_ARRAY, IR_TYPE_STRING, IR_TYPE_STRING, IR_TYPE_I1}, error);
+        auto response = CheckedHostRecordBinding<6>::bind_prepared_node(response_node, graph, owner, layouts,
+            {"status", "headers", "body", "filePath", "removeFileAfterOpen", "bodyBytes"},
+            {IR_TYPE_I64, IR_TYPE_ARRAY, IR_TYPE_STRING, IR_TYPE_STRING, IR_TYPE_I1, IR_TYPE_NULLABLE}, error);
         if (!response) return std::nullopt;
         auto header = CheckedHostRecordBinding<2>::bind_prepared_node(header_node, graph, owner, layouts,
             {"name", "value"}, {IR_TYPE_STRING, IR_TYPE_STRING}, error);
@@ -89,7 +89,8 @@ public:
             const auto body = values.inspect_record_field(response, response_layout_, response_fields_[2], error);
             const auto file = values.inspect_record_field(response, response_layout_, response_fields_[3], error);
             const auto remove = values.inspect_record_field(response, response_layout_, response_fields_[4], error);
-            if (!status || !headers || !body || !file || !remove) return std::nullopt;
+            const auto body_bytes = values.inspect_record_field(response, response_layout_, response_fields_[5], error);
+            if (!status || !headers || !body || !file || !remove || !body_bytes) return std::nullopt;
             const auto number = std::bit_cast<std::int64_t>(status->payload);
             if (status->tag != VJ_VALUE_INT || !validHttpFinalStatus(number)) {
                 error = "HTTP response final status is outside 200..999";
@@ -103,9 +104,24 @@ public:
             const auto count = values.array_length(*headers, error);
             const auto path = values.string_view(*file, error);
             if (!text || !path || !count) return std::nullopt;
+            HttpTransportText response_body(*text);
+            if (body_bytes->tag != VJ_VALUE_NULL) {
+                if (!text->empty() || !path->empty()) {
+                    error = "HTTP response cannot combine byte body with text or file body";
+                    return std::nullopt;
+                }
+                const auto bytes = values.bytes_view(*body_bytes, error);
+                if (!bytes) return std::nullopt;
+                std::string data;
+                if (!bytes->empty()) data.assign(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+                response_body = HttpTransportText(std::move(data));
+            } else if (body_bytes->auxiliary != 0 || body_bytes->payload != 0) {
+                error = "HTTP response byte-body null value is malformed";
+                return std::nullopt;
+            }
             HttpTransportResponse output;
             output.status = static_cast<unsigned>(number);
-            output.body = std::string(*text);
+            output.body = std::move(response_body);
             output.file_path.assign(*path);
             output.remove_file_after_open = remove->payload != 0;
             output.headers.reserve(*count);
@@ -129,9 +145,14 @@ public:
 private:
     template<class Lookup>
     static std::optional<HttpResponseValues> bind_metadata(std::uint32_t response_node, std::uint32_t header_node,
-        const CheckedTypeGraph& graph, const CheckedHostRecordBinding<5>& response,
+        const CheckedTypeGraph& graph, const CheckedHostRecordBinding<6>& response,
         const CheckedHostRecordBinding<2>& header, std::uint32_t owner, Lookup lookup, std::string& error) {
         const auto nodes = graph.nodes();
+        const auto body_bytes = nodes[response_node].children[response.fields[5]];
+        if (nodes[body_bytes].kind != IR_TYPE_NULLABLE || nodes[body_bytes].children.size() != 1 ||
+            nodes[nodes[body_bytes].children[0]].kind != IR_TYPE_BYTES) {
+            error = "HTTP response byte-body field must be Bytes?"; return std::nullopt;
+        }
         const auto headers = nodes[response_node].children[response.fields[1]];
         const auto& array = nodes[headers];
         if (array.array_fixed_length || array.children.size() != 1 ||
@@ -149,7 +170,7 @@ private:
         return result;
     }
     std::uint32_t owner_ = 0, response_layout_ = 0, header_layout_ = 0, headers_layout_ = 0;
-    std::array<std::size_t, 5> response_fields_{};
+    std::array<std::size_t, 6> response_fields_{};
     std::array<std::size_t, 2> header_fields_{};
 };
 }

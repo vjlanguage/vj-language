@@ -11,22 +11,21 @@ func makeCounter(start: int) -> func() -> int {
     return () => { value = value + 1; return value }
 }
 
-async func respond(request: Request) -> Response {
-    mut body = "ready"
+async func respond(request: Request) -> Response { mut body = "ready"
     if request.path == "/closure" {
         let next = makeCounter(40)
         let first = next()
         let second = next()
         body = `${first}:${second}`
     }
-    return Response { status: 200, headers: [], body: body, filePath: "", removeFileAfterOpen: false }
+    return Response { bodyBytes: null, status: 200, headers: [], body: body, filePath: "", removeFileAfterOpen: false }
 }
 
 async func main() -> int {
     mut value = 0
     while value < 96 { value = increment(value) }
     let server = await http.listen(ServerConfig { host: "127.0.0.1", port: 0, maxRequestBodyBytes: 1024 }, respond)
-    let address = server.address() ?? ServerAddress { host: "", port: 0 }
+    let address = server.address() ?? ServerAddress { address: "", family: "", port: 0 }
     io.print(`ready:${address.port}`)
     let _ = await server.closed()
     return 0

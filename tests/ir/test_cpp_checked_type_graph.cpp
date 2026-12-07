@@ -995,7 +995,7 @@ static void test_cfg_host_admission() {
     configure(optional_runtime_module, 4, 2, ScalarType::Int, {5}); assert(valid());
     configure(optional_runtime_module, 2, *plan->layout(3) + 6, ScalarType::NullableHandle, {6}); assert(valid());
     configure(optional_runtime_module, 2, *plan->layout(4) + 6, ScalarType::NullableHandle, {6}); assert(!valid());
-    configure(optional_runtime_module, 2, 6, ScalarType::NullableHandle, {6}); assert(!valid());
+    configure(optional_runtime_module, 2, 6, ScalarType::NullableHandle, {6}); assert(valid());
     configure(variant_runtime_module, 1, *plan->layout(4), ScalarType::Handle, {4, 4}); assert(valid());
     f.blocks[0].instructions[2].call_arguments = {4, 0}; assert(!valid());
     f.blocks[0].instructions[2].call_arguments = {4}; assert(!valid());
@@ -4244,6 +4244,7 @@ static void test_direct_source_type_graph() {
     {
         Type integer{}; integer.kind = TYPE_INT;
         Type second_integer{}; second_integer.kind = TYPE_INT;
+        Type object{}; object.kind = TYPE_OBJECT;
         Type boolean{}; boolean.kind = TYPE_BOOL;
         Type array{}; array.kind = TYPE_ARRAY; array.as.array = {&integer, -1};
         Type equal_array{}; equal_array.kind = TYPE_ARRAY; equal_array.as.array = {&second_integer, -1};
@@ -4253,10 +4254,11 @@ static void test_direct_source_type_graph() {
         Type* alternatives[]{&boolean, &recursive_array};
         sum.as.union_type.variants = alternatives; sum.as.union_type.variant_count = 2;
         alias.as.alias.aliased_type = &sum;
-        const Type* roots[]{&array, &equal_array, &alias};
+        const Type* roots[]{&array, &equal_array, &alias, &object};
         std::string error;
         graph = CheckedTypeGraph::capture_source(roots, error, &ids);
         assert(graph && graph->equivalent(ids.at(&array), ids.at(&equal_array)));
+        assert(graph->nodes()[ids.at(&object)].kind == IR_TYPE_ANY);
         recursive_id = ids.at(&alias);
         const auto array_id = graph->nodes()[recursive_id].children[1];
         assert(graph->nodes()[array_id].children[0] == recursive_id);

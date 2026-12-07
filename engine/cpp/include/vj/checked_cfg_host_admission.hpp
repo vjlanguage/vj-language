@@ -28,7 +28,7 @@ namespace vj::engine::cpp {
     case VJCompilerHostTypeKind::Nullable: return ScalarType::NullableHandle;
     case VJCompilerHostTypeKind::Bytes: case VJCompilerHostTypeKind::Array:
     case VJCompilerHostTypeKind::Nominal: case VJCompilerHostTypeKind::Enum: return ScalarType::Handle;
-    case VJCompilerHostTypeKind::Any: return std::nullopt;
+    case VJCompilerHostTypeKind::Any: return ScalarType::Handle;
     }
     return std::nullopt;
 }
@@ -152,6 +152,20 @@ namespace vj::engine::cpp {
         if (module == optional_runtime_module) {
             const auto identity = op.host_result_type_index;
             const auto operation = static_cast<OptionalOperation>(operation_id);
+            if (identity == 6) {
+                const bool handle_input = args.size() == 1 && matches(0, ScalarType::Handle);
+                const bool optional_handle_input = args.size() == 1 &&
+                    (matches(0, ScalarType::Handle) || matches(0, ScalarType::NullableHandle));
+                if (operation == OptionalOperation::None && args.empty() &&
+                    op.result_type == ScalarType::NullableHandle) continue;
+                if (operation == OptionalOperation::Wrap && handle_input &&
+                    (op.result_type == ScalarType::Handle || op.result_type == ScalarType::NullableHandle)) continue;
+                if (operation == OptionalOperation::HasValue && optional_handle_input &&
+                    op.result_type == ScalarType::Bool) continue;
+                if (operation == OptionalOperation::Unwrap && optional_handle_input &&
+                    op.result_type == ScalarType::Handle) continue;
+                return reject("checked dynamic optional helper signature is invalid");
+            }
             ScalarType inner = ScalarType::Void;
             if (identity == 1) inner = ScalarType::Bool;
             else if (identity == 2) inner = ScalarType::Int;

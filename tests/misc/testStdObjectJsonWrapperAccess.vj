@@ -15,4 +15,5 @@ func main() {
            "cross-function std.object.get reads JSON wrapper string fields");
     assert(objectUtil.get(parsed as object, "zero") == 0,
            "std.object.get preserves zero rather than treating it as missing");
+
 }

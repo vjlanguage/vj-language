@@ -397,6 +397,7 @@ public:
                 case TYPE_STRING: node.kind = IR_TYPE_STRING; break;
                 case TYPE_BYTES: node.kind = IR_TYPE_BYTES; break;
                 case TYPE_ANY: node.kind = IR_TYPE_ANY; break;
+                case TYPE_OBJECT: node.kind = IR_TYPE_ANY; break;
                 case TYPE_NULL: node.kind = IR_TYPE_NULL; break;
                 case TYPE_ARRAY:
                     node.kind = IR_TYPE_ARRAY;

@@ -5,6 +5,8 @@
 #include "../../../engine/cpp/src/native_code_status.hpp"
 #include <asmjit/a64.h>
 #include "vj/component_product_session.hpp"
+#include "vj/optional_runtime.hpp"
+#include "vj/value_store.hpp"
 #include "vj/component_native_operations.hpp"
 #include "vj/component_timer_service.hpp"
 #include "vj/host_loop.hpp"
@@ -267,7 +269,7 @@ static void checked_exports_define_public_execution_roots() {
          "func main() -> int { return 0; }", {"main", "pick", "pick"}},
         {"export func echo<T>(value: T) -> T { return value; } "
          "export func dynamic(value: any) -> any { return value; } "
-         "func main() -> int { return 0; }", {"main"}},
+         "func main() -> int { return 0; }", {"dynamic", "main"}},
         {"export struct Box<T> { value: T } "
          "impl<T> Box<T> { pub func constant() -> int { return 42; } } "
          "func main() -> int { return 0; }", {"main"}},
@@ -4220,7 +4222,7 @@ static void optional_array_layouts_relocate_with_their_type_owner() {
         REQUIRE_UNARY(CheckedProgramTablesLinker::relocate_function_types(probe,*source,*target,map,
             *source_layouts,*target_layouts,error));
         REQUIRE_UNARY(op.host_result_type_index==*target_layouts->layout(2)+6);
-        for (std::uint32_t identity=0;identity<=5;++identity) {
+        for (std::uint32_t identity=0;identity<=6;++identity) {
             op.host_result_type_index=identity;
             REQUIRE_UNARY(CheckedProgramTablesLinker::relocate_function_types(probe,*source,*target,map,
                 *source_layouts,*target_layouts,error) && op.host_result_type_index==identity);
@@ -4230,6 +4232,28 @@ static void optional_array_layouts_relocate_with_their_type_owner() {
             *source_layouts,*target_layouts,error));
     }
     std::cout << "optional array relocation: four operations, changed array layout, primitive tags and invalid layout rejection passed\n";
+}
+
+static void dynamic_optional_handles_preserve_absence_and_presence() {
+    ValueStore values;
+    std::string error;
+    const auto object = values.make_object(error);
+    REQUIRE_UNARY(object && error.empty());
+    VjValue result{VJ_VALUE_INT, 0, 99};
+    REQUIRE_UNARY(call_optional_runtime(values, OptionalOperation::None, 6, {}, result, error) == VJ_STATUS_OK);
+    REQUIRE_UNARY(result.tag == VJ_VALUE_NULL && result.auxiliary == 0 && result.payload == 0);
+    REQUIRE_UNARY(call_optional_runtime(values, OptionalOperation::Wrap, 6, std::array{*object}, result, error) == VJ_STATUS_OK);
+    REQUIRE_UNARY(result.tag == object->tag && result.auxiliary == object->auxiliary && result.payload == object->payload);
+    REQUIRE_UNARY(call_optional_runtime(values, OptionalOperation::HasValue, 6, std::array{result}, result, error) == VJ_STATUS_OK);
+    REQUIRE_UNARY(result.tag == VJ_VALUE_BOOL && result.payload == 1);
+    REQUIRE_UNARY(call_optional_runtime(values, OptionalOperation::Unwrap, 6, std::array{*object}, result, error) == VJ_STATUS_OK);
+    REQUIRE_UNARY(result.tag == object->tag && result.auxiliary == object->auxiliary && result.payload == object->payload);
+    const VjValue absent{VJ_VALUE_NULL, 0, 0};
+    REQUIRE_UNARY(call_optional_runtime(values, OptionalOperation::Wrap, 6, std::array{absent}, result, error) == VJ_STATUS_OK);
+    REQUIRE_UNARY(result.tag == VJ_VALUE_NULL && result.auxiliary == 0 && result.payload == 0);
+    REQUIRE_UNARY(call_optional_runtime(values, OptionalOperation::HasValue, 6, std::array{absent}, result, error) == VJ_STATUS_OK);
+    REQUIRE_UNARY(result.tag == VJ_VALUE_BOOL && result.payload == 0);
+    REQUIRE_UNARY(call_optional_runtime(values, OptionalOperation::Unwrap, 6, std::array{absent}, result, error) == VJ_STATUS_FAILED);
 }
 
 static void source_feedback_publishes_optimized_catalog_through_sync_jit() {
@@ -12326,7 +12350,7 @@ static void http_generation_handoff() {
     REQUIRE_UNARY(old_coordinator->state() == ComponentHttpJobCoordinator::State::Closed);
     REQUIRE_UNARY(new_coordinator && new_coordinator->state() == ComponentHttpJobCoordinator::State::Closed);
 }
-static void http_component_listener_rejects_hostname_before_bind() {
+static void http_component_listener_accepts_hostname() {
     std::string error;
     auto session = ComponentProductSession::create(
         test::component_http_program({}, 200, true, false, false, 0, false, false, "localhost"),
@@ -12339,10 +12363,12 @@ static void http_component_listener_rejects_hostname_before_bind() {
     HostLoop loop;
     auto coordinator = ComponentHttpJobCoordinator::create(generations, loop, error);
     REQUIRE_UNARY(coordinator);
-    REQUIRE_UNARY(!coordinator->start(0, error));
-    REQUIRE_UNARY(error == "HTTP host must be an IP address");
-    REQUIRE_UNARY(coordinator->state() == ComponentHttpJobCoordinator::State::Failed);
-    REQUIRE_UNARY(coordinator->port() == 0);
+    REQUIRE_UNARY(coordinator->start(0, error));
+    REQUIRE_UNARY(coordinator->state() == ComponentHttpJobCoordinator::State::Open);
+    REQUIRE_UNARY(coordinator->port() != 0);
+    REQUIRE_UNARY(coordinator->begin_drain(error));
+    REQUIRE_UNARY(coordinator->run(error));
+    REQUIRE_UNARY(coordinator->state() == ComponentHttpJobCoordinator::State::Closed);
 }
 static void http_async_handler_optimized_eligibility_is_explicit() {
     std::string error;
@@ -16486,8 +16512,8 @@ TEST_CASE("http_generation_handoff" * doctest::description("port=39587")) {
     http_generation_handoff();
 }
 
-TEST_CASE("http_component_listener_rejects_hostname_before_bind") {
-    http_component_listener_rejects_hostname_before_bind();
+TEST_CASE("http_component_listener_accepts_hostname") {
+    http_component_listener_accepts_hostname();
 }
 
 TEST_CASE("http_concurrent_generation_invalidation_falls_back") {
@@ -17537,6 +17563,10 @@ TEST_CASE("candidate_source_deferred_jobs_track_and_release_owners") {
 
 TEST_CASE("optional_array_layouts_relocate_with_their_type_owner") {
     optional_array_layouts_relocate_with_their_type_owner();
+}
+
+TEST_CASE("dynamic_optional_handles_preserve_absence_and_presence") {
+    dynamic_optional_handles_preserve_absence_and_presence();
 }
 
 TEST_CASE("construction_units_lower_private_domains_before_linking") {

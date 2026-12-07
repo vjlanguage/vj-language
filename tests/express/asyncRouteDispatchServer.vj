@@ -18,22 +18,19 @@ func requestHeader(request: Request, name: string) -> string {
     return "";
 }
 
-async func delayedSuccess(_request: Request, _parameters: [PathParameter]) -> Response {
-    await clock.sleep(5);
-    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: "ASYNC_OK" };
+async func delayedSuccess(_request: Request, _parameters: [PathParameter]) -> Response { await clock.sleep(5);
+    return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: "ASYNC_OK" };
 }
 
-async func delayedFailure(_request: Request, _parameters: [PathParameter]) -> Response {
-    await clock.sleep(5);
+async func delayedFailure(_request: Request, _parameters: [PathParameter]) -> Response { await clock.sleep(5);
     throw "ASYNC_REJECTED";
 }
 
-async func delayedParam(request: Request, parameters: [PathParameter]) -> Response {
-    let beforeAwait = requestHeader(request, "X-Request-ID");
+async func delayedParam(request: Request, parameters: [PathParameter]) -> Response { let beforeAwait = requestHeader(request, "X-Request-ID");
     await clock.sleep(250);
     let id = httpRouter.parameter(parameters, "id");
     let afterAwait = requestHeader(request, "X-Request-ID");
-    return Response {
+    return Response { bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
         status: 201,
         headers: [
@@ -45,15 +42,14 @@ async func delayedParam(request: Request, parameters: [PathParameter]) -> Respon
     };
 }
 
-async func allocationPressure(_request: Request, _parameters: [PathParameter]) -> Response {
-    mut garbage: [int] = [];
+async func allocationPressure(_request: Request, _parameters: [PathParameter]) -> Response { mut garbage: [int] = [];
     mut i = 0;
     while i < 512 {
         garbage.append(i);
         i = i + 1;
     }
     let report = "0:" + string.fromInt(garbage.length);
-    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: report };
+    return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: report };
 }
 
 async func main() -> void {

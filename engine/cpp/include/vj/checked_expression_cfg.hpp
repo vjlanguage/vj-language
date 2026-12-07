@@ -996,9 +996,12 @@ private:
                     const auto resolved = source_type(optional);
                     const auto resolved_binding = source_type(binding ? binding->type : nullptr);
                     const auto binding_type = value_type(binding ? binding->type : nullptr);
+                    const bool dynamic_boxed = resolved && !resolved->nullable &&
+                        (resolved->type->kind == TypeKind::TYPE_ANY || resolved->type->kind == TypeKind::TYPE_OBJECT);
                     if (!has_binding || (!binding_value_node && !binding_value_id) ||
                         (!then_branch_node && !(sealed_statement && statement_child_id(sealed_statement, 0))) ||
-                        !binding || !optional || !resolved || !resolved_binding || !resolved->nullable ||
+                        !binding || !optional || !resolved || !resolved_binding ||
+                        (!resolved->nullable && !dynamic_boxed) ||
                         !binding_type || *binding_type == VJ_CPP_SCALAR_VOID ||
                         resolved_binding->type->kind != resolved->type->kind ||
                         resolved_binding->type->id != resolved->type->id || resolved_binding->nullable ||
@@ -1839,14 +1842,16 @@ private:
         const auto* inner = resolved->type;
         if (inner->kind == TypeKind::TYPE_NULL) return VJ_CPP_SCALAR_NULLABLE_HANDLE;
         if (resolved->nullable && (inner->kind == TypeKind::TYPE_INT || inner->kind == TypeKind::TYPE_BOOL ||
-                inner->kind == TypeKind::TYPE_STRING || inner->kind == TypeKind::TYPE_BYTES))
+                inner->kind == TypeKind::TYPE_STRING || inner->kind == TypeKind::TYPE_BYTES ||
+                inner->kind == TypeKind::TYPE_ANY || inner->kind == TypeKind::TYPE_OBJECT))
             return VJ_CPP_SCALAR_NULLABLE_HANDLE;
         if (resolved->nullable && (inner->kind == TypeKind::TYPE_ARRAY || inner->kind == TypeKind::TYPE_STRUCT) &&
                 layouts_ && layouts_->contains(type))
             return VJ_CPP_SCALAR_NULLABLE_HANDLE;
         if (auto primitive = scalar(type)) return primitive;
         if (!resolved->nullable && (inner->kind == TypeKind::TYPE_BYTES || inner->kind == TypeKind::TYPE_ANY ||
-            inner->kind == TypeKind::TYPE_UNION || inner->kind == TypeKind::TYPE_INTERFACE))
+            inner->kind == TypeKind::TYPE_OBJECT || inner->kind == TypeKind::TYPE_UNION ||
+            inner->kind == TypeKind::TYPE_INTERFACE))
             return VJ_CPP_SCALAR_HANDLE;
         if (!resolved->nullable && (inner->kind == TypeKind::TYPE_ARRAY || inner->kind == TypeKind::TYPE_STRUCT) && layouts_ && layouts_->contains(type))
             return VJ_CPP_SCALAR_HANDLE;
@@ -1855,11 +1860,22 @@ private:
     std::optional<uint32_t> optional_identity(const Type* type) {
         type = resolve_type(type);
         const auto resolved = source_type(type);
-        if (!resolved || !resolved->nullable || value_type(type) != VJ_CPP_SCALAR_NULLABLE_HANDLE)
-            return fail("direct CFG optional lacks a supported checked inner type");
+        const bool dynamic_boxed = resolved && !resolved->nullable &&
+            (resolved->type->kind == TypeKind::TYPE_ANY || resolved->type->kind == TypeKind::TYPE_OBJECT) &&
+            value_type(type) == VJ_CPP_SCALAR_HANDLE;
+        if (!resolved || (!resolved->nullable && !dynamic_boxed) ||
+            value_type(type) != (dynamic_boxed ? VJ_CPP_SCALAR_HANDLE : VJ_CPP_SCALAR_NULLABLE_HANDLE)) {
+            const auto storage = value_type(type);
+            return fail("direct CFG optional lacks a supported checked inner type (kind=" +
+                std::to_string(resolved ? static_cast<unsigned>(resolved->type->kind) : UINT32_MAX) +
+                ", nullable=" + std::to_string(resolved && resolved->nullable) + ", storage=" +
+                std::to_string(storage ? *storage : UINT32_MAX) + ")");
+        }
         switch (resolved->type->kind) {
             case TypeKind::TYPE_BOOL: return 1;
             case TypeKind::TYPE_INT: return 2;
+            case TypeKind::TYPE_ANY:
+            case TypeKind::TYPE_OBJECT: return 6;
             case TypeKind::TYPE_STRING: return 4;
             case TypeKind::TYPE_BYTES: return 5;
             case TypeKind::TYPE_STRUCT:
@@ -2145,8 +2161,10 @@ private:
         if (resolved->type->kind == TypeKind::TYPE_INTERFACE)
             return publish_copy_root(value, value);
         if (value_type(type) != VJ_CPP_SCALAR_HANDLE || resolved->type->kind == TypeKind::TYPE_BYTES ||
-            resolved->type->kind == TypeKind::TYPE_ANY) return value;
+            resolved->type->kind == TypeKind::TYPE_ANY || resolved->type->kind == TypeKind::TYPE_OBJECT) return value;
         const uint32_t arguments[]{value};
+        if (!layouts_ || !layouts_->contains(type))
+            return fail("direct CFG copied aggregate lacks its checked layout");
         if (resolved->type->kind == TypeKind::TYPE_STRUCT && resolved->type->as.structure.enum_declaration)
             return publish_root(aggregate_call(static_cast<uint32_t>(VariantOperation::Copy), layouts_->at(type),
                 VJ_CPP_SCALAR_HANDLE, arguments, variant_runtime_module));
@@ -3178,7 +3196,8 @@ private:
             case EXPR_CAST: {
                 const auto source = operand_type(node, 0, sealed_structure);
                 const auto resolved = source_type(source);
-                if (!resolved || resolved->nullable || resolved->type->kind != TypeKind::TYPE_ANY)
+                if (!resolved || resolved->nullable ||
+                    resolved->type->kind != TypeKind::TYPE_ANY)
                     return fail("direct CFG cast source representation is not implemented");
                 const auto input = lower_operand(node, 0, depth + 1);
                 if (!input || !type_identities_) return std::nullopt;
@@ -4385,11 +4404,16 @@ private:
                     return fail("direct CFG binary lacks its sealed operand topology");
                 if (binary_operation == ast_token_kind(TOKEN_QUESTION_QUESTION)) {
                     const auto optional = left_operand ? operand_type(node, 0, sealed_structure) : nullptr;
-                    if (!optional || !right_operand || value_type(optional) != VJ_CPP_SCALAR_NULLABLE_HANDLE ||
+                    const auto resolved_optional = source_type(optional);
+                    const bool dynamic_boxed = resolved_optional && !resolved_optional->nullable &&
+                        (resolved_optional->type->kind == TypeKind::TYPE_ANY ||
+                         resolved_optional->type->kind == TypeKind::TYPE_OBJECT) &&
+                        value_type(optional) == VJ_CPP_SCALAR_HANDLE;
+                    if (!optional || !right_operand ||
+                        (value_type(optional) != VJ_CPP_SCALAR_NULLABLE_HANDLE && !dynamic_boxed) ||
                         !same_checked_type(operand_type(node, 1, sealed_structure), current_input_type))
                         return fail("direct CFG coalesce requires a supported checked optional");
-                    const auto resolved_optional = source_type(optional);
-                    if (!resolved_optional || !resolved_optional->nullable)
+                    if (!resolved_optional || (!resolved_optional->nullable && !dynamic_boxed))
                         return fail("direct CFG coalesce lacks a resolved nullable type");
                     Type inner = *resolved_optional->type;
                     inner.flags &= ~static_cast<uint32_t>(TypeFlags::TYPE_FLAG_NULLABLE);

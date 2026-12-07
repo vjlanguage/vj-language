@@ -76,6 +76,7 @@ class ComponentHostExecutor final : public ComponentInlineHost {
     };
     std::unique_ptr<ProgramBindings> program_bindings_;
     std::unique_ptr<ComponentJson> json_;
+    std::unique_ptr<ComponentJson> json_dynamic_;
     std::shared_ptr<ComponentTaskStore> tasks_;
     std::shared_ptr<ComponentFilesystemOwnership> filesystem_ownership_ =
         std::make_shared<ComponentFilesystemOwnership>();
@@ -279,7 +280,8 @@ public:
             host_module == vj_crypto_host_module &&
             identity == VJCompilerHostIdentity::CryptoBase64UrlDecode;
         const bool json_stringify = host_module == vj_json_host_module &&
-            identity == VJCompilerHostIdentity::JsonStringifyValue;
+            (identity == VJCompilerHostIdentity::JsonStringify ||
+             identity == VJCompilerHostIdentity::JsonStringifyValue);
         const bool json_is_valid = host_module == vj_json_host_module &&
             identity == VJCompilerHostIdentity::JsonIsValid;
         const bool json_parse_value = host_module == vj_json_host_module &&
@@ -1025,6 +1027,29 @@ public:
             if (!value || !field) { error = "component JSON host lacks compiler-selected nominal anchors"; return {}; }
             owner->json_ = ComponentJson::bind(owner->heap_, owner->references_, *graph.identity(*value), *graph.identity(*field), error);
             if (!owner->json_) return {};
+        }
+        if (const auto signature = source.host_signature({vj_json_host_module,
+                static_cast<unsigned>(VJCompilerHostIdentity::JsonStringify)})) {
+            const auto& type = graph.nodes()[*signature];
+            if (type.kind != IR_TYPE_FUNCTION || type.children.size() != 2 ||
+                graph.nodes()[type.children[0]].kind != IR_TYPE_STRING ||
+                graph.nodes()[type.children[1]].kind != IR_TYPE_ANY) {
+                error = "component dynamic JSON host requires its exact Any -> String signature";
+                return {};
+            }
+            owner->bindings_.emplace(binding_key(vj_json_host_module,
+                static_cast<unsigned>(VJCompilerHostIdentity::JsonStringify)),
+                Binding{{*graph.identity(type.children[1])}, *graph.identity(type.children[0]),
+                    vj_json_host_module, true});
+            const auto value = source.host_nominal_node(VJCompilerHostType::JsonValue);
+            const auto field = source.host_nominal_node(VJCompilerHostType::JsonField);
+            if (!value || !field) {
+                error = "component dynamic JSON host lacks compiler-selected JsonValue anchors";
+                return {};
+            }
+            owner->json_dynamic_ = ComponentJson::bind_dynamic(owner->heap_, owner->references_,
+                *graph.identity(*value), *graph.identity(*field), error);
+            if (!owner->json_dynamic_) return {};
         }
         if (const auto signature=source.host_signature({vj_http_host_module,
             static_cast<unsigned>(VJCompilerHostIdentity::HttpRateLimitConsume)})) {
@@ -2440,14 +2465,23 @@ public:
             if(void_result)return true;
             return output->borrow([&](auto words,std::string& detail){return publish(op.result,words,detail);},error);
         }
-        if(identity==VJCompilerHostIdentity::JsonStringifyValue ||
+        if(identity==VJCompilerHostIdentity::JsonStringify ||
+            identity==VJCompilerHostIdentity::JsonStringifyValue ||
             identity==VJCompilerHostIdentity::JsonParseValue ||
             identity==VJCompilerHostIdentity::JsonIsValid){
             if(op.call_argument_count!=1 ||
-                (identity!=VJCompilerHostIdentity::JsonIsValid && !json_)){
+                (identity==VJCompilerHostIdentity::JsonStringify && !json_dynamic_) ||
+                ((identity==VJCompilerHostIdentity::JsonStringifyValue ||
+                  identity==VJCompilerHostIdentity::JsonParseValue) && !json_)){
                 error="job JSON host requires its bound unary codec";return false;
             }
             const auto input=frame.read(expected_body->call_arguments[op.first_call_argument].value,error);if(!error.empty())return false;
+            if(identity==VJCompilerHostIdentity::JsonStringify){
+                if(binding.parameters.size()!=1 || binding.parameters[0]==0){error="job dynamic JSON host has no checked Any shape";return false;}
+                std::string encoded;if(!json_dynamic_->stringify_dynamic(binding.parameters[0]-1,input,encoded,error))return false;
+                auto value=heap_->make_string(binding.result_word,encoded,error);if(!value)return false;
+                return publish(op.result,std::array<std::uint64_t,1>{value->payload},error);
+            }
             if(identity==VJCompilerHostIdentity::JsonStringifyValue){
                 std::string encoded;if(!json_->stringify(input,encoded,error))return false;
                 auto value=heap_->make_string(binding.result_word,encoded,error);if(!value)return false;

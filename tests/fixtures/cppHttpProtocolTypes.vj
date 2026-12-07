@@ -5,10 +5,10 @@ import * as bytes from "std.bytes"
 struct Route { handler: Handler }
 
 async func respond(request: CanonicalRequest, offset: int) -> CanonicalResponse {
-    if request.method != "POST" { return Response { filePath: "", removeFileAfterOpen: false, status: -1, headers: [], body: "bad method" } }
-    if bytes.len(request.bodyBytes) != 3 { return Response { filePath: "", removeFileAfterOpen: false, status: -2, headers: [], body: "bad bytes" } }
-    if request.headers[0].name != "content-type" { return Response { filePath: "", removeFileAfterOpen: false, status: -3, headers: [], body: "bad header" } }
-    return Response { filePath: "", removeFileAfterOpen: false, status: offset + 2, headers: request.headers, body: request.body }
+    if request.method != "POST" { return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: -1, headers: [], body: "bad method" } }
+    if bytes.len(request.bodyBytes) != 3 { return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: -2, headers: [], body: "bad bytes" } }
+    if request.headers[0].name != "content-type" { return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: -3, headers: [], body: "bad header" } }
+    return Response { bodyBytes: null, filePath: "", removeFileAfterOpen: false, status: offset + 2, headers: request.headers, body: request.body }
 }
 
 func makeRoute(offset: int) -> Route {

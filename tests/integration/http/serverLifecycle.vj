@@ -10,8 +10,7 @@ import io from "std.io"
 import json from "std.json"
 import { JsonValue } from "std.jsonValue"
 
-func reply(status: int, body: string) -> Response {
-    return Response { status: status, headers: [], body: body, filePath: "", removeFileAfterOpen: false }
+func reply(status: int, body: string) -> Response { return Response { bodyBytes: null, status: status, headers: [], body: body, filePath: "", removeFileAfterOpen: false }
 }
 
 func reportResult(label: string, result: ShutdownResult) -> void {
@@ -22,13 +21,12 @@ func reportResult(label: string, result: ShutdownResult) -> void {
 }
 
 func reportAddress(label: string, server: Server) -> void {
-    let address = server.address() ?? ServerAddress { host: "", port: 0 }
+    let address = server.address() ?? ServerAddress { address: "", family: "", port: 0 }
     if address.port == 0 { throw "listener returned without an address"; }
-    io.print(`ready:${label}:${address.host}:${address.port}`)
+    io.print(`ready:${label}:${address.address}:${address.family}:${address.port}`)
 }
 
-async func writeWithCleanup(database: Database) -> Response {
-    defer {
+async func writeWithCleanup(database: Database) -> Response { defer {
         await clock.sleep(10)
         let _ = await fs.writeBytesAsync(env.get("HTTP_LIFECYCLE_CLEANUP"), bytes.fromString("request-cleanup"))
         io.print("request-cleanup")
@@ -40,13 +38,12 @@ async func writeWithCleanup(database: Database) -> Response {
     return reply(201, "saved")
 }
 
-async func dispatch(database: Database, servers: [Server], label: string, request: Request) -> Response {
-    if request.path == "/spawn" {
+async func dispatch(database: Database, servers: [Server], label: string, request: Request) -> Response { if request.path == "/spawn" {
         let mut children: [Server] = []
         let child = await http.listen(ServerConfig { host: "127.0.0.1", port: 0, maxRequestBodyBytes: 1024 },
             (incoming: Request) => dispatch(database, children, "C", incoming))
         children.append(child)
-        let address = child.address() ?? ServerAddress { host: "", port: 0 }
+        let address = child.address() ?? ServerAddress { address: "", family: "", port: 0 }
         return reply(201, `${address.port}`)
     }
     if request.path == "/overlap" {
@@ -81,8 +78,7 @@ async func dispatch(database: Database, servers: [Server], label: string, reques
     return reply(200, label)
 }
 
-async func capturedReply(label: string, _request: Request) -> Response {
-    return reply(200, label)
+async func capturedReply(label: string, _request: Request) -> Response { return reply(200, label)
 }
 
 async func main() -> int {

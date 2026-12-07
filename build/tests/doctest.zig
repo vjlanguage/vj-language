@@ -1872,6 +1872,8 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     });
     addIsolatedRunner(b, response_headers, base.cpp_flags);
     response_headers.root_module.addIncludePath(b.path("engine/cpp/include"));
+    response_headers.root_module.addIncludePath(b.path("third_party/vendor/libuv/include"));
+    response_headers.root_module.addIncludePath(b.path("third_party/vendor/libuv/src"));
     response_headers.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     response_headers.root_module.addCMacro("UTF8PROC_STATIC", "1");
     response_headers.root_module.addCSourceFile(.{

@@ -170,6 +170,10 @@ private:
         bool output_drained = false;
         bool live = false;
     };
+    struct InformationTask {
+        std::uint64_t id = 0;
+        std::unique_ptr<ComponentServiceTask> task;
+    };
     struct Request {
         Listener* listener = nullptr;
         ComponentTaskStore::Scope scope;
@@ -185,6 +189,7 @@ private:
         std::shared_ptr<ComponentReadyQueue::Token> task_notification;
         std::uint64_t live_token = 0;
         std::unique_ptr<ComponentServiceTask> file_task;
+        std::vector<InformationTask> information_tasks;
         bool handler_done = false;
         bool transport_done = false;
         bool headers_sent = false;
@@ -225,6 +230,7 @@ private:
     std::vector<std::size_t> scheduler_requests_;
     std::unordered_map<std::uint64_t,std::size_t> live_requests_;
     std::uint64_t next_live_token_ = 1;
+    std::uint64_t next_live_information_task_ = 1;
     std::shared_ptr<int> callback_lifetime_ = std::make_shared<int>(0);
     std::size_t free_request_=no_request_,request_count_=0,completed_count_=0;
     // A transport abort can be delivered while submit() is still moving a
@@ -524,6 +530,7 @@ private:
 
     void finish_live_request(Request& request) {
         if (request.handler_done && request.transport_done && !request.file_task &&
+            request.information_tasks.empty() &&
             !request.scope_abort_pending &&
             (!request.cancellation_started || !runtime_.scheduler().retains_scope(request.scope)))
             mark_completed(request);
@@ -598,6 +605,38 @@ private:
         loop_.wake();
     }
 
+    void complete_live_information(std::uint64_t token, std::uint64_t task_id, bool written) {
+        auto* request = live_request(token);
+        if (!request) return;
+        const auto pending = std::find_if(request->information_tasks.begin(),
+            request->information_tasks.end(), [task_id](const auto& item) {
+                return item.id == task_id;
+            });
+        if (pending == request->information_tasks.end()) return;
+        std::string error;
+        if (pending->task->pending()) {
+            const auto cancelled = pending->task->cancellation_requested(error);
+            if (!cancelled) {
+                fail(error.empty() ? "HTTP informational response Task state failed" : error);
+                return;
+            }
+            if (*cancelled) {
+                pending->task->cancel();
+            } else if (written) {
+                if (!pending->task->fulfill(error)) {
+                    fail(error.empty() ? "HTTP informational response Task fulfillment failed" : error);
+                    return;
+                }
+            } else if (!pending->task->reject("HTTP informational response was not written", error)) {
+                fail(error.empty() ? "HTTP informational response Task rejection failed" : error);
+                return;
+            }
+        }
+        request->information_tasks.erase(pending);
+        finish_live_request(*request);
+        loop_.wake();
+    }
+
     template<class Operands>
     bool complete_live_response(VJCompilerHostIdentity identity,unsigned result,unsigned result_word,
         const Operands& operands,ComponentValueAccess& frame,std::string& error) {
@@ -663,7 +702,6 @@ private:
             }
             return frame.publish(result,std::array<std::uint64_t,1>{handle},error);
         }
-        if (!transport || request->ending || request->file_task) return publish_bool(false);
         if (identity == I::HttpLiveWriteInformation) {
             const auto status = one(1);
             if (!status) return false;
@@ -671,16 +709,30 @@ private:
             if (!headers_word) return false;
             auto headers = values_->read_headers(*headers_word,error);
             if (!headers) return false;
+            auto task = ComponentServiceTask::create(runtime_.program()->shapes(),
+                runtime_.references(),runtime_.roots(),runtime_.tasks(),result_word,error);
+            if (!task) return false;
+            const auto task_handle = task->task().payload;
+            if (!request || !transport || request->ending || request->file_task) {
+                if (!task->reject("HTTP response is no longer writable", error)) return false;
+                return frame.publish(result,std::array<std::uint64_t,1>{task_handle},error);
+            }
             const auto code = std::bit_cast<std::int64_t>(*status);
+            const auto task_id = next_live_information_task_++;
+            const auto live_token = request->live_token;
             std::string detail;
-            const bool accepted = transport->write_information(
-                request->transport_id,code,std::move(*headers),detail);
+            (void)transport->write_information(request->transport_id,code,std::move(*headers),detail,
+                [this,life=std::weak_ptr(callback_lifetime_),live_token,task_id](bool written) {
+                    if (!life.expired()) complete_live_information(live_token,task_id,written);
+                });
             if (!detail.empty()) {
                 error = std::move(detail);
                 return false;
             }
-            return publish_bool(accepted);
+            request->information_tasks.push_back({task_id,std::move(task)});
+            return frame.publish(result,std::array<std::uint64_t,1>{task_handle},error);
         }
+        if (!transport || request->ending || request->file_task) return publish_bool(false);
         if (identity == I::HttpLiveAddTrailers) {
             const auto headers_word = one(1);
             if (!headers_word) return false;
@@ -874,7 +926,9 @@ private:
             opened = bool(listener->transport);
         }
         if (!opened) return false;
-        listener->server = server_registry_->create(std::move(binding->host),listener->transport->port(),error);
+        listener->server = server_registry_->create(
+            std::string(listener->transport->address()), std::string(listener->transport->family()),
+            listener->transport->port(), error);
         if (!listener->server) return false;
         listener->server->group = group;
         const auto slot = listener->server->id;
