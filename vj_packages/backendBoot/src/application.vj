@@ -14,9 +14,9 @@ import { Dotfiles, FileOptions, FileTransferHandler, FileTransferResult, StaticH
 import { TrustProxy, QueryParser, ValueQueryParser } from "./requestTypes"
 import proxy from "./proxy"
 import { JsonReplacer, JsonTransformFunction } from "./jsonTransform"
-import { Action, Application, Context, DispatchNext, EtagEncoding, EtagFunction, EtagFunctionWithEncoding, EtagLookup, ErrorMiddleware, Handler, HandlerGroup, HandlerRegistration, Layer, MethodHandler, Middleware, Next, Outcome, ParameterHandler, ParameterMiddleware, ParentApplication, Path, RouteInfo, RouteMethods, RouteRegistration, RouteState, RouterOptions, RouterState, SettingValue } from "./types"
+import { Action, Application, Context, DispatchNext, ErrorResponseMetadata, EtagEncoding, EtagFunction, EtagFunctionWithEncoding, EtagLookup, ErrorMiddleware, Handler, HandlerGroup, HandlerRegistration, Layer, MethodHandler, Middleware, Next, Outcome, ParameterHandler, ParameterMiddleware, ParentApplication, Path, RouteInfo, RouteMethods, RouteRegistration, RouteState, RouterOptions, RouterState, SettingValue } from "./types"
 export { Request, Response, Header, Server, ServerAddress, ServerConfig, ShutdownResult } from "std.http"
-export { Action, Application, Body, Context, ErrorCause, ErrorMiddleware, FrameworkError, HandlerGroup, HeaderValues, Middleware, Next, Outcome, ParameterLookup, ParameterMiddleware, ParameterValue, ParentApplication, Path, PathParameter, RequestState, RouteHandler, RouteInfo, RouteLookup, RouteMethods, RouterOptions, RouterState } from "./types"
+export { Action, Application, Body, Context, ErrorCause, ErrorMiddleware, ErrorResponseMetadata, FrameworkError, HandlerGroup, HeaderValues, Middleware, Next, Outcome, ParameterLookup, ParameterMiddleware, ParameterValue, ParentApplication, Path, PathParameter, RequestState, ResponseHeaderValue, RouteHandler, RouteInfo, RouteLookup, RouteMethods, RouterOptions, RouterState } from "./types"
 export { ViewEngine } from "./viewTypes"
 export { JsonReplacer, JsonTransform, JsonTransformFunction } from "./jsonTransform"
 export { EtagEncoding, EtagFunction, EtagFunctionWithEncoding, EtagLookup } from "./types"
@@ -404,6 +404,9 @@ impl Router {
     func listen(port: int) -> Task<Server> {
         return self.listenOn(ServerConfig { host: "0.0.0.0", port: port, maxRequestBodyBytes: 1048576 })
     }
+    func listen(port: int, host: string) -> Task<Server> {
+        return self.listenOn(ServerConfig { host: host, port: port, maxRequestBodyBytes: 1048576 })
+    }
 }
 
 export func createRouterWithOptions(options: RouterOptions) -> Router {
@@ -417,4 +420,7 @@ export func createRouter() -> Router {
 }
 export func createApp() -> Router {
     return Router { state: routes.createRouterState(RouterOptions { caseSensitive: false, strict: false, mergeParams: false }, true, true) }
+}
+export func withErrorResponseMetadata(context: Context, metadata: ErrorResponseMetadata) -> Context {
+    return dispatch.withErrorResponseMetadata(context, metadata)
 }

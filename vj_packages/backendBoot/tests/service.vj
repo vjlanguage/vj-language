@@ -11,8 +11,7 @@ import boot from "backendBoot"
 import { Action, Context, Next, Outcome, Router } from "backendBoot"
 import { Plugin, withPlugin } from "backendBoot/plugins"
 
-func reply(status: int, body: string) -> Response {
-    return Response { status: status, body: body, filePath: "", removeFileAfterOpen: false,
+func reply(status: int, body: string) -> Response { return Response { bodyBytes: null, status: status, body: body, filePath: "", removeFileAfterOpen: false,
         headers: [Header { name: "content-type", value: "application/json" }] }
 }
 
@@ -20,8 +19,7 @@ async func health(_context: Context, _next: Next) -> Outcome {
     return Outcome::Respond(reply(200, "{\"ok\":true}"))
 }
 
-async func write(database: Database, request: Request) -> Response {
-    defer { if request.body == "hold" { io.print("write-settled"); } }
+async func write(database: Database, request: Request) -> Response { defer { if request.body == "hold" { io.print("write-settled"); } }
     if request.body == "fail" {
         await clock.sleep(5)
         let _ = await db.execute(database, "INSERT INTO deliberately_missing_table DEFAULT VALUES", [])

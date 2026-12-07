@@ -3,7 +3,7 @@ import boot from "backendBoot"
 import { Context, Next, Outcome, Path, Response, RouteMethods, Router, Server, ServerConfig } from "backendBoot"
 
 async func reply(_context: Context, _next: Next) -> Outcome {
-    return Outcome::Respond(Response { status: 200, body: "ok", headers: [], filePath: "", removeFileAfterOpen: false })
+    return Outcome::Respond(Response { bodyBytes: null, status: 200, body: "ok", headers: [], filePath: "", removeFileAfterOpen: false })
 }
 
 func checkMethods(router: Router, expected: [string]) -> bool {
@@ -125,9 +125,10 @@ async func main() -> int {
     let _ = parent.mountPath(alternatives, child)
     match child.mountPath() {
         Path::Alternatives(paths) => {
-            if paths.length != 2 { return 6; }
-            match paths[0] { Path::Pattern(path) => { if path != "/one" { return 7; } }, _ => { return 7; } }
-            match paths[1] { Path::Pattern(path) => { if path != "/two" { return 8; } }, _ => { return 8; } }
+            if paths.length != 3 { return 6; }
+            match paths[0] { Path::Pattern(path) => { if path != "/mounted" { return 7; } }, _ => { return 7; } }
+            match paths[1] { Path::Pattern(path) => { if path != "/one" { return 8; } }, _ => { return 8; } }
+            match paths[2] { Path::Pattern(path) => { if path != "/two" { return 9; } }, _ => { return 9; } }
         },
         _ => { return 6; },
     }

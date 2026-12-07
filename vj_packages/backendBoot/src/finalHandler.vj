@@ -1,6 +1,8 @@
 import { Header, Request, Response } from "std.http"
 import env from "std.env"
+import json from "std.json"
 import strings from "std.string"
+import { JsonValue } from "std.jsonValue"
 import { Application, Context, ErrorCause, FrameworkError } from "./types"
 import { encode, escapeHtml, statusMessage } from "./response"
 
@@ -13,11 +15,19 @@ func document(message: string) -> string {
         + "<title>Error</title>\n</head>\n<body>\n<pre>" + body + "</pre>\n</body>\n</html>\n"
 }
 
-func render(status: int, message: string, context: Context, rangeError: bool) -> Response {
-    mut headers: [Header] = []
+func overriddenByError(name: string, errorHeaders: [Header]) -> bool {
+    for field in errorHeaders {
+        if strings.toLower(field.name) == name { return true; }
+    }
+    return false
+}
+
+func render(status: int, message: string, context: Context, rangeError: bool, errorHeaders: [Header]) -> Response { mut headers: [Header] = []
     for field in context.state.readResponseHeaders() {
         let name = strings.toLower(field.name)
-        if name == "content-range" {
+        if overriddenByError(name, errorHeaders) {
+            continue
+        } else if name == "content-range" {
             // File transfer stages the unsatisfied range before forwarding its 416.
             if rangeError && strings.startsWith(field.value, "bytes */") { headers.append(field); }
         } else if name != "content-encoding" && name != "content-language" && name != "content-type"
@@ -25,34 +35,184 @@ func render(status: int, message: string, context: Context, rangeError: bool) ->
             headers.append(field)
         }
     }
+    for field in errorHeaders {
+        let name = strings.toLower(field.name)
+        if name != "content-security-policy" && name != "x-content-type-options" &&
+            name != "content-type" && name != "content-length" {
+            headers.append(field)
+        }
+    }
     headers.append(Header { name: "Content-Security-Policy", value: "default-src 'none'" })
     headers.append(Header { name: "X-Content-Type-Options", value: "nosniff" })
     headers.append(Header { name: "Content-Type", value: "text/html; charset=utf-8" })
-    return Response { status: status, headers: headers, body: document(message),
+    return Response { bodyBytes: null, status: status, headers: headers, body: document(message),
         filePath: "", removeFileAfterOpen: false }
 }
 
-export func notFound(request: Request, context: Context, _application: Application) -> Response {
-    let pathname = strings.split(request.path, "#")[0]
-    return render(404, "Cannot " + request.method + " " + encode(pathname, urlCharacters, true), context, false)
+export func notFound(request: Request, context: Context, _application: Application) -> Response { let pathname = strings.split(request.path, "#")[0]
+    return render(404, "Cannot " + request.method + " " + encode(pathname, urlCharacters, true), context, false, [])
 }
 
 func errorStatus(code: int) -> bool {
     return code >= 400 && code < 600
 }
 
-export func failure(error: FrameworkError, context: Context, application: Application) -> Response {
-    let staged = context.state.readResponseStatus()
-    mut status = 500
-    if errorStatus(staged) { status = staged; }
+func originalField(value: any, name: string) -> JsonValue? {
+    try {
+        let decoded = json.parseValue(json.stringify(value))
+        match decoded {
+            JsonValue::Object(_) => { return json.objectGet(decoded, name); },
+            _ => { return null; },
+        }
+    } catch (_error) {
+        return null
+    }
+}
+
+func originalInteger(value: any, name: string) -> int? {
+    let field = originalField(value, name)
+    if field == null { return null; }
+    match field ?? JsonValue::Null {
+        JsonValue::Integer(number) => { return number; },
+        _ => { return null; },
+    }
+}
+
+func originalString(value: any, name: string) -> string? {
+    let field = originalField(value, name)
+    if field == null { return null; }
+    match field ?? JsonValue::Null {
+        JsonValue::String(text) => { return text; },
+        _ => { return null; },
+    }
+}
+
+func originalStatus(value: any) -> int {
+    let status = originalInteger(value, "status")
+    let statusValue = status ?? 0
+    if errorStatus(statusValue) { return statusValue; }
+    let statusCode = originalInteger(value, "statusCode")
+    let statusCodeValue = statusCode ?? 0
+    if errorStatus(statusCodeValue) { return statusCodeValue; }
+    return 0
+}
+
+func jsonHeaderValues(name: string, value: JsonValue) -> [Header] {
+    mut headers: [Header] = []
+    match value {
+        JsonValue::String(text) => { headers.append(Header { name: name, value: text }); },
+        JsonValue::Integer(number) => { headers.append(Header { name: name, value: strings.fromInt(number) }); },
+        JsonValue::Float(number) => { headers.append(Header { name: name, value: `${number}` }); },
+        JsonValue::Array(values) => {
+            for item in values {
+                match item {
+                    JsonValue::String(text) => { headers.append(Header { name: name, value: text }); },
+                    JsonValue::Integer(number) => { headers.append(Header { name: name, value: strings.fromInt(number) }); },
+                    JsonValue::Float(number) => { headers.append(Header { name: name, value: `${number}` }); },
+                    _ => {},
+                }
+            }
+        },
+        _ => {},
+    }
+    return headers
+}
+
+func originalHeaders(value: any) -> [Header] {
+    let field = originalField(value, "headers")
+    if field == null { return []; }
+    mut headers: [Header] = []
+    match field ?? JsonValue::Null {
+        JsonValue::Object(fields) => {
+            for item in fields {
+                for header in jsonHeaderValues(item.key, item.value) { headers.append(header); }
+            }
+        },
+        JsonValue::Array(values) => {
+            for item in values {
+                match item {
+                    JsonValue::Object(_) => {
+                        let name = json.objectGetString(item, "name")
+                        let value = json.objectGetString(item, "value")
+                        if name != "" { headers.append(Header { name: name, value: value }); }
+                    },
+                    _ => {},
+                }
+            }
+        },
+        _ => {},
+    }
+    return headers
+}
+
+func originalDetail(value: any, error: FrameworkError) -> string {
+    let stack = originalString(value, "stack")
+    if stack != null && (stack ?? "") != "" { return stack ?? ""; }
+    if value == null { return error.message; }
+    try {
+        let text = value as string
+        if text != "" { return text; }
+        return error.message
+    } catch (_error) {}
+    try {
+        let flag = value as bool
+        if flag { return "true"; }
+        return error.message
+    } catch (_error) {}
+    try {
+        let number = value as int
+        if number != 0 { return strings.fromInt(number); }
+        return error.message
+    } catch (_error) {}
+    try {
+        let number = value as float
+        if number != 0.0 && number == number { return `${number}`; }
+        return error.message
+    } catch (_error) {}
+    return "[object Object]"
+}
+
+export func failure(error: FrameworkError, context: Context, application: Application) -> Response { let staged = context.state.readResponseStatus()
+    mut errorCode = 0
     match context.errorCause {
-        ErrorCause::Original(_reason) => {},
-        _ => { if errorStatus(error.status) { status = error.status; } },
+        ErrorCause::Original(reason) => { errorCode = originalStatus(reason); },
+        ErrorCause::Response(metadata) => {
+            if errorStatus(error.status) { errorCode = error.status; }
+            else {
+                let code = metadata.statusCode ?? 0
+                if errorStatus(code) { errorCode = code; }
+            }
+        },
+        _ => { if errorStatus(error.status) { errorCode = error.status; } },
+    }
+    mut status = 500
+    if errorStatus(errorCode) { status = errorCode; }
+    else if errorStatus(staged) { status = staged; }
+    mut errorHeaders: [Header] = []
+    match context.errorCause {
+        ErrorCause::Response(metadata) => {
+            if errorStatus(errorCode) { errorHeaders = metadata.headers; }
+        },
+        ErrorCause::Original(reason) => {
+            if errorStatus(errorCode) { errorHeaders = originalHeaders(reason); }
+        },
+        _ => {},
     }
     mut environment = application.setting("env") ?? ""
     if environment == "" { environment = env.get("NODE_ENV"); }
     mut message = statusMessage(status)
     if message == strings.fromInt(status) { message = "undefined"; }
-    if environment != "production" && error.message != "" { message = error.message; }
-    return render(status, message, context, error.status == 416 && error.message == "Range Not Satisfiable")
+    if environment != "production" {
+        mut detail = error.message
+        match context.errorCause {
+            ErrorCause::Response(metadata) => {
+                let stack = metadata.stack ?? ""
+                if stack != "" { detail = stack; }
+            },
+            ErrorCause::Original(reason) => { detail = originalDetail(reason, error); },
+            _ => {},
+        }
+        if detail != "" { message = detail; }
+    }
+    return render(status, message, context, status == 416 && error.message == "Range Not Satisfiable", errorHeaders)
 }

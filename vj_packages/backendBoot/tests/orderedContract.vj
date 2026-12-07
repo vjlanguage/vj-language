@@ -31,10 +31,10 @@ func pathIs(route: RouteInfo, expected: string) -> bool {
     }
 }
 async func exact(_context: Context, _next: Next) -> Outcome {
-    return Outcome::Respond(Response { status: 200, body: "exact", headers: [], filePath: "", removeFileAfterOpen: false })
+    return Outcome::Respond(Response { bodyBytes: null, status: 200, body: "exact", headers: [], filePath: "", removeFileAfterOpen: false })
 }
 async func parameters(context: Context, _next: Next) -> Outcome {
-    return Outcome::Respond(Response { status: 200, body: `${boot.parameter(context.parameters, "id")}|${boot.parameter(context.parameters, "tenant")}`, headers: [], filePath: "", removeFileAfterOpen: false })
+    return Outcome::Respond(Response { bodyBytes: null, status: 200, body: `${boot.parameter(context.parameters, "id")}|${boot.parameter(context.parameters, "tenant")}`, headers: [], filePath: "", removeFileAfterOpen: false })
 }
 async func localFailure(context: Context, next: Next) -> Outcome {
     return await next(Action::Fail(FrameworkError { status: 503, message: "local" }, context))
@@ -43,7 +43,7 @@ async func localRecovery(_error: FrameworkError, context: Context, next: Next) -
     return await next(Action::Continue(context))
 }
 async func unexpected(_context: Context, _next: Next) -> Outcome {
-    return Outcome::Respond(Response { status: 500, body: "unexpected", headers: [], filePath: "", removeFileAfterOpen: false })
+    return Outcome::Respond(Response { bodyBytes: null, status: 500, body: "unexpected", headers: [], filePath: "", removeFileAfterOpen: false })
 }
 async func main() -> int {
     let app = application()

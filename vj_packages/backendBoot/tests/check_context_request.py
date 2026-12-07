@@ -40,6 +40,9 @@ CASES = [
         "Content-Type": "application/json", "Accept": "application/json",
         "X-Requested-With": "XMLHttpRequest", "X-Probe": "header value"
     }, '{"active":true}'),
+    ("range default preserves overlapping intervals", "GET", "/", {
+        **FORWARDED, "Range": "bytes=0-5,4-9"
+    }, None),
     ("child inherits a custom trust callback and uses its own parser", "GET", "/custom/child/?tag=x&tag=y", {
         **FORWARDED, "X-Forwarded-For": "203.0.113.7, 198.51.100.8"
     }, None),

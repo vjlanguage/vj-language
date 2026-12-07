@@ -306,6 +306,23 @@ app.use('/reject-primitive-error', initial)
   .use('/reject-primitive-error', (err, req, res, next) => rejectPrimitive(false))
   .use('/reject-primitive-error', (err, req, res, next) => reportPrimitive(err, req, res, 'false'));
 
+const metadataError = (status, statusCode, headerValue, stack) => Object.assign(new Error('typed error message'), {
+  status, statusCode, headers: { 'X-Error-Metadata': headerValue }, stack,
+});
+app.get('/error-object-status-priority', () => {
+  throw metadataError(409, 422, 'primary', 'typed error stack: primary');
+});
+app.get('/error-object-status-code', () => {
+  throw metadataError(0, 422, 'fallback', 'typed error stack: fallback');
+});
+app.get('/error-object-string-status', () => {
+  throw metadataError('invalid', 422, 'string-status', 'typed error stack: string status');
+});
+app.get('/error-object-invalid-status', (req, res) => {
+  res.status(418);
+  throw metadataError(200, 302, 'must-not-leak', 'typed error stack: invalid status');
+});
+
 const cases = [
   ['normal synchronous throw', 'GET', '/sync', 418, 'plain', ['sync error']],
   ['typed rejection forwarded', 'GET', '/typed', 429, 'retry later', ['forward', 'typed']],
@@ -334,6 +351,14 @@ const cases = [
   ...Array.from(primitives.keys(), kind => [`primitive Task rejection (${kind})`, 'GET', `/reject-primitive/${kind}`, 409,
     kind === 'text' ? 'null' : 'Rejected promise', ['primitive error']]),
   ['falsy rejection replaces error in error middleware', 'GET', '/reject-primitive-error', 409, 'Rejected promise', ['primitive error']],
+  ['error status takes precedence over statusCode and carries headers and stack', 'GET', '/error-object-status-priority', 409,
+    '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Error</title>\n</head>\n<body>\n<pre>typed error stack: primary</pre>\n</body>\n</html>\n', [], null, 'primary'],
+  ['error statusCode supplies the response status', 'GET', '/error-object-status-code', 422,
+    '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Error</title>\n</head>\n<body>\n<pre>typed error stack: fallback</pre>\n</body>\n</html>\n', [], null, 'fallback'],
+  ['wrong-typed status does not hide numeric statusCode', 'GET', '/error-object-string-status', 422,
+    '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Error</title>\n</head>\n<body>\n<pre>typed error stack: string status</pre>\n</body>\n</html>\n', [], null, 'string-status'],
+  ['invalid error status uses staged status and omits error headers', 'GET', '/error-object-invalid-status', 418,
+    '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Error</title>\n</head>\n<body>\n<pre>typed error stack: invalid status</pre>\n</body>\n</html>\n', []],
   ['following healthy request', 'GET', '/health', 200, 'ok', []],
 ];
 
@@ -343,7 +368,11 @@ function request(server, method, pathname) {
       let body = '';
       res.setEncoding('utf8');
       res.on('data', chunk => { body += chunk; });
-      res.on('end', () => resolve({ status: res.statusCode, body, allow: res.headers.allow ?? null }));
+      res.on('end', () => {
+        const result = { status: res.statusCode, body, allow: res.headers.allow ?? null };
+        if (res.headers['x-error-metadata'] !== undefined) result.errorMetadata = res.headers['x-error-metadata'];
+        resolve(result);
+      });
     });
     req.on('error', reject);
     req.setTimeout(3000, () => req.destroy(new Error(`timed out: ${method} ${pathname}`)));
@@ -356,9 +385,11 @@ async function main() {
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   try {
     const observations = [];
-    for (const [name, method, pathname, status, body, events, allow = null] of cases) {
+    for (const [name, method, pathname, status, body, events, allow = null, errorMetadata = null] of cases) {
       const actual = await request(server, method, pathname);
-      assert.deepEqual(actual, { status, body, allow }, name);
+      const expected = { status, body, allow };
+      if (errorMetadata !== null) expected.errorMetadata = errorMetadata;
+      assert.deepEqual(actual, expected, name);
       const deadline = performance.now() + 3000;
       while (allow !== null && effects.get(pathname).length < events.length && performance.now() < deadline) await delay(2);
       assert.deepEqual(effects.get(pathname), events, name);

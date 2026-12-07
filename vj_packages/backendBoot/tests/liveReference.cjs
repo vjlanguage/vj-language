@@ -7,6 +7,15 @@ const load = createRequire(path.resolve(process.argv[2], 'package.json'));
 const express = load('express');
 assert.equal(load('express/package.json').version, '5.3.0');
 const app = express();
+function invalidTrailerResponse(res) {
+  res.removeHeader('Trailer');
+  res.removeHeader('Content-Length');
+  res.removeHeader('Transfer-Encoding');
+  res.statusCode = 500;
+  res.statusMessage = 'Internal Server Error';
+  res.setHeader('Content-Length', '0');
+  res.end();
+}
 const child = express();
 child.get('/chunks', async (req, res) => {
   res.status(202).set('X-Staged', 'ready');
@@ -33,12 +42,15 @@ app.get('/sent', (_req, res, next) => {
 });
 app.get('/unfinished', (_req, res) => { res.write('unfinished'); });
 app.get('/headers-only', (_req, res) => { res.set('X-Mode', 'headers-only').flushHeaders(); });
-app.get('/information', (_req, res) => {
-  res.writeEarlyHints({ link: '</app.css>; rel=preload; as=style' });
-  res.writeProcessing();
-  res.writeContinue();
-  res.writeInformation(110, { 'x-progress': '50%' });
-  res.end('done');
+app.get('/information', async (_req, res) => {
+  const completed = [];
+  await new Promise(resolve => res.writeEarlyHints(
+    { link: '</app.css>; rel=preload; as=style' }, () => { completed.push('103'); resolve(); }));
+  await new Promise(resolve => res.writeProcessing(() => { completed.push('102'); resolve(); }));
+  await new Promise(resolve => res.writeContinue(() => { completed.push('100'); resolve(); }));
+  await new Promise(resolve => res.writeInformation(
+    110, { 'x-progress': '50%' }, () => { completed.push('110'); resolve(); }));
+  res.end(completed.join(','));
 });
 app.get('/trailers', (_req, res) => {
   res.addTrailers({ 'X-Stale': 'before' });
@@ -64,8 +76,7 @@ app.get('/trailers-no-content', (_req, res) => {
   try {
     res.writeHead(204, { Trailer: 'X-Trailer' });
   } catch (_error) {
-    res.removeHeader('Trailer');
-    res.status(500).send('invalid trailer framing');
+    invalidTrailerResponse(res);
     return;
   }
   res.end();
@@ -74,19 +85,21 @@ app.get('/trailers-head', (_req, res) => {
   try {
     res.writeHead(200, { Trailer: 'X-Trailer' });
   } catch (_error) {
-    res.removeHeader('Trailer');
-    res.status(500).send('invalid trailer framing');
+    invalidTrailerResponse(res);
     return;
   }
+  res.end('body');
+});
+app.get('/trailers-head-chunked', (_req, res) => {
+  res.writeHead(200, { Trailer: 'X-Trailer', 'Transfer-Encoding': 'chunked' });
+  res.addTrailers({ 'X-Trailer': 'head' });
   res.end('body');
 });
 app.get('/trailers-declared-fixed', (_req, res) => {
   try {
     res.writeHead(200, { Trailer: 'X-Trailer', 'Content-Length': '4' });
   } catch (_error) {
-    res.removeHeader('Trailer');
-    res.removeHeader('Content-Length');
-    res.status(500).send('invalid trailer framing');
+    invalidTrailerResponse(res);
     return;
   }
   res.addTrailers({ 'X-Trailer': 'declared' });
@@ -112,6 +125,7 @@ app.get('/fixed', (_req, res) => {
 });
 app.get('/failed', () => { throw Object.assign(new Error('early'), { status: 422 }); });
 app.post('/binary', express.raw(), (req, res) => { res.set('Content-Length', '1').send(req.body); });
+app.post('/binary-send', express.raw(), (req, res) => res.send(req.body));
 app.post('/binary-chunk', express.raw(), (req, res) => {
   res.write(req.body);
   res.end(req.body);
@@ -138,6 +152,10 @@ for (const route of ['/file', '/abort-file', '/small', '/download', '/missing'])
   });
 }
 app.get('/callbacks', (_req, res) => { res.send(callbacks); });
+app.get('/address', (_req, res) => {
+  const address = server.address();
+  res.send(`${address.address}|${address.family}|${address.port}`);
+});
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
   res.status(error.status).send(req.path === '/missing' ? 'Not Found' : error.message);
@@ -147,4 +165,8 @@ app.get('/shutdown', (_req, res) => {
   server.close();
   setTimeout(() => server.closeAllConnections(), 120).unref();
 });
-const server = app.listen(Number(process.env.VJ_ROUTE_TEST_PORT), '127.0.0.1');
+const server = app.listen(Number(process.env.VJ_ROUTE_TEST_PORT), 'localhost');
+server.on('listening', () => {
+  assert.ok(['127.0.0.1', '::1'].includes(server.address().address));
+  assert.equal(server.address().family, server.address().address.includes(':') ? 'IPv6' : 'IPv4');
+});

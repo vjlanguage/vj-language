@@ -66,8 +66,48 @@ app.all('/fresh', (req, res) => res.set('ETag', 'W/"manual"').type('txt').send('
 app.get('/headers', (req, res) => {
   res.set('X-Custom', 'old').header('X-Response-Alias', 'alias');
   const previous = res.get('x-custom');
-  res.set({ 'x-custom': 'a', 'X-Remove': 'drop' }).append('X-Custom', ['b', 'c']).removeHeader('x-remove');
+  res.set({ 'x-custom': 'a', 'X-Remove': 'drop' }).append('X-Custom', ['b', 'c'])
+    .set('X-Array', ['first', 'second']).header('X-Header-Array', ['one', 'two'])
+    .set('Set-Cookie', ['direct=one', 'direct=two']).append('Set-Cookie', ['direct=three'])
+    .removeHeader('x-remove');
   res.type('txt').send(previous + '|' + res.get('x-custom').join(', ') + '|' + res.get('x-response-alias'));
+});
+const headerValueText = value => value === undefined ? 'missing'
+  : Array.isArray(value) ? `array(${value.join(',')})` : `string(${value})`;
+app.get('/header-lookups', (req, res) => {
+  res.set('X-Lookup-Empty-Only', []);
+  const emptyOnly = headerValueText(res.get('x-lookup-empty-only'));
+  const emptyPresent = res.hasHeader('x-lookup-empty-only');
+  res.set('X-Lookup-Empty', []);
+  const emptyArray = headerValueText(res.get('x-lookup-empty'));
+  res.set('X-Lookup-Single', ['one']);
+  const singleArray = headerValueText(res.get('x-lookup-single'));
+  res.append('X-Lookup-Single', 'two');
+  const appendedArray = headerValueText(res.get('x-lookup-single'));
+  res.set('X-Lookup-Scalar', 'one');
+  const scalar = headerValueText(res.get('x-lookup-scalar'));
+  res.append('X-Lookup-Scalar', ['two']);
+  const scalarThenArray = headerValueText(res.get('x-lookup-scalar'));
+  res.append('X-Lookup-New', ['only']);
+  const newArray = headerValueText(res.get('x-lookup-new'));
+  res.append('X-Lookup-Scalar-New', 'only');
+  const newScalar = headerValueText(res.get('x-lookup-scalar-new'));
+  const missing = headerValueText(res.get('x-lookup-missing'));
+  const missingPresent = res.hasHeader('x-lookup-missing');
+  res.set('X-Lookup-Empty', []).append('X-Lookup-Empty', 'after');
+  const emptyThenAppend = headerValueText(res.get('x-lookup-empty'));
+  res.set('Set-Cookie', ['lookup=one']);
+  const cookieArray = headerValueText(res.get('set-cookie'));
+  res.append('Set-Cookie', 'lookup=two');
+  const appendedCookieArray = headerValueText(res.get('set-cookie'));
+  return res.type('txt').send([
+    `emptyOnly=${emptyOnly}`, `emptyPresent=${emptyPresent}`, `empty=${emptyArray}`,
+    `single=${singleArray}`, `appended=${appendedArray}`,
+    `scalar=${scalar}`, `scalarThenArray=${scalarThenArray}`, `newArray=${newArray}`,
+    `newScalar=${newScalar}`, `missing=${missing}`, `missingPresent=${missingPresent}`,
+    `emptyThenAppend=${emptyThenAppend}`,
+    `cookie=${cookieArray}`, `appendedCookie=${appendedCookieArray}`,
+  ].join('|'));
 });
 app.get('/links', (req, res) => res.links({ next: '/next' }).links({ page: ['/page1', '/page2'] })
   .vary('Accept').vary('accept, X-View').send('links'));
@@ -88,10 +128,14 @@ app.get('/format-default', (req, res) => res.format({ txt: () => res.send('plain
 app.get('/numeric-keys',(req,res)=>res.json(JSON.parse('{"3":"old","1":"one","2":"two","3":"three"}')));
 app.get('/invalid-code', (req, res) => res.status(99).end());
 app.get('/invalid-header', (req, res) => res.set('X-Test', 'a\nb').end());
+app.get('/content-type-array', (req, res) => res.set('Content-Type', ['text/plain']).send('unreachable'));
 app.use((error, req, res, next) => res.status(error.status || 500).type('txt').send('rejected'));
 
 const fields = ['content-type', 'content-length', 'location', 'content-disposition', 'vary', 'set-cookie',
-  'link', 'x-custom', 'x-remove', 'x-response-alias', 'x-content-type-options', 'etag'];
+  'link', 'x-custom', 'x-array', 'x-header-array', 'x-remove', 'x-response-alias', 'x-content-type-options',
+  'x-lookup-empty-only', 'x-lookup-empty', 'x-lookup-single', 'x-lookup-scalar', 'x-lookup-new', 'x-lookup-scalar-new', 'etag'];
+const wireFields = ['set-cookie', 'x-custom', 'x-array', 'x-header-array', 'x-lookup-empty-only', 'x-lookup-empty',
+  'x-lookup-single', 'x-lookup-scalar', 'x-lookup-new', 'x-lookup-scalar-new'];
 const textTag='"9-'+require('node:crypto').createHash('sha1').update('hello 雪').digest('base64').slice(0,27)+'"';
 const cases = [
   ['/numeric-keys'], ['/send-object'],
@@ -107,10 +151,10 @@ const cases = [
   ['/fresh'], ['/fresh', { 'if-none-match': '"manual"' }], ['/fresh', { 'if-none-match': 'W/"manual"' }, 'HEAD'],
   ['/fresh', { 'if-none-match': 'W/"manual"', 'cache-control': 'no-cache' }],
   ['/fresh', { 'if-none-match': 'W/"manual"' }, 'POST'],
-  ['/headers'], ['/links'], ['/vary-all'], ['/attachment'], ['/attachment-empty'], ['/attachment-unicode'], ['/cookies'], ['/clear-cookie-default'], ['/signed-cookie'],
+  ['/headers'], ['/header-lookups'], ['/links'], ['/vary-all'], ['/attachment'], ['/attachment-empty'], ['/attachment-unicode'], ['/cookies'], ['/clear-cookie-default'], ['/signed-cookie'],
   ['/format'], ['/format', { accept: 'application/json' }], ['/format', { accept: 'application/json;q=0.9, text/plain;q=0.1' }],
   ['/format', { accept: 'image/png' }], ['/format-default', { accept: 'image/png' }],
-  ['/invalid-code'], ['/invalid-header'],
+  ['/invalid-code'], ['/invalid-header'], ['/content-type-array'],
 ];
 
 function request(port, pathname, headers, method) {
@@ -118,8 +162,15 @@ function request(port, pathname, headers, method) {
     const outgoing = http.request({ host: '127.0.0.1', port, path: pathname, headers, method }, res => {
       let body = '';
       res.setEncoding('utf8').on('data', chunk => { body += chunk; });
-      res.on('end', () => resolve({ path: pathname, requestHeaders: headers, method, status: res.statusCode, body,
-        headers: Object.fromEntries(fields.map(field => [field, res.headers[field] ?? null])) }));
+      res.on('end', () => {
+        const wireHeaderValues = Object.fromEntries(wireFields.map(field => [field, []]));
+        for (let index = 0; index < res.rawHeaders.length; index += 2) {
+          const field = res.rawHeaders[index].toLowerCase();
+          if (wireHeaderValues[field]) wireHeaderValues[field].push(res.rawHeaders[index + 1]);
+        }
+        resolve({ path: pathname, requestHeaders: headers, method, status: res.statusCode, body,
+          headers: Object.fromEntries(fields.map(field => [field, res.headers[field] ?? null])), wireHeaderValues });
+      });
       res.on('error', reject);
     });
     outgoing.on('error', reject).end();

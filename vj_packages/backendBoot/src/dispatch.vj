@@ -8,7 +8,7 @@ import { RouteLookup } from "./types"
 import matcher from "./matcher"
 import finalHandler from "./finalHandler"
 import { response as responseView } from "./response"
-import { Action, Application, Context, DispatchMode, DispatchNext, DispatchView, ErrorCause, FrameworkError, Handler, Layer, Middleware, Next, Outcome, ParameterHandler, ParameterLookup, ParameterValue, PathMatch, PathParameter, RouteState, RouterState } from "./types"
+import { Action, Application, Context, DispatchMode, DispatchNext, DispatchView, ErrorCause, ErrorResponseMetadata, FrameworkError, Handler, Layer, Middleware, Next, Outcome, ParameterHandler, ParameterLookup, ParameterValue, PathMatch, PathParameter, RouteState, RouterState } from "./types"
 
 enum ParameterDecision { Continue, SkipRoute, ExitRouter, Fail(FrameworkError, ErrorCause) }
 struct ParameterMemo { name: string, matched: ParameterValue, value: ParameterLookup, decision: ParameterDecision }
@@ -59,8 +59,7 @@ struct ParameterPass {
     finish: DispatchNext,
 }
 
-func response(status: int, body: string, headers: [Header]) -> Response {
-    return Response { status: status, body: body, headers: headers, filePath: "", removeFileAfterOpen: false }
+func response(status: int, body: string, headers: [Header]) -> Response { return Response { bodyBytes: null, status: status, body: body, headers: headers, filePath: "", removeFileAfterOpen: false }
 }
 func stagedResponse(value: Response, state: RequestState) -> Response {
     mut headers: [Header] = []
@@ -72,7 +71,7 @@ func stagedResponse(value: Response, state: RequestState) -> Response {
         if !replaced { headers.append(candidate); }
     }
     for selected in value.headers { headers.append(selected); }
-    return Response { status: value.status, headers: headers, body: value.body,
+    return Response { status: value.status, headers: headers, body: value.body, bodyBytes: value.bodyBytes,
         filePath: value.filePath, removeFileAfterOpen: value.removeFileAfterOpen }
 }
 func requestPath(request: Request, path: string) -> Request {
@@ -99,6 +98,9 @@ func updatedParameters(context: Context, parameters: [PathParameter]) -> Context
 func withCause(context: Context, cause: ErrorCause) -> Context {
     return Context { request: context.request, baseUrl: context.baseUrl, originalUrl: context.originalUrl,
         parameters: context.parameters, application: context.application, errorCause: cause, state: context.state }
+}
+export func withErrorResponseMetadata(context: Context, metadata: ErrorResponseMetadata) -> Context {
+    return withCause(context, ErrorCause::Response(metadata))
 }
 func layerCursor(context: Context, outer: DispatchNext) -> Cursor {
     mut index = 0
@@ -149,8 +151,7 @@ func advertised(route: RouteState, previous: [string]) -> [string] {
     }
     return methods
 }
-func optionsResponse(methods: [string], status: int) -> Response {
-    mut sorted = methods
+func optionsResponse(methods: [string], status: int) -> Response { mut sorted = methods
     mut i = 0
     while i < sorted.length {
         mut j = i + 1
@@ -185,6 +186,10 @@ func userAction(action: Action, mode: DispatchMode, incoming: Context) -> Action
     match action {
         Action::Fail(error, context) => {
             mut cause = ErrorCause::Explicit
+            match context.errorCause {
+                ErrorCause::Response(_) => { cause = context.errorCause; },
+                _ => {},
+            }
             match mode {
                 DispatchMode::Error(previous) => {
                     if previous.status == error.status && previous.message == error.message { cause = incoming.errorCause; }
@@ -665,6 +670,7 @@ func requestContext(router: RouterState, request: Request, handle: ResponseHandl
     mut body = Body::Unparsed
     mut locals = JsonValue::Object([])
     mut responseHeaders: [Header] = []
+    mut responseHeaderArrays: [string] = []
     if router.isApplication && router.application.enabled("x-powered-by") {
         responseHeaders.append(Header { name: "X-Powered-By", value: "Express" })
     }
@@ -678,6 +684,8 @@ func requestContext(router: RouterState, request: Request, handle: ResponseHandl
         readLocals: () => locals, writeLocals: (value: JsonValue) => { locals = value },
         readResponseHeaders: () => responseHeaders,
         writeResponseHeaders: (value: [Header]) => { responseHeaders = value },
+        readResponseHeaderArrays: () => responseHeaderArrays,
+        writeResponseHeaderArrays: (value: [string]) => { responseHeaderArrays = value },
         readResponseStatus: () => responseStatus,
         writeResponseStatus: (value: int) => { responseStatus = value },
     }
@@ -691,27 +699,19 @@ async func dispatchRequest(router: RouterState, context: Context) -> Outcome {
         update: (_context: Context) => {}, view: view }
     return await dispatch(router, context, outer)
 }
-func materialize(result: Outcome, state: RequestState) -> Response {
-    match result {
+func materialize(result: Outcome, state: RequestState, application: Application) -> Response { match result {
         Outcome::Respond(value) => { return stagedResponse(value, state); },
         Outcome::Fallthrough(_context) => { return stagedResponse(response(404, "not found", []), state); },
         Outcome::Failed(error, failed) => {
-            match failed.errorCause {
-                ErrorCause::Original(_reason) => {
-                    return response(500, "{\"error\":\"internal_error\"}", [Header { name: "content-type", value: "application/json" }])
-                },
-                _ => {},
-            }
             if error.message == "continuation_already_called" {
                 return response(500, "{\"error\":\"continuation_already_called\"}", [Header { name: "content-type", value: "application/json" }])
             }
-            return stagedResponse(response(error.status, error.message, []), state)
+            return finalHandler.failure(error, failed, application)
         },
     }
 }
-export async func handle(router: RouterState, request: Request) -> Response {
-    let context = requestContext(router, request, null)
-    return materialize(await dispatchRequest(router, context), context.state)
+export async func handle(router: RouterState, request: Request) -> Response { let context = requestContext(router, request, null)
+    return materialize(await dispatchRequest(router, context), context.state, router.application)
 }
 async func handleLive(router: RouterState, request: Request, handle: ResponseHandle) -> void {
     let context = requestContext(router, request, handle)

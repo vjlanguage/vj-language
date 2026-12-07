@@ -12,14 +12,14 @@ import subprocess
 import time
 
 
-def open_exchange(port, path):
-    conn = socket.create_connection(("127.0.0.1", port), timeout=3)
-    conn.sendall(f"GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".encode())
+def open_exchange(port, path, method="GET"):
+    conn = socket.create_connection(("localhost", port), timeout=3)
+    conn.sendall(f"{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".encode())
     return conn
 
 
-def raw_exchange(port, path):
-    with open_exchange(port, path) as conn:
+def raw_exchange(port, path, method="GET"):
+    with open_exchange(port, path, method) as conn:
         received = bytearray()
         while block := conn.recv(4096):
             received.extend(block)
@@ -63,7 +63,7 @@ def request(port, path, payload=None, slow=False, method=None, headers=None):
     fields = dict(headers or {})
     if payload is not None:
         fields["Content-Type"] = "application/octet-stream"
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
+    conn = http.client.HTTPConnection("localhost", port, timeout=4)
     try:
         conn.request(method or ("GET" if payload is None else "POST"), path, payload, fields)
         response = conn.getresponse()
@@ -80,6 +80,11 @@ def request(port, path, payload=None, slow=False, method=None, headers=None):
 
 
 def check(port, small, file_data, raw_wire_hex=None):
+    address_status, _, address_body = request(port, "/address")
+    assert address_status == 200
+    address, family, bound_port = address_body.decode().split("|")
+    assert (address in {"::1", "127.0.0.1"} and
+            family == ("IPv6" if ":" in address else "IPv4") and int(bound_port) == port), address_body
     status, headers, body = request(port, "/mounted/chunks")
     assert (status, headers.get("x-mode"), headers.get("x-staged"), headers.get("transfer-encoding"), body) == (
         201, "chunks", "ready", "chunked", b"firstsecondlast")
@@ -88,9 +93,10 @@ def check(port, small, file_data, raw_wire_hex=None):
         head = until(conn, b"\r\n\r\n").lower()
         assert b"x-mode: headers-only\r\n" in head
     with open_exchange(port, "/information") as conn:
-        information = until(conn, b"done")
+        information = until(conn, b"103,102,100,110")
     statuses = [int(value) for value in re.findall(rb"HTTP/1\.1 (\d{3}) ", information)]
     assert statuses == [103, 102, 100, 110, 200], information
+    assert information.endswith(b"103,102,100,110"), information
     assert b"link: </app.css>; rel=preload; as=style\r\n" in information.lower(), information
     assert b"x-progress: 50%\r\n" in information.lower(), information
     trailers = raw_exchange(port, "/trailers")
@@ -98,6 +104,7 @@ def check(port, small, file_data, raw_wire_hex=None):
         raw_wire_hex["/trailers"] = trailers.hex()
     trailer_head, separator, trailer_body = trailers.partition(b"\r\n\r\n")
     assert separator and b"transfer-encoding: chunked" in trailer_head.lower(), trailers
+    assert trailer_head.lower().splitlines().count(b"connection: close") == 1, trailers
     trailer_payload, trailer_fields = parse_chunked_body(trailer_body)
     assert trailer_payload == b"firstlast", trailers
     assert trailer_fields == [b"X-Checksum: done", b"X-Repeat: one", b"X-Repeat: two"], trailers
@@ -113,7 +120,7 @@ def check(port, small, file_data, raw_wire_hex=None):
     if raw_wire_hex is not None:
         raw_wire_hex["/trailers-declared-direct"] = declared_trailers.hex()
     declared_head, separator, declared_body = declared_trailers.partition(b"\r\n\r\n")
-    assert separator and b"trailer: X-Trailer\r\n" in declared_head, declared_trailers
+    assert separator and re.search(rb"(?im)^Trailer: X-Trailer\r?$", declared_head), declared_trailers
     assert b"transfer-encoding: chunked" in declared_head.lower(), declared_trailers
     declared_payload, declared_fields = parse_chunked_body(declared_body)
     assert declared_payload == b"body" and declared_fields == [b"X-Trailer: declared"], declared_trailers
@@ -126,11 +133,19 @@ def check(port, small, file_data, raw_wire_hex=None):
     reset_payload, reset_fields = parse_chunked_body(reset_body)
     assert reset_payload == b"body" and reset_fields == [b"X-Trailer: reset"], reset_trailers
     no_content_status, _, no_content_body = request(port, "/trailers-no-content")
-    assert (no_content_status, no_content_body) == (500, b"invalid trailer framing")
+    assert (no_content_status, no_content_body) == (500, b"")
     head_status, _, head_body = request(port, "/trailers-head", method="HEAD")
     assert (head_status, head_body) == (500, b"")
+    chunked_head = raw_exchange(port, "/trailers-head-chunked", method="HEAD")
+    if raw_wire_hex is not None:
+        raw_wire_hex["/trailers-head-chunked"] = chunked_head.hex()
+    chunked_head_headers, separator, chunked_head_body = chunked_head.partition(b"\r\n\r\n")
+    assert separator and chunked_head_headers.startswith(b"HTTP/1.1 200 "), chunked_head
+    assert b"trailer: x-trailer\r\n" in chunked_head_headers.lower(), chunked_head
+    assert b"transfer-encoding: chunked\r\n" in chunked_head_headers.lower(), chunked_head
+    assert chunked_head_body == b"", chunked_head
     framing_status, _, framing_body = request(port, "/trailers-declared-fixed")
-    assert (framing_status, framing_body) == (500, b"invalid trailer framing")
+    assert (framing_status, framing_body) == (500, b"")
     fixed_trailers = raw_exchange(port, "/trailers-content-length")
     if raw_wire_hex is not None:
         raw_wire_hex["/trailers-content-length"] = fixed_trailers.hex()
@@ -144,7 +159,7 @@ def check(port, small, file_data, raw_wire_hex=None):
     with open_exchange(port, "/early-hints-uppercase-link") as conn:
         uppercase_link = until(conn, b"done")
     assert [int(value) for value in re.findall(rb"HTTP/1\.1 (\d{3}) ", uppercase_link)] == [200], uppercase_link
-    expect = socket.create_connection(("127.0.0.1", port), timeout=3)
+    expect = socket.create_connection(("localhost", port), timeout=3)
     try:
         payload = b"\x00\xffVJ"
         expect.sendall(("POST /binary HTTP/1.1\r\nHost: localhost\r\n" +
@@ -159,9 +174,15 @@ def check(port, small, file_data, raw_wire_hex=None):
         assert completed.startswith(b"HTTP/1.1 200 OK\r\n") and payload in completed, completed
     finally:
         expect.close()
-    status, headers, body = request(port, "/fixed")
-    assert (status, headers.get("content-length"), headers.get("transfer-encoding"), body) == (
-        200, "10", None, b"firstlast!")
+    fixed = raw_exchange(port, "/fixed")
+    if raw_wire_hex is not None:
+        raw_wire_hex["/fixed"] = fixed.hex()
+    fixed_head, separator, fixed_body = fixed.partition(b"\r\n\r\n")
+    assert separator and fixed_head.startswith(b"HTTP/1.1 200 OK\r\n"), fixed
+    assert fixed_head.lower().splitlines().count(b"connection: close") == 1, fixed
+    assert b"content-length: 10" in fixed_head.lower().splitlines(), fixed
+    assert b"transfer-encoding:" not in fixed_head.lower(), fixed
+    assert fixed_body == b"firstlast!", fixed
     status, _, body = request(port, "/sent")
     assert (status, body) == (200, b"already sent")
     assert request(port, "/failed")[::2] == (422, b"early")
@@ -185,6 +206,10 @@ def check(port, small, file_data, raw_wire_hex=None):
 
     binary = b"\x00\xff\x80\xfe\x00VJ"
     status, headers, body = request(port, "/binary", binary)
+    assert (status, headers.get("content-type"), headers.get("content-length"), body) == (
+        200, "application/octet-stream", str(len(binary)), binary)
+    assert headers.get("etag"), headers
+    status, headers, body = request(port, "/binary-send", binary)
     assert (status, headers.get("content-type"), headers.get("content-length"), body) == (
         200, "application/octet-stream", str(len(binary)), binary)
     assert headers.get("etag"), headers
@@ -216,7 +241,8 @@ def check(port, small, file_data, raw_wire_hex=None):
         except ConnectionResetError:
             trailing = b""
         assert not trailing, trailing
-    return {"binaryEtag": binary_etag, "callbacks": [line.decode() for line in lines],
+    return {"address": address, "family": family, "addressPortMatchesListener": True,
+            "binaryEtag": binary_etag, "callbacks": [line.decode() for line in lines],
             "drainedUnfinished": True, "informationalStatuses": statuses,
             "earlyHintsWithoutLink": False, "earlyHintsUppercaseLink": False,
             "expectContinue": True, "responseTrailers": True}
@@ -231,7 +257,7 @@ def listener(command, environment, log):
     with log.open("w") as stream:
         process = subprocess.Popen(command, env=environment, stdout=stream, stderr=stream)
         try:
-            deadline = time.monotonic() + 12
+            deadline = time.monotonic() + 120
             while True:
                 try:
                     ready = request(port, "/callbacks")
@@ -295,13 +321,13 @@ def main():
             entry = root / "liveService.vjp"
             with (root / "build.log").open("w") as out:
                 subprocess.run([runtime, "build", "--no-env", str(source), "-o", str(entry)],
-                               env=env, stdout=out, stderr=subprocess.STDOUT, check=True, timeout=60)
+                               env=env, stdout=out, stderr=subprocess.STDOUT, check=True, timeout=120)
             command = [runtime, "run", "--no-env", str(entry)]
         else:
             entry = source
             command = [runtime, "run", "--no-env", str(entry)]
         with listener(command, env, root / "backendBoot.log") as port:
-            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+            connection = http.client.HTTPConnection("localhost", port, timeout=3)
             try:
                 connection.request("GET", "/invalid-length")
                 rejected = connection.getresponse()

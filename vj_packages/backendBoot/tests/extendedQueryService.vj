@@ -8,7 +8,7 @@ import { JsonField, JsonValue } from "std.jsonValue"
 import { ServerConfig } from "std.http"
 
 func reply(value: JsonValue) -> Outcome {
-    return Outcome::Respond(Response {
+    return Outcome::Respond(Response { bodyBytes: null,
         status: 200, headers: [], body: json.stringifyValue(value), filePath: "", removeFileAfterOpen: false,
     })
 }

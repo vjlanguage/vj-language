@@ -17,7 +17,8 @@ def request(port, method, path):
         connection.request(method, path)
         response = connection.getresponse()
         return {"status": response.status, "body": response.read().decode(),
-                "contentType": response.getheader("content-type"), "allow": response.getheader("allow")}
+                "contentType": response.getheader("content-type"), "allow": response.getheader("allow"),
+                "errorMetadata": response.getheader("x-error-metadata")}
     finally:
         connection.close()
 
@@ -59,7 +60,17 @@ def main():
          "path": "/duplicate-error", "status": 500, "body": error_page("continuation_already_called"),
          "contentType": "text/html; charset=utf-8", "events": ["admitted once"], "writes": 1},
     ]
-    cases = extra_cases[:2] + oracle["cases"] + extra_cases[2:]
+    metadata_cases = [
+        {"name": "valid status takes precedence over statusCode and carries error headers and stack", "method": "GET",
+         "path": "/error-metadata-priority", "status": 409,
+         "body": error_page("typed error stack: primary"), "contentType": "text/html; charset=utf-8",
+         "errorMetadata": "primary", "events": [], "writes": 0},
+        {"name": "statusCode supplies the final response status", "method": "GET",
+         "path": "/error-metadata-status-code", "status": 422,
+         "body": error_page("typed error stack: fallback"), "contentType": "text/html; charset=utf-8",
+         "errorMetadata": "fallback", "events": [], "writes": 0},
+    ]
+    cases = extra_cases[:2] + metadata_cases + oracle["cases"] + extra_cases[2:]
     record = {"runtime": str(runtime), "source": str(source), "program": args.program,
               "oracle": oracle["versions"], "cases": [], "mismatches": [], "passed": False}
     try:
@@ -125,7 +136,7 @@ def main():
         raise
     finally:
         (args.evidence / "results.json").write_text(json.dumps(record, indent=2) + "\n")
-    print(f"{len(oracle['cases'])} Express and {len(extra_cases)} VJ error cases passed over TCP with exact SQLite effects")
+    print(f"{len(oracle['cases'])} Express and {len(extra_cases) + len(metadata_cases)} VJ error cases passed over TCP with exact SQLite effects")
 
 
 if __name__ == "__main__":

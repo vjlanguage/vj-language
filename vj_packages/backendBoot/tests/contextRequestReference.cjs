@@ -42,6 +42,10 @@ function probe(req, res) {
         acceptedEncodings: req.acceptsEncodings(),
         acceptLanguageSingle: req.acceptsLanguages('en') || null,
         acceptedLanguages: req.acceptsLanguages(),
+        rangeDefault: (() => {
+            const ranges = req.range(100);
+            return Array.isArray(ranges) ? [ranges.type, ranges.map(({start, end}) => [start, end])] : (ranges ?? null);
+        })(),
         header: req.get('X-Probe') ?? null,
         rawHeaders: req.rawHeaders,
         headersDistinct: req.headersDistinct,

@@ -11,7 +11,7 @@ import strings from "std.string"
 import requests from "./request"
 import views from "./views"
 import { charset, mimeType } from "./mime"
-import { Application, Body, Context, EtagEncoding, EtagLookup, FrameworkError, HeaderValues, Outcome, ParameterLookup, PathParameter, QueryParserLookup, RouteLookup, TrustProxyLookup } from "./types"
+import { Application, Body, Context, EtagEncoding, EtagLookup, FrameworkError, HeaderValues, Outcome, ParameterLookup, PathParameter, QueryParserLookup, ResponseHeaderValue, RouteLookup, TrustProxyLookup } from "./types"
 import { Request } from "std.http"
 import transforms from "./jsonTransform"
 import jsonNormalize from "./jsonNormalize"
@@ -25,6 +25,8 @@ import form from "./form"
 export struct ResponseDraft {
     context: Context,
 }
+
+export { ResponseHeaderValue } from "./types"
 export struct Link { relation: string, target: string }
 export enum SameSite { Unspecified, Strict, Lax, None }
 export enum CookiePriority { Unspecified, Low, Medium, High }
@@ -164,7 +166,7 @@ func finishLive(handle: ResponseHandle, status: int, headers: [Header], body: By
 }
 
 func result(draft: ResponseDraft, body: string) -> Outcome {
-    let raw = Response {
+    let raw = Response { bodyBytes: null,
         status: draft.statusCode(), headers: draft.context.state.readResponseHeaders(), body: body,
         filePath: "", removeFileAfterOpen: false,
     }
@@ -173,14 +175,24 @@ func result(draft: ResponseDraft, body: string) -> Outcome {
     return Outcome::Respond(raw)
 }
 
+func resultBytes(draft: ResponseDraft, body: Bytes) -> Outcome {
+    let raw = Response {
+        status: draft.statusCode(), headers: draft.context.state.readResponseHeaders(), body: "",
+        bodyBytes: body, filePath: "", removeFileAfterOpen: false,
+    }
+    let handle = draft.context.state.responseHandle
+    if handle != null { finishLive(handle, raw.status, raw.headers, body); }
+    return Outcome::Respond(raw)
+}
+
 func prepareSend(draft: ResponseDraft, body: Bytes, digest: func() -> string) -> ResponseDraft {
     checkHeaders(draft)
     let live = draft.context.state.responseHandle != null
     if live {
-        if draft.get("Transfer-Encoding") != null { let _ = draft.remove("Content-Length"); }
+        if draft.hasHeader("Transfer-Encoding") { let _ = draft.remove("Content-Length"); }
         else { let _ = draft.set("Content-Length", strings.fromInt(bytes.len(body))); }
     }
-    if draft.get("ETag") == null {
+    if !draft.hasHeader("ETag") {
         match draft.context.application.findEtag() {
             EtagLookup::Custom(generator) => {
                 let tag = generator(body) ?? ""
@@ -200,7 +212,7 @@ func prepareSend(draft: ResponseDraft, body: Bytes, digest: func() -> string) ->
             },
         }
     }
-    let raw = Response {
+    let raw = Response { bodyBytes: null,
         status: draft.statusCode(), headers: draft.context.state.readResponseHeaders(), body: "",
         filePath: "", removeFileAfterOpen: false,
     }
@@ -348,39 +360,71 @@ impl ResponseDraft {
         return values
     }
 
-    func get(name: string) -> string? {
+    func get(name: string) -> ResponseHeaderValue {
+        let values = self.getAll(name)
+        let key = strings.toLower(name)
+        mut arrayValue = values.length > 1
+        for arrayName in self.context.state.readResponseHeaderArrays() {
+            if arrayName == key { arrayValue = true; }
+        }
+        if arrayValue { return ResponseHeaderValue::ArrayValue(values); }
+        if values.length == 0 { return ResponseHeaderValue::Missing; }
+        return ResponseHeaderValue::StringValue(values[0])
+    }
+
+    func hasHeader(name: string) -> bool {
+        let key = strings.toLower(name)
+        for field in self.context.state.readResponseHeaders() {
+            if strings.toLower(field.name) == key { return true; }
+        }
+        for arrayName in self.context.state.readResponseHeaderArrays() {
+            if arrayName == key { return true; }
+        }
+        return false
+    }
+
+    func getString(name: string) -> string? {
         let values = self.getAll(name)
         if values.length == 0 { return null; }
         return strings.concatParts(interleave(values, ", "))
     }
 
     func remove(name: string) -> ResponseDraft {
-        return self.setAll(name, [])
+        return self.setAll(name, [], false)
     }
 
-    func setAll(name: string, values: [string]) -> ResponseDraft {
+    func setAll(name: string, values: [string], arrayValue: bool) -> ResponseDraft {
         checkHeaders(self)
         let key = strings.toLower(name)
         let live = self.context.state.responseHandle != null
         mut fields: [Header] = []
+        mut arrayNames: [string] = []
         for field in self.context.state.readResponseHeaders() {
             if strings.toLower(field.name) != key { fields.append(field); }
         }
+        for arrayName in self.context.state.readResponseHeaderArrays() {
+            if arrayName != key { arrayNames.append(arrayName); }
+        }
+        if arrayValue { arrayNames.append(key); }
         if key == "content-type" && values.length > 1 { throw "Content-Type must be a single value"; }
-        if key == "set-cookie" {
+        if key == "set-cookie" || values.length > 1 {
             for value in values { fields.append(header(name, value, live)); }
         } else if values.length > 0 {
-            let joined = strings.concatParts(interleave(values, ", "))
-            mut normalized = joined
-            if key == "content-type" { normalized = withDefaultCharset(joined); }
+            mut normalized = values[0]
+            if key == "content-type" { normalized = withDefaultCharset(normalized); }
             fields.append(header(name, normalized, live))
         }
         self.context.state.writeResponseHeaders(fields)
+        self.context.state.writeResponseHeaderArrays(arrayNames)
         return self
     }
 
     func set(name: string, value: string) -> ResponseDraft {
-        return self.setAll(name, [value])
+        return self.setAll(name, [value], false)
+    }
+    func set(name: string, values: [string]) -> ResponseDraft {
+        if strings.toLower(name) == "content-type" { throw "Content-Type cannot be set to an Array"; }
+        return self.setAll(name, values, true)
     }
 
     func set(fields: [Header]) -> ResponseDraft {
@@ -390,6 +434,9 @@ impl ResponseDraft {
     func header(name: string, value: string) -> ResponseDraft {
         return self.set(name, value)
     }
+    func header(name: string, values: [string]) -> ResponseDraft {
+        return self.set(name, values)
+    }
 
     func setHeaders(fields: [Header]) -> ResponseDraft {
         for field in fields { let _ = self.set(field.name, field.value); }
@@ -397,13 +444,31 @@ impl ResponseDraft {
     }
 
     func append(name: string, value: string) -> ResponseDraft {
-        return self.appendAll(name, [value])
+        return self.appendAll(name, [value], false)
+    }
+    func append(name: string, values: [string]) -> ResponseDraft {
+        if strings.toLower(name) == "content-type" { throw "Content-Type cannot be set to an Array"; }
+        return self.appendAll(name, values, true)
     }
 
-    func appendAll(name: string, additions: [string]) -> ResponseDraft {
-        mut values = self.getAll(name)
+    func appendAll(name: string, additions: [string], additionsArray: bool) -> ResponseDraft {
+        mut values: [string] = []
+        mut arrayValue = additionsArray
+        match self.get(name) {
+            ResponseHeaderValue::StringValue(previous) => {
+                if previous != "" {
+                    values.append(previous)
+                    arrayValue = true
+                }
+            },
+            ResponseHeaderValue::ArrayValue(previous) => {
+                values = previous
+                arrayValue = true
+            },
+            _ => {},
+        }
         for value in additions { values.append(value); }
-        return self.setAll(name, values)
+        return self.setAll(name, values, arrayValue)
     }
 
     func contentType(mediaType: string) -> ResponseDraft {
@@ -419,7 +484,7 @@ impl ResponseDraft {
 
     func links(links: [Link]) -> ResponseDraft {
         mut fields: [string] = []
-        let previous = self.get("Link") ?? ""
+        let previous = self.getString("Link") ?? ""
         if previous != "" { fields.append(previous); }
         for link in links {
             fields.append("<" + link.target + ">; rel=\"" + link.relation + "\"")
@@ -428,7 +493,7 @@ impl ResponseDraft {
     }
 
     func vary(field: string) -> ResponseDraft {
-        let previous = self.get("Vary") ?? ""
+        let previous = self.getString("Vary") ?? ""
         if previous == "*" { return self; }
         mut fields: [string] = []
         for entry in strings.split(previous, ",") {
@@ -485,8 +550,12 @@ impl ResponseDraft {
     func clearCookie(name: string) -> ResponseDraft { return self.clearCookie(name, cookieOptions()); }
 
     func send(body: string) -> Outcome {
-        let contentType = self.get("Content-Type") ?? "text/html"
+        let contentType = self.getString("Content-Type") ?? "text/html"
         return finish(self.set("Content-Type", utf8Type(contentType)), body)
+    }
+
+    func send(body: Bytes) -> Outcome {
+        return self.sendBytes(body)
     }
 
     func sendValue(value: JsonValue) -> Outcome {
@@ -503,7 +572,7 @@ impl ResponseDraft {
 
     func json(value: JsonValue) -> Outcome {
         mut draft = self
-        if self.get("Content-Type") == null { draft = self.contentType("json"); }
+        if !self.hasHeader("Content-Type") { draft = self.contentType("json"); }
         return draft.send(jsonBody(self.context, value))
     }
 
@@ -516,7 +585,7 @@ impl ResponseDraft {
         }
         let callback = match callbackValue { JsonValue::String(name) => name, _ => "" }
         mut draft = self
-        if self.get("Content-Type") == null {
+        if !self.hasHeader("Content-Type") {
             draft = self.set("X-Content-Type-Options", "nosniff").contentType("json")
         }
         if callback == "" { return draft.send(jsonBody(self.context, value)); }
@@ -542,7 +611,7 @@ impl ResponseDraft {
         return false
     }
 
-    func writeInformation(code: int, fields: [Header]) -> bool {
+    func writeInformation(code: int, fields: [Header]) -> Task<void> {
         if code < 100 || code > 199 || code == 101 {
             throw "HTTP informational status must be in the range 100..199 except 101"
         }
@@ -550,21 +619,46 @@ impl ResponseDraft {
         return http.liveWriteInformation(liveHandle(self), code, fields)
     }
 
-    func writeContinue() -> void {
-        self.writeInformation(100, [])
+    async func writeInformation(code: int, fields: [Header], callback: func() -> void) -> void {
+        await self.writeInformation(code, fields)
+        callback()
     }
 
-    func writeProcessing() -> void {
-        self.writeInformation(102, [])
+    async func writeContinue() -> void {
+        await self.writeInformation(100, [])
     }
 
-    func writeEarlyHints(fields: [Header]) -> void {
+    async func writeContinue(callback: func() -> void) -> void {
+        await self.writeContinue()
+        callback()
+    }
+
+    async func writeProcessing() -> void {
+        await self.writeInformation(102, [])
+    }
+
+    async func writeProcessing(callback: func() -> void) -> void {
+        await self.writeProcessing()
+        callback()
+    }
+
+    async func writeEarlyHints(fields: [Header]) -> void {
         mut includesLink = false
         for field in fields {
             if field.name == "link" { includesLink = true; }
         }
         if !includesLink { return; }
-        self.writeInformation(103, fields)
+        await self.writeInformation(103, fields)
+    }
+
+    async func writeEarlyHints(fields: [Header], callback: func() -> void) -> void {
+        mut includesLink = false
+        for field in fields {
+            if field.name == "link" { includesLink = true; }
+        }
+        if !includesLink { return; }
+        await self.writeInformation(103, fields)
+        callback()
     }
 
     func addTrailers(fields: [Header]) -> void {
@@ -606,18 +700,12 @@ impl ResponseDraft {
     }
 
     func endBytes(body: Bytes) -> Outcome {
-        let handle = liveHandle(self)
-        let status = self.statusCode()
-        let headers = self.context.state.readResponseHeaders()
-        finishLive(handle, status, headers, body)
-        return Outcome::Respond(Response { status: status, headers: headers, body: "",
-            filePath: "", removeFileAfterOpen: false })
+        return resultBytes(self, body)
     }
 
     func sendBytes(body: Bytes) -> Outcome {
-        let _ = liveHandle(self)
         mut draft = self
-        if draft.get("Content-Type") == null { draft = draft.contentType("application/octet-stream"); }
+        if !draft.hasHeader("Content-Type") { draft = draft.contentType("application/octet-stream"); }
         let selected = prepareSend(draft, body, () => crypto.sha1Base64Bytes(body))
         if discardsBody(selected.statusCode()) { return selected.end(); }
         return selected.endBytes(body)
@@ -637,7 +725,7 @@ impl ResponseDraft {
 
     func redirectStatus(code: int, target: string) -> Outcome {
         let draft = self.status(code).location(target).vary("Accept")
-        let location = draft.get("Location") ?? ""
+        let location = draft.getString("Location") ?? ""
         let accepted = requests.accepts(self.context.request, ["text/plain", "text/html"]) ?? ""
         let message = statusMessage(code)
         if accepted == "text/plain" {
@@ -957,9 +1045,10 @@ impl RequestView {
     func acceptedCharsets() -> [string] { return requests.acceptedCharsets(self.raw()); }
     func acceptedEncodings() -> [string] { return requests.acceptedEncodings(self.raw()); }
     func acceptedLanguages() -> [string] { return requests.acceptedLanguages(self.raw()); }
+    func range(size: int) -> RangeResult { return requests.range(self.raw(), size, false); }
     func range(size: int, combine: bool) -> RangeResult { return requests.range(self.raw(), size, combine); }
     func fresh() -> bool {
-        let current = Response { status: self.context.state.readResponseStatus(),
+        let current = Response { bodyBytes: null, status: self.context.state.readResponseStatus(),
             headers: self.context.state.readResponseHeaders(), body: "", filePath: "", removeFileAfterOpen: false }
         return requests.fresh(self.raw(), current)
     }

@@ -10,6 +10,7 @@ import { createApp, createRouter, Context, Next, Outcome, Response, Router } fro
 async func health(_context: Context, _next: Next) -> Outcome {
     return Outcome::Respond(Response {
         status: 200, body: "ok", headers: [],
+        bodyBytes: null,
         filePath: "", removeFileAfterOpen: false,
     })
 }
@@ -20,7 +21,7 @@ export func application() -> Router {
 }
 ```
 
-The server entrypoint acquires a Server with `let server = await app.listen(3000)` and keeps application resources alive with `let _ = await server.closed()`. Use `listenOn(ServerConfig)` to select the bind address and body limit. The example under `examples/serverApp` separates the application, server, and health router.
+The server entrypoint acquires a Server with `let server = await app.listen(3000)` and keeps application resources alive with `let _ = await server.closed()`. Use `listen(port, host)` to choose a host with the default body limit, or `listenOn(ServerConfig)` to choose the host and body limit. The example under `examples/serverApp` separates the application, server, and health router.
 
 Router copies share registration identity. Registering a child route after mounting the child remains visible. `route(path)` creates a shared Route at the current stack position. Later `.get(handler)` or `.post(handler)` calls add handlers without moving it.
 
@@ -33,12 +34,15 @@ Router copies share registration identity. Registering a child route after mount
 | `at(path, handler)` | Register middleware at a path prefix |
 | `useError(handler)`, `atError(path, handler)` | Register typed error middleware |
 | `mount(path, child)` | Mount a Router or Application scope |
-| `routePath`, `onPath`, `atPath`, `mountPath` | Register a `Path` with patterns, regular expressions, or ordered alternatives |
+| `routePath`, `onPath`, `atPath`, `mountPath(path, child)` | Register or mount a `Path` with patterns, regular expressions, or ordered alternatives |
+| `mountPath()`, `mountTarget()` | Read all mounted patterns as a `Path` or the most recent mount target |
 | `onGroup`, `atGroup` | Register ordered callbacks, mounts, and nested `HandlerGroup` values |
 | `param(name, handler)`, `params(names, handler)` | Register callbacks for named captures |
+| `withErrorResponseMetadata(context, metadata)` | Project typed statusCode, headers, and development stack data into the final error response |
 | `named(name)`, `set(name, value)`, `setting(name)` | Configure identity and string settings; setValue/settingValue support typed JSON settings |
+| `response(context)` | Build buffered or live responses; `set`, `header`, and `append` accept typed string arrays |
 | `handle(request)` | Dispatch without opening a socket |
-| `listenOn(config)`, `listen(port)` | Acquire a bound Server |
+| `listenOn(config)`, `listen(port)`, `listen(port, host)` | Acquire a bound Server |
 
 VJ reserves `use` and `delete`, so the package uses the names above. `createApp` and `createRouter` return the same Router composition handle. An application factory marks an application scope. An ordinary Router does not create an application scope. Direct App-to-App mounts establish child identity and custom-setting fallback, then restore the parent on continuation. An App passed through an ordinary Router follows Express middleware behavior: it does not receive the App-to-App settings hook, and subsequent handlers retain the child application identity.
 
@@ -59,7 +63,7 @@ Throws and rejected Tasks enter the same ordered error handlers as `Action::Fail
 
 Rejected string reasons `"route"` and `"router"` act as `SkipRoute` and `ExitRouter`. A rejection with `false`, zero, `NaN`, an empty string, or `null` enters error dispatch with the message `Rejected promise` and retains its original value in `Context.errorCause`.
 
-`Context.errorCause` is `None` during normal dispatch, `Explicit` for an `Action::Fail` or path-matching failure, `Thrown(error)` for a thrown `FrameworkError`, and `Original(value)` for other rejection values, including native diagnostics. Forwarding the same `FrameworkError` keeps its cause. Recovery clears the cause. An unhandled typed error uses its status and message. An unhandled `Original` produces HTTP 500 with `{"error":"internal_error"}`.
+`Context.errorCause` is `None` during normal dispatch, `Explicit` for an `Action::Fail` or path-matching failure, `Thrown(error)` for a thrown `FrameworkError`, and `Original(value)` for other rejection values, including native diagnostics. Forwarding the same `FrameworkError` keeps its cause. Recovery clears the cause. An unhandled typed error uses its status and message. An unhandled `Original` can project integer `status` or `statusCode`, headers, and a string `stack` from a JSON-serializable VJ record; headers apply only with a valid error status. Without one, finalhandler falls back to the staged response status or 500. Development responses render the stack or supported scalar rejection value, while production responses use the status phrase.
 
 Router mounts trim and restore the path and base URL. `originalUrl` keeps the original query. `createRouterWithOptions` and `createAppWithOptions` accept `RouterOptions` with `caseSensitive`, `strict`, and `mergeParams`. Defaults are false. Child parameters override parent parameters when merging is enabled.
 
@@ -69,7 +73,7 @@ String paths use Express 5 patterns, including named and quoted parameters, name
 
 Import `Plugin<T>` and `withPlugin` from `backendBoot/plugins`. Nest scopes in dependency order and pass acquired capabilities to route constructors. Each start function owns partial acquisitions until it returns. Successful scopes release in reverse order after their consumer settles.
 
-The public Server API separates listener acquisition from service lifetime. `address()` exposes the bound endpoint while listening. `close()` stops admission and drains accepted requests. `closeWithin(milliseconds)` adds a deadline; `closed()` observes completion without initiating shutdown. Shutdown returns `Drained` or `DeadlineExceeded` after request cleanup. Closing one listener preserves siblings and the application entrypoint.
+The public Server API separates listener acquisition from service lifetime. `listening()` reports whether the listener is open, and `address()` returns the actual bound IP address, address family (`IPv4` or `IPv6`), and assigned TCP port while listening. `close()` stops admission and drains accepted requests. `closeWithin(milliseconds)` adds a deadline; `closed()` observes completion without initiating shutdown. Shutdown returns `Drained` or `DeadlineExceeded` after request cleanup. Closing one listener preserves siblings and the application entrypoint.
 
 Process-signal drain and client-disconnect cancellation are runtime scheduler outcomes. Request cleanup settles before the runtime releases the request.
 

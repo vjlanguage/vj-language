@@ -7,7 +7,7 @@ import json from "std.json"
 import { JsonField, JsonValue } from "std.jsonValue"
 import { QueryParameter } from "std.url"
 import { Response, ServerConfig } from "std.http"
-import { ContentMatch } from "backendBoot/request"
+import { ContentMatch, RangeResult } from "backendBoot/request"
 
 func text(value: string?) -> JsonValue {
     if value == null { return JsonValue::Null; }
@@ -25,6 +25,21 @@ func contentMatch(value: ContentMatch) -> JsonValue {
         ContentMatch::NoBody => { return JsonValue::Null; },
         ContentMatch::Mismatch => { return JsonValue::Bool(false); },
         ContentMatch::Matched(mediaType) => { return JsonValue::String(mediaType); },
+    }
+}
+
+func rangeValue(value: RangeResult) -> JsonValue {
+    match value {
+        RangeResult::Missing => { return JsonValue::Null; },
+        RangeResult::Malformed => { return JsonValue::Integer(-2); },
+        RangeResult::Unsatisfiable => { return JsonValue::Integer(-1); },
+        RangeResult::Ranges(unit, ranges) => {
+            mut values: [JsonValue] = []
+            for item in ranges {
+                values.append(JsonValue::Array([JsonValue::Integer(item.start), JsonValue::Integer(item.end)]))
+            }
+            return JsonValue::Array([JsonValue::String(unit), JsonValue::Array(values)])
+        },
     }
 }
 
@@ -76,7 +91,7 @@ async func probe(context: Context, next: Next) -> Outcome {
         _ => JsonValue::Null,
     }
     let report = json.stringifyValue(JsonValue::Object([
-        field("poweredBy", text(response(context).get("X-Powered-By"))),
+        field("poweredBy", text(response(context).getString("X-Powered-By"))),
         field("fresh", JsonValue::Bool(fresh)),
         field("stale", JsonValue::Bool(stale)),
         field("route", routeJson(context)),
@@ -112,6 +127,7 @@ async func probe(context: Context, next: Next) -> Outcome {
         field("acceptedEncodings", list(request.acceptsEncodings())),
         field("acceptLanguageSingle", text(request.acceptsLanguages("en"))),
         field("acceptedLanguages", list(request.acceptsLanguages())),
+        field("rangeDefault", rangeValue(request.range(100))),
         field("header", text(request.get("X-Probe"))),
         field("rawHeaders", list(request.rawHeaders())),
         field("headersDistinct", distinctHeaders(request.headersDistinct())),
@@ -119,7 +135,7 @@ async func probe(context: Context, next: Next) -> Outcome {
         field("trailersDistinct", request.trailersDistinct()),
         field("rawTrailers", list(request.rawTrailers())),
     ]))
-    return Outcome::Respond(Response { status: 200, headers: [], body: report, filePath: "", removeFileAfterOpen: false })
+    return Outcome::Respond(Response { bodyBytes: null, status: 200, headers: [], body: report, filePath: "", removeFileAfterOpen: false })
 }
 
 async func main() -> void {

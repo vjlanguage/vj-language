@@ -72,6 +72,7 @@ impl Application {
     func get(name: string) -> JsonValue? { return self.settingValue(name); }
 }
 export enum Body { Unparsed, Undefined, Json(JsonValue), Text(string), Raw(Bytes), Form(JsonValue) }
+export enum ResponseHeaderValue { Missing, StringValue(string), ArrayValue([string]) }
 export enum RouteLookup { Missing, Found(Path, [string]) }
 export struct RequestState {
     responseHandle: ResponseHandle?,
@@ -83,10 +84,12 @@ export struct RequestState {
     writeLocals: func(JsonValue) -> void,
     readResponseHeaders: func() -> [Header],
     writeResponseHeaders: func([Header]) -> void,
+    readResponseHeaderArrays: func() -> [string],
+    writeResponseHeaderArrays: func([string]) -> void,
     readResponseStatus: func() -> int,
     writeResponseStatus: func(int) -> void,
 }
-export enum ErrorCause { None, Explicit, Thrown(FrameworkError), Original(any) }
+export enum ErrorCause { None, Explicit, Thrown(FrameworkError), Original(any), Response(ErrorResponseMetadata) }
 export struct Context {
     request: Request,
     baseUrl: string,
@@ -97,6 +100,8 @@ export struct Context {
     state: RequestState,
 }
 export struct FrameworkError { status: int, message: string }
+/// Typed projections of Node error.statusCode, error.headers, and error.stack.
+export struct ErrorResponseMetadata { statusCode: int?, headers: [Header], stack: string? }
 export enum Action {
     Continue(Context),
     SkipRoute(Context),

@@ -76,7 +76,7 @@ async func typedSettings(root: string) -> int {
 async func rendered(context: Context, _next: Next) -> Outcome {
     context.state.writeLocals(json.parseValue("{\"common\":\"request\",\"requestOnly\":true}"))
     let text = await views.renderContext(context, "hello", json.parseValue("{\"common\":\"explicit\",\"explicitOnly\":2}"))
-    return Outcome::Respond(Response { status: 200, body: text, headers: [], filePath: "", removeFileAfterOpen: false })
+    return Outcome::Respond(Response { bodyBytes: null, status: 200, body: text, headers: [], filePath: "", removeFileAfterOpen: false })
 }
 async func renderedDefault(context: Context, _next: Next) -> Outcome {
     context.state.writeLocals(json.parseValue("{\"common\":\"request\",\"requestOnly\":true}"))

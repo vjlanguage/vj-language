@@ -28,6 +28,23 @@ func mountPathText(target: Path) -> string {
     }
 }
 
+func appendMountPaths(paths: [Path], target: Path) -> [Path] {
+    mut result = paths
+    match target {
+        Path::Alternatives(alternatives) => {
+            for alternative in alternatives { result.append(alternative); }
+        },
+        _ => { result.append(target); },
+    }
+    return result
+}
+
+func mountedPath(paths: [Path], latest: Path) -> Path {
+    if paths.length == 0 { return latest; }
+    if paths.length == 1 { return paths[0]; }
+    return Path::Alternatives(paths)
+}
+
 export func settingEnabled(value: JsonValue) -> bool {
     match value {
         JsonValue::Null => { return false; },
@@ -114,6 +131,7 @@ func createApplication(isApplication: bool) -> Application {
     mut etag = EtagLookup::Default
     mut ownEtag = isApplication
     mut target = Path::Pattern("/")
+    mut mountPaths: [Path] = []
     let readSetting: SettingValueLookup = (key: string) =>
         readApplicationSetting(key, settings, parent, ownTrust, ownTrustValue, queryParser, jsonReplacer, etag)
     return Application {
@@ -164,6 +182,7 @@ func createApplication(isApplication: bool) -> Application {
         },
         attach: (path: Path, owner: Application) => {
             target = path
+            mountPaths = appendMountPaths(mountPaths, path)
             parent = ParentApplication::Mounted(owner)
         },
         notifyMount: (owner: Application) => {
@@ -178,7 +197,7 @@ func createApplication(isApplication: bool) -> Application {
                 _ => { return ""; },
             }
         },
-        mountPath: () => target,
+        mountPath: () => mountedPath(mountPaths, target),
         mountTarget: () => target,
         parentName: () => {
             match parent { ParentApplication::Mounted(owner) => { return owner.name(); }, _ => { return ""; } }

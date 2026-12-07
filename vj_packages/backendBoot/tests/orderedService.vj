@@ -11,8 +11,7 @@ func mountedAt(application: Application, expected: string) -> bool {
     }
 }
 
-func reply(status: int, body: string) -> Response {
-    return Response { status: status, body: body, headers: [], filePath: "", removeFileAfterOpen: false }
+func reply(status: int, body: string) -> Response { return Response { bodyBytes: null, status: status, body: body, headers: [], filePath: "", removeFileAfterOpen: false }
 }
 func trace(context: Context) -> string {
     mut parts = ""
@@ -110,11 +109,11 @@ async func errorResponse(error: FrameworkError, _context: Context, _next: Next) 
 async func recover(_error: FrameworkError, context: Context, next: Next) -> Outcome { return await next(Action::Continue(context)); }
 async func recovered(_context: Context, _next: Next) -> Outcome { return Outcome::Respond(reply(200, "recovered")); }
 async func methodGet(_context: Context, _next: Next) -> Outcome {
-    return Outcome::Respond(Response { status: 200, body: "get", headers: [Header { name: "x-handler", value: "get" }], filePath: "", removeFileAfterOpen: false })
+    return Outcome::Respond(Response { bodyBytes: null, status: 200, body: "get", headers: [Header { name: "x-handler", value: "get" }], filePath: "", removeFileAfterOpen: false })
 }
 async func methodPut(_context: Context, _next: Next) -> Outcome { return Outcome::Respond(reply(200, "put")); }
 async func methodHead(_context: Context, _next: Next) -> Outcome {
-    return Outcome::Respond(Response { status: 200, body: "head", headers: [Header { name: "x-handler", value: "head" }], filePath: "", removeFileAfterOpen: false })
+    return Outcome::Respond(Response { bodyBytes: null, status: 200, body: "head", headers: [Header { name: "x-handler", value: "head" }], filePath: "", removeFileAfterOpen: false })
 }
 
 export func application() -> Router {

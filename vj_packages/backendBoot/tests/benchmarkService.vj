@@ -9,7 +9,7 @@ async func passthrough(context: Context, next: Next) -> Outcome {
     return await next(Action::Continue(context))
 }
 async func respond(context: Context, _next: Next) -> Outcome {
-    return Outcome::Respond(Response { status: 200, headers: [], body: boot.parameter(context.parameters, "id"),
+    return Outcome::Respond(Response { bodyBytes: null, status: 200, headers: [], body: boot.parameter(context.parameters, "id"),
         filePath: "", removeFileAfterOpen: false })
 }
 

@@ -2,21 +2,42 @@ import clock from "std.clock"
 import db from "std.db"
 import { Database, SqlValue } from "std.db"
 import env from "std.env"
-import { Request, Response, ServerConfig } from "std.http"
+import { Header, Request, Response, ServerConfig } from "std.http"
 import json from "std.json"
-import { JsonValue } from "std.jsonValue"
+import { JsonField, JsonValue } from "std.jsonValue"
 import strings from "std.string"
 import boot from "backendBoot"
-import { Action, Context, ErrorCause, ErrorMiddleware, FrameworkError, Middleware, Next, Outcome, ParameterValue, Router, RouterOptions } from "backendBoot"
+import { Action, Context, ErrorCause, ErrorMiddleware, ErrorResponseMetadata, FrameworkError, Middleware, Next, Outcome, ParameterValue, Router, RouterOptions } from "backendBoot"
 import { response } from "backendBoot/response"
 
 struct InvalidItem { code: int, detail: string }
+struct ErrorMetadataRecord {
+    pub status: int
+    pub statusCode: int
+    pub headers: JsonValue
+    pub stack: string
+    pub message: string
+}
+struct ErrorStatusCodeRecord {
+    pub status: string
+    pub statusCode: int
+    pub headers: JsonValue
+    pub stack: string
+    pub message: string
+}
+struct InvalidErrorMetadataRecord {
+    pub status: int
+    pub statusCode: int
+    pub headers: JsonValue
+    pub stack: string
+    pub message: string
+}
 
 func require(check: bool, detail: string) -> void {
     if !check { throw detail; }
 }
 func reply(status: int, body: string) -> Outcome {
-    return Outcome::Respond(Response { status: status, body: body, headers: [], filePath: "", removeFileAfterOpen: false })
+    return Outcome::Respond(Response { bodyBytes: null, status: status, body: body, headers: [], filePath: "", removeFileAfterOpen: false })
 }
 func explicit(error: FrameworkError, context: Context, next: Next) -> Task<Outcome> {
     return next(Action::Fail(error, context))
@@ -69,6 +90,52 @@ async func syncFailure(_context: Context, _next: Next) -> Outcome { return throw
 async func typedFailure(_context: Context, _next: Next) -> Outcome {
     await clock.sleep(5)
     throw FrameworkError { status: 429, message: "retry later" }
+}
+async func metadataFailure(context: Context, next: Next, status: int, statusCode: int, headerValue: string) -> Outcome {
+    let error = FrameworkError { status: status, message: "typed error message" }
+    let metadata = ErrorResponseMetadata {
+        statusCode: statusCode,
+        headers: [Header { name: "X-Error-Metadata", value: headerValue }],
+        stack: `typed error stack: ${headerValue}`,
+    }
+    return await next(Action::Fail(error, boot.withErrorResponseMetadata(context, metadata)))
+}
+async func rejectErrorMetadata(_context: Context, _next: Next) -> Outcome {
+    throw ErrorMetadataRecord {
+        status: 409,
+        statusCode: 422,
+        headers: JsonValue::Object([JsonField { key: "X-Error-Metadata", value: JsonValue::String("primary") }]),
+        stack: "typed error stack: primary",
+        message: "typed error message",
+    }
+}
+async func rejectErrorStatusCode(_context: Context, _next: Next) -> Outcome {
+    throw ErrorMetadataRecord {
+        status: 0,
+        statusCode: 422,
+        headers: JsonValue::Object([JsonField { key: "X-Error-Metadata", value: JsonValue::String("fallback") }]),
+        stack: "typed error stack: fallback",
+        message: "typed error message",
+    }
+}
+async func rejectStringErrorStatus(_context: Context, _next: Next) -> Outcome {
+    throw ErrorStatusCodeRecord {
+        status: "invalid",
+        statusCode: 422,
+        headers: JsonValue::Object([JsonField { key: "X-Error-Metadata", value: JsonValue::String("string-status") }]),
+        stack: "typed error stack: string status",
+        message: "typed error message",
+    }
+}
+async func rejectInvalidErrorMetadata(context: Context, _next: Next) -> Outcome {
+    let _ = response(context).status(418)
+    throw InvalidErrorMetadataRecord {
+        status: 200,
+        statusCode: 302,
+        headers: JsonValue::Object([JsonField { key: "X-Error-Metadata", value: JsonValue::String("must-not-leak") }]),
+        stack: "typed error stack: invalid status",
+        message: "typed error message",
+    }
 }
 async func forwardTyped(database: Database, error: FrameworkError, context: Context, next: Next) -> Outcome {
     match context.errorCause {
@@ -320,6 +387,12 @@ func application(database: Database) -> Router {
     let app = boot.createApp().named("root")
     let bad = forbidden(database)
     let _ = app.get("/health", (_context: Context, _next: Next) => health())
+    let _ = app.get("/error-metadata-priority", (context: Context, next: Next) => metadataFailure(context, next, 409, 422, "primary"))
+    let _ = app.get("/error-metadata-status-code", (context: Context, next: Next) => metadataFailure(context, next, 0, 422, "fallback"))
+    let _ = app.get("/error-object-status-priority", rejectErrorMetadata)
+        .get("/error-object-status-code", rejectErrorStatusCode)
+        .get("/error-object-string-status", rejectStringErrorStatus)
+        .get("/error-object-invalid-status", rejectInvalidErrorMetadata)
     let _ = app.get("/sync", syncFailure).get("/sync", bad).atError("/sync", originalReporter(database, "plain", "sync error", 418))
     let _ = app.get("/duplicate-error", syncFailure)
         .atError("/duplicate-error", (_error: FrameworkError, context: Context, next: Next) => repeatAfterError(context, next))

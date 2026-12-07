@@ -3,7 +3,7 @@ import boot from "backendBoot"
 import { Context, HandlerGroup, Next, Outcome, Path, Response, RouteInfo, Router, RouteMethods } from "backendBoot"
 
 async func reply(_context: Context, _next: Next) -> Outcome {
-    return Outcome::Respond(Response { status: 200, body: "ok", headers: [], filePath: "", removeFileAfterOpen: false })
+    return Outcome::Respond(Response { bodyBytes: null, status: 200, body: "ok", headers: [], filePath: "", removeFileAfterOpen: false })
 }
 
 func mountedAt(route: RouteInfo, expected: string) -> bool {

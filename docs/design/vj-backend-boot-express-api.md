@@ -27,7 +27,10 @@ including WebDAV, UPnP, and subscription methods. `delete()` registers DELETE,
 Applications provide `set` / `setting` and the explicit typed alias
 `settingValue`, `enable` / `disable`, `enabled` /
 `disabled`, JSON `locals` / `local`, `onMount`, `parent`, `path`, and
-`mountTarget`. Parent relationships are `ParentApplication::Root` or
+`mountPath` / `mountTarget`. `mountPath()` returns the single mounted `Path`,
+or `Path::Alternatives` containing all patterns when an application is mounted
+repeatedly. `mountTarget()` identifies the most recent mount operation. Parent
+relationships are `ParentApplication::Root` or
 `ParentApplication::Mounted(Application)`. Mount callbacks receive the parent.
 Custom trust and query callbacks use `trustProxyWith` and `queryParserWith`.
 JSON replacement uses `jsonReplacerWith` or `jsonReplacerFields`.
@@ -37,6 +40,17 @@ Custom response validators use `etagWith` with a typed byte callback or
 buffers a body before invoking the callback.
 `settingValue(name)` returns `JsonValue?`: `null` means the setting is absent,
 while `JsonValue::Null` is a present setting whose value is JSON null.
+
+For final error responses, `ErrorResponseMetadata` and
+`withErrorResponseMetadata(context, metadata)` provide typed projections for
+`statusCode`, headers, and development stack text. A valid `FrameworkError.status`
+takes precedence over `statusCode`; otherwise a valid `statusCode` takes precedence
+over the staged response status. Metadata headers are applied only with a valid
+error status. For `ErrorCause::Original`, JSON-serializable VJ records are serialized
+and inspected for integer `status` or `statusCode`, header values, and a string
+`stack`. Error headers are applied only when the record supplies a valid 4xx or 5xx
+status. JavaScript Error prototypes, non-enumerable properties, and custom
+`toString()` methods are outside the typed runtime surface.
 
 ## Request and response views
 
@@ -84,8 +98,14 @@ request metadata, these are typed `RequestView` methods rather than dynamic
 properties on a JavaScript IncomingMessage.
 `accepts`, `acceptsCharsets`, `acceptsEncodings`, and `acceptsLanguages` accept
 one candidate, a candidate array, or no arguments to return the ordered accepted
-value list. The array form replaces Express's multiple positional candidates in
-VJ's typed call syntax.
+value list. Express also accepts separate positional candidate arguments; the
+VJ checked callable surface currently exposes the array form for arbitrary
+candidate counts.
+
+`range(size)` preserves separate intervals by default, matching Express's
+`req.range(size)` default. `range(size, combine)` controls interval combining
+explicitly. The result is a `RangeResult` enum that distinguishes missing,
+malformed, unsatisfiable, and successful ranges.
 
 `response(context)` shares status, headers, and request-local values across
 middleware. It provides status/header operations, `type()` and `contentType()`, cookies and
@@ -94,34 +114,57 @@ signing, redirects, links, Vary, attachments, JSON, JSONP, and content negotiati
 status while preserving Express's Location and negotiated response behavior.
 `send(JsonValue)` follows Express `res.send()` dispatch: strings are text, null is
 an empty response, and other JSON values use the JSON response path.
-`header(name, value)` aliases `set`; `set([Header])` is its typed field-map form.
+`header(name, value)` aliases `set`. The `set(name, [string])`,
+`header(name, [string])`, and `append(name, [string])` overloads accept header
+value arrays; `set([Header])` remains the typed field-map form. Multiple values
+remain separate fields through the HTTP transport, including `Set-Cookie`.
+`get(name)` returns `ResponseHeaderValue::StringValue` or
+`ResponseHeaderValue::ArrayValue` to preserve the value shape supplied to
+`set()` or `append()`, and returns `ResponseHeaderValue::Missing` when absent.
+`hasHeader(name)` reports staged presence. `getString(name)`
+returns the comma-joined field values for code that needs a textual projection;
+`getAll(name)` returns each staged field value separately.
 `app()` and `req()` expose the corresponding views; `req().res()` returns a view
 of the same response state. Application locals and response locals have separate
 lifetimes.
 
 ## Commitment and streaming
 
-`listen(port)` starts a default listener. `listen(ServerConfig)` accepts the
-typed listener configuration and is equivalent to `listenOn(config)`.
+`listen(port)` starts a default listener on `0.0.0.0`. `listen(port, host)`
+selects the bind host while retaining the default body limit.
+`listen(ServerConfig)` accepts the typed listener configuration and is
+equivalent to `listenOn(config)`. The host may be an IP literal or a resolvable
+host name such as `localhost`.
+
+The returned `Server` exposes `listening()`, `address()`, `close()`,
+`closeWithin(milliseconds)`, and `closed()`. `address()` reports the actual
+bound IP address, address family (`IPv4` or `IPv6`), and TCP port, matching the
+shape of Node's `server.address()` result.
 
 A listener supplies a request-scoped native response handle. `send`, `json`,
 `jsonp`, and `end` commit that exchange immediately. `headersSent()` observes
 commitment; subsequent header changes fail. Errors after commitment close the
 connection instead of replacing bytes already sent.
 
-`writeHead`, `flushHeaders`, `write` / `writeBytes`, `endBody` / `endBytes`, and
-`sendBytes` cover streaming and binary responses. `writeInformation(status, headers)`
-sends a 1xx response before final headers; `writeContinue`, `writeProcessing`, and
-`writeEarlyHints` provide the Node-named helpers and return no value, matching
-Node's helper methods. `addTrailers(headers)` replaces the pending response
-trailers and writes them after the final chunk when the response uses chunked
-encoding. The generic informational method returns a boolean indicating writable
-state; accepted bytes remain queued. An unfinished response
+`writeHead`, `flushHeaders`, and `write` / `writeBytes` stream on live listeners.
+`endBody` / `endBytes` and `send(Bytes)` / `sendBytes` work in buffered and live
+dispatch. `send(Bytes)` uses the same octet-stream default, length, and validator
+behavior as Express `send(Buffer)`. `app.handle(Request)` returns text, optional
+`bodyBytes`, or a file path; the HTTP transport frames the selected body. Buffered
+binary responses are covered by the package source and VJP contract.
+`writeInformation(status, headers)`
+sends a 1xx response before final headers and returns `Task<void>` that completes
+after the informational message is written. `writeContinue`, `writeProcessing`,
+and `writeEarlyHints` return the same completion Task, with callback overloads
+that run at that completion boundary. `addTrailers(headers)` replaces the pending
+response trailers and writes them after the final chunk when the response uses
+chunked encoding. An unfinished response
 remains open after the handler returns and is still subject to client abort and
 server shutdown deadlines.
 
 `handle(Request)` dispatches without a socket and returns a buffered response
-value. Streaming and binary writer operations require a live exchange. Returning
+value. `write`, `writeBytes`, header commitment, and informational responses
+require a live exchange. Returning
 `Outcome::Respond(Response)` is the explicit buffered response path; it does not
 itself represent a committed socket.
 

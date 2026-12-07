@@ -44,8 +44,7 @@ func contentValue(request: Request) -> JsonValue {
     }
 }
 
-async func probe(request: Request) -> Response {
-    mut trust = requests.noTrust
+async func probe(request: Request) -> Response { mut trust = requests.noTrust
     if request.path == "/hops" { trust = requests.trustHops(2); }
     if request.path == "/trustedPeer" {
         trust = (address: string, hop: int) => address == "127.0.0.1"
@@ -54,7 +53,7 @@ async func probe(request: Request) -> Response {
         Header { name: "etag", value: "\"cached\"" },
         Header { name: "last-modified", value: "Wed, 21 Oct 2015 07:28:00 GMT" },
     ]
-    let response = Response { status: 200, headers: headers, body: "", filePath: "", removeFileAfterOpen: false }
+    let response = Response { bodyBytes: null, status: 200, headers: headers, body: "", filePath: "", removeFileAfterOpen: false }
     mut query: [JsonValue] = []
     for pair in requests.query(request) {
         query.append(JsonValue::Array([value(pair.name), value(pair.value)]))
@@ -84,7 +83,7 @@ async func probe(request: Request) -> Response {
         field("fresh", JsonValue::Bool(requests.fresh(request, response))),
         field("stale", JsonValue::Bool(requests.stale(request, response))),
     ]))
-    return Response { status: 200, headers: [], body: body, filePath: "", removeFileAfterOpen: false }
+    return Response { bodyBytes: null, status: 200, headers: [], body: body, filePath: "", removeFileAfterOpen: false }
 }
 
 async func main() -> void {

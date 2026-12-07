@@ -159,7 +159,7 @@ func preconditionFailed(draft: ResponseDraft) -> bool {
     let req = draft.context.request
     let ifMatch = requests.header(req, "if-match") ?? ""
     if ifMatch != "" {
-        let etag = draft.get("ETag") ?? ""
+        let etag = draft.getString("ETag") ?? ""
         if etag == "" { return true; }
         if ifMatch == "*" { return false; }
         for field in strings.split(ifMatch, ",") {
@@ -171,7 +171,7 @@ func preconditionFailed(draft: ResponseDraft) -> bool {
     let unless = requests.httpDate(requests.header(req, "if-unmodified-since") ?? "")
     let deadline = unless ?? 0
     if unless == null { return false; }
-    let modified = requests.httpDate(draft.get("Last-Modified") ?? "")
+    let modified = requests.httpDate(draft.getString("Last-Modified") ?? "")
     let seconds = modified ?? 0
     return modified == null || seconds > deadline
 }
@@ -181,10 +181,10 @@ func transfer(draft: ResponseDraft, file: FileLookup, options: FileOptions, atta
     setHeaders(draft, file.path, file.info)
     if attachment != "" { let _ = draft.set("Content-Disposition", attachmentHeader(attachment)); }
     let info = file.info
-    if options.acceptRanges && draft.get("Accept-Ranges") == null {
+    if options.acceptRanges && !draft.hasHeader("Accept-Ranges") {
         let _ = draft.set("Accept-Ranges", "bytes")
     }
-    if options.cacheControl && draft.get("Cache-Control") == null {
+    if options.cacheControl && !draft.hasHeader("Cache-Control") {
         mut capped = options.maxAgeMilliseconds
         if capped > 31536000000 { capped = 31536000000; }
         if capped < 0 { capped = 0; }
@@ -197,16 +197,16 @@ func transfer(draft: ResponseDraft, file: FileLookup, options: FileOptions, atta
     let modifiedMilliseconds = info.modifiedUnixMilliseconds
     let milliseconds = modifiedMilliseconds ?? 0
     if modified != null {
-        if options.lastModified && draft.get("Last-Modified") == null {
+        if options.lastModified && !draft.hasHeader("Last-Modified") {
             let _ = draft.set("Last-Modified", datetime.formatUtc(seconds, "%a, %d %b %Y %H:%M:%S GMT"))
         }
     }
-    if options.etag && draft.get("ETag") == null && modifiedMilliseconds != null {
+    if options.etag && !draft.hasHeader("ETag") && modifiedMilliseconds != null {
         let _ = draft.set("ETag", "W/\"" + hex(info.length) + "-" + hex(milliseconds) + "\"")
     }
-    if draft.get("Content-Type") == null { let _ = draft.contentType(extension(file.path)); }
+    if !draft.hasHeader("Content-Type") { let _ = draft.contentType(extension(file.path)); }
     if preconditionFailed(draft) { throw FrameworkError { status: 412, message: "Precondition Failed" }; }
-    if draft.get("Content-Length") != null { let _ = draft.remove("Content-Length"); }
+    if draft.hasHeader("Content-Length") { let _ = draft.remove("Content-Length"); }
     let raw = fileResponse(draft, file.path)
     if ((raw.status >= 200 && raw.status < 300) || raw.status == 304) && requests.validatorsMatch(draft.context.request, raw) {
         return draft.status(304).remove("Content-Type").remove("Content-Encoding").remove("Content-Language").remove("Content-Range").end()
@@ -236,18 +236,17 @@ func rangeFresh(draft: ResponseDraft) -> bool {
     let value = requests.header(draft.context.request, "if-range") ?? ""
     if value == "" { return true; }
     if strings.contains(value, "\"") {
-        let etag = draft.get("ETag") ?? ""
+        let etag = draft.getString("ETag") ?? ""
         return etag != "" && strings.contains(value, etag)
     }
     let since = requests.httpDate(value)
-    let modified = requests.httpDate(draft.get("Last-Modified") ?? "")
+    let modified = requests.httpDate(draft.getString("Last-Modified") ?? "")
     let deadline = since ?? 0
     let seconds = modified ?? 0
     return since != null && modified != null && seconds <= deadline
 }
 
-func fileResponse(draft: ResponseDraft, path: string) -> Response {
-    return Response {
+func fileResponse(draft: ResponseDraft, path: string) -> Response { return Response { bodyBytes: null,
         status: draft.statusCode(), headers: draft.context.state.readResponseHeaders(), body: "",
         filePath: path, removeFileAfterOpen: false,
     }
@@ -384,7 +383,7 @@ func redirectDirectory(draft: ResponseDraft, originalPath: string, query: string
     if query != "" { location = location + "?" + query; }
     let redirect = draft.status(301).location(location)
     let body = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Redirecting</title>\n</head>\n<body>\n<pre>Redirecting to "
-        + escapedHtml(redirect.get("Location") ?? "") + "</pre>\n</body>\n</html>\n"
+        + escapedHtml(redirect.getString("Location") ?? "") + "</pre>\n</body>\n</html>\n"
     let outgoing = redirect.set("Content-Type", "text/html; charset=UTF-8")
         .set("Content-Security-Policy", "default-src 'none'").set("X-Content-Type-Options", "nosniff")
     return outgoing.endBody(body)

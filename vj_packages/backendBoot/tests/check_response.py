@@ -14,10 +14,18 @@ def request(port, method, path, headers, fields):
     try:
         connection.request(method, path, headers=headers)
         response = connection.getresponse()
-        cookies = [value for name, value in response.getheaders() if name.lower() == "set-cookie"]
+        received_headers = response.getheaders()
+        cookies = [value for name, value in received_headers if name.lower() == "set-cookie"]
+        wire_fields = {"set-cookie", "x-custom", "x-array", "x-header-array", "x-lookup-empty-only", "x-lookup-empty",
+                       "x-lookup-single", "x-lookup-scalar", "x-lookup-new", "x-lookup-scalar-new"}
+        wire_values = {name: [] for name in wire_fields}
+        for name, value in received_headers:
+            normalized = name.lower()
+            if normalized in wire_values:
+                wire_values[normalized].append(value)
         return {"status": response.status, "body": response.read().decode(),
                 "headers": {field: (cookies or None) if field == "set-cookie" else response.getheader(field)
-                            for field in fields}}
+                            for field in fields}, "wireHeaderValues": wire_values}
     finally:
         connection.close()
 

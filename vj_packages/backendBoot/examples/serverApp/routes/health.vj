@@ -1,7 +1,7 @@
 import { createRouter, Router, Context, Next, Outcome, Response, Header } from "backendBoot"
 
 async func health(_context: Context, _next: Next) -> Outcome {
-    return Outcome::Respond(Response {
+    return Outcome::Respond(Response { bodyBytes: null,
         status: 200,
         headers: [Header { name: "content-type", value: "application/json" }],
         body: "{\"status\":\"ok\"}",

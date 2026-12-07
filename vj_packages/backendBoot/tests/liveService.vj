@@ -5,7 +5,7 @@ import { response } from "backendBoot/response"
 import { downloadLive, fileOptions, FileTransferResult, sendFileLive, TransferCallback } from "backendBoot/files"
 import clock from "std.clock"
 import env from "std.env"
-import { Header } from "std.http"
+import { Header, ServerAddress } from "std.http"
 import json from "std.json"
 import { JsonValue } from "std.jsonValue"
 
@@ -48,11 +48,37 @@ async func headersOnly(context: Context, _next: Next) -> Outcome {
 }
 async func informational(context: Context, _next: Next) -> Outcome {
     let draft = response(context)
-    draft.writeEarlyHints([Header { name: "link", value: "</app.css>; rel=preload; as=style" }])
-    draft.writeProcessing()
-    draft.writeContinue()
-    let _ = draft.writeInformation(110, [Header { name: "x-progress", value: "50%" }])
-    return draft.send("done")
+    let earlyHints = await callbackRaised(draft.writeEarlyHints(
+        [Header { name: "link", value: "</app.css>; rel=preload; as=style" }],
+        () => { throw "103" }), "103")
+    let processing = await callbackRaised(draft.writeProcessing(() => { throw "102" }), "102")
+    let continuing = await callbackRaised(draft.writeContinue(() => { throw "100" }), "100")
+    let information = await callbackRaised(draft.writeInformation(
+        110, [Header { name: "x-progress", value: "50%" }], () => { throw "110" }), "110")
+    let suppressed = await noCallback(draft.writeEarlyHints(
+        [Header { name: "x-trace-id", value: "trace-1" }], () => { throw "unexpected" }))
+    if earlyHints && processing && continuing && information && suppressed {
+        return draft.send("103,102,100,110")
+    }
+    return draft.send("completion-mismatch")
+}
+
+async func callbackRaised(task: Task<void>, expected: string) -> bool {
+    try {
+        await task
+        return false
+    } catch (reason: string) {
+        return reason == expected
+    }
+}
+
+async func noCallback(task: Task<void>) -> bool {
+    try {
+        await task
+        return true
+    } catch (_reason: string) {
+        return false
+    }
 }
 async func trailers(context: Context, _next: Next) -> Outcome {
     let draft = response(context)
@@ -89,7 +115,7 @@ async func trailersNoContent(context: Context, _next: Next) -> Outcome {
         rejected = true
     }
     if !rejected { return draft.end() }
-    return draft.remove("Trailer").status(500).send("invalid trailer framing")
+    return draft.remove("Trailer").status(500).send("")
 }
 async func trailersHead(context: Context, _next: Next) -> Outcome {
     let draft = response(context)
@@ -100,7 +126,15 @@ async func trailersHead(context: Context, _next: Next) -> Outcome {
         rejected = true
     }
     if !rejected { return draft.endBody("body") }
-    return draft.remove("Trailer").status(500).send("invalid trailer framing")
+    return draft.remove("Trailer").status(500).send("")
+}
+async func trailersHeadChunked(context: Context, _next: Next) -> Outcome {
+    let draft = response(context).writeHead(200, [
+        Header { name: "Trailer", value: "X-Trailer" },
+        Header { name: "Transfer-Encoding", value: "chunked" },
+    ])
+    draft.addTrailers([Header { name: "X-Trailer", value: "head" }])
+    return draft.endBody("body")
 }
 async func trailersDeclaredFixed(context: Context, _next: Next) -> Outcome {
     let draft = response(context)
@@ -117,7 +151,7 @@ async func trailersDeclaredFixed(context: Context, _next: Next) -> Outcome {
         draft.addTrailers([Header { name: "X-Trailer", value: "declared" }])
         return draft.endBody("body")
     }
-    return draft.remove("Trailer").remove("Content-Length").status(500).send("invalid trailer framing")
+    return draft.remove("Trailer").remove("Content-Length").remove("Transfer-Encoding").status(500).send("")
 }
 async func trailersContentLength(context: Context, _next: Next) -> Outcome {
     let draft = response(context).set("Content-Length", "10")
@@ -126,12 +160,12 @@ async func trailersContentLength(context: Context, _next: Next) -> Outcome {
 }
 async func earlyHintsWithoutLink(context: Context, _next: Next) -> Outcome {
     let draft = response(context)
-    draft.writeEarlyHints([Header { name: "x-trace-id", value: "trace-1" }])
+    let _ = await draft.writeEarlyHints([Header { name: "x-trace-id", value: "trace-1" }])
     return draft.send("done")
 }
 async func earlyHintsUppercaseLink(context: Context, _next: Next) -> Outcome {
     let draft = response(context)
-    draft.writeEarlyHints([Header { name: "Link", value: "</upper.css>; rel=preload; as=style" }])
+    let _ = await draft.writeEarlyHints([Header { name: "Link", value: "</upper.css>; rel=preload; as=style" }])
     return draft.send("done")
 }
 async func fixed(context: Context, _next: Next) -> Outcome {
@@ -144,6 +178,9 @@ async func binary(context: Context, _next: Next) -> Outcome {
     if context.request.path == "/binary-chunk" {
         let _ = draft.writeBytes(context.request.bodyBytes)
         return draft.endBytes(context.request.bodyBytes)
+    }
+    if context.request.path == "/binary-send" {
+        return draft.send(context.request.bodyBytes)
     }
     return draft.set("Content-Length", "1").sendBytes(context.request.bodyBytes)
 }
@@ -172,11 +209,12 @@ async func main() -> void {
         .get("/trailers-205", trailers205)
         .get("/trailers-no-content", trailersNoContent)
         .get("/trailers-head", trailersHead)
+        .get("/trailers-head-chunked", trailersHeadChunked)
         .get("/trailers-declared-fixed", trailersDeclaredFixed)
         .get("/trailers-content-length", trailersContentLength)
         .get("/early-hints-without-link", earlyHintsWithoutLink)
         .get("/early-hints-uppercase-link", earlyHintsUppercaseLink).get("/fixed", fixed)
-    let _ = app.post("/binary", binary).post("/binary-chunk", binary)
+    let _ = app.post("/binary", binary).post("/binary-send", binary).post("/binary-chunk", binary)
     let source = env.get("VJ_LIVE_TEST_FILE")
     let large = env.get("VJ_LIVE_TEST_LARGE_FILE")
     let small = env.get("VJ_LIVE_TEST_SMALL_FILE")
@@ -209,10 +247,18 @@ async func main() -> void {
     let _ = app.get("/callbacks", async (context: Context, _next: Next) => { return response(context).send(callbacks); })
     let _ = app.useError(handleError)
     let port = match json.parseValue(env.get("VJ_ROUTE_TEST_PORT")) { JsonValue::Integer(value) => value, _ => 0 }
-    let server = await app.listen(port)
+    let server = await app.listen(port, "localhost")
+    if !server.listening() { throw "HTTP listener was not reported as listening after bind"; }
+    let address = server.address() ?? ServerAddress { address: "", family: "", port: 0 }
+    if address.port == 0 { throw "HTTP listener did not report its bound port"; }
+    let _ = app.get("/address", async (context: Context, _next: Next) => {
+        let value = server.address() ?? ServerAddress { address: "", family: "", port: 0 }
+        return response(context).send(`${value.address}|${value.family}|${value.port}`)
+    })
     let _ = app.get("/shutdown", async (context: Context, _next: Next) => {
         let result = response(context).send("closing")
         let _ = await server.closeWithin(120)
+        if server.listening() { throw "HTTP listener remained listening after close"; }
         return result
     })
     let _ = await server.closed()

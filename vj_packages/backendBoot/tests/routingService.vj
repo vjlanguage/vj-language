@@ -10,7 +10,7 @@ import { Action, Context, FrameworkError, HandlerGroup, Header, Next, Outcome, P
 import { application } from "./orderedService"
 
 func reply(status: int, body: string) -> Outcome {
-    return Outcome::Respond(Response { status: status, body: body, headers: [], filePath: "", removeFileAfterOpen: false })
+    return Outcome::Respond(Response { bodyBytes: null, status: status, body: body, headers: [], filePath: "", removeFileAfterOpen: false })
 }
 
 func parameterJson(value: ParameterValue) -> JsonValue {
@@ -124,11 +124,11 @@ async func virtualUtf16(context: Context, next: Next) -> Outcome {
 }
 async func exitRouter(context: Context, next: Next) -> Outcome { return await next(Action::ExitRouter(context)); }
 async func methodGet(_context: Context, _next: Next) -> Outcome {
-    return Outcome::Respond(Response { status: 200, body: "get", headers: [Header { name: "x-handler", value: "get" }],
+    return Outcome::Respond(Response { bodyBytes: null, status: 200, body: "get", headers: [Header { name: "x-handler", value: "get" }],
         filePath: "", removeFileAfterOpen: false })
 }
 async func methodHead(_context: Context, _next: Next) -> Outcome {
-    return Outcome::Respond(Response { status: 200, body: "head", headers: [Header { name: "x-handler", value: "head" }],
+    return Outcome::Respond(Response { bodyBytes: null, status: 200, body: "head", headers: [Header { name: "x-handler", value: "head" }],
         filePath: "", removeFileAfterOpen: false })
 }
 async func prepareId(context: Context, next: Next, value: ParameterValue, name: string) -> Outcome {

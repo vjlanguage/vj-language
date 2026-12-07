@@ -9,7 +9,7 @@ import strings from "std.string"
 import env from "std.env"
 
 func reply(status: int, value: JsonValue) -> Outcome {
-    return Outcome::Respond(Response { status: status, headers: [], body: json.stringifyValue(value), filePath: "", removeFileAfterOpen: false })
+    return Outcome::Respond(Response { bodyBytes: null, status: status, headers: [], body: json.stringifyValue(value), filePath: "", removeFileAfterOpen: false })
 }
 async func echo(context: Context, _next: Next) -> Outcome {
     let value = match context.state.readBody() {
