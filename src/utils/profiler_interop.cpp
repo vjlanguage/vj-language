@@ -3,7 +3,6 @@
  * @brief C ABI bridge for the C++20 profiler implementation.
  */
 
-#include "../debug/diagnostics_profile_report.hpp"
 #include "vj/utils/profiler.hpp"
 
 VJProfiler* vj_profiler_global(void) {
@@ -16,14 +15,6 @@ void vj_profiler_global_reset(void) {
 
 void vj_profiler_global_report(FILE* output, VJProfileFormat format) {
     vj::utils::vj_profiler_global_report_impl(output, format);
-}
-
-bool vj_diagnostics_profile_capture_global(VjDiagnosticsProfileSnapshot** out_snapshot) {
-    return vj::utils::vj_diagnostics_profile_capture_global_impl(out_snapshot);
-}
-
-void vj_diagnostics_profile_release_snapshot(VjDiagnosticsProfileSnapshot* snapshot) {
-    vj::utils::vj_diagnostics_profile_release_snapshot_impl(snapshot);
 }
 
 VJProfiler* vj_profiler_create(void) {

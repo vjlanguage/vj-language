@@ -8,8 +8,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[3]
 AUDIT = ROOT / "docs/plan/vj-language-collections-iteration-audit-2026-07-30.md"
 PRIOR = ROOT / "docs/plan/vj-language-collection-foundation-audit-2026-07-29.md"
-COLLECTIONS = ROOT / "stdlib/std/collections.vj"
-ARRAY = ROOT / "stdlib/std/array.vj"
+COLLECTIONS = ROOT / "engine/vj/cpp/std/collections.vj"
+ARRAY = ROOT / "engine/vj/cpp/std/array.vj"
 FOR_FIXTURE = ROOT / "tests/misc/testForLoopContract.vj"
 TYPED_FIXTURE = ROOT / "tests/misc/testTypedCollectionsVjValueContract.vj"
 

@@ -123,6 +123,7 @@ struct ErrorContext {
     bool var_decl_has_initializer;
     bool decorator_error_reported;
     int function_depth;
+    int loop_depth;
     bool suppress_struct_literal_in_condition;
     bool suppress_as_cast_in_workflow_publish;
     int pending_generic_closers;
@@ -173,6 +174,7 @@ static ErrorContext* error_context_create(Arena* arena) {
     ctx->var_decl_has_initializer = false;
     ctx->decorator_error_reported = false;
     ctx->function_depth = 0;
+    ctx->loop_depth = 0;
     ctx->suppress_struct_literal_in_condition = false;
     ctx->suppress_as_cast_in_workflow_publish = false;
     ctx->pending_generic_closers = 0;
@@ -211,6 +213,7 @@ static void error_context_reset(ErrorContext* ctx) {
     ctx->var_decl_has_initializer = false;
     ctx->decorator_error_reported = false;
     ctx->function_depth = 0;
+    ctx->loop_depth = 0;
     ctx->suppress_struct_literal_in_condition = false;
     ctx->suppress_as_cast_in_workflow_publish = false;
     ctx->pending_generic_closers = 0;
@@ -3484,8 +3487,20 @@ static ASTNode* llstar_parse_lambda_expr_direct(LLStarParser* parser, bool is_as
     ASTStmt* body_block = nullptr;
     ASTExpr* body_expr = nullptr;
     if (llstar_check_token(parser, vj::parser::parser_token_kind(TOKEN_LBRACE))) {
+        ErrorContext* context = llstar_context(parser);
+        const int saved_loop_depth = context ? context->loop_depth : 0;
+        ErrorContext* errors = context;
+        const int errors_before_body = errors ? errors->error_count : 0;
+        if (context) {
+            context->function_depth++;
+            context->loop_depth = 0;
+        }
         body_block = (ASTStmt*)llstar_parse_rule_impl(parser, RULE_BLOCK);
-        if (!body_block) {
+        if (context) {
+            context->function_depth--;
+            context->loop_depth = saved_loop_depth;
+        }
+        if (!body_block || (errors && errors->error_count > errors_before_body)) {
             llstar_error_impl(parser, "Expected lambda block body");
             return nullptr;
         }
@@ -3868,9 +3883,16 @@ static ASTStmt* llstar_parse_function_body(LLStarParser* parser, int errors_befo
                                             ParserTokenView func_view) {
     llstar_skip_newlines(parser);
     ErrorContext* context = llstar_context(parser);
-    if (context) context->function_depth++;
+    const int saved_loop_depth = context ? context->loop_depth : 0;
+    if (context) {
+        context->function_depth++;
+        context->loop_depth = 0;
+    }
     ASTStmt* body = (ASTStmt*)llstar_parse_rule_impl(parser, RULE_BLOCK);
-    if (context) context->function_depth--;
+    if (context) {
+        context->function_depth--;
+        context->loop_depth = saved_loop_depth;
+    }
     if (body) return body;
 
     ErrorContext* errors = llstar_context(parser);
@@ -4926,6 +4948,11 @@ static ASTNode* llstar_parse_return_stmt_direct(LLStarParser* parser) {
         llstar_error_impl(parser, "Expected 'return'");
         return nullptr;
     }
+    ErrorContext* context = llstar_context(parser);
+    if (context && context->function_depth == 0) {
+        llstar_error_impl(parser, "'return' is only valid inside a function");
+        return nullptr;
+    }
     llstar_consume_impl(parser);
 
     ASTExpr* value = nullptr;
@@ -4954,6 +4981,13 @@ static ASTNode* llstar_parse_simple_control_stmt_direct(LLStarParser* parser,
         llstar_error_impl(parser, keyword);
         return nullptr;
     }
+    ErrorContext* context = llstar_context(parser);
+    if (context && context->loop_depth == 0) {
+        llstar_error_impl(parser, token_type == vj::parser::parser_token_kind(TOKEN_KW_BREAK)
+            ? "'break' is only valid inside a loop"
+            : "'continue' is only valid inside a loop");
+        return nullptr;
+    }
     llstar_consume_impl(parser);
     llstar_match_impl(parser, vj::parser::parser_token_kind(TOKEN_SEMICOLON));
     llstar_skip_newlines(parser);
@@ -4980,7 +5014,10 @@ static ASTNode* llstar_parse_while_stmt_direct(LLStarParser* parser) {
         return nullptr;
     }
 
+    ErrorContext* context = llstar_context(parser);
+    if (context) context->loop_depth++;
     ASTStmt* body = (ASTStmt*)llstar_parse_rule_impl(parser, RULE_BLOCK);
+    if (context) context->loop_depth--;
     if (!body) {
         llstar_error_impl(parser, "Expected block after while condition");
         return nullptr;
@@ -5005,6 +5042,8 @@ static ASTNode* llstar_parse_block_direct(LLStarParser* parser) {
 
     size_t capacity = 8;
     size_t count = 0;
+    ErrorContext* errors = llstar_context(parser);
+    const int errors_before_block = errors ? errors->error_count : 0;
     ASTStmt** statements = static_cast<ASTStmt**>(
         arena_alloc(parser->arena, capacity * sizeof(ASTStmt*)));
     if (!statements) {
@@ -5018,6 +5057,12 @@ static ASTNode* llstar_parse_block_direct(LLStarParser* parser) {
            !llstar_check_token(parser, vj::parser::parser_token_kind(TOKEN_EOF))) {
         ASTNode* statement = llstar_parse_statement_impl(parser);
         if (!statement || statement == (ASTNode*)1) {
+            llstar_pop_rule(parser);
+            return nullptr;
+        }
+        if (errors && errors->error_count > errors_before_block &&
+            errors->first_error_valid &&
+            errors->loop_depth == 0 && errors->function_depth > 0) {
             llstar_pop_rule(parser);
             return nullptr;
         }
@@ -5543,7 +5588,10 @@ static ASTNode* llstar_parse_for_in_direct(LLStarParser* parser, ParserTokenLoca
         range_inclusive = true;
     }
 
+    ErrorContext* context = llstar_context(parser);
+    if (context) context->loop_depth++;
     ASTStmt* body = (ASTStmt*)llstar_parse_rule_impl(parser, RULE_BLOCK);
+    if (context) context->loop_depth--;
     if (!body) {
         llstar_error_impl(parser, "Expected '{' after for-in");
         return nullptr;
@@ -5625,7 +5673,10 @@ ASTNode* llstar_rule_parse_for_stmt_impl(LLStarParser* parser) {
         return nullptr;
     }
 
+    ErrorContext* context = llstar_context(parser);
+    if (context) context->loop_depth++;
     ASTStmt* body = (ASTStmt*)llstar_parse_rule_impl(parser, RULE_BLOCK);
+    if (context) context->loop_depth--;
     if (!body) {
         llstar_error_impl(parser, "Expected '{' after for clauses");
         return nullptr;
@@ -6334,6 +6385,8 @@ static bool llstar_starts_expression_statement(vj::parser::ParserTokenKind type)
         case TokenType::BINARY:
         case TokenType::OCTAL:
         case TokenType::STRING:
+        case TokenType::STRING_PART:
+        case TokenType::INTERP_START:
         case TokenType::CHAR:
         case TokenType::KW_TRUE:
         case TokenType::KW_FALSE:

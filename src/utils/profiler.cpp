@@ -6,9 +6,6 @@
 
 
 #include "vj_alloc.hpp"
-#include "../debug/diagnostics_profile_events.hpp"
-#include "../debug/diagnostics_abi.hpp"
-#include "../debug/diagnostics_profile_report.hpp"
 #include "vj/utils/profiler.hpp"
 #include "vj/utils/raii_guards.hpp"
 #include "vj/types.hpp"
@@ -83,22 +80,6 @@ static size_t find_or_create_entry(VJProfiler* profiler, const char* name) {
     return index;
 }
 
-static void emit_profile_event(VJProfiler* profiler, VjDiagnosticsProfileEventKind kind,
-                               uint64_t timestamp_ns, uint64_t duration_ns,
-                               uint64_t bytes, const char* name) {
-    if (!vj_diagnostics_profile_events_enabled()) return;
-    VjDiagnosticsProfileEvent event = {};
-    event.struct_size = sizeof(event);
-    event.kind = kind;
-    event.source_id = vj_diagnostics_profile_source_id(profiler);
-    event.timestamp_ns = timestamp_ns;
-    event.duration_ns = duration_ns;
-    event.bytes = bytes;
-    event.name = name;
-    event.name_length = name ? static_cast<uint32_t>(strlen(name)) : 0;
-    vj_diagnostics_profile_emit(&event);
-}
-
 // ============================================================================
 // Global Profiler
 // ============================================================================
@@ -124,55 +105,6 @@ void vj_profiler_global_report_impl(FILE* output, VJProfileFormat format) {
     }
 }
 
-bool vj_diagnostics_profile_capture_global_impl(VjDiagnosticsProfileSnapshot** out_snapshot) {
-    if (!out_snapshot || !g_profiler) return false;
-    *out_snapshot = nullptr;
-    auto* snapshot = static_cast<VjDiagnosticsProfileSnapshot*>(
-        vj_heap_calloc(1, sizeof(VjDiagnosticsProfileSnapshot)));
-    if (!snapshot) return false;
-    const size_t count = g_profiler->entry_count;
-    auto* records = count ? static_cast<VjDiagnosticsProfileRecord*>(
-        vj_heap_calloc(count, sizeof(VjDiagnosticsProfileRecord))) : nullptr;
-    if (count && !records) {
-        vj_heap_free(snapshot);
-        return false;
-    }
-    for (size_t index = 0; index < count; ++index) {
-        const VJProfileEntry& entry = g_profiler->entries[index];
-        VjDiagnosticsProfileRecord& record = records[index];
-        memcpy(record.name, entry.name, sizeof(record.name));
-        record.call_count = entry.call_count;
-        record.total_time_ns = entry.total_time_ns;
-        record.min_time_ns = entry.min_time_ns == UINT64_MAX ? 0 : entry.min_time_ns;
-        record.max_time_ns = entry.max_time_ns;
-        record.self_time_ns = entry.self_time_ns;
-        record.memory_allocated = entry.memory_allocated;
-        record.memory_freed = entry.memory_freed;
-        record.peak_memory = entry.peak_memory;
-        const VjFunctionInfo* descriptor = vj_function_find_runtime_name(entry.name);
-        if (!descriptor) descriptor = vj_function_find_public(entry.name);
-        record.function_id = descriptor ? descriptor->id : 0;
-        record.reserved_function = 0;
-        record.artifact_identity = descriptor ? descriptor->artifact_identity : 0;
-    }
-    snapshot->struct_size = sizeof(*snapshot);
-    snapshot->record_count = static_cast<uint32_t>(count);
-    snapshot->start_time_ns = g_profiler->start_time_ns;
-    snapshot->current_memory = g_profiler->current_memory;
-    snapshot->peak_memory = g_profiler->peak_memory;
-    snapshot->total_allocations = g_profiler->total_allocations;
-    snapshot->total_frees = g_profiler->total_frees;
-    snapshot->records = records;
-    *out_snapshot = snapshot;
-    return true;
-}
-
-void vj_diagnostics_profile_release_snapshot_impl(VjDiagnosticsProfileSnapshot* snapshot) {
-    if (!snapshot) return;
-    vj_heap_free(const_cast<VjDiagnosticsProfileRecord*>(snapshot->records));
-    vj_heap_free(snapshot);
-}
-
 // ============================================================================
 // Profiler Lifecycle
 // ============================================================================
@@ -193,7 +125,6 @@ void vj_profiler_destroy_impl(VJProfiler* profiler) {
         if (profiler == g_profiler) {
             g_profiler = nullptr;
         }
-        vj_diagnostics_profile_source_release(profiler);
         vj_heap_free(profiler);
     }
 }
@@ -238,8 +169,6 @@ void vj_profiler_start_impl(VJProfiler* profiler, const char* name) {
         scope->name = name;
         scope->start_time_ns = get_time_ns();
         scope->entry_index = index;
-        emit_profile_event(profiler, VJ_DIAGNOSTICS_PROFILE_SCOPE_ENTER,
-                           scope->start_time_ns, 0, 0, name);
     }
 }
 
@@ -272,8 +201,6 @@ void vj_profiler_stop_impl(VJProfiler* profiler, const char* name) {
                 VJProfileScope const* parent = &profiler->scope_stack[profiler->scope_depth - 1];
                 profiler->entries[parent->entry_index].self_time_ns -= elapsed;
             }
-            emit_profile_event(profiler, VJ_DIAGNOSTICS_PROFILE_SCOPE_EXIT,
-                               end_time, elapsed, 0, name);
             return;
         }
     }
@@ -290,8 +217,6 @@ size_t vj_profiler_scope_enter_impl(VJProfiler* profiler, const char* name) {
         scope->name = name;
         scope->start_time_ns = get_time_ns();
         scope->entry_index = index;
-        emit_profile_event(profiler, VJ_DIAGNOSTICS_PROFILE_SCOPE_ENTER,
-                           scope->start_time_ns, 0, 0, name);
     }
     
     return index;
@@ -317,8 +242,6 @@ void vj_profiler_scope_exit_impl(VJProfiler* profiler) {
         VJProfileScope const* parent = &profiler->scope_stack[profiler->scope_depth - 1];
         profiler->entries[parent->entry_index].self_time_ns -= elapsed;
     }
-    emit_profile_event(profiler, VJ_DIAGNOSTICS_PROFILE_SCOPE_EXIT,
-                       end_time, elapsed, 0, scope->name);
 }
 
 uint64_t vj_profiler_timestamp_ns_impl(void) {
@@ -345,8 +268,6 @@ void vj_profiler_alloc_impl(VJProfiler* profiler, size_t size) {
         entry->peak_memory =
             std::max(entry->memory_allocated - entry->memory_freed, entry->peak_memory);
     }
-    emit_profile_event(profiler, VJ_DIAGNOSTICS_PROFILE_MEMORY_ALLOC,
-                       get_time_ns(), 0, size, nullptr);
 }
 
 void vj_profiler_free_impl(VJProfiler* profiler, size_t size) {
@@ -364,8 +285,6 @@ void vj_profiler_free_impl(VJProfiler* profiler, size_t size) {
         VJProfileScope const* scope = &profiler->scope_stack[profiler->scope_depth - 1];
         profiler->entries[scope->entry_index].memory_freed += size;
     }
-    emit_profile_event(profiler, VJ_DIAGNOSTICS_PROFILE_MEMORY_FREE,
-                       get_time_ns(), 0, size, nullptr);
 }
 
 // ============================================================================

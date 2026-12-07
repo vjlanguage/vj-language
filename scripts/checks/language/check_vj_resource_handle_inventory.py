@@ -7,12 +7,12 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 INVENTORY = ROOT / "docs/plan/vj-language-resource-handle-inventory-2026-07-30.md"
-FS = ROOT / "stdlib/std/fs.vj"
-SOCKET = ROOT / "stdlib/std/socket.vj"
-DB = ROOT / "stdlib/std/db.vj"
-PROCESS = ROOT / "stdlib/std/process.vj"
-TASK = ROOT / "stdlib/std/task.vj"
-COLLECTIONS = ROOT / "stdlib/std/collections.vj"
+FS = ROOT / "engine/vj/cpp/std/fs.vj"
+SOCKET = ROOT / "engine/vj/cpp/std/socket.vj"
+DB = ROOT / "engine/vj/cpp/std/db.vj"
+PROCESS = ROOT / "engine/vj/cpp/std/process.vj"
+TASK = ROOT / "engine/vj/cpp/std/task.vj"
+COLLECTIONS = ROOT / "engine/vj/cpp/std/collections.vj"
 
 
 def main() -> int:

@@ -18,7 +18,7 @@ async func main() -> int {
     assert(task.close(writeTask), "fs.writeAsync task must close once")
     assert(!task.close(writeTask), "fs.writeAsync task close must be idempotent")
     assert(task.close(readTask), "fs.readAsync verification task must close once")
-    let listTask: any = fs.listDirAsync("stdlib/std")
+    let listTask: any = fs.listDirAsync("engine/vj/cpp/std")
     let names: any = await listTask
     assert(array.len(names as [string]) > 0,
            "fs.listDirAsync must resolve directory entries")

@@ -36,7 +36,7 @@ def check_file(path: Path) -> tuple[int, list[str]]:
 
 
 def main() -> int:
-    source_roots = (ROOT / "engine/src", ROOT / "engine/tests")
+    source_roots = (ROOT / "engine/rust/src",)
     test_files = sorted(
         path
         for source_root in source_roots
@@ -51,7 +51,7 @@ def main() -> int:
         total += count
         failures.extend(file_failures)
 
-    integration_files = sorted((ROOT / "engine/tests").glob("*.rs"))
+    integration_files = sorted((ROOT / "engine/rust/tests").glob("*.rs"))
     missing_runner_modules = [
         str(path.relative_to(ROOT))
         for path in integration_files
@@ -64,8 +64,8 @@ def main() -> int:
     )
 
     runner_declarations = {
-        ROOT / "engine/src/lib.rs": "mod isolated_test_process;",
-        ROOT / "engine/src/main.rs": '#[path = "isolated_test_process.rs"]',
+        ROOT / "engine/rust/src/lib.rs": "mod isolated_test_process;",
+        ROOT / "engine/rust/src/main.rs": '#[path = "isolated_test_process.rs"]',
     }
     for source_file, declaration in runner_declarations.items():
         if declaration not in source_file.read_text():

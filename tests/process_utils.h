@@ -13,7 +13,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-extern char** environ;
+extern "C" char** environ;
 #endif
 
 inline bool vj_test_run_process(const char* executable, char* const argv[]) {

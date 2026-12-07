@@ -14,7 +14,7 @@ if [[ ! -x "$vj_bin" ]]; then
 fi
 
 mkdir -p zig-out/stdlib/std
-cp -f stdlib/std/task.vj zig-out/stdlib/std/task.vj
+cp -f engine/vj/cpp/std/task.vj zig-out/stdlib/std/task.vj
 
 echo "=== std.task closeOnCancel (VM) ==="
 vm_out="$(VJ_RUN_CACHE=0 "$vj_bin" run tests/misc/testStdTaskCloseOnCancel.vj)"

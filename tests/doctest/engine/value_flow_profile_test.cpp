@@ -60,7 +60,7 @@ TEST_CASE("value flow profiling preserves counters and output") {
         };
         REQUIRE((!bind_aggregate_leaf(Opcode::CallHost, 1)));
         REQUIRE((!bind_aggregate_leaf(Opcode::RecordPrimitive, 6)));
-        REQUIRE((!bind_aggregate_leaf(Opcode::ArrayPrimitive, 8)));
+        REQUIRE((!bind_aggregate_leaf(Opcode::ArrayPrimitive, 9)));
         const VjValue one{VJ_VALUE_INT, 0, 1}, two{VJ_VALUE_INT, 0, 2};
         const VjValue zero{VJ_VALUE_INT, 0, 0}, nine{VJ_VALUE_INT, 0, 9};
         VjValue array{}, record{}, borrowed{}, read{}, record_copy{}, array_copy{}, ignored{};

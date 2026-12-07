@@ -21,6 +21,9 @@
 __attribute__((weak)) size_t vj_get_bytes_allocated(void) {
     return 0;
 }
+__attribute__((weak)) bool vj_gc_is_registered_object_any(const VjObj*) {
+    return false;
+}
 #endif
 
 namespace vj::vm {

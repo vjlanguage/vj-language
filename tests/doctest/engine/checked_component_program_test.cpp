@@ -48,8 +48,10 @@ TEST_CASE("checked component program freezes validated execution plans") {
             CheckedPackageUnit::CandidateVector<Binding> rows{
                 ComponentCandidateAllocator<Binding>{memory}};
             rows.push_back({901, 0});
+            CheckedPackageUnit::CandidateVector<CheckedGlobalBinding> globals{
+                ComponentCandidateAllocator<CheckedGlobalBinding>{memory}};
             auto view = CheckedPackageUnit::create_view(package, source, std::move(rows), error,
-                {}, memory);
+                std::move(globals), memory);
             REQUIRE((view && error.empty() && memory->reserved_bytes() > 0));
             view.reset();
         }
@@ -61,9 +63,11 @@ TEST_CASE("checked component program freezes validated execution plans") {
             CheckedPackageUnit::CandidateVector<Binding> rows{
                 ComponentCandidateAllocator<Binding>{bounded}};
             rows.push_back({901, 0});
+            CheckedPackageUnit::CandidateVector<CheckedGlobalBinding> globals{
+                ComponentCandidateAllocator<CheckedGlobalBinding>{bounded}};
             try {
                 (void)CheckedPackageUnit::create_view(package, source, std::move(rows), error,
-                    {}, bounded);
+                    std::move(globals), bounded);
             } catch (const ComponentCandidateMemory::LimitExceeded&) {
                 rejected = true;
             }

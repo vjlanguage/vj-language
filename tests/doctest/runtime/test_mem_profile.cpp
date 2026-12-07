@@ -15,7 +15,6 @@
 
 #include "vj/mem_profile.hpp"
 #include "vj/mem_profile_view.hpp"
-#include "debug/diagnostics_profile_events.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -198,62 +197,6 @@ TEST_CASE("gc_events") {
     REQUIRE(profiler->stats.gc_cycles == 2);
     REQUIRE(profiler->stats.gc_freed_bytes == 1500);
     
-    vj_mem_profiler_destroy(profiler);
-}
-
-static int g_memory_event_count = 0;
-static uint32_t g_memory_event_kinds[8] = {};
-static uint64_t g_memory_event_bytes[8] = {};
-static uint64_t g_memory_source_id = 0;
-static bool g_memory_event_valid = true;
-
-static VjDiagnosticsResult on_memory_event(uint64_t listener_id,
-                                           const VjDiagnosticsProfileEvent* event) {
-    if (listener_id != 74 || !event || event->source_id == 0 ||
-        g_memory_event_count >= 8) {
-        g_memory_event_valid = false;
-        return VJ_DIAGNOSTICS_INVALID_STATE;
-    }
-    g_memory_event_kinds[g_memory_event_count++] = event->kind;
-    g_memory_event_bytes[g_memory_event_count - 1] = event->bytes;
-    if (g_memory_source_id == 0) g_memory_source_id = event->source_id;
-    if (event->source_id != g_memory_source_id) {
-        g_memory_event_valid = false;
-        return VJ_DIAGNOSTICS_INVALID_STATE;
-    }
-    return VJ_DIAGNOSTICS_OK;
-}
-
-TEST_CASE("memory_profiler_event_sink") {
-    VjDiagnosticsProfileEventSink sink = {};
-    sink.struct_size = sizeof(sink);
-    sink.listener_id = 74;
-    sink.callback = on_memory_event;
-    REQUIRE(vj_diagnostics_set_profile_event_sink(&sink) == VJ_DIAGNOSTICS_OK);
-
-    g_memory_event_count = 0;
-    g_memory_source_id = 0;
-    g_memory_event_valid = true;
-    memset(g_memory_event_bytes, 0, sizeof(g_memory_event_bytes));
-    VjMemProfiler* profiler = vj_mem_profiler_create();
-    void* ptr = malloc(32);
-    vj_mem_profiler_alloc(profiler, ptr, 32, "event.c", 7, "allocEvent");
-    vj_mem_profiler_free(profiler, ptr);
-    vj_mem_profiler_gc_start(profiler);
-    vj_mem_profiler_gc_end(profiler, 16);
-    REQUIRE(g_memory_event_count == 4);
-    REQUIRE(g_memory_event_valid);
-    REQUIRE(g_memory_event_kinds[0] == VJ_DIAGNOSTICS_PROFILE_MEMORY_ALLOC);
-    REQUIRE(g_memory_event_kinds[1] == VJ_DIAGNOSTICS_PROFILE_MEMORY_FREE);
-    REQUIRE(g_memory_event_kinds[2] == VJ_DIAGNOSTICS_PROFILE_GC_START);
-    REQUIRE(g_memory_event_kinds[3] == VJ_DIAGNOSTICS_PROFILE_GC_END);
-    REQUIRE(g_memory_event_bytes[0] == 32);
-    REQUIRE(g_memory_event_bytes[1] == 32);
-    REQUIRE(g_memory_event_bytes[3] == 16);
-    vj_diagnostics_set_profile_event_sink(nullptr);
-    vj_mem_profiler_gc_start(profiler);
-    REQUIRE(g_memory_event_count == 4);
-    free(ptr);
     vj_mem_profiler_destroy(profiler);
 }
 

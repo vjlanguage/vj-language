@@ -65,7 +65,7 @@ def run_case(args, entry, name):
         blocker.listen()
     env = dict(os.environ, VJ_ENV_FILE=os.devnull,
                VJ_DISABLE_INSTALLED_PACKAGES="1", VJ_RUN_USE_ADJACENT_ARTIFACT="0",
-               VJ_STDLIB_PATH=str(ROOT / "engine/stdlib/std"),
+               VJ_STDLIB_PATH=str(ROOT / "engine/vj/rust/std"),
                VJ_HTTP_EXECUTION_WORKERS=str(args.workers),
                HTTP_LIFECYCLE_MODE=name, HTTP_LIFECYCLE_DATABASE=str(database),
                HTTP_LIFECYCLE_CLEANUP=str(cleanup),
@@ -250,7 +250,7 @@ def main():
                 completed = subprocess.run(command, cwd=ROOT, stdout=log, stderr=log, timeout=90,
                                            env=dict(os.environ, VJ_ENV_FILE=os.devnull,
                                                     VJ_DISABLE_INSTALLED_PACKAGES="1",
-                                                    VJ_STDLIB_PATH=str(ROOT / "engine/stdlib/std")))
+                                                    VJ_STDLIB_PATH=str(ROOT / "engine/vj/rust/std")))
             result["buildExit"] = completed.returncode
             assert completed.returncode == 0, "checked artifact build failed; see build.log"
         for name in ([args.case] if args.case else ["stop", "dual", "dynamic", "observer", "drain", "signalDrain", "deadline", "childDeadline", "bind", "return"]):

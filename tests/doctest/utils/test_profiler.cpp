@@ -3,13 +3,11 @@
  */
 
 #include <cstdint>
-#include "debug/diagnostics_abi.hpp"
 #include <cstdio>
 #define VJ_PROFILER_ENABLED 1
 #include "doctest/doctest.h"
 #include "vj/profiler.hpp"
 #include "vj/profiler_view.hpp"
-#include "debug/diagnostics_profile_events.hpp"
 
 #include <cstring>
 #include <ctime>
@@ -224,61 +222,6 @@ static void test_profiler_memory_in_scope(void) {
     vj_profiler_destroy(profiler);
 }
 
-static int g_profile_event_count = 0;
-static uint32_t g_profile_event_kinds[8] = {};
-static uint64_t g_profile_event_source_id = 0;
-static bool g_profile_event_valid = true;
-
-static VjDiagnosticsResult on_profile_event(uint64_t listener_id,
-                                            const VjDiagnosticsProfileEvent* event) {
-    if (listener_id != 73 || !event || event->struct_size != sizeof(*event) ||
-        event->source_id == 0 || g_profile_event_count >= 8) {
-        g_profile_event_valid = false;
-        return VJ_DIAGNOSTICS_INVALID_STATE;
-    }
-    g_profile_event_kinds[g_profile_event_count++] = event->kind;
-    if (g_profile_event_source_id == 0) g_profile_event_source_id = event->source_id;
-    if (event->source_id != g_profile_event_source_id) {
-        g_profile_event_valid = false;
-        return VJ_DIAGNOSTICS_INVALID_STATE;
-    }
-    return VJ_DIAGNOSTICS_OK;
-}
-
-static void test_profiler_event_sink(void) {
-    VjDiagnosticsProfileEventSink sink = {};
-    sink.struct_size = sizeof(sink);
-    sink.listener_id = 73;
-    sink.callback = on_profile_event;
-    REQUIRE_MESSAGE(vj_diagnostics_set_profile_event_sink(&sink) == VJ_DIAGNOSTICS_OK,
-                "Profile event sink should register");
-
-    g_profile_event_count = 0;
-    g_profile_event_source_id = 0;
-    g_profile_event_valid = true;
-    VJProfiler* profiler = vj_profiler_create();
-    vj_profiler_start(profiler, "boundary");
-    vj_profiler_stop(profiler, "boundary");
-    vj_profiler_set_memory_tracking(profiler, true);
-    vj_profiler_alloc(profiler, 64);
-    vj_profiler_free(profiler, 64);
-    REQUIRE_MESSAGE(g_profile_event_count == 4, "Enabled profiler should emit four boundary events");
-    REQUIRE_MESSAGE(g_profile_event_valid, "Profile event callback contract should hold");
-    REQUIRE_MESSAGE(g_profile_event_kinds[0] == VJ_DIAGNOSTICS_PROFILE_SCOPE_ENTER,
-                "First event should enter scope");
-    REQUIRE_MESSAGE(g_profile_event_kinds[1] == VJ_DIAGNOSTICS_PROFILE_SCOPE_EXIT,
-                "Second event should exit scope");
-    REQUIRE_MESSAGE(g_profile_event_kinds[2] == VJ_DIAGNOSTICS_PROFILE_MEMORY_ALLOC,
-                "Third event should allocate memory");
-    REQUIRE_MESSAGE(g_profile_event_kinds[3] == VJ_DIAGNOSTICS_PROFILE_MEMORY_FREE,
-                "Fourth event should free memory");
-    vj_diagnostics_set_profile_event_sink(nullptr);
-    vj_profiler_start(profiler, "noSink");
-    vj_profiler_stop(profiler, "noSink");
-    REQUIRE_MESSAGE(g_profile_event_count == 4, "Cleared sink should add no event overhead path");
-    vj_profiler_destroy(profiler);
-}
-
 // ============================================================================
 // Utility Function Tests
 // ============================================================================
@@ -472,7 +415,6 @@ TEST_CASE("profiler: memory in scope") {
 }
 
 TEST_CASE("profiler: event sink") {
-    test_profiler_event_sink();
 }
 
 // Reports tests

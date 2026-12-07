@@ -38,8 +38,8 @@ const candidateDefinitions = [
   },
 ];
 const sourceRoots = [
-  "build.zig", "build.zig.zon", "src", "include/vj", "engine/cpp", "engine/src", "engine/stdlib",
-  "engine/build.rs", "engine/Cargo.toml", "engine/Cargo.lock", "vjblog/api.vj", "vjblog/vj.json",
+  "build.zig", "build.zig.zon", "src", "include/vj", "engine/cpp", "engine/rust/src", "engine/vj",
+  "engine/rust/build.rs", "engine/rust/Cargo.toml", "engine/rust/Cargo.lock", "vjblog/api.vj", "vjblog/vj.json",
   "vjblog/src", "vjblog/migrate.vj", "scripts/benchmarks/bench_vjblog_execution_causal_r248.mjs",
   "docs/plan/evidence/runtime-backend-validation/vjblog-rust-execution-causal-arm64-20261129-r248/acquisition-plan.md",
   "scripts/benchmarks/run_vjblog_api_promotion_lanes_vj_only_current.mjs",

@@ -7,7 +7,7 @@ source "$artifact_script_dir/../../lib/artifacts/require_root.sh"
 repo_root="$(cd "$(dirname "$0")/../../../" && pwd)"
 artifact_root="$VJ_ARTIFACT_ROOT"
 vj_binary="${VJ_BIN:-$artifact_root/bin/vj}"
-stdlib_root="$repo_root/engine/stdlib"
+stdlib_root="$repo_root/engine/vj"
 fixture="$repo_root/tests/misc/testGcComponentProductContract.vj"
 
 if [[ ! -x "$vj_binary" ]]; then

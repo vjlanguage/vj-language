@@ -109,6 +109,18 @@ TEST_CASE("arena_aligned_alloc") {
     REQUIRE((uintptr_t)ptr2 % 8 == 0);
     REQUIRE((uintptr_t)ptr3 % 16 == 0);
 
+    void const* ptr64 = arena_alloc_aligned(arena, 17, 64);
+    void const* ptr128 = arena_alloc_aligned(arena, 33, 128);
+    REQUIRE((uintptr_t)ptr64 % 64 == 0);
+    REQUIRE((uintptr_t)ptr128 % 128 == 0);
+    size_t const allocated_before_reset = arena_total_allocated(arena);
+    arena_reset(arena);
+    REQUIRE(arena_total_used(arena) == 0);
+    void const* reused = arena_alloc_aligned(arena, 17, 64);
+    REQUIRE(reused != nullptr);
+    REQUIRE((uintptr_t)reused % 64 == 0);
+    REQUIRE(arena_total_allocated(arena) == allocated_before_reset);
+
     arena_destroy(arena);
 }
 

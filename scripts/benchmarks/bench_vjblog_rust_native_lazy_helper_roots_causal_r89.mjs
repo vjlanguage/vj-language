@@ -35,14 +35,14 @@ const candidateDefinitions = [
   },
 ];
 const sourceRoots = [
-  "build.zig", "build.zig.zon", "src", "include/vj", "engine/cpp", "engine/src", "engine/stdlib",
-  "engine/build.rs", "engine/Cargo.toml", "engine/Cargo.lock", "vjblog/api.vj", "vjblog/vj.json",
+  "build.zig", "build.zig.zon", "src", "include/vj", "engine/cpp", "engine/rust/src", "engine/vj",
+  "engine/rust/build.rs", "engine/rust/Cargo.toml", "engine/rust/Cargo.lock", "vjblog/api.vj", "vjblog/vj.json",
   "vjblog/src", "vjblog/migrate.vj", "scripts/benchmarks/bench_vjblog_rust_cpp_parity.mjs",
   "scripts/benchmarks/bench_vjblog_rust_cpp_parity.test.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_cranelift_speed_r52.mjs",
-  "scripts/benchmarks/bench_vjblog_rust_cpp_type_fact_tables_r54.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_borrowed_native_literals_r55.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_struct_field_validation_r56.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_native_task_result_causal_r58.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_static_literal_handles_causal_r60.mjs", "scripts/benchmarks/bench_vjblog_rust_native_closure_target_dispatch_causal_r80.mjs", "scripts/benchmarks/bench_vjblog_rust_native_struct_field_index_causal_r81.mjs", "docs/plan/evidence/runtime-backend-validation/vjblog-rust-native-closure-target-dispatch-arm64-20261127-r80/acquisition-plan.md", "docs/plan/evidence/runtime-backend-validation/vjblog-rust-native-struct-field-index-arm64-20261127-r81/acquisition-plan.md", "engine/src/native_baseline.rs", "engine/src/native_values.rs", "engine/src/execution.rs", "engine/src/driver.rs",
+  "scripts/benchmarks/bench_vjblog_rust_cpp_type_fact_tables_r54.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_borrowed_native_literals_r55.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_struct_field_validation_r56.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_native_task_result_causal_r58.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_static_literal_handles_causal_r60.mjs", "scripts/benchmarks/bench_vjblog_rust_native_closure_target_dispatch_causal_r80.mjs", "scripts/benchmarks/bench_vjblog_rust_native_struct_field_index_causal_r81.mjs", "docs/plan/evidence/runtime-backend-validation/vjblog-rust-native-closure-target-dispatch-arm64-20261127-r80/acquisition-plan.md", "docs/plan/evidence/runtime-backend-validation/vjblog-rust-native-struct-field-index-arm64-20261127-r81/acquisition-plan.md", "engine/rust/src/native_baseline.rs", "engine/rust/src/native_values.rs", "engine/rust/src/execution.rs", "engine/rust/src/driver.rs",
   "scripts/benchmarks/bench_vjblog_rust_native_lazy_helper_roots_causal_r89.mjs",
   "docs/plan/evidence/runtime-backend-validation/vjblog-rust-native-reachable-literal-pool-arm64-20261127-r82/acquisition-plan.md",
-  "engine/src/native_baseline.rs", "engine/src/native_values.rs", "engine/src/execution.rs", "engine/src/driver.rs",
+  "engine/rust/src/native_baseline.rs", "engine/rust/src/native_values.rs", "engine/rust/src/execution.rs", "engine/rust/src/driver.rs",
   "third_party/vendor/sqlx-sqlite",
   "scripts/benchmarks/run_vjblog_api_promotion_lanes_vj_only_current.mjs",
   "scripts/benchmarks/vjblog_response_contract.mjs", "scripts/benchmarks/sqlite_profile_contract.mjs",

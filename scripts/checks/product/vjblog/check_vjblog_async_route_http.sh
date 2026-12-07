@@ -27,7 +27,7 @@ trap cleanup INT TERM EXIT
 binary="$VJ_ARTIFACT_ROOT/bin/vj"
 
 run_migration() {
-    VJ_STDLIB_PATH="$repo_root/engine/stdlib" \
+    VJ_STDLIB_PATH="$repo_root/engine/vj" \
         VJ_STDLIB_SEMANTIC_PACK="$pack_root/missing.vjsi" \
         VJ_STDLIB_MODULE_PACK_DIR="$pack_root/missing-pack" \
         VJBLOG_PACKAGE_ROOT="$repo_root/vjblog" \
@@ -43,7 +43,7 @@ run_lane() {
     local stderr="$check_root/$lane.stderr"
     local -a lane_env=(
         "VJ_ARTIFACT_ROOT=$VJ_ARTIFACT_ROOT"
-        "VJ_STDLIB_PATH=$repo_root/engine/stdlib"
+        "VJ_STDLIB_PATH=$repo_root/engine/vj"
         "VJ_STDLIB_SEMANTIC_PACK=$pack_root/missing.vjsi"
         "VJ_STDLIB_MODULE_PACK_DIR=$pack_root/missing-pack"
         "VJBLOG_PACKAGE_ROOT=$repo_root/vjblog"

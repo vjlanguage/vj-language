@@ -1,0 +1,130 @@
+/// Owner-thread task bridge helpers.
+///
+/// `timer` / `poolResult` / `tcpLoopback` / `udpLoopback` use the libuv
+/// submodule. Worker threads never execute VJ callables. TCP/UDP helpers are
+/// loopback probes that prove the network path; they are not a full socket API.
+/// Opt-in `spawnOpts` closeOnCancel closes only registered file handles
+/// (VJLANG-CWAVE-002); default cancel never invents close.
+
+/// Stable public lifecycle states returned by `state`.
+///
+/// Variant order is persisted as the public discriminant contract. New
+/// lifecycle states must be appended and old variants must not be reordered.
+export enum TaskState {
+    Pending,
+    Running,
+    Ready,
+    Failed,
+    Cancelled,
+    Invalid,
+}
+
+export func pump(maxTasks: int) -> int {
+    return _task_pump(maxTasks)
+}
+
+export func isOwnerThread() -> bool {
+    return _task_is_owner_thread()
+}
+
+export func spawn(work: any) -> Task<any> {
+    return _task_spawn(work)
+}
+
+/// Spawn with opt-in cancel policy.
+/// When `closeOnCancel` is true, cancel closes only the registered
+/// `closeFiles` file handles (typed file wrappers / fs handles). Default
+/// `spawn` never invents close. Do not round-trip handles through JSON objects.
+export func spawnOpts(work: any, closeOnCancel: bool, closeFiles: [any]) -> Task<any> {
+    return _task_spawn_opts(work, closeOnCancel, closeFiles)
+}
+
+export func timer(delayMs: int) -> Task<int> {
+    return _task_timer(delayMs)
+}
+
+export func poolResult(result: int) -> Task<int> {
+    return _task_pool_result(result)
+}
+
+/// Libuv TCP loopback connect probe; resolves to `1` on success.
+export func tcpLoopback() -> Task<int> {
+    return _task_tcp_loopback()
+}
+
+/// Libuv UDP loopback send/recv probe; resolves to `1` on success.
+export func udpLoopback() -> Task<int> {
+    return _task_udp_loopback()
+}
+
+export func isTask(value: any) -> bool {
+    return _task_is_task(value)
+}
+
+export func close<T>(value: Task<T>) -> bool {
+    return _task_close(value)
+}
+
+export func state(value: any) -> TaskState {
+    let rawState = _task_state(value)
+    if rawState == 0 {
+        return TaskState::Pending
+    }
+    if rawState == 1 {
+        return TaskState::Running
+    }
+    if rawState == 2 {
+        return TaskState::Ready
+    }
+    if rawState == 3 {
+        return TaskState::Failed
+    }
+    if rawState == 4 {
+        return TaskState::Cancelled
+    }
+    return TaskState::Invalid
+}
+
+export func isReady(value: any) -> bool {
+    return _task_is_ready(value)
+}
+
+export func waitFor(value: any, timeoutMs: int) -> any {
+    return _task_wait_for(value, timeoutMs)
+}
+
+export func cancel(value: any) -> bool {
+    return _task_cancel(value)
+}
+
+export func isCancelled(value: any) -> bool {
+    return _task_is_cancelled(value)
+}
+
+/// Create an independent cooperative cancellation source. It is distinct
+/// from a task handle and can cancel work that has already started.
+export func createCancellationToken() -> any {
+    return _task_create_cancellation_token()
+}
+
+/// Create a cancellation source that fires from the owner event loop after a
+/// non-negative delay in milliseconds.
+export func createCancellationTokenAfter(delayMs: int) -> any {
+    return _task_create_cancellation_token_after(delayMs)
+}
+
+export func isCancellationToken(value: any) -> bool {
+    return _task_is_cancellation_token(value)
+}
+
+export func cancelToken(value: any) -> bool {
+    return _task_cancel_token(value)
+}
+
+export func isTokenCancelled(value: any) -> bool {
+    return _task_is_token_cancelled(value)
+}
+
+export func closeCancellationToken(value: any) -> bool {
+    return _task_close_cancellation_token(value)
+}

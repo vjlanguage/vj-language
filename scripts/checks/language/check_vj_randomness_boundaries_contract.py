@@ -7,8 +7,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = ROOT / "docs/plan/vj-language-randomness-boundaries-2026-07-30.md"
-CRYPTO_VJ = ROOT / "stdlib/std/crypto.vj"
-MATH_VJ = ROOT / "stdlib/std/math.vj"
+CRYPTO_VJ = ROOT / "engine/vj/cpp/std/crypto.vj"
+MATH_VJ = ROOT / "engine/vj/cpp/std/math.vj"
 MATH_LIB = ROOT / "src/stdlib/math_lib.cpp"
 CRYPTO_CPP = ROOT / "src/stdlib/crypto.cpp"
 

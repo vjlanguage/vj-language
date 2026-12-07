@@ -42,7 +42,7 @@ def main() -> int:
         "Manual collection",
         "Incremental budgets",
         "hard-real-time",
-        "stdlib/std/gc.vj",
+        "engine/vj/cpp/std/gc.vj",
         "Forbidden claims",
         "mark-sweep",
     )

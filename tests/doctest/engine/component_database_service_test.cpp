@@ -1,5 +1,6 @@
 #include "vj/component_database_service.hpp"
 #include "vj/component_collection.hpp"
+#include "vj/native_continuation.hpp"
 #include "vj/sqlite_connection.hpp"
 #include "doctest/doctest.h"
 #include "support/host_linker_probe.hpp"

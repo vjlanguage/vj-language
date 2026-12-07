@@ -477,9 +477,9 @@ static const char* semantic_resolve_default_stdlib_path(Arena* arena) {
     }
 
 #ifdef VJ_CPP_PRODUCT_EXECUTION
-    if (const char* resolved = semantic_canonical_stdlib_path(arena, "engine/stdlib/std")) {
+    if (const char* resolved = semantic_canonical_stdlib_path(arena, "engine/vj/cpp/std")) {
 #else
-    if (const char* resolved = semantic_canonical_stdlib_path(arena, "stdlib/std")) {
+    if (const char* resolved = semantic_canonical_stdlib_path(arena, "engine/vj/rust/std")) {
 #endif
         return resolved;
     }
@@ -1780,11 +1780,30 @@ bool semantic_register_builtins(SemanticAnalyzer* analyzer) { // NOLINT(readabil
     register_builtin_type(analyzer, "Set", set_type);
 
 #ifdef VJ_CPP_PRODUCT_EXECUTION
-    return semantic_publish_core_prelude(analyzer);
-#else
-    // This registry belongs only to the separate legacy compiler scope. The
-    // product publishes types and checked core capabilities above, and uses
-    // ordinary standard-library imports for library operations.
+    if (!semantic_publish_core_prelude(analyzer)) return false;
+    const char* stdlib_root = analyzer->canonical_stdlib_path;
+    const char* source_path = analyzer->source_path;
+    bool trusted_stdlib_source = false;
+    if (stdlib_root && source_path) {
+        const std::string_view root(stdlib_root);
+        const std::string_view source(source_path);
+        trusted_stdlib_source = source.size() > root.size() &&
+            source.starts_with(root) && source[root.size()] == '/';
+    }
+    if (!trusted_stdlib_source && source_path) {
+        const std::string_view source(source_path);
+        trusted_stdlib_source = source.rfind("/engine/vj/cpp/std/") != std::string_view::npos ||
+                                source.rfind("/engine/vj/rust/std/") != std::string_view::npos ||
+                                source.rfind("/stdlib/std/") != std::string_view::npos;
+    }
+    if (!trusted_stdlib_source) return true;
+    // The C++ stdlib still implements part of its API through private legacy
+    // runtime calls. Register those declarations only in source analyzers
+    // beneath the configured stdlib root; application modules use the checked
+    // compiler-host prelude above.
+#endif
+    // Legacy builtin signatures remain available to their owning stdlib
+    // analyzers while product application modules stay on checked contracts.
     register_builtin_function(analyzer, "print", void_type, -1);
     register_builtin_function(analyzer, "println", void_type, -1);
     register_builtin_function(analyzer, "eprint", void_type, -1);
@@ -2258,12 +2277,14 @@ bool semantic_register_builtins(SemanticAnalyzer* analyzer) { // NOLINT(readabil
     register_builtin_function(analyzer, "_promise_wait_settled", any_type, 1);
     register_builtin_function(analyzer, "_promise_await_value", any_type, 1,
                               VJ_FUNCTION_EFFECT_ASYNC);
-    register_builtin_function(analyzer, "_task_spawn", any_type, 1);
-    register_builtin_function(analyzer, "_task_spawn_opts", any_type, 3);
-    register_builtin_function(analyzer, "_task_timer", any_type, 1);
-    register_builtin_function(analyzer, "_task_pool_result", any_type, 1);
-    register_builtin_function(analyzer, "_task_tcp_loopback", any_type, 0);
-    register_builtin_function(analyzer, "_task_udp_loopback", any_type, 0);
+    Type* task_any_type = type_task(analyzer->type_ctx, any_type);
+    Type* task_int_type = type_task(analyzer->type_ctx, int_type);
+    register_builtin_function(analyzer, "_task_spawn", task_any_type, 1);
+    register_builtin_function(analyzer, "_task_spawn_opts", task_any_type, 3);
+    register_builtin_function(analyzer, "_task_timer", task_int_type, 1);
+    register_builtin_function(analyzer, "_task_pool_result", task_int_type, 1);
+    register_builtin_function(analyzer, "_task_tcp_loopback", task_int_type, 0);
+    register_builtin_function(analyzer, "_task_udp_loopback", task_int_type, 0);
     register_builtin_function(analyzer, "_task_is_task", bool_type, 1);
     register_builtin_function(analyzer, "_task_close", bool_type, 1);
     register_builtin_function(analyzer, "_task_state", int_type, 1);
@@ -2286,7 +2307,6 @@ bool semantic_register_builtins(SemanticAnalyzer* analyzer) { // NOLINT(readabil
     }
 
     return true;
-#endif
 }
 
 // ============================================================================
@@ -8317,8 +8337,9 @@ static void semantic_collect_decl_impl(SemanticAnalyzer* analyzer, ASTDecl* decl
                                     0);       // field_count (resolve later)
                 }
 
-                if (struct_type && (!type_struct_set_defining_module(
-                        analyzer->type_ctx, struct_type, analyzer->source_path) ||
+                if (struct_type && ((analyzer->source_path && *analyzer->source_path &&
+                        !type_struct_set_defining_module(
+                            analyzer->type_ctx, struct_type, analyzer->source_path)) ||
                     !type_struct_set_declaration_offset(struct_type, decl->location.offset) ||
                     !type_struct_set_definition_declaration(struct_type, decl))) {
                     struct_type = type_error(analyzer->type_ctx);
@@ -9480,10 +9501,11 @@ static void semantic_collect_decl_impl(SemanticAnalyzer* analyzer, ASTDecl* decl
                     analyzer->type_ctx, interface_decl->name, interface_decl->name_length,
                     nullptr, 0, nullptr, 0, nullptr, 0, type_params,
                     interface_decl->type_param_count, interface_decl);
-                if (interface_type && (!type_interface_set_defining_module(
-                        analyzer->type_ctx, interface_type, analyzer->source_path) ||
-                    !type_interface_set_declaration_offset(
-                        interface_type, decl->location.offset))) {
+                if (interface_type &&
+                    ((analyzer->source_path && !type_interface_set_defining_module(
+                          analyzer->type_ctx, interface_type, analyzer->source_path)) ||
+                     !type_interface_set_declaration_offset(
+                         interface_type, decl->location.offset))) {
                     interface_type = type_error(analyzer->type_ctx);
                 }
                 symbol_set_type(sym, interface_type);
@@ -13076,8 +13098,8 @@ static void validate_interface_decl(SemanticAnalyzer* analyzer, ASTInterfaceDecl
                                   SEMANTIC_SEVERITY_ERROR,
                                   field->name ? field->name : name_buffer,
                                   "Interface data fields are not supported; declare a method instead",
-                                  (uint32_t)location.line,
-                                  (uint32_t)location.column);
+                                  (uint32_t)field->location.line,
+                                  (uint32_t)field->location.column);
     }
 
     // Validate method signatures are complete (have names and types)

@@ -28,6 +28,7 @@ TEST_CASE("Component environment zero-width captures preserve initialization and
     auto p=program();std::string error;auto d=std::make_shared<Domain>();auto heap=std::make_shared<ComponentHeap>(p->shapes(),16,4096);auto tasks=ComponentTaskStore::create(p->shapes(),16,error);REQUIRE((tasks));
     auto refs=std::make_shared<const ComponentReferenceOwner>(ComponentReferenceOwner{heap->arena_id(),tasks->arena_id(),d,Domain::validate});auto roots=std::make_shared<ConstructionRoots>(refs);
     d->environments=ComponentEnvironmentStore::create(p,16,error);REQUIRE((d->environments&&heap->bind_references(refs,error)&&tasks->bind_references(refs,error)&&d->environments->bind(refs,roots,error)));
+    REQUIRE((p->ensure_call_sites(0,error)));
     auto& env=*d->environments;const auto empty=*p->shapes()->graph().identity(0);const auto& plan=p->closure_sites()[0];
     REQUIRE((plan.captures.size()==2&&plan.payload_words==1));
     REQUIRE((plan.captures[0].offset==0&&plan.captures[0].words==0&&!plan.captures[0].shared));

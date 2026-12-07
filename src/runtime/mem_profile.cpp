@@ -6,8 +6,6 @@
 #include "vj/runtime/mem_profile_impl.hpp"
 
 #include "../utils/vj_alloc.hpp"
-#include "../debug/diagnostics_profile_events.hpp"
-#include "../debug/diagnostics_abi.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -40,21 +38,6 @@ static uint64_t get_time_ns(void) {
 
 static double ns_to_ms(uint64_t ns) {
     return (double)ns / 1000000.0;
-}
-
-static void emit_memory_event(VjMemProfiler* profiler, VjDiagnosticsProfileEventKind kind,
-                              uint64_t timestamp_ns, uint64_t bytes,
-                              const char* function) {
-    if (!vj_diagnostics_profile_events_enabled()) return;
-    VjDiagnosticsProfileEvent event = {};
-    event.struct_size = sizeof(event);
-    event.kind = kind;
-    event.source_id = vj_diagnostics_profile_source_id(profiler);
-    event.timestamp_ns = timestamp_ns;
-    event.bytes = bytes;
-    event.name = function;
-    event.name_length = function ? static_cast<uint32_t>(strlen(function)) : 0;
-    vj_diagnostics_profile_emit(&event);
 }
 
 // ============================================================================
@@ -306,7 +289,6 @@ VjMemProfiler* mem_profiler_create_with_config_impl(const VjProfileConfig* confi
 
 void mem_profiler_destroy_impl(VjMemProfiler* profiler) {
     if (!profiler) return;
-    vj_diagnostics_profile_source_release(profiler);
     
     if (profiler->config.track_timeline) {
         timeline_destroy(&profiler->timeline);
@@ -431,8 +413,6 @@ void mem_profiler_alloc_impl(VjMemProfiler* profiler, void* ptr, size_t size,
         };
         timeline_record(&profiler->timeline, &event);
     }
-    vj_diagnostics_profile_record_allocation(profiler, ptr, size);
-    emit_memory_event(profiler, VJ_DIAGNOSTICS_PROFILE_MEMORY_ALLOC, now, size, function);
 }
 
 void mem_profiler_free_impl(VjMemProfiler* profiler, void* ptr) {
@@ -486,9 +466,6 @@ void mem_profiler_free_impl(VjMemProfiler* profiler, void* ptr) {
         };
         timeline_record(&profiler->timeline, &event);
     }
-    const uint64_t event_size = vj_diagnostics_profile_take_allocation(profiler, ptr);
-    emit_memory_event(profiler, VJ_DIAGNOSTICS_PROFILE_MEMORY_FREE, now,
-                      event_size ? event_size : size, nullptr);
 }
 
 void mem_profiler_realloc_impl(VjMemProfiler* profiler, void* old_ptr, void* new_ptr,
@@ -522,7 +499,6 @@ void mem_profiler_gc_start_impl(VjMemProfiler* profiler) {
         };
         timeline_record(&profiler->timeline, &event);
     }
-    emit_memory_event(profiler, VJ_DIAGNOSTICS_PROFILE_GC_START, now, 0, nullptr);
 }
 
 void mem_profiler_gc_end_impl(VjMemProfiler* profiler, size_t freed_bytes) {
@@ -545,7 +521,6 @@ void mem_profiler_gc_end_impl(VjMemProfiler* profiler, size_t freed_bytes) {
         };
         timeline_record(&profiler->timeline, &event);
     }
-    emit_memory_event(profiler, VJ_DIAGNOSTICS_PROFILE_GC_END, now, freed_bytes, nullptr);
 }
 
 // ============================================================================

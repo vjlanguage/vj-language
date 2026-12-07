@@ -222,10 +222,11 @@ static void request_slot_ready_queue_intervals(){
             Fixture f(3,nullptr,&profile);
             profile.bind(f.p->source()->function_names());
             const auto first=f.admit(10),second=f.admit(20),removed=f.admit(30);
+            auto& ledger=profile.request_tier_ledger();
             constexpr std::uint64_t first_request=71,second_request=72,removed_request=73;
-            f.scheduler->bind_http_request_diagnostic(first.id,first_request);
-            f.scheduler->bind_http_request_diagnostic(second.id,second_request);
-            f.scheduler->bind_http_request_diagnostic(removed.id,removed_request);
+            REQUIRE_UNARY(f.scheduler->bind_http_request_diagnostic(first.id,first_request));
+            REQUIRE_UNARY(f.scheduler->bind_http_request_diagnostic(second.id,second_request));
+            REQUIRE_UNARY(f.scheduler->bind_http_request_diagnostic(removed.id,removed_request));
             REQUIRE_UNARY(f.scheduler->cancel(removed.id,f.error));
 
             auto selected=f.scheduler->pop(f.error);REQUIRE_UNARY(selected && *selected==first.id);
@@ -240,7 +241,6 @@ static void request_slot_ready_queue_intervals(){
             REQUIRE_UNARY(step && step->boundary && step->boundary->action==ComponentJobFrames::Action::Return);
             REQUIRE_UNARY(f.scheduler->finish(first.id,f.error)==ComponentTaskStore::FailureKind::None);
 
-            auto& ledger=profile.request_tier_ledger();
             REQUIRE_UNARY(!ledger.scheduler_ready_queue_incomplete());
             REQUIRE_UNARY(ledger.scheduler_ready_queue_size()==4);
             unsigned first_dequeues=0,second_dequeues=0,removed_count=0;

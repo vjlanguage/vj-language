@@ -52,40 +52,19 @@ static bool write_test_server(const char* path, int port) {
     char source[2048];
     int const source_len =
         snprintf(source, sizeof(source),
-                 "import * as net from \"std/net\";\n"
-                 "import * as json from \"std/json\";\n"
-                 "import { Option } from \"std/result\";\n"
+                 "import { serve, Request, Response, ServerConfig } from \"std.http\";\n"
                  "\n"
-                 "func main() {\n"
-                 "    let server = net.listen(\"http://0.0.0.0:%d\");\n"
-                 "    if server < 0 {\n"
-                 "        print(\"listen failed\");\n"
-                 "        return;\n"
-                 "    }\n"
-                 "\n"
-                 "    mut tick = 0;\n"
-                 "    while tick >= 0 {\n"
-                 "        let eventResult = net.serverPoll(server, 100);\n"
-                 "        if match eventResult {\n"
-                 "            Option::Some(_) => true,\n"
-                 "            _ => false,\n"
-                 "        } {\n"
-                 "            let event = match eventResult {\n"
-                 "                Option::Some(value) => value,\n"
-                 "                _ => \"\",\n"
-                 "            };\n"
-                 "            let parsedEvent = json.parseObject(event);\n"
-                 "            tick = tick + json.readObjectInt(parsedEvent, \"never\");\n"
-                 "            if json.readObjectString(parsedEvent, \"type\") == \"http\" {\n"
-                 "                let connId = json.readObjectInt(parsedEvent, \"conn\");\n"
-                 "                net.serverReply(server, connId, 200, \"Content-Type: "
-                 "application/json\\r\\n\", \"{\\\"status\\\":\\\"ok\\\"}\");\n"
-                 "            }\n"
-                 "        }\n"
-                 "    }\n"
+                 "async func respond(request: Request) -> Response {\n"
+                 "    return Response { status: 200, headers: [], bodyBytes: null, body: "
+                 "\"{\\\"status\\\":\\\"ok\\\"}\", filePath: \"\", "
+                 "removeFileAfterOpen: false };\n"
                  "}\n"
                  "\n"
-                 "main();\n",
+                 "async func main() -> int {\n"
+                 "    await serve(ServerConfig { host: \"127.0.0.1\", port: %d, "
+                 "maxRequestBodyBytes: 1024 }, respond);\n"
+                 "    return 0;\n"
+                 "}\n",
                  port);
     if (source_len <= 0 || (size_t)source_len >= sizeof(source)) {
         return false;
@@ -184,6 +163,16 @@ static bool file_contains(const char* path, const char* needle) {
     buf[n] = '\0';
 
     return strstr(buf, needle) != nullptr;
+}
+
+static void print_server_log(const char* path) {
+    FILE* const log = fopen(path, "r");
+    if (!log) return;
+    char line[512];
+    while (fgets(line, sizeof(line), log)) {
+        fprintf(stderr, "HTTP test server: %s", line);
+    }
+    fclose(log);
 }
 
 static bool wait_for_server_ready(pid_t server_pid, const char* curl_binary, int port,
@@ -357,6 +346,7 @@ TEST_CASE("http server survives repeated health requests") {
     bool ok = false;
     bool backend_disabled = false;
     if (!start_http_test_server(&process, failure_reason, sizeof(failure_reason), &backend_disabled)) {
+        if (!backend_disabled) print_server_log(process.log_path);
         cleanup_test_artifacts(process.server_pid, process.script_path, process.log_path);
         if (backend_disabled) {
             REQUIRE_MESSAGE((true), "HTTP regression test skipped: network backend disabled");

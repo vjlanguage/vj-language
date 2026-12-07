@@ -30,7 +30,7 @@ run_lane() {
     local -a command=("$binary" run "$fixture")
     local -a environment=(
         "VJ_ARTIFACT_ROOT=$VJ_ARTIFACT_ROOT"
-        "VJ_STDLIB_PATH=$repo_root/engine/stdlib"
+        "VJ_STDLIB_PATH=$repo_root/engine/vj"
         "VJ_STDLIB_SEMANTIC_PACK=$pack_root/missing.vjsi"
         "VJ_STDLIB_MODULE_PACK_DIR=$pack_root/missing-pack"
         "VJ_RUN_CACHE_DIR=$run_root/$lane"

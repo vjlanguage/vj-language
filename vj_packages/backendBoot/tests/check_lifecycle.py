@@ -26,7 +26,7 @@ def run_case(runtime, entry, root, case):
         environment = dict(os.environ, VJ_ENV_FILE=os.devnull, VJ_ROUTE_TEST_PORT=str(port),
                            BOOT_DATABASE=str(database), BOOT_FAIL_PLUGIN="0",
                            VJ_DISABLE_INSTALLED_PACKAGES="1", VJ_RUN_USE_ADJACENT_ARTIFACT="0",
-                           VJ_STDLIB_PATH=str(root / "engine/stdlib/std"))
+                           VJ_STDLIB_PATH=str(root / "engine/vj/rust/std"))
 
         def request(method, path):
             connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)

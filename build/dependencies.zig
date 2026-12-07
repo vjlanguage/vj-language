@@ -102,7 +102,11 @@ pub fn addNetworkBackend(context: *const Context) Result {
     net_backend_lib.root_module.link_libc = true;
     net_backend_lib.root_module.link_libcpp = true;
     if (target.result.os.tag == .macos) {
-        net_backend_lib.root_module.linkSystemLibrary("iconv", .{});
+        if (b.sysroot) |sysroot| {
+            net_backend_lib.root_module.addObjectFile(.{ .cwd_relative = b.fmt("{s}/usr/lib/libiconv.tbd", .{sysroot}) });
+        } else {
+            net_backend_lib.root_module.linkSystemLibrary("iconv", .{});
+        }
     }
     net_backend_lib.root_module.addIncludePath(b.path("src"));
     net_backend_lib.root_module.addIncludePath(b.path("include"));

@@ -12,7 +12,7 @@ def main() -> int:
     review = ROOT / "docs/security/vj-language-introspection-security-review.md"
     plan = ROOT / "docs/plan/vj-language-introspection-contract-2026-08-05.md"
     api = ROOT / "docs/reference/api-reference.md"
-    reflect = ROOT / "stdlib/std/reflect.vj"
+    reflect = ROOT / "engine/vj/cpp/std/reflect.vj"
     fixture = ROOT / "tests/misc/testReflectVisibilityBoundary.vj"
     for path in (review, plan, api, reflect, fixture):
         if not path.is_file():

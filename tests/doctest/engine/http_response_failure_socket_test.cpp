@@ -141,6 +141,7 @@ TEST_CASE("Invalid application response returns request-local 500 and keeps list
 
     REQUIRE(client_error.empty());
     REQUIRE(dispatched == 2);
+    MESSAGE("invalid response prefix: " << invalid_response.substr(0, 200));
     REQUIRE(invalid_response.starts_with("HTTP/1.1 500 "));
     REQUIRE(invalid_response.ends_with("\r\n\r\n{\"error\":\"internal_error\"}"));
     REQUIRE(valid_response.starts_with("HTTP/1.1 200 "));

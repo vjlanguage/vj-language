@@ -3,7 +3,7 @@
 import std.fs as fs
 
 async func invalidPublicBlockingCall() -> string {
-    return fs.read("stdlib/std/fs.vj")
+    return fs.read("engine/vj/cpp/std/fs.vj")
 }
 
 func main() -> int {

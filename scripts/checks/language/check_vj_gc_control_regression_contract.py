@@ -7,7 +7,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = ROOT / "docs/plan/vj-language-gc-control-regression-2026-07-30.md"
 TEST_GC = ROOT / "tests/doctest/runtime/test_gc.cpp"
-STD_GC = ROOT / "stdlib/std/gc.vj"
+STD_GC = ROOT / "engine/vj/cpp/std/gc.vj"
 PROFILES = ROOT / "docs/plan/vj-language-gc-control-product-profiles-2026-07-30.md"
 GC_H = ROOT / "include/vj/gc.hpp"
 
@@ -24,7 +24,7 @@ def main() -> int:
 
     for path, label in (
         (TEST_GC, "tests/doctest/runtime/test_gc.cpp"),
-        (STD_GC, "stdlib/std/gc.vj"),
+        (STD_GC, "engine/vj/cpp/std/gc.vj"),
         (PROFILES, "024.4 product profiles"),
         (GC_H, "include/vj/gc.hpp"),
     ):
@@ -89,10 +89,10 @@ def main() -> int:
         "startBackground",
     ):
         if name in std_gc:
-            errors.append(f"stdlib/std/gc.vj must stay diagnostic-only; found {name}")
+            errors.append(f"engine/vj/cpp/std/gc.vj must stay diagnostic-only; found {name}")
 
     if "exportReport" not in std_gc or "_gc_metric" not in std_gc:
-        errors.append("stdlib/std/gc.vj missing diagnostic surface")
+        errors.append("engine/vj/cpp/std/gc.vj missing diagnostic surface")
 
     if errors:
         for error in errors:

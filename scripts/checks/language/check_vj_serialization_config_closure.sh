@@ -41,7 +41,7 @@ if ! grep -q "Initializer type does not match declared type" "$smoke_root/soft-a
 fi
 
 $VJ_ARTIFACT_ROOT/bin/vjfmt --check \
-    stdlib/std/jsonValue.vj \
+    engine/vj/cpp/std/jsonValue.vj \
     tests/misc/testJsonValueExplicitAsCast.vj \
     tests/misc/testJsonSchemaFieldPolicy.vj \
     tests/misc/testProductConfigFixtures.vj

@@ -1026,7 +1026,7 @@ static bool create_project_relative_cli_path_fixture(ProjectRelativeCliPathFixtu
     }
     VJModuleResolverConfig const config = {.search_paths = nullptr,
                                            .search_path_count = 0,
-                                           .std_lib_path = "stdlib/std",
+                                           .std_lib_path = "engine/vj/cpp/std",
                                            .project_root = nullptr,
                                            .allow_relative = true,
                                            .allow_absolute = true};

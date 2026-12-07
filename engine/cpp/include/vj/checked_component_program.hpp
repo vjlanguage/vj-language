@@ -1297,10 +1297,10 @@ private:
             std::optional<CheckedValueLayouts> shape_owner;
             if constexpr (image_restore) {
                 // The authenticated source owner already retains the checked type
-                // graph. Alias that graph into the runtime layout owner instead of
-                // copying the complete graph during every artifact startup.
-                std::shared_ptr<const CheckedTypeGraph> graph_owner(
-                    result->source_, &result->source_->checked_types());
+                // graph, but runtime layouts must own their graph independently so
+                // retained frames do not keep unused source bodies alive.
+                auto graph_owner = std::make_shared<const CheckedTypeGraph>(
+                    result->source_->checked_types());
                 const auto layout_call_started = std::chrono::steady_clock::now();
                 shape_owner = CheckedValueLayouts::from_serialized_shared(std::move(graph_owner),
                     std::move(image.layouts), max_words, error,
@@ -1310,8 +1310,8 @@ private:
                         std::chrono::duration<double, std::milli>(
                             std::chrono::steady_clock::now() - layout_call_started).count());
             } else {
-                std::shared_ptr<const CheckedTypeGraph> graph_owner(
-                    result->source_, &result->source_->checked_types());
+                auto graph_owner = std::make_shared<const CheckedTypeGraph>(
+                    result->source_->checked_types());
                 shape_owner = CheckedValueLayouts::build_shared(std::move(graph_owner), max_words, error,
                     resources, result->candidate_memory_);
             }
@@ -2524,6 +2524,16 @@ private:
         result->direct_sites_.resize(direct_count);
         result->closure_sites_.resize(closure_count);
         result->indirect_sites_.resize(indirect_count);
+        for (const auto [caller, index] : call_indices) {
+            const auto& call = body_at(caller).instructions[index];
+            if (call.opcode != VJ_CPP_OPCODE_CALL_DIRECT) continue;
+            const auto slot = mutable_site_indices[caller]->by_instruction[index];
+            auto& site = result->direct_sites_[slot];
+            site.caller = static_cast<std::uint32_t>(caller);
+            site.instruction = static_cast<std::uint32_t>(index);
+            site.target = call.target_function;
+            site.function_value = call.left;
+        }
         call_index_collection_ms = std::chrono::duration<double, std::milli>(
             Clock::now() - call_index_collection_started).count();
         // Plan publication follows call-site index admission, but remains

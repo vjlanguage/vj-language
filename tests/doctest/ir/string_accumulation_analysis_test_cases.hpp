@@ -6,6 +6,7 @@
 #include "vj/compiler_host_identity.hpp"
 #include <string>
 #include <string_view>
+#include <cstdlib>
 
 namespace {
 struct AccumulationFixture {
@@ -83,22 +84,23 @@ TEST_CASE_FIXTURE(IRBuilderTestFixture, "accumulation_analysis_recognizes_source
             arena_destroy(arena);
         }
     } fixture;
-    char cwd[4096];
-    do { INFO("resolve repository root"); REQUIRE(static_cast<bool>(getcwd(cwd, sizeof(cwd)))); } while (false);;
-    const char* paths[] = {cwd};
+    const char* repository_root = std::getenv("VJ_GA_TEST_SOURCE_ROOT");
+    REQUIRE(repository_root != nullptr);
+    const std::string cwd(repository_root);
+    const char* paths[] = {cwd.c_str()};
     VJModuleResolverConfig config = {
         .search_paths = paths, .search_path_count = 1,
 #ifdef VJ_CPP_PRODUCT_EXECUTION
-        .std_lib_path = "engine/stdlib/std",
+        .std_lib_path = "engine/vj/cpp/std",
 #else
-        .std_lib_path = "stdlib/std",
+        .std_lib_path = "engine/vj/cpp/std",
 #endif
-        .project_root = cwd,
+        .project_root = cwd.c_str(),
         .allow_relative = true, .allow_absolute = true,
     };
     fixture.loader = module_loader_create(fixture.arena, &config);
     do { INFO("create source loader"); REQUIRE(static_cast<bool>(fixture.loader)); } while (false);;
-    const std::string path = std::string(cwd) + "/tests/misc/testStringConcatChainCost.vj";
+    const std::string path = cwd + "/tests/misc/testStringConcatChainCost.vj";
     auto* entry = module_loader_load(fixture.loader, path.c_str(), nullptr);
     do { INFO("load real header-chain source"); REQUIRE(static_cast<bool>(entry && entry->ast && entry->semantic_symbol_table)); } while (false);;
     fixture.builder = ir_builder_create("source-accumulation-analysis");
@@ -223,21 +225,22 @@ TEST_CASE_FIXTURE(IRBuilderTestFixture, "accumulation_analysis_recognizes_real_r
             arena_destroy(arena);
         }
     } owner;
-    char cwd[4096];
-    do { INFO("resolve repository root"); REQUIRE(static_cast<bool>(getcwd(cwd, sizeof(cwd)))); } while (false);;
-    const char* paths[] = {cwd};
+    const char* repository_root = std::getenv("VJ_GA_TEST_SOURCE_ROOT");
+    REQUIRE(repository_root != nullptr);
+    const std::string cwd(repository_root);
+    const char* paths[] = {cwd.c_str()};
     VJModuleResolverConfig config = {
         .search_paths = paths, .search_path_count = 1,
 #ifdef VJ_CPP_PRODUCT_EXECUTION
-        .std_lib_path = "engine/stdlib/std",
+        .std_lib_path = "engine/vj/rust/std",
 #else
-        .std_lib_path = "stdlib/std",
+        .std_lib_path = "engine/vj/cpp/std",
 #endif
-        .project_root = cwd,
+        .project_root = cwd.c_str(),
         .allow_relative = true, .allow_absolute = true,
     };
     auto* loader = module_loader_create(owner.arena, &config);
-    const auto path = std::string(cwd) + "/stdlib/express/responseCore.vj";
+    const auto path = cwd + "/engine/vj/cpp/std/http.vj";
     auto* entry = module_loader_load(loader, path.c_str(), nullptr);
     if (!entry || !entry->ast || !entry->semantic_symbol_table) {
         fprintf(stderr, "Response module load failed: %s\n", module_loader_get_error(loader));
@@ -292,17 +295,18 @@ TEST_CASE_FIXTURE(IRBuilderTestFixture, "product_http_publishes_checked_host_ide
             arena_destroy(arena);
         }
     } owner;
-    char cwd[4096];
-    do { INFO("resolve repository root"); REQUIRE(static_cast<bool>(getcwd(cwd, sizeof(cwd)))); } while (false);;
-    const char* paths[] = {cwd};
+    const char* repository_root = std::getenv("VJ_GA_TEST_SOURCE_ROOT");
+    REQUIRE(repository_root != nullptr);
+    const std::string cwd(repository_root);
+    const char* paths[] = {cwd.c_str()};
     VJModuleResolverConfig config = {
         .search_paths = paths, .search_path_count = 1,
-        .std_lib_path = "engine/stdlib/std", .project_root = cwd,
+        .std_lib_path = "engine/vj/rust/std", .project_root = cwd.c_str(),
         .allow_relative = true, .allow_absolute = true,
     };
     owner.loader = module_loader_create(owner.arena, &config);
     do { INFO("create product source loader"); REQUIRE(static_cast<bool>(owner.loader)); } while (false);;
-    const auto path = std::string(cwd) + "/engine/stdlib/std/http.vj";
+    const auto path = cwd + "/engine/vj/rust/std/http.vj";
     auto* entry = module_loader_load(owner.loader, path.c_str(), nullptr);
     if (!entry) fprintf(stderr, "Product HTTP load failed: %s\n",
                          module_loader_get_error(owner.loader));

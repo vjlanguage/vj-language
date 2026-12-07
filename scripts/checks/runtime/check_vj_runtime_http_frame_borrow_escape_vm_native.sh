@@ -8,7 +8,7 @@ repo_root="$(cd "$check_script_dir/../../.." && pwd)"
 check_root="$(mktemp -d "${TMPDIR:-/tmp}/vj-http-frame-borrow-escape.XXXXXX")"
 pack_root="$(mktemp -d "${TMPDIR:-/tmp}/vj-http-frame-borrow-pack.XXXXXX")"
 run_root="$(mktemp -d "${TMPDIR:-/tmp}/vj-http-frame-borrow-run.XXXXXX")"
-stdlib_path="$repo_root/stdlib/std"
+stdlib_path="$repo_root/engine/vj/cpp/std"
 
 fixtures=(
     "$repo_root/tests/express/nativeFrameGlobalEscapeInvalid.vj"

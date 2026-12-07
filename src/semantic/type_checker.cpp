@@ -221,29 +221,32 @@ static bool type_checker_source_owns_builtin(const char* source_path, const char
     if (!source_path || !owner_module) {
         return false;
     }
+    if (vj_intrinsic_module_owns_builtin(source_path, owner_module)) return true;
 
-    char suffix[256];
-    const char* prefix = nullptr;
     const char* module_name = nullptr;
     if (strncmp(owner_module, "std.", 4) == 0) {
-        prefix = "/stdlib/std/";
+        const auto cpp_source_prefix = "/engine/vj/cpp/std/";
+        const auto rust_source_prefix = "/engine/vj/rust/std/";
+        const auto legacy_source_prefix = "/stdlib/std/";
         module_name = owner_module + 4;
+        size_t module_path_length = 0;
+        char module_path[256];
+        for (const char* cursor = module_name; *cursor && module_path_length + 1 < sizeof(module_path); ++cursor)
+            module_path[module_path_length++] = *cursor == '.' ? '/' : *cursor;
+        module_path[module_path_length] = '\0';
+        char candidate[320];
+        snprintf(candidate, sizeof(candidate), "%s%s.vj", cpp_source_prefix, module_path);
+        if (type_checker_path_ends_with(source_path, candidate) ||
+            type_checker_path_ends_with(source_path, candidate + 1)) return true;
+        snprintf(candidate, sizeof(candidate), "%s%s.vj", rust_source_prefix, module_path);
+        if (type_checker_path_ends_with(source_path, candidate) ||
+            type_checker_path_ends_with(source_path, candidate + 1)) return true;
+        snprintf(candidate, sizeof(candidate), "%s%s.vj", legacy_source_prefix, module_path);
+        return type_checker_path_ends_with(source_path, candidate) ||
+            type_checker_path_ends_with(source_path, candidate + 1);
     } else {
         return false;
     }
-    size_t out = strlen(prefix);
-    memcpy(suffix, prefix, out);
-    suffix[out] = '\0';
-    for (; *module_name && out + sizeof(".vj") < sizeof(suffix); ++module_name) {
-        suffix[out++] = *module_name == '.' ? '/' : *module_name;
-    }
-    memcpy(suffix + out, ".vj", sizeof(".vj"));
-
-    if (type_checker_path_ends_with(source_path, suffix)) return true;
-    if (type_checker_path_ends_with(source_path, suffix + 1)) return true;
-    if (vj_intrinsic_module_owns_builtin(source_path, owner_module)) return true;
-
-    return false;
 }
 
 static bool type_checker_can_access_private_builtin(const TypeChecker* checker,
@@ -255,8 +258,7 @@ static bool type_checker_can_access_private_builtin(const TypeChecker* checker,
     if (symbol->flags & SYMBOL_FLAG_COMPILER_PRIVATE) {
         return symbol->name && std::strcmp(symbol->name, "_task_close") == 0 &&
             symbol->module_path && std::strcmp(symbol->module_path, "std.task") == 0 &&
-            checker->source_path && vj_intrinsic_module_owns_builtin(
-                checker->source_path, symbol->module_path);
+            type_checker_source_owns_builtin(checker->source_path, symbol->module_path);
     }
     const auto* contract=vj_compiler_host_contract(static_cast<VJCompilerHostIdentity>(symbol->compiler_host_identity));
     if (contract && contract->publication==VJCompilerHostPublication::SourceIntrinsic) {

@@ -6,6 +6,8 @@ pub fn addIsolatedRunner(b: *std.Build, exe: *std.Build.Step.Compile, cpp_flags:
     exe.root_module.addSystemIncludePath(b.path("third_party/vendor/doctest"));
     exe.root_module.addIncludePath(b.path("engine/cpp/tests"));
     exe.root_module.addIncludePath(b.path("tests/doctest/engine"));
+    exe.root_module.addIncludePath(b.path("third_party/vendor/simdutf"));
+    exe.root_module.addIncludePath(b.path("third_party/vendor/libuv/include"));
     const runner_flags = std.mem.concat(b.allocator, []const u8, &.{
         cpp_flags,
         &.{"-fexceptions"},
@@ -46,12 +48,18 @@ pub fn addModuleWithEnvironment(
     const focused_run = b.addRunArtifact(exe);
     focused_run.setEnvironmentVariable(key, value);
     focused_run.setEnvironmentVariable("VJ_ARTIFACT_ROOT", artifact_root);
+    focused_run.setEnvironmentVariable("VJ_GA_TEST_SOURCE_ROOT", b.pathFromRoot("."));
+    focused_run.setEnvironmentVariable("VJ_STDLIB_PATH", b.pathFromRoot("engine/vj/cpp/std"));
+    focused_run.setEnvironmentVariable("VJ_DISABLE_INSTALLED_PACKAGES", "1");
     if (b.args) |args| focused_run.addArgs(args);
     b.step(name, description).dependOn(&focused_run.step);
 
     const full_run = b.addRunArtifact(exe);
     full_run.setEnvironmentVariable(key, value);
     full_run.setEnvironmentVariable("VJ_ARTIFACT_ROOT", artifact_root);
+    full_run.setEnvironmentVariable("VJ_GA_TEST_SOURCE_ROOT", b.pathFromRoot("."));
+    full_run.setEnvironmentVariable("VJ_STDLIB_PATH", b.pathFromRoot("engine/vj/cpp/std"));
+    full_run.setEnvironmentVariable("VJ_DISABLE_INSTALLED_PACKAGES", "1");
     all.dependOn(&full_run.step);
     return &full_run.step;
 }
@@ -644,7 +652,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, clock_host, base.cpp_flags);
     clock_host.root_module.addIncludePath(b.path("include"));
     clock_host.root_module.addIncludePath(b.path("engine/cpp/include"));
-    clock_host.root_module.addIncludePath(b.path("engine/include"));
     clock_host.root_module.addCSourceFile(.{
         .file = b.path("tests/doctest/engine/clock_host_test.cpp"),
         .flags = base.cpp_flags,
@@ -687,7 +694,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, crypto_hmac, base.cpp_flags);
     crypto_hmac.root_module.addIncludePath(b.path("include"));
     crypto_hmac.root_module.addIncludePath(b.path("engine/cpp/include"));
-    crypto_hmac.root_module.addIncludePath(b.path("engine/include"));
     crypto_hmac.root_module.addCSourceFile(.{
         .file = b.path("tests/doctest/engine/crypto_hmac_test.cpp"),
         .flags = base.cpp_flags,
@@ -729,7 +735,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, declared_function_record, base.cpp_flags);
     declared_function_record.root_module.addIncludePath(b.path("include"));
     declared_function_record.root_module.addIncludePath(b.path("engine/cpp/include"));
-    declared_function_record.root_module.addIncludePath(b.path("engine/include"));
     declared_function_record.root_module.addCSourceFile(.{
         .file = b.path("tests/doctest/engine/declared_function_record_test.cpp"),
         .flags = base.cpp_flags,
@@ -942,7 +947,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     });
     addIsolatedRunner(b, url_path_segment_decode, base.cpp_flags);
     url_path_segment_decode.root_module.addIncludePath(b.path("engine/cpp/include"));
-    url_path_segment_decode.root_module.addIncludePath(b.path("engine/include"));
     url_path_segment_decode.root_module.addIncludePath(b.path("third_party/vendor/simdutf"));
     url_path_segment_decode.root_module.addCSourceFile(.{
         .file = b.path("third_party/vendor/simdutf/simdutf.cpp"),
@@ -971,7 +975,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     });
     addIsolatedRunner(b, url_query_pairs, base.cpp_flags);
     url_query_pairs.root_module.addIncludePath(b.path("engine/cpp/include"));
-    url_query_pairs.root_module.addIncludePath(b.path("engine/include"));
     url_query_pairs.root_module.addIncludePath(b.path("third_party/vendor/simdutf"));
     url_query_pairs.root_module.addCSourceFile(.{
         .file = b.path("third_party/vendor/simdutf/simdutf.cpp"),
@@ -1004,7 +1007,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
         &.{"-Wno-missing-field-initializers"},
     }) catch @panic("out of memory");
     aggregate_admission.root_module.addIncludePath(b.path("engine/cpp/include"));
-    aggregate_admission.root_module.addIncludePath(b.path("engine/include"));
     aggregate_admission.root_module.addCSourceFile(.{
         .file = b.path("tests/doctest/engine/aggregate_admission_boundary_test.cpp"),
         .flags = aggregate_admission_flags,
@@ -1028,7 +1030,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     });
     addIsolatedRunner(b, database_task_window_collector, base.cpp_flags);
     database_task_window_collector.root_module.addIncludePath(b.path("engine/cpp/include"));
-    database_task_window_collector.root_module.addIncludePath(b.path("engine/include"));
     database_task_window_collector.root_module.addCSourceFile(.{
         .file = b.path("tests/doctest/engine/database_task_window_collector_test.cpp"),
         .flags = base.cpp_flags,
@@ -1054,7 +1055,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
         addIsolatedRunner(b, aot_preparation_profile, base.cpp_flags);
         aot_preparation_profile.root_module.addIncludePath(b.path("engine/cpp/src"));
         aot_preparation_profile.root_module.addIncludePath(b.path("engine/cpp/include"));
-        aot_preparation_profile.root_module.addIncludePath(b.path("engine/include"));
         aot_preparation_profile.root_module.addCSourceFile(.{
             .file = b.path("tests/doctest/engine/aot_preparation_profile_test.cpp"),
             .flags = base.cpp_flags,
@@ -1079,7 +1079,7 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     });
     addIsolatedRunner(b, native_value_identity, base.cpp_flags);
     native_value_identity.root_module.addIncludePath(b.path("include"));
-    native_value_identity.root_module.addIncludePath(b.path("engine/include"));
+    native_value_identity.root_module.addIncludePath(b.path("engine/cpp/include"));
     native_value_identity.root_module.addCSourceFiles(.{ .files = &.{
         "tests/doctest/engine/native_value_identity_test.cpp",
         "engine/cpp/tests/legacy_value_identity_fixture.cpp",
@@ -1132,7 +1132,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, native_resource, base.cpp_flags);
     native_resource.root_module.addIncludePath(b.path("include"));
     native_resource.root_module.addIncludePath(b.path("engine/cpp/include"));
-    native_resource.root_module.addIncludePath(b.path("engine/include"));
     native_resource.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     native_resource.root_module.addCSourceFiles(.{ .files = &.{
         "tests/doctest/engine/native_resource_test.cpp",
@@ -1168,7 +1167,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, canonical_value_flow, base.cpp_flags);
     canonical_value_flow.root_module.addIncludePath(b.path("include"));
     canonical_value_flow.root_module.addIncludePath(b.path("engine/cpp/include"));
-    canonical_value_flow.root_module.addIncludePath(b.path("engine/include"));
     canonical_value_flow.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     canonical_value_flow.root_module.addCSourceFiles(.{ .files = &.{
         "tests/doctest/engine/canonical_value_flow_test.cpp",
@@ -1198,7 +1196,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, checked_component_program, base.cpp_flags);
     checked_component_program.root_module.addIncludePath(b.path("include"));
     checked_component_program.root_module.addIncludePath(b.path("engine/cpp/include"));
-    checked_component_program.root_module.addIncludePath(b.path("engine/include"));
     checked_component_program.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     checked_component_program.root_module.addCSourceFiles(.{ .files = &.{
         "tests/doctest/engine/checked_component_program_test.cpp",
@@ -1228,7 +1225,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, checked_function_tables_allocation, base.cpp_flags);
     checked_function_tables_allocation.root_module.addIncludePath(b.path("include"));
     checked_function_tables_allocation.root_module.addIncludePath(b.path("engine/cpp/include"));
-    checked_function_tables_allocation.root_module.addIncludePath(b.path("engine/include"));
     checked_function_tables_allocation.root_module.addCSourceFile(.{
         .file = b.path("tests/doctest/engine/checked_function_tables_allocation_test.cpp"),
         .flags = base.cpp_flags,
@@ -1247,7 +1243,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, checked_program_literals, base.cpp_flags);
     checked_program_literals.root_module.addIncludePath(b.path("include"));
     checked_program_literals.root_module.addIncludePath(b.path("engine/cpp/include"));
-    checked_program_literals.root_module.addIncludePath(b.path("engine/include"));
     checked_program_literals.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     checked_program_literals.root_module.addCSourceFiles(.{ .files = &.{
         "tests/doctest/engine/checked_program_literals_test.cpp",
@@ -1277,7 +1272,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, immutable_aggregate, base.cpp_flags);
     immutable_aggregate.root_module.addIncludePath(b.path("include"));
     immutable_aggregate.root_module.addIncludePath(b.path("engine/cpp/include"));
-    immutable_aggregate.root_module.addIncludePath(b.path("engine/include"));
     immutable_aggregate.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     immutable_aggregate.root_module.addCSourceFiles(.{ .files = &.{
         "tests/doctest/engine/immutable_aggregate_test.cpp",
@@ -1307,7 +1301,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, variant_values, base.cpp_flags);
     variant_values.root_module.addIncludePath(b.path("include"));
     variant_values.root_module.addIncludePath(b.path("engine/cpp/include"));
-    variant_values.root_module.addIncludePath(b.path("engine/include"));
     variant_values.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     variant_values.root_module.addCSourceFiles(.{ .files = &.{
         "tests/doctest/engine/variant_values_test.cpp",
@@ -1337,7 +1330,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, json_value_host, base.cpp_flags);
     json_value_host.root_module.addIncludePath(b.path("include"));
     json_value_host.root_module.addIncludePath(b.path("engine/cpp/include"));
-    json_value_host.root_module.addIncludePath(b.path("engine/include"));
     json_value_host.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     json_value_host.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     json_value_host.root_module.addCSourceFiles(.{ .files = &.{
@@ -1373,7 +1365,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, json_duplicate_keys, base.cpp_flags);
     json_duplicate_keys.root_module.addIncludePath(b.path("include"));
     json_duplicate_keys.root_module.addIncludePath(b.path("engine/cpp/include"));
-    json_duplicate_keys.root_module.addIncludePath(b.path("engine/include"));
     json_duplicate_keys.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     json_duplicate_keys.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     json_duplicate_keys.root_module.addCSourceFiles(.{ .files = &.{
@@ -1415,7 +1406,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, json_integer_range, base.cpp_flags);
     json_integer_range.root_module.addIncludePath(b.path("include"));
     json_integer_range.root_module.addIncludePath(b.path("engine/cpp/include"));
-    json_integer_range.root_module.addIncludePath(b.path("engine/include"));
     json_integer_range.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     json_integer_range.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     json_integer_range.root_module.addCSourceFiles(.{ .files = &.{
@@ -1458,7 +1448,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, component_json_numeric, base.cpp_flags);
     component_json_numeric.root_module.addIncludePath(b.path("include"));
     component_json_numeric.root_module.addIncludePath(b.path("engine/cpp/include"));
-    component_json_numeric.root_module.addIncludePath(b.path("engine/include"));
     component_json_numeric.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     component_json_numeric.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     component_json_numeric.root_module.addCSourceFiles(.{ .files = &.{
@@ -1501,7 +1490,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, json_string_encoding, base.cpp_flags);
     json_string_encoding.root_module.addIncludePath(b.path("include"));
     json_string_encoding.root_module.addIncludePath(b.path("engine/cpp/include"));
-    json_string_encoding.root_module.addIncludePath(b.path("engine/include"));
     json_string_encoding.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     json_string_encoding.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     json_string_encoding.root_module.addCSourceFiles(.{ .files = &.{
@@ -1543,7 +1531,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, component_json_string_encoding, base.cpp_flags);
     component_json_string_encoding.root_module.addIncludePath(b.path("include"));
     component_json_string_encoding.root_module.addIncludePath(b.path("engine/cpp/include"));
-    component_json_string_encoding.root_module.addIncludePath(b.path("engine/include"));
     component_json_string_encoding.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     component_json_string_encoding.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     component_json_string_encoding.root_module.addCSourceFiles(.{ .files = &.{
@@ -1586,7 +1573,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, json_parse_errors, base.cpp_flags);
     json_parse_errors.root_module.addIncludePath(b.path("include"));
     json_parse_errors.root_module.addIncludePath(b.path("engine/cpp/include"));
-    json_parse_errors.root_module.addIncludePath(b.path("engine/include"));
     json_parse_errors.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     json_parse_errors.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     json_parse_errors.root_module.addCSourceFiles(.{ .files = &.{
@@ -1628,7 +1614,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, component_json_parse_errors, base.cpp_flags);
     component_json_parse_errors.root_module.addIncludePath(b.path("include"));
     component_json_parse_errors.root_module.addIncludePath(b.path("engine/cpp/include"));
-    component_json_parse_errors.root_module.addIncludePath(b.path("engine/include"));
     component_json_parse_errors.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     component_json_parse_errors.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     component_json_parse_errors.root_module.addCSourceFiles(.{ .files = &.{
@@ -1727,6 +1712,7 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     });
     addIsolatedRunner(b, decoded_request, base.cpp_flags);
     decoded_request.root_module.addIncludePath(b.path("engine/cpp/include"));
+    decoded_request.root_module.addIncludePath(b.path("third_party/vendor/libuv/include"));
     decoded_request.root_module.addIncludePath(b.path("third_party/vendor/simdutf"));
     decoded_request.root_module.addCSourceFile(.{
         .file = b.path("third_party/vendor/simdutf/simdutf.cpp"),
@@ -2011,8 +1997,10 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     });
     compiler_core.addCompilerCoreArenaOnly(b, gc, base.cpp_flags);
     compiler_core.addCompilerCoreXxhashImpl(b, gc, base.cpp_flags);
+    compiler_core.addCompilerCoreRuntimeMemory(b, gc, base.cpp_flags);
     gc.root_module.addCSourceFile(.{ .file = b.path("src/runtime/gc.cpp"), .flags = base.cpp_flags });
     gc.root_module.addCSourceFile(.{ .file = b.path("src/runtime/gc_interop.cpp"), .flags = base.cpp_flags });
+    compiler_core.addCompilerCoreRuntimeModule(b, gc, base.cpp_flags, "gc_diagnostics");
     _ = addModule(b, all, gc, "test-doctest-gc", "Run garbage collector doctest cases");
 
     const filesystem = b.addExecutable(.{
@@ -2232,6 +2220,11 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     });
     const http_stack_leak_run = b.addRunArtifact(http_stack_leak);
     http_stack_leak_run.setEnvironmentVariable("VJ_ARTIFACT_ROOT", b.install_prefix);
+    http_stack_leak_run.setEnvironmentVariable("VJ_DISABLE_INSTALLED_PACKAGES", "1");
+    http_stack_leak_run.setEnvironmentVariable(
+        "VJ_STDLIB_PATH",
+        b.pathFromRoot("engine/vj/rust/std"),
+    );
     http_stack_leak_run.step.dependOn(b.getInstallStep());
     const http_stack_leak_focused = b.step(
         "test-doctest-http-stack-leak",
@@ -3458,7 +3451,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, datetime_host, base.cpp_flags);
     datetime_host.root_module.addIncludePath(b.path("include"));
     datetime_host.root_module.addIncludePath(b.path("engine/cpp/include"));
-    datetime_host.root_module.addIncludePath(b.path("engine/include"));
     datetime_host.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     datetime_host.root_module.addCSourceFiles(.{ .files = &.{
         "tests/doctest/engine/datetime_host_test.cpp",
@@ -3488,7 +3480,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, markdown_host, base.cpp_flags);
     markdown_host.root_module.addIncludePath(b.path("include"));
     markdown_host.root_module.addIncludePath(b.path("engine/cpp/include"));
-    markdown_host.root_module.addIncludePath(b.path("engine/include"));
     markdown_host.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     markdown_host.root_module.addCSourceFiles(.{ .files = &.{
         "tests/doctest/engine/markdown_host_test.cpp",
@@ -3520,7 +3511,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, crypto_host, base.cpp_flags);
     crypto_host.root_module.addIncludePath(b.path("include"));
     crypto_host.root_module.addIncludePath(b.path("engine/cpp/include"));
-    crypto_host.root_module.addIncludePath(b.path("engine/include"));
     crypto_host.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     crypto_host.root_module.addCSourceFiles(.{ .files = &.{
         "tests/doctest/engine/crypto_host_test.cpp",
@@ -3551,7 +3541,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, database_resource, base.cpp_flags);
     database_resource.root_module.addIncludePath(b.path("include"));
     database_resource.root_module.addIncludePath(b.path("engine/cpp/include"));
-    database_resource.root_module.addIncludePath(b.path("engine/include"));
     database_resource.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     database_resource.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     database_resource.root_module.addIncludePath(b.path("src/vendor/sqlite/amalgamation"));
@@ -3596,7 +3585,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, http_route_index_values, base.cpp_flags);
     http_route_index_values.root_module.addIncludePath(b.path("include"));
     http_route_index_values.root_module.addIncludePath(b.path("engine/cpp/include"));
-    http_route_index_values.root_module.addIncludePath(b.path("engine/include"));
     http_route_index_values.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     http_route_index_values.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     http_route_index_values.root_module.addCSourceFiles(.{ .files = &.{
@@ -3631,7 +3619,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, source_representation, base.cpp_flags);
     source_representation.root_module.addIncludePath(b.path("include"));
     source_representation.root_module.addIncludePath(b.path("engine/cpp/include"));
-    source_representation.root_module.addIncludePath(b.path("engine/include"));
     source_representation.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     source_representation.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     source_representation.root_module.addCSourceFiles(.{ .files = &.{
@@ -3672,7 +3659,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, aggregate_layout_publication, base.cpp_flags);
     aggregate_layout_publication.root_module.addIncludePath(b.path("include"));
     aggregate_layout_publication.root_module.addIncludePath(b.path("engine/cpp/include"));
-    aggregate_layout_publication.root_module.addIncludePath(b.path("engine/include"));
     aggregate_layout_publication.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     aggregate_layout_publication.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     aggregate_layout_publication.root_module.addCSourceFiles(.{ .files = &.{
@@ -3707,7 +3693,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, sql_value_codec, base.cpp_flags);
     sql_value_codec.root_module.addIncludePath(b.path("include"));
     sql_value_codec.root_module.addIncludePath(b.path("engine/cpp/include"));
-    sql_value_codec.root_module.addIncludePath(b.path("engine/include"));
     sql_value_codec.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     sql_value_codec.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     sql_value_codec.root_module.addCSourceFiles(.{ .files = &.{
@@ -3742,7 +3727,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, value_flow_profile, base.cpp_flags);
     value_flow_profile.root_module.addIncludePath(b.path("include"));
     value_flow_profile.root_module.addIncludePath(b.path("engine/cpp/include"));
-    value_flow_profile.root_module.addIncludePath(b.path("engine/include"));
     value_flow_profile.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     value_flow_profile.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     value_flow_profile.root_module.addCSourceFiles(.{ .files = &.{
@@ -3777,7 +3761,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, checked_value_layout, base.cpp_flags);
     checked_value_layout.root_module.addIncludePath(b.path("include"));
     checked_value_layout.root_module.addIncludePath(b.path("engine/cpp/include"));
-    checked_value_layout.root_module.addIncludePath(b.path("engine/include"));
     checked_value_layout.root_module.addCSourceFile(.{
         .file = b.path("tests/doctest/engine/checked_value_layout_test.cpp"),
         .flags = base.cpp_flags,
@@ -3796,7 +3779,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, checked_type_graph, base.cpp_flags);
     checked_type_graph.root_module.addIncludePath(b.path("include"));
     checked_type_graph.root_module.addIncludePath(b.path("engine/cpp/include"));
-    checked_type_graph.root_module.addIncludePath(b.path("engine/include"));
     checked_type_graph.root_module.addCSourceFiles(.{ .files = &.{
         "tests/doctest/engine/checked_type_graph_test.cpp",
         "src/semantic/type.cpp",
@@ -3826,7 +3808,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     source_nominal_ownership.root_module.addIncludePath(b.path("include"));
     source_nominal_ownership.root_module.addIncludePath(b.path("src"));
     source_nominal_ownership.root_module.addIncludePath(b.path("engine/cpp/include"));
-    source_nominal_ownership.root_module.addIncludePath(b.path("engine/include"));
     source_nominal_ownership.root_module.addIncludePath(b.path("tests"));
     source_nominal_ownership.root_module.addCSourceFile(.{
         .file = b.path("tests/doctest/engine/source_nominal_ownership_test.cpp"),
@@ -3858,7 +3839,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, session_type_catalogue_allocation_failure, base.cpp_flags);
     session_type_catalogue_allocation_failure.root_module.addIncludePath(b.path("include"));
     session_type_catalogue_allocation_failure.root_module.addIncludePath(b.path("engine/cpp/include"));
-    session_type_catalogue_allocation_failure.root_module.addIncludePath(b.path("engine/include"));
     session_type_catalogue_allocation_failure.root_module.addCSourceFiles(.{ .files = &.{
         "tests/doctest/engine/session_type_catalogue_allocation_failure_test.cpp",
         "src/semantic/type.cpp",
@@ -3886,7 +3866,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, session_type_catalogue, base.cpp_flags);
     session_type_catalogue.root_module.addIncludePath(b.path("include"));
     session_type_catalogue.root_module.addIncludePath(b.path("engine/cpp/include"));
-    session_type_catalogue.root_module.addIncludePath(b.path("engine/include"));
     session_type_catalogue.root_module.addCSourceFiles(.{ .files = &.{
         "tests/doctest/engine/session_type_catalogue_test.cpp",
         "src/semantic/type.cpp",
@@ -3914,7 +3893,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, http_prepared_values, base.cpp_flags);
     http_prepared_values.root_module.addIncludePath(b.path("include"));
     http_prepared_values.root_module.addIncludePath(b.path("engine/cpp/include"));
-    http_prepared_values.root_module.addIncludePath(b.path("engine/include"));
     http_prepared_values.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     http_prepared_values.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     http_prepared_values.root_module.addIncludePath(b.path("third_party/vendor/simdutf"));
@@ -3956,7 +3934,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, http_rate_limit_values, base.cpp_flags);
     http_rate_limit_values.root_module.addIncludePath(b.path("include"));
     http_rate_limit_values.root_module.addIncludePath(b.path("engine/cpp/include"));
-    http_rate_limit_values.root_module.addIncludePath(b.path("engine/include"));
     http_rate_limit_values.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     http_rate_limit_values.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     http_rate_limit_values.root_module.addCSourceFiles(.{ .files = &.{
@@ -3991,7 +3968,7 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, http_response_values, base.cpp_flags);
     http_response_values.root_module.addIncludePath(b.path("include"));
     http_response_values.root_module.addIncludePath(b.path("engine/cpp/include"));
-    http_response_values.root_module.addIncludePath(b.path("engine/include"));
+    http_response_values.root_module.addIncludePath(b.path("third_party/vendor/libuv/include"));
     http_response_values.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     http_response_values.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     http_response_values.root_module.addCSourceFiles(.{ .files = &.{
@@ -4027,7 +4004,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
         addIsolatedRunner(b, sqlite_persist_recovery, base.cpp_flags);
         sqlite_persist_recovery.root_module.addIncludePath(b.path("include"));
         sqlite_persist_recovery.root_module.addIncludePath(b.path("engine/cpp/include"));
-        sqlite_persist_recovery.root_module.addIncludePath(b.path("engine/include"));
         sqlite_persist_recovery.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
         sqlite_persist_recovery.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
         sqlite_persist_recovery.root_module.addIncludePath(b.path("src/vendor/sqlite/amalgamation"));
@@ -4079,7 +4055,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, sqlite_statement_owner, base.cpp_flags);
     sqlite_statement_owner.root_module.addIncludePath(b.path("include"));
     sqlite_statement_owner.root_module.addIncludePath(b.path("engine/cpp/include"));
-    sqlite_statement_owner.root_module.addIncludePath(b.path("engine/include"));
     sqlite_statement_owner.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     sqlite_statement_owner.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     sqlite_statement_owner.root_module.addIncludePath(b.path("src/vendor/sqlite/amalgamation"));
@@ -4130,7 +4105,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, sqlite_worker_queue, base.cpp_flags);
     sqlite_worker_queue.root_module.addIncludePath(b.path("include"));
     sqlite_worker_queue.root_module.addIncludePath(b.path("engine/cpp/include"));
-    sqlite_worker_queue.root_module.addIncludePath(b.path("engine/include"));
     sqlite_worker_queue.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     sqlite_worker_queue.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     sqlite_worker_queue.root_module.addIncludePath(b.path("src/vendor/sqlite/amalgamation"));

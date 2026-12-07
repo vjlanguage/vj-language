@@ -11,7 +11,7 @@ cd "$repo_root"
 
 contract=docs/plan/vj-language-gc-structured-export-2026-07-30.md
 fixture=tests/misc/testGcExportReport.vj
-mod=stdlib/std/gc.vj
+mod=engine/vj/cpp/std/gc.vj
 
 for path in "$contract" "$fixture" "$mod"; do
     if [[ ! -f "$path" ]]; then

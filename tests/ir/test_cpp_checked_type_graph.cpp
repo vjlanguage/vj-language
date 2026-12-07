@@ -2321,7 +2321,7 @@ static void test_direct_checked_host_calls() {
     assert(program && !parse_error);
     auto* analyzer = semantic_analyzer_create(nullptr, &types, arena);
     assert(analyzer);
-    const auto source_path = std::filesystem::absolute("engine/stdlib/std/clock.vj").string();
+    const auto source_path = std::filesystem::absolute("engine/vj/rust/std/clock.vj").string();
     analyzer->source_path = source_path.c_str();
     semantic_register_builtins(analyzer);
     assert(semantic_prepare_source_context(analyzer));
@@ -2373,7 +2373,7 @@ static void test_direct_indirect_host_calls() {
     assert(program && !parse_error);
     auto* analyzer = semantic_analyzer_create(nullptr, &types, arena);
     assert(analyzer);
-    const auto source_path = std::filesystem::absolute("engine/stdlib/std/clock.vj").string();
+    const auto source_path = std::filesystem::absolute("engine/vj/rust/std/clock.vj").string();
     analyzer->source_path = source_path.c_str();
     semantic_register_builtins(analyzer);
     assert(semantic_prepare_source_context(analyzer));
@@ -2487,7 +2487,7 @@ static void test_direct_checked_string_ownership() {
     assert(program && !parse_error);
     auto* analyzer = semantic_analyzer_create(nullptr, &types, arena);
     assert(analyzer);
-    const auto source_path = std::filesystem::absolute("engine/stdlib/std/string.vj").string();
+    const auto source_path = std::filesystem::absolute("engine/vj/rust/std/string.vj").string();
     analyzer->source_path = source_path.c_str();
     semantic_register_builtins(analyzer);
     assert(semantic_prepare_source_context(analyzer));
@@ -2537,7 +2537,7 @@ static void test_direct_indirect_string_ownership() {
     assert(program && !parse_error);
     auto* analyzer = semantic_analyzer_create(nullptr, &types, arena);
     assert(analyzer);
-    const auto source_path = std::filesystem::absolute("engine/stdlib/std/string.vj").string();
+    const auto source_path = std::filesystem::absolute("engine/vj/rust/std/string.vj").string();
     analyzer->source_path = source_path.c_str();
     semantic_register_builtins(analyzer);
     assert(semantic_prepare_source_context(analyzer));
@@ -3193,7 +3193,7 @@ static void test_direct_checked_host_task_contract() {
         assert(arena && type_context_init(&types, arena)); bool parse_error = false;
         auto* ast = test_parse_program_llstar(source, arena, &parse_error); assert(ast && !parse_error);
         auto* analyzer = semantic_analyzer_create(nullptr, &types, arena); assert(analyzer);
-        const auto path = std::filesystem::absolute("engine/stdlib/std/clock.vj").string();
+        const auto path = std::filesystem::absolute("engine/vj/rust/std/clock.vj").string();
         analyzer->source_path = path.c_str(); semantic_register_builtins(analyzer);
         assert(semantic_prepare_source_context(analyzer)); assert(semantic_analyze(analyzer, ast));
         auto* entry = symbol_table_lookup(analyzer->symbol_table, "main"); assert(entry);
@@ -3474,14 +3474,14 @@ static void test_direct_checked_filesystem_binding() {
         moved.checked_types(), moved.aggregate_layouts(), moved.values(),
         {"isFile", "isDirectory", "length", "modifiedUnixSeconds", "modifiedUnixMilliseconds"},
         {IR_TYPE_I1, IR_TYPE_I1, IR_TYPE_I64, IR_TYPE_NULLABLE, IR_TYPE_NULLABLE}, error); assert(binding);
-    const auto path = moved.values().make_string("engine/stdlib/std/fsTypes.vj", error); assert(path);
+    const auto path = moved.values().make_string("engine/vj/rust/std/fsTypes.vj", error); assert(path);
     VjValue metadata{};
     assert(host->call(VJCompilerHostIdentity::FsMetadata, binding->layout, std::span(&*path, 1), metadata, error) == VJ_STATUS_OK);
     const VjValue roots[]{metadata}; assert(moved.values().collect(roots, error));
     const auto is_file = moved.values().inspect_record_field(metadata, binding->layout, binding->fields[0], error);
     const auto length = moved.values().inspect_record_field(metadata, binding->layout, binding->fields[2], error);
     assert(is_file && is_file->tag == VJ_VALUE_BOOL && is_file->payload == 1);
-    assert(length && length->tag == VJ_VALUE_INT && length->payload == std::filesystem::file_size("engine/stdlib/std/fsTypes.vj"));
+    assert(length && length->tag == VJ_VALUE_INT && length->payload == std::filesystem::file_size("engine/vj/rust/std/fsTypes.vj"));
     const auto timestamp = moved.values().inspect_record_field(metadata, binding->layout, binding->fields[3], error); assert(timestamp);
     const auto timestamp_milliseconds = moved.values().inspect_record_field(metadata, binding->layout, binding->fields[4], error); assert(timestamp_milliseconds);
     const auto seconds_value = moved.values().optional_scalar_value(vj::engine::cpp::ValueKind::Int, *timestamp, error); assert(seconds_value);
@@ -3701,7 +3701,7 @@ static void test_direct_checked_host_nominal_owner() {
     bool parse_error = false;
     auto* program = test_parse_program_llstar(source, arena, &parse_error); assert(program && !parse_error);
     auto* analyzer = semantic_analyzer_create(nullptr, &types, arena); assert(analyzer);
-    const auto source_path = std::filesystem::absolute("engine/stdlib/std/http.vj").string();
+    const auto source_path = std::filesystem::absolute("engine/vj/rust/std/http.vj").string();
     analyzer->source_path = source_path.c_str(); semantic_register_builtins(analyzer);
     assert(semantic_prepare_source_context(analyzer));
     const bool checked = semantic_analyze(analyzer, program);
@@ -4953,7 +4953,7 @@ static void test_host_publication_precedes_global_initializers() {
         assert(analyzer);
         // Exercise the standard module owner without running host I/O. The
         // source-context package resolver requires a real enclosing directory.
-        const auto source_path = std::filesystem::absolute("engine/stdlib/std/env.vj").string();
+        const auto source_path = std::filesystem::absolute("engine/vj/rust/std/env.vj").string();
         analyzer->source_path = source_path.c_str();
         assert(semantic_register_builtins(analyzer));
         assert(!symbol_table_lookup(analyzer->symbol_table, "_vjEnvironmentGet"));

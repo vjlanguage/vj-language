@@ -7,9 +7,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = ROOT / "docs/plan/vj-language-network-http-library-boundary-2026-07-30.md"
-SOCKET = ROOT / "stdlib/std/socket.vj"
-HTTP = ROOT / "stdlib/std/http.vj"
-NET = ROOT / "stdlib/std/net.vj"
+SOCKET = ROOT / "engine/vj/cpp/std/socket.vj"
+HTTP = ROOT / "engine/vj/cpp/std/http.vj"
+NET = ROOT / "engine/vj/cpp/std/net.vj"
 FIXTURE = ROOT / "tests/misc/testSocketHttpBoundary.vj"
 GATE = ROOT / "scripts/checks/language/check_vj_socket_http_boundary_vm_native.sh"
 

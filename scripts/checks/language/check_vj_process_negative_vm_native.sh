@@ -11,7 +11,7 @@ cd "$repo_root"
 # This negative fixture must compile the maintained std.process source.  Without
 # an explicit source root, an installed module-pack can satisfy the import and
 # make the VM lane exercise a stale module instead of the current implementation.
-export VJ_STDLIB_PATH="$repo_root/stdlib/std"
+export VJ_STDLIB_PATH="$repo_root/engine/vj/cpp/std"
 
 smoke_root="$(mktemp -d "${TMPDIR:-/tmp}/vj-process-negative.XXXXXX")"
 cleanup() { rm -rf "$smoke_root"; }

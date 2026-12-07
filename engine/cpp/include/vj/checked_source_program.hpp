@@ -2287,6 +2287,8 @@ private:
         for (const auto* session : sessions) {
             const auto installed_stdlib = external_functions && session->source_path &&
                 (std::string_view(session->source_path).find("/stdlib/std/") != std::string_view::npos ||
+                 std::string_view(session->source_path).find("/engine/vj/rust/std/") != std::string_view::npos ||
+                 std::string_view(session->source_path).find("/engine/vj/cpp/std/") != std::string_view::npos ||
                  std::string_view(session->source_path).starts_with("std/"));
             if (installed_stdlib) continue;
             const auto* program = session->current_program;

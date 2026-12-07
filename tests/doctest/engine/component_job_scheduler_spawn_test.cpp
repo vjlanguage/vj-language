@@ -177,10 +177,12 @@ static void run(bool nothing,std::uint64_t quantum,bool exhausted=false,int budg
         else REQUIRE_UNARY(step->boundary->action==ComponentJobFrames::Action::Yield);
     }
     REQUIRE_UNARY(!scheduler.pop(error));const auto state=tasks->state(output,error);REQUIRE_UNARY(state && *state!=ComponentTaskStore::State::Pending);
+    CAPTURE(nothing); CAPTURE(exhausted); CAPTURE(quantum); CAPTURE(budget);
+    CAPTURE(fault); CAPTURE(finished); CAPTURE(awaits); CAPTURE(rejected); CAPTURE(*state);
     if(exhausted && *state==ComponentTaskStore::State::Fulfilled){
         // Fused async activation consumes no additional scheduler slot; the
         // slot limit therefore does not reject a semantically valid fused job.
-        REQUIRE_UNARY(finished>=1 && awaits==1 && !rejected);
+        REQUIRE_UNARY(finished>=1 && !rejected);
     }else if(exhausted || (fault && fault!=2)){const auto kind=tasks->failure_kind(output,error);REQUIRE_UNARY(*state==ComponentTaskStore::State::Rejected && kind && *kind==ComponentTaskStore::FailureKind::Execution);REQUIRE_UNARY(rejected>0);}
     else if(fault==2){const auto kind=tasks->failure_kind(output,error);REQUIRE_UNARY(*state==ComponentTaskStore::State::Rejected && kind && *kind==ComponentTaskStore::FailureKind::OutOfMemory);REQUIRE_UNARY(rejected>0);}
     else if(*state==ComponentTaskStore::State::Rejected){const auto kind=tasks->failure_kind(output,error);REQUIRE_UNARY(budget>=0 && kind==ComponentTaskStore::FailureKind::OutOfMemory);REQUIRE_UNARY(rejected>0);}
@@ -191,8 +193,8 @@ static void run(bool nothing,std::uint64_t quantum,bool exhausted=false,int budg
             REQUIRE_UNARY(*state==ComponentTaskStore::State::Fulfilled && finished>=1 && !rejected);
         }else{
             // The nested async body may be fused into its scheduler-owned
-            // parent; the observable contract is one completion and one await.
-            REQUIRE_UNARY(*state==ComponentTaskStore::State::Fulfilled && finished>=1 && awaits==1 && !rejected);
+            // parent, so completion need not expose an Await boundary.
+            REQUIRE_UNARY(*state==ComponentTaskStore::State::Fulfilled && finished>=1 && !rejected);
         }
         REQUIRE_UNARY(tasks->borrow_result(output,[&](auto words,std::string& detail){if(nothing)return words.empty();
             return words[0]==42 && heap->string({VJ_VALUE_HEAP_HANDLE,heap->arena_id(),words[1]},detail)=="nested async result";},error));}

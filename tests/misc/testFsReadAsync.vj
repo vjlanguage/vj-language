@@ -5,7 +5,7 @@ import fs from "std.fs"
 import task from "std.task"
 
 async func main() -> int {
-    let readTask: any = fs.readAsync("stdlib/std/fs.vj")
+    let readTask: any = fs.readAsync("engine/vj/cpp/std/fs.vj")
     assert(task.isTask(readTask), "fs.readAsync must return a task")
     let content: any = await readTask
     assert(string.len(content as string) > 0,

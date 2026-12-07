@@ -21,7 +21,7 @@ $VJ_ARTIFACT_ROOT/bin/vj build "$fixture" --emit exe -o "$smoke_root/native" >"$
 python3 - <<'PY'
 from pathlib import Path
 root = Path(".")
-text = (root / "stdlib/std/collections.vj").read_text(encoding="utf-8")
+text = (root / "engine/vj/cpp/std/collections.vj").read_text(encoding="utf-8")
 for phrase in (
     "export func typedMapTryGet(",
     "export func typedMapGetOr(",

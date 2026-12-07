@@ -7,7 +7,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = ROOT / "docs/plan/vj-language-serialization-schema-policy-2026-07-30.md"
-JSON = ROOT / "stdlib/std/json.vj"
+JSON = ROOT / "engine/vj/cpp/std/json.vj"
 FIXTURE = ROOT / "tests/misc/testJsonSchemaFieldPolicy.vj"
 
 

@@ -670,7 +670,7 @@ export async function main(environment = process.env) {
   const processResourceObserverAdmission = config.processResourceObserver
     ? prepareProcessResourceObserver(config.processResourceObserver) : null;
   assert.ok(existsSync(config.application), `Source root has no VJBlog entry point: ${config.sourceRoot}`);
-  assert.ok(existsSync(resolve(config.sourceRoot, "engine/stdlib/std")),
+  assert.ok(existsSync(resolve(config.sourceRoot, "engine/vj/rust/std")),
     `Source root has no VJ standard library: ${config.sourceRoot}`);
   assert.ok(["linux", "darwin"].includes(process.platform), "Supported native qualification platform is required");
   const collectorExecution = requireCollectorExecution(import.meta.url);

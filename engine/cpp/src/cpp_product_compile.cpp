@@ -536,6 +536,8 @@ std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> compile_checked_gra
             if (!node.analyzer || !node.analyzer->symbol_table) continue;
             const bool standard_session = node.analyzer->source_path &&
                 (std::string_view(node.analyzer->source_path).find("/stdlib/std/") != std::string_view::npos ||
+                 std::string_view(node.analyzer->source_path).find("/engine/vj/rust/std/") != std::string_view::npos ||
+                 std::string_view(node.analyzer->source_path).find("/engine/vj/cpp/std/") != std::string_view::npos ||
                  std::string_view(node.analyzer->source_path).starts_with("std/"));
             ExternalState external_state{&find_external, &external_functions, standard_session};
             scope_foreach(node.analyzer->symbol_table->global_scope, [](Symbol* symbol, void* opaque) {
@@ -553,6 +555,10 @@ std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> compile_checked_gra
                 const bool authenticated_stdlib_owner = symbol->definition_owner &&
                     ((symbol->definition_owner->resolved_path &&
                       std::string_view(symbol->definition_owner->resolved_path).find("/stdlib/std/") != std::string_view::npos) ||
+                     (symbol->definition_owner->resolved_path &&
+                      std::string_view(symbol->definition_owner->resolved_path).find("/engine/vj/rust/std/") != std::string_view::npos) ||
+                     (symbol->definition_owner->resolved_path &&
+                      std::string_view(symbol->definition_owner->resolved_path).find("/engine/vj/cpp/std/") != std::string_view::npos) ||
                      symbol->definition_owner->semantic_interface_only);
                 if (!imported && !standard_owner && !standard_session && !authenticated_stdlib_owner) continue;
                 if (const auto found = find_external(symbol))

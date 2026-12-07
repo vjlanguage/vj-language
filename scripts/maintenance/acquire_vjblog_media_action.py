@@ -50,7 +50,7 @@ def main() -> int:
                  ROOT / 'scripts/checks/product/check_vj_service_correctness.py',
                  ROOT / 'tests/unit/test_vjblog_equivalence_oracle.py']
         paths += [p for p in (ROOT / 'benchmarks/http').iterdir() if p.is_file() and p.suffix in {'.mjs', '.cjs', '.json'}]
-        trees = [package, package.parent / 'engine/stdlib', ROOT / 'benchmarks/http/node_modules',
+        trees = [package, package.parent / 'engine/vj', ROOT / 'benchmarks/http/node_modules',
                  Path(cryptography.__file__).parent, binary.parent.parent / 'stdlib',
                  binary.parent.parent / 'cpp-runtime/stdlib']
         identities = input_inventory(paths, trees)

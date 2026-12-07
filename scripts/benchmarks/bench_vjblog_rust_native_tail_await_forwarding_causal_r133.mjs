@@ -34,11 +34,11 @@ const candidateDefinitions = [
   },
 ];
 const sourceRoots = [
-  "build.zig", "build.zig.zon", "src", "include/vj", "engine/cpp", "engine/src", "engine/stdlib",
-  "engine/build.rs", "engine/Cargo.toml", "engine/Cargo.lock", "vjblog/api.vj", "vjblog/vj.json",
+  "build.zig", "build.zig.zon", "src", "include/vj", "engine/cpp", "engine/rust/src", "engine/vj",
+  "engine/rust/build.rs", "engine/rust/Cargo.toml", "engine/rust/Cargo.lock", "vjblog/api.vj", "vjblog/vj.json",
   "vjblog/src", "vjblog/migrate.vj", "scripts/benchmarks/bench_vjblog_rust_cpp_parity.mjs",
   "scripts/benchmarks/bench_vjblog_rust_cpp_parity.test.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_cranelift_speed_r52.mjs",
-  "scripts/benchmarks/bench_vjblog_rust_cpp_type_fact_tables_r54.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_borrowed_native_literals_r55.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_struct_field_validation_r56.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_native_task_result_causal_r58.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_static_literal_handles_causal_r60.mjs", "scripts/benchmarks/bench_vjblog_rust_native_tail_await_forwarding_causal_r133.mjs", "engine/src/native_baseline.rs", "engine/src/native_values.rs", "engine/src/execution.rs", "engine/src/driver.rs",
+  "scripts/benchmarks/bench_vjblog_rust_cpp_type_fact_tables_r54.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_borrowed_native_literals_r55.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_struct_field_validation_r56.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_native_task_result_causal_r58.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_static_literal_handles_causal_r60.mjs", "scripts/benchmarks/bench_vjblog_rust_native_tail_await_forwarding_causal_r133.mjs", "engine/rust/src/native_baseline.rs", "engine/rust/src/native_values.rs", "engine/rust/src/execution.rs", "engine/rust/src/driver.rs",
   "docs/plan/evidence/runtime-backend-validation/vjblog-rust-native-tail-await-forwarding-arm64-20261127-r133/acquisition-plan.md",
   "third_party/vendor/sqlx-sqlite",
   "scripts/benchmarks/run_vjblog_api_promotion_lanes_vj_only_current.mjs",
@@ -359,7 +359,7 @@ async function main() {
     controlFileSha256: await sha256(join(producerRoot, "control-native_baseline.rs")),
     candidateFileSha256: await sha256(join(producerRoot, "candidate-native_baseline.rs")),
     diffSha256: await sha256(join(producerRoot, "native-baseline-control-to-candidate.diff")),
-    changedFiles: ["engine/src/native_baseline.rs"],
+    changedFiles: ["engine/rust/src/native_baseline.rs"],
     intervention: "CFG-proven cleanup-free direct tail-await forwarding enabled",
   };
   assert.equal(sourceVariants.controlFileSha256,

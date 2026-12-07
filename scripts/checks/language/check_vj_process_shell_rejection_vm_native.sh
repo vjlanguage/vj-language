@@ -14,12 +14,12 @@ trap cleanup EXIT
 
 # Public module must stay argv-only: no system/popen wrappers or shellExec APIs.
 if rg -n '\b(system|popen|shellExec)\s*\(' \
-    stdlib/std/process.vj src/semantic/process_builtin_contracts.hpp \
+    engine/vj/cpp/std/process.vj src/semantic/process_builtin_contracts.hpp \
     src/vm/vm_stdlib_process.cpp >/dev/null; then
     echo "ERROR: std.process surface mentions a shell-string default API" >&2
     exit 1
 fi
-if rg -n 'export func (system|popen|shell|shellExec)\b' stdlib/std/process.vj >/dev/null; then
+if rg -n 'export func (system|popen|shell|shellExec)\b' engine/vj/cpp/std/process.vj >/dev/null; then
     echo "ERROR: std.process exports a shell-string default API" >&2
     exit 1
 fi

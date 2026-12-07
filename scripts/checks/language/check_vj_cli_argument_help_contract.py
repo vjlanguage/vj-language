@@ -7,8 +7,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = ROOT / "docs/plan/vj-language-cli-argument-help-contract-2026-07-30.md"
-ENV = ROOT / "stdlib/std/env.vj"
-ARGS_STDLIB = ROOT / "stdlib/std/args.vj"
+ENV = ROOT / "engine/vj/cpp/std/env.vj"
+ARGS_STDLIB = ROOT / "engine/vj/cpp/std/args.vj"
 
 
 def main() -> int:
@@ -42,9 +42,9 @@ def main() -> int:
         errors.append("std.env missing (ownership boundary)")
 
     if not ARGS_STDLIB.is_file():
-        errors.append("stdlib/std/args.vj missing after 002.1")
+        errors.append("engine/vj/cpp/std/args.vj missing after 002.1")
     elif "export func args(" not in ARGS_STDLIB.read_text(encoding="utf-8"):
-        errors.append("stdlib/std/args.vj exists without args() export")
+        errors.append("engine/vj/cpp/std/args.vj exists without args() export")
 
     if "Module ownership" not in text:
         errors.append("module ownership section missing")

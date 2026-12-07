@@ -7,7 +7,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = ROOT / "docs/plan/vj-language-identifier-serialization-2026-07-30.md"
-CRYPTO_VJ = ROOT / "stdlib/std/crypto.vj"
+CRYPTO_VJ = ROOT / "engine/vj/cpp/std/crypto.vj"
 BRIDGE = ROOT / "src/stdlib/modern_uuid_bridge.cpp"
 NANOID_H = ROOT / "third_party/vendor/modern-uuid/inc/modern-uuid/nanoid.h"
 VM_CRYPTO = ROOT / "src/vm/vm_stdlib_crypto.cpp"

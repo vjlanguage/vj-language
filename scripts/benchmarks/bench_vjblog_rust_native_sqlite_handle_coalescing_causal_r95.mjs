@@ -35,7 +35,7 @@ const candidateDefinitions = [
   },
 ];
 const sourceRoots = [
-  "engine/Cargo.toml", "engine/Cargo.lock", "engine/build.rs", "engine/src",
+  "engine/rust/Cargo.toml", "engine/rust/Cargo.lock", "engine/rust/build.rs", "engine/rust/src",
   "third_party/vendor/sqlx-sqlite", "vjblog/api.vj", "vjblog/vj.json", "vjblog/src", "vjblog/migrate.vj",
   "scripts/benchmarks/run_vjblog_api_promotion_lanes_vj_only_current.mjs",
   "scripts/benchmarks/vjblog_response_contract.mjs", "scripts/benchmarks/sqlite_profile_contract.mjs",

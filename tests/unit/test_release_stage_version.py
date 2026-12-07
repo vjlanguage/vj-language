@@ -21,7 +21,7 @@ class ReleaseStageVersionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             work = Path(temporary)
             stage = work / "vj-v1.0.0-rc.1-macos-aarch64"
-            for directory in ("bin", "lib", "docs/reference", "docs/guides", "stdlib/std",
+            for directory in ("bin", "lib", "docs/reference", "docs/guides", "engine/vj/cpp/std",
                               "libexec/vj-linker/bin"):
                 (stage / directory).mkdir(parents=True)
             for name in ("HOME", "TMPDIR"):

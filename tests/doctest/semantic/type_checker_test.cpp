@@ -201,11 +201,11 @@ TEST_CASE("type_checker_private_builtin_rejects_stdlib_directory_spoofing") {
 }
 
 TEST_CASE("type_checker_private_builtin_accepts_owning_module") {
-    REQUIRE_UNARY(check_private_builtin_access("/workspace/stdlib/std/array.vj", true));
+    REQUIRE_UNARY(check_private_builtin_access("/workspace/engine/vj/cpp/std/array.vj", true));
 }
 
 TEST_CASE("type_checker_private_builtin_rejects_different_stdlib_owner") {
-    REQUIRE_UNARY(check_private_builtin_access("/workspace/stdlib/std/json.vj", false));
+    REQUIRE_UNARY(check_private_builtin_access("/workspace/engine/vj/cpp/std/json.vj", false));
 }
 
 // ============================================================================

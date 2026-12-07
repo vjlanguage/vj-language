@@ -1290,7 +1290,9 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
         return false;
     }
     auto connection = found->second;
+    bool rejected_application_response = false;
     const auto reject_application_response = [&](const char* reason) {
+        rejected_application_response = true;
         std::fprintf(stderr, "[http-transport] invalid application response (%s); sending 500\n",
                      reason);
         response = HttpTransportResponse{
@@ -1371,17 +1373,20 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
                         const auto fileLength = static_cast<std::size_t>(length);
                         std::optional<FileSlice> slice = FileSlice{0, fileLength};
                         if (response.status == 206) {
+                            const auto range_count = std::count_if(
+                                response.headers.begin(), response.headers.end(), [](const auto& header) {
+                                    return http_response_header_name_is(header.first, "content-range");
+                                });
                             const auto range = std::find_if(
                                 response.headers.begin(), response.headers.end(), [](const auto& header) {
                                     return http_response_header_name_is(header.first, "content-range");
                                 });
-                            slice = range == response.headers.end()
-                                ? std::nullopt : parseFileContentRange(range->second, fileLength);
+                            slice = range_count != 1 ? std::nullopt
+                                : parseFileContentRange(range->second, fileLength);
                         }
-                        // A response that sends no content must not consume a one-shot file.
                         if (!slice) {
                             reject_application_response("file-content-range");
-                        } else if (response.remove_file_after_open && !response_content_suppressed &&
+                        } else if (!response_content_suppressed && response.remove_file_after_open &&
                             !std::filesystem::remove(path, file_error)) {
                             reject_application_response("file-cleanup");
                         } else {
@@ -1394,7 +1399,8 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
             if (response.file_path.empty()) {
                 connection->file.reset();
                 connection->fileSlice = {};
-            } else if (!connection->file) {
+            } else if (!connection->file && !response_content_suppressed &&
+                       !rejected_application_response) {
                 response.status = 404;
                 response.headers = {{"content-type", "text/plain; charset=utf-8"}};
                 response.body = "not found";

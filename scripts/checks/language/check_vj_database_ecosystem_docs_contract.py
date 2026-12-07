@@ -12,7 +12,7 @@ INVENTORY = ROOT / "docs/plan/vj-language-database-driver-inventory-2026-07-30.m
 DEFERRED = ROOT / "docs/plan/vj-language-stage-two-coverage-deferred-matrix-2026-07-30.md"
 TRIAGE = ROOT / "docs/plan/vj-language-stdlib-layering-deferred-triage-2026-07-30.md"
 LANG_REF = ROOT / "docs/reference/language-reference.md"
-DB_VJ = ROOT / "stdlib/std/db.vj"
+DB_VJ = ROOT / "engine/vj/cpp/std/db.vj"
 
 
 def main() -> int:

@@ -2440,6 +2440,9 @@ bool type_struct_implements(const Type* struct_type, const Type* interface_type)
         if (type_interface_inheritance_contains(impl, interface_type, visited)) return true;
     }
 
+    const auto interface = vj::TypeView(interface_type);
+    if (interface.interface_methods().empty() && interface.interface_bases().empty()) return false;
+
     std::vector<const Type*> visited;
     return type_struct_implements_method_set(struct_type, interface_type, visited);
 }

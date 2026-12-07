@@ -758,7 +758,7 @@ def main() -> None:
         manifest_path.write_text(json.dumps(value) + '\n')
         if args.case in intrinsic_cases:
             for label, relative in (('private-host-source', 'privateHost.vj'),
-                                    ('private-host-owner-spoof', 'stdlib/std/string.vj')):
+                                    ('private-host-owner-spoof', 'engine/vj/cpp/std/string.vj')):
                 private_entry = app / relative
                 private_entry.parent.mkdir(parents=True, exist_ok=True)
                 private_entry.write_text('import io from "std.io"; func main() { '

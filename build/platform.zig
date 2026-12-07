@@ -261,7 +261,7 @@ pub fn buildCppDirectCodeOwner(
     // broader engine/cpp tree: tests are compiled by their own Zig targets and
     // must not invalidate every AsmJit object through CXX_FLAGS.
     const inputs = std.process.run(b.allocator, b.graph.io, .{
-        .argv = &.{ "python3", "scripts/build/tooling/cpp_header_inputs.py", "include", "engine/cpp/include", "engine/cpp/src", "engine/include", "src/vendor/utf8proc", "third_party/vendor/asmjit" },
+        .argv = &.{ "python3", "scripts/build/tooling/cpp_header_inputs.py", "include", "engine/cpp/include", "engine/cpp/src", "src/vendor/utf8proc", "third_party/vendor/asmjit" },
     }) catch @panic("direct-code input fingerprint acquisition failed");
     defer b.allocator.free(inputs.stdout);
     defer b.allocator.free(inputs.stderr);

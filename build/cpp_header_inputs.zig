@@ -9,7 +9,7 @@ fn graphInput(b: *std.Build) std.Build.LazyPath {
     // Configuration must observe current bytes, rather than a cached Run
     // keyed only by include-directory names. Clang still owns per-TU reuse.
     const result = std.process.run(b.allocator, b.graph.io, .{
-        .argv = &.{ "python3", "scripts/build/tooling/cpp_header_inputs.py", "include", "src", "engine/cpp", "engine/include", "third_party" },
+        .argv = &.{ "python3", "scripts/build/tooling/cpp_header_inputs.py", "include", "src", "engine/cpp", "engine/cpp/include", "third_party" },
     }) catch @panic("project C++ header input acquisition failed");
     defer b.allocator.free(result.stdout);
     defer b.allocator.free(result.stderr);

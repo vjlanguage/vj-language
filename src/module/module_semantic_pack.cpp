@@ -2382,6 +2382,7 @@ bool module_semantic_pack_load_for_entry(
     if (!in.ok || packed_producer_identity.empty() ||
         packed_compile_input_fingerprint != expected_compile_input_fingerprint) {
         if (debug_enabled()) fprintf(stderr, "[semantic-pack] compiler producer mismatch\n");
+        if (outcome) *outcome = VJSemanticPackLoadOutcome::INVALID_ARTIFACT;
         return false;
     }
     const uint32_t type_count = in.u32(); if (!in.count(type_count)) return false;

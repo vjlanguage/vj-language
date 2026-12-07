@@ -23,6 +23,7 @@ using enum ASTDeclType;
 using enum ASTExprType;
 #include "vj/arena.hpp"
 #include "vj/ast_clone.hpp"
+#include "vj/parser/parser_session.hpp"
 #include "vj/type.hpp"
 extern "C" {
 #include "parser/llstar_test_helpers.h"
@@ -656,8 +657,16 @@ TEST_CASE("lambda_semantic_nested_lambda_return_preserves_outer_return") {
 }
 
 TEST_CASE("lambda_semantic_lambda_break_cannot_target_outer_loop") {
-    REQUIRE_UNARY(lambda_program_matches_result(
-        "func main() -> int { while true { let callback = () => { break; }; break; } return 42; }\n", false));
+    Arena arena;
+    arena_init(&arena, 8192);
+    auto* parser = vj::parser::ParserSession::create(
+        "func main() -> int { while true { let callback = () => { break; }; break; } return 42; }\n",
+        &arena);
+    REQUIRE(parser != nullptr);
+    REQUIRE(parser->parse_program() != nullptr);
+    CHECK(parser->has_errors());
+    vj::parser::ParserSession::destroy(parser);
+    arena_destroy_contents(&arena);
 }
 
 static bool preinferred_lambda_is_rejected(const char* source, TypeErrorCode code) {
@@ -857,8 +866,10 @@ TEST_CASE("lambda_semantic_checked_call_signature_is_published_and_invalidated")
     REQUIRE_UNARY(call && call->type == EXPR_CALL);
     TypeContext types{};
     REQUIRE(type_context_init(&types, &arena));
+    SymbolTable* symbols = symbol_table_create();
+    REQUIRE_UNARY(symbols != nullptr);
     TypeChecker checker{};
-    REQUIRE(type_checker_init(&checker, &types, nullptr, &arena));
+    REQUIRE(type_checker_init(&checker, &types, symbols, &arena));
     Type* result = type_check_call(&checker, call);
     if (!result || type_is_error(result)) {
         for (size_t i = 0; i < type_checker_error_count(&checker); ++i) {
@@ -879,6 +890,7 @@ TEST_CASE("lambda_semantic_checked_call_signature_is_published_and_invalidated")
     REQUIRE(call->as.call.checked_signature == nullptr);
     REQUIRE((call->as.call.checked_receiver_parameter_count) == (0));
     type_checker_destroy(&checker);
+    symbol_table_destroy(symbols);
     arena_destroy_contents(&arena);
 }
 
@@ -1033,7 +1045,7 @@ TEST_CASE("lambda_semantic_borrowed_loader_outlives_analyzer") {
     TypeContext types{};
     REQUIRE(type_context_init(&types, &arena));
     VJModuleResolverConfig config{};
-    config.std_lib_path = "stdlib/std";
+    config.std_lib_path = "engine/vj/cpp/std";
     VJModuleLoader* loader = module_loader_create(&arena, &config);
     REQUIRE(loader != nullptr);
     REQUIRE(std::filesystem::path(loader->config.std_lib_path).is_absolute());

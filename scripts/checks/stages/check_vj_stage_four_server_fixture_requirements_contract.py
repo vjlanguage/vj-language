@@ -7,9 +7,9 @@ import sys
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = ROOT / "docs/plan/vj-language-stage-four-server-fixture-requirements-2026-07-30.md"
 FOUNDATION = ROOT / "tests/misc/testServerProductFixture.vj"
-SOCKET = ROOT / "stdlib/std/socket.vj"
-DB = ROOT / "stdlib/std/db.vj"
-TASK = ROOT / "stdlib/std/task.vj"
+SOCKET = ROOT / "engine/vj/cpp/std/socket.vj"
+DB = ROOT / "engine/vj/cpp/std/db.vj"
+TASK = ROOT / "engine/vj/cpp/std/task.vj"
 DEFERRED = ROOT / "docs/plan/vj-language-stage-two-coverage-deferred-matrix-2026-07-30.md"
 
 

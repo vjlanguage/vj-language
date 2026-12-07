@@ -154,6 +154,7 @@ enum VjViolationType {
     VJ_VIOLATION_CPU_LIMIT,
     VJ_VIOLATION_FILE_LIMIT,
     VJ_VIOLATION_FFI,
+    VJ_VIOLATION_CAPABILITY_DENIED,
 };
 
 using VjViolationHandler = void(

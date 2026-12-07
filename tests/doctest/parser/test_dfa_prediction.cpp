@@ -78,7 +78,7 @@ TEST_CASE("DFA smoke parses a C-style for loop") {
 }
 
 TEST_CASE("DFA smoke parses a return statement") {
-    check_legacy_dfa_smoke_source("return 42;");
+    check_legacy_dfa_smoke_source("func main() { return 42; }");
 }
 
 TEST_CASE("DFA smoke parses a nested block") {

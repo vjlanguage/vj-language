@@ -1251,9 +1251,9 @@ static void test_net_and_mw_builtins_match_stdlib_usage(void) {
     semantic_register_builtins(analyzer);
 
     const char* const audit_files[] = {
-        "stdlib/std/net.vj",
-        "stdlib/std/http.vj",
-        "stdlib/std/ws.vj",
+        "engine/vj/cpp/std/net.vj",
+        "engine/vj/cpp/std/http.vj",
+        "engine/vj/cpp/std/ws.vj",
         "stdlib/express/middlewareCore.vj",
         "stdlib/express/appServer.vj",
         "stdlib/express/responseCore.vj",
@@ -1338,7 +1338,7 @@ static void test_json_builtins_match_stdlib_usage(void) {
     semantic_register_builtins(analyzer);
 
     const char* const audit_files[] = {
-        "stdlib/std/json.vj",
+        "engine/vj/cpp/std/json.vj",
         "stdlib/express/routerCore.vj",
         "stdlib/express/middlewareChainCore.vj",
         "stdlib/express/appServer.vj",
@@ -1476,7 +1476,7 @@ static void test_fs_builtins_match_stdlib_usage(void) {
     semantic_register_builtins(analyzer);
 
     const char* const audit_files[] = {
-        "stdlib/std/fs.vj",
+        "engine/vj/cpp/std/fs.vj",
         "stdlib/express/appSupport.vj",
         "stdlib/express/responseCore.vj",
         "stdlib/express/viewSupport.vj",

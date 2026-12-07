@@ -46,8 +46,8 @@ const candidateDefinitions = [
   },
 ];
 const sourceRoots = [
-  "build.zig", "build.zig.zon", "src", "include/vj", "engine/cpp", "engine/src", "engine/stdlib",
-  "engine/build.rs", "engine/Cargo.toml", "engine/Cargo.lock", "vjblog/api.vj", "vjblog/vj.json",
+  "build.zig", "build.zig.zon", "src", "include/vj", "engine/cpp", "engine/rust/src", "engine/vj",
+  "engine/rust/build.rs", "engine/rust/Cargo.toml", "engine/rust/Cargo.lock", "vjblog/api.vj", "vjblog/vj.json",
   "vjblog/src", "vjblog/migrate.vj", "scripts/benchmarks/bench_vjblog_rust_cpp_parity.mjs",
   "scripts/benchmarks/bench_vjblog_rust_cpp_parity_r15.mjs",
   "scripts/benchmarks/bench_vjblog_cranelift_opt_ab_r18.mjs",

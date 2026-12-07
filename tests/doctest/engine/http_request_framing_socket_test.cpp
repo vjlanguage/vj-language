@@ -484,7 +484,7 @@ TEST_CASE("HTTP parser buffers an incomplete request line until its delimiter ar
     std::copy(first_chunk.begin(), first_chunk.end(), first_buffer.begin());
     const auto [first_error, first_user] = parser.consumePostPadded(
         first_buffer.data(), static_cast<unsigned int>(first_chunk.size()), user, nullptr,
-        request_handler, data_handler);
+        request_handler, data_handler, {});
     CHECK(first_error == 0);
     CHECK(first_user == user);
     CHECK(request_count == 0);
@@ -497,7 +497,7 @@ TEST_CASE("HTTP parser buffers an incomplete request line until its delimiter ar
     std::copy(second_chunk.begin(), second_chunk.end(), second_buffer.begin());
     const auto [second_error, second_user] = parser.consumePostPadded(
         second_buffer.data(), static_cast<unsigned int>(second_chunk.size()), user, nullptr,
-        request_handler, data_handler);
+        request_handler, data_handler, {});
     CHECK(second_error == 0);
     CHECK(second_user == user);
     CHECK(request_count == 1);
@@ -615,7 +615,8 @@ TEST_CASE("HTTP parser exposes only the current pipelined request headers") {
             CHECK(last);
             ++bodies;
             return context;
-        });
+        },
+        [](void*, const std::vector<std::pair<std::string, std::string>>&) {});
     CHECK(error == 0);
     CHECK(owner == &requests);
     CHECK(requests == 2);

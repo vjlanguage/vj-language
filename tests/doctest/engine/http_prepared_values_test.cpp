@@ -33,7 +33,8 @@ TEST_CASE("HTTP prepared values enforce session owner schemas") {
     Record request("Request", 3, {{"method", &text}, {"path", &text}, {"query", &text},
         {"headers", &headers}, {"body", &text}, {"bodyBytes", &bytes}, {"multipartParts", &parts},
         {"multipartError", &optional}, {"remoteAddress", &text}, {"isSecure", &boolean},
-        {"url", &text}, {"rawHeaders", &raw_headers}});
+        {"url", &text}, {"rawHeaders", &raw_headers}, {"rawTrailers", &raw_headers},
+        {"httpVersion", &text}, {"httpVersionMajor", &integer}, {"httpVersionMinor", &integer}});
     Record response("Response", 4, {{"status", &integer}, {"headers", &headers}, {"body", &text},
         {"filePath", &text}, {"removeFileAfterOpen", &boolean}, {"bodyBytes", &optional_bytes}});
     Record config("ServerConfig", 5, {{"host", &text}, {"port", &integer}, {"maxRequestBodyBytes", &integer}});
@@ -84,7 +85,12 @@ TEST_CASE("HTTP prepared values enforce session owner schemas") {
         *values.make_string("", error), {VJ_VALUE_BOOL, 0, 0}, {VJ_VALUE_NULL, 0, 0}};
     auto reply = values.make_record(response_layout, reply_fields, error); REQUIRE((reply));
     auto output = responses->read(values, *reply, error); REQUIRE((output));
-    REQUIRE((output->status == 201 && output->body == input.body_text && output->headers == input.headers));
+    bool headers_match = output->headers.size() == input.headers.size();
+    for (std::size_t index = 0; headers_match && index < output->headers.size(); ++index) {
+        headers_match = output->headers[index].first.view() == input.headers[index].first &&
+            output->headers[index].second.view() == input.headers[index].second;
+    }
+    REQUIRE((output->status == 201 && output->body.view() == input.body_text && headers_match));
     auto host = values.make_string("127.0.0.1", error); REQUIRE((host));
     const VjValue config_fields[]{*host, {VJ_VALUE_INT,0,0}, {VJ_VALUE_INT,0,1024}};
     auto setting = values.make_record(config_layout, config_fields, error); REQUIRE((setting));

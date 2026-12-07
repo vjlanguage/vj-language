@@ -29,7 +29,7 @@ static const char* test_c_code =
     "}\n"
     "\n"
     "int main() {\n"
-    "    printf(\"Result: %d\n\", add(3, 4));\n"
+    "    printf(\"Result: %d\\n\", add(3, 4));\n"
     "    external_func(global_var);\n"
     "    return 0;\n"
     "}\n";
@@ -79,6 +79,14 @@ static bool file_exists(const char* path) {
 }
 
 // Verify expected symbols are present
+static bool symbol_name_matches(const char* actual, const char* c_name) {
+#ifdef __APPLE__
+    return actual && c_name && actual[0] == '_' && strcmp(actual + 1, c_name) == 0;
+#else
+    return actual && c_name && strcmp(actual, c_name) == 0;
+#endif
+}
+
 static bool verify_symbols(const ObjectFileInfo* info) {
     if (!info || info->num_symbols == 0) {
         printf("ERROR: No symbols found\n");
@@ -91,21 +99,21 @@ static bool verify_symbols(const ObjectFileInfo* info) {
     for (size_t i = 0; i < info->num_symbols; i++) {
         ObjectSymbol const* sym = &info->symbols[i];
 
-        if (strcmp(sym->name, "main") == 0) {
+        if (symbol_name_matches(sym->name, "main")) {
             found_main = true;
             printf("✓ Found 'main' function (bind=%s, defined=%d)\n",
                    symbol_binding_name(sym->binding), static_cast<int>(sym->is_defined));
         }
-        else if (strcmp(sym->name, "add") == 0) {
+        else if (symbol_name_matches(sym->name, "add")) {
             found_add = true;
             printf("✓ Found 'add' function (bind=%s, defined=%d)\n",
                    symbol_binding_name(sym->binding), static_cast<int>(sym->is_defined));
         }
-        else if (strcmp(sym->name, "global_var") == 0) {
+        else if (symbol_name_matches(sym->name, "global_var")) {
             printf("✓ Found 'global_var' (bind=%s, defined=%d)\n",
                    symbol_binding_name(sym->binding), static_cast<int>(sym->is_defined));
         }
-        else if (strcmp(sym->name, "external_func") == 0) {
+        else if (symbol_name_matches(sym->name, "external_func")) {
             printf("✓ Found 'external_func' (bind=%s, defined=%d)\n",
                    symbol_binding_name(sym->binding), static_cast<int>(sym->is_defined));
 
@@ -236,7 +244,14 @@ TEST_CASE("object_file_integration") {
     test_undefined_extraction(info.get());
 
     printf("\n7. Testing symbol lookup...\n");
-    ObjectSymbol const* main_sym = object_file_find_symbol(info.get(), "main");
+    ObjectSymbol const* main_sym = object_file_find_symbol(
+        info.get(),
+#ifdef __APPLE__
+        "_main"
+#else
+        "main"
+#endif
+    );
     if (main_sym) printf("   Found 'main' via lookup\n");
     else printf("   ERROR: Failed to find 'main'\n");
 

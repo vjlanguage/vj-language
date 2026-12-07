@@ -51,7 +51,7 @@ class StdlibInventoryTests(unittest.TestCase):
             self.assertTrue((output / "stdlib/stdlib.vjsi").is_file())
 
     def test_current_public_modules_include_previously_missing_bytes(self):
-        modules = MODULE.public_modules(ROOT / "engine/stdlib/std")
+        modules = MODULE.public_modules(ROOT / "engine/vj/rust/std")
         self.assertIn("bytes", modules)
         self.assertIn("datetime", modules)
         self.assertIn("url", modules)

@@ -31,9 +31,9 @@ DEFAULT_EXCLUDE_PARTS = {
     "vendor/",
     "third_party/",
 }
-LAUNCH_STDLIB_ROOTS = ("engine/stdlib/std",)
+LAUNCH_STDLIB_ROOTS = ("engine/vj/rust/std",)
 STAGE11_SCOPE_ROOTS: dict[str, tuple[str, ...]] = {
-    "stdlib": ("engine/stdlib/std",),
+    "stdlib": ("engine/vj/rust/std",),
     "vjblog": ("vjblog/api.vj", "vjblog/config", "vjblog/src"),
     "examples": ("examples",),
 }

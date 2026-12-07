@@ -312,7 +312,7 @@ def blog_process_environment(environment: dict[str, str], package_root: Path) ->
     artifact_root = Path(environment["VJ_ARTIFACT_ROOT"])
     stdlib_roots = (
         artifact_root / "cpp-runtime/stdlib/std",
-        package_root / "engine/stdlib/std",
+        package_root / "engine/vj/rust/std",
     )
     for stdlib_root in stdlib_roots:
         if stdlib_root.is_dir():
@@ -320,7 +320,7 @@ def blog_process_environment(environment: dict[str, str], package_root: Path) ->
             return process_environment
     raise CheckFailure(
         "Blog source verification requires the producer's cpp-runtime/stdlib/std "
-        "or a source snapshot's engine/stdlib/std; the legacy stdlib/std tree is not a match"
+        "or a source snapshot's engine/vj/rust/std; the legacy engine/vj/cpp/std tree is not a match"
     )
 
 

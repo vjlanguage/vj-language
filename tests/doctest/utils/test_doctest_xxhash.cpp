@@ -38,7 +38,7 @@ TEST_SUITE("xxhash") {
     }
 
     TEST_CASE("hex key is exactly 16 chars and stable") {
-        const char* path = "/project/stdlib/std/string.vj";
+        const char* path = "/project/engine/vj/cpp/std/string.vj";
         char key1[17];
         char key2[17];
         std::snprintf(key1, sizeof(key1), "%016llx",

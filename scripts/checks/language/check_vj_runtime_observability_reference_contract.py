@@ -7,7 +7,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[3]
 REF = ROOT / "docs/reference/vj-runtime-observability.md"
 LANG_REF = ROOT / "docs/reference/language-reference.md"
-GC_VJ = ROOT / "stdlib/std/gc.vj"
+GC_VJ = ROOT / "engine/vj/cpp/std/gc.vj"
 
 
 def main() -> int:
@@ -15,7 +15,7 @@ def main() -> int:
     for path, label in (
         (REF, "027.2 reference"),
         (LANG_REF, "language-reference"),
-        (GC_VJ, "stdlib/std/gc.vj"),
+        (GC_VJ, "engine/vj/cpp/std/gc.vj"),
     ):
         if not path.is_file():
             errors.append(f"missing {label}")

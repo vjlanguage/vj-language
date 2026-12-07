@@ -358,7 +358,22 @@ void sandbox_set_violation_handler_state(
 
 bool sandbox_check_cap_state(SandboxState* sandbox, VjCapability cap) {
     if (!sandbox) return true;  // No sandbox = allowed
-    return (sandbox->policy.capabilities & cap) != 0;
+    if ((sandbox->policy.capabilities & cap) != 0) return true;
+    VjViolationType type;
+    switch (cap) {
+        case VJ_CAP_FS_READ: type = VJ_VIOLATION_FS_READ; break;
+        case VJ_CAP_FS_WRITE: type = VJ_VIOLATION_FS_WRITE; break;
+        case VJ_CAP_FS_CREATE: type = VJ_VIOLATION_FS_CREATE; break;
+        case VJ_CAP_FS_DELETE: type = VJ_VIOLATION_FS_DELETE; break;
+        case VJ_CAP_FS_EXEC: type = VJ_VIOLATION_FS_EXEC; break;
+        case VJ_CAP_NET_CONNECT: type = VJ_VIOLATION_NET_CONNECT; break;
+        case VJ_CAP_NET_LISTEN: type = VJ_VIOLATION_NET_LISTEN; break;
+        case VJ_CAP_PROC_SPAWN: type = VJ_VIOLATION_PROC_SPAWN; break;
+        case VJ_CAP_FFI: type = VJ_VIOLATION_FFI; break;
+        default: type = VJ_VIOLATION_CAPABILITY_DENIED; break;
+    }
+    report_violation(sandbox, type, "capability denied");
+    return false;
 }
 
 bool sandbox_check_file_state(SandboxState* sandbox, const char* path, VjCapability access) {
@@ -724,6 +739,7 @@ const char* violation_type_name_state(VjViolationType type) {
         case VJ_VIOLATION_CPU_LIMIT:    return "CPU time limit exceeded";
         case VJ_VIOLATION_FILE_LIMIT:   return "file descriptor limit exceeded";
         case VJ_VIOLATION_FFI:          return "FFI access denied";
+        case VJ_VIOLATION_CAPABILITY_DENIED: return "capability denied";
         default:                        return "unknown violation";
     }
 }

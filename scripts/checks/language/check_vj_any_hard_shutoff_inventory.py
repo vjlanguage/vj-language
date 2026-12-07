@@ -78,7 +78,7 @@ def main() -> int:
     parser.add_argument(
         "--roots",
         nargs="*",
-        default=["vjblog", "stdlib/std"],
+        default=["vjblog", "engine/vj/cpp/std"],
         help="Relative roots to scan",
     )
     args = parser.parse_args()

@@ -179,8 +179,8 @@ public:
             fields[request_.fields[11]] = *raw_headers_array;
             fields[request_.fields[12]] = *raw_trailers_array;
             fields[request_.fields[13]] = string(input.http_version);
-            fields[request_.fields[14]] = {VJ_VALUE_I64, 0, static_cast<std::uint64_t>(input.http_version_major)};
-            fields[request_.fields[15]] = {VJ_VALUE_I64, 0, static_cast<std::uint64_t>(input.http_version_minor)};
+            fields[request_.fields[14]] = {VJ_VALUE_INT, 0, static_cast<std::uint64_t>(input.http_version_major)};
+            fields[request_.fields[15]] = {VJ_VALUE_INT, 0, static_cast<std::uint64_t>(input.http_version_minor)};
             if (!valid) return std::nullopt;
             return values.make_record(request_.layout, fields, error);
         } catch (const std::bad_alloc&) { error = "HTTP request construction allocation failed"; return std::nullopt; }

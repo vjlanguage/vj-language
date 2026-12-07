@@ -2883,10 +2883,25 @@ static bool module_loader_publish_direct_stdlib_owner(VJModuleLoader* loader,
                                     VJCompilerHostIdentity* identity) {
         if (!name || !length || !identity) return false;
         const std::string resolved_owner = [&] {
-            const auto owner_path = resolved.rfind("/stdlib/std/");
-            if (owner_path == std::string::npos) return std::string{};
-            return std::string("std.") + resolved.substr(owner_path + 12,
-                resolved.size() - (owner_path + 12) - 3);
+            constexpr std::string_view canonical_root = "/engine/vj/cpp/std/";
+            constexpr std::string_view rust_root = "/engine/vj/rust/std/";
+            constexpr std::string_view installed_root = "/stdlib/std/";
+            auto owner_path = resolved.rfind(canonical_root);
+            std::size_t root_length = canonical_root.size();
+            if (owner_path == std::string::npos) {
+                owner_path = resolved.rfind(rust_root);
+                root_length = rust_root.size();
+            }
+            if (owner_path == std::string::npos) {
+                owner_path = resolved.rfind(installed_root);
+                root_length = installed_root.size();
+            }
+            if (owner_path == std::string::npos || resolved.size() <= owner_path + root_length + 3)
+                return std::string{};
+            std::string owner = resolved.substr(owner_path + root_length,
+                resolved.size() - (owner_path + root_length) - 3);
+            std::replace(owner.begin(), owner.end(), '/', '.');
+            return std::string("std.") + owner;
         }();
         for (const auto& contract : vj_compiler_host_contracts()) {
             if (contract.publication != VJCompilerHostPublication::SourceIntrinsic || !contract.name ||
@@ -3195,9 +3210,9 @@ static bool module_loader_analyze_parsed_source(VJModuleLoader* loader, VJModule
         return false;
     }
     if (!module_loader_package_owns_source(loader, module->resolved_path)) {
-        analyzer->package_session = nullptr;
         analyzer->defer_import_binding = false;
     }
+    analyzer->source_path = module->resolved_path;
     auto const analyzer_finished = profile ? ProfileClock::now() : ProfileClock::time_point{};
     // The package root owns one immutable prelude. Dependency analyzers keep
     // private mutable scopes but resolve builtin names through that shared
@@ -3209,6 +3224,11 @@ static bool module_loader_analyze_parsed_source(VJModuleLoader* loader, VJModule
     if (shared_package_prelude) {
         analyzer->symbol_table->accepted_declarations =
             loader->package_session->prelude_view();
+        if (!semantic_register_builtins(analyzer)) {
+            loader->last_error = module_transition_to_error(
+                module, "Could not register parsed module builtins");
+            return false;
+        }
     } else if (!semantic_register_builtins(analyzer)) {
         loader->last_error = module_transition_to_error(
             module, "Could not register parsed module builtins");
@@ -3786,9 +3806,9 @@ VJModule* module_loader_load_source(VJModuleLoader* loader, const char* source,
         return nullptr;
     }
     if (!module_loader_package_owns_source(loader, module->resolved_path)) {
-        analyzer->package_session = nullptr;
         analyzer->defer_import_binding = false;
     }
+    analyzer->source_path = module->resolved_path;
 
     if (!semantic_register_builtins(analyzer)) {
         loader->last_error =

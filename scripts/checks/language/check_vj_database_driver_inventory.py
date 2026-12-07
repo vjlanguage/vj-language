@@ -8,7 +8,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 AUDIT = ROOT / "docs/plan/vj-language-database-driver-inventory-2026-07-30.md"
-DB_MODULE = ROOT / "stdlib/std/db.vj"
+DB_MODULE = ROOT / "engine/vj/cpp/std/db.vj"
 DB_CORE = ROOT / "src/stdlib/db.cpp"
 DB_SQLITE = ROOT / "src/stdlib/db_sqlite.cpp"
 

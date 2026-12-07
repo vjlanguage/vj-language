@@ -47,8 +47,8 @@ async function commandOutput(command, args, cwd = repository) {
 
 async function writeSourceManifest(output) {
   const sourceRoots = [
-    "engine/src", "engine/stdlib", "engine/build.rs", "engine/Cargo.toml",
-    "engine/Cargo.lock", "third_party/vendor/hyper", "vjblog/api.vj",
+    "engine/rust/src", "engine/vj", "engine/rust/build.rs", "engine/rust/Cargo.toml",
+    "engine/rust/Cargo.lock", "third_party/vendor/hyper", "vjblog/api.vj",
     "vjblog/vj.json", "vjblog/src", "vjblog/migrate.vj", "scripts/benchmarks/bench_rust_vjblog_backend_pair.mjs",
     "scripts/benchmarks/vjblog_response_contract.mjs",
   ];
@@ -82,7 +82,7 @@ function buildSpec(name, feature) {
   const args = [
     "scripts/lib/maintenance/with_vj_build_lock.py", "--", "env", "CARGO_INCREMENTAL=0",
     `CARGO_TARGET_DIR=${targetDirectory}`, "cargo", "build", "--manifest-path",
-    "engine/Cargo.toml", "--target", targetTriple, "--release", "--bin", "vj",
+    "engine/rust/Cargo.toml", "--target", targetTriple, "--release", "--bin", "vj",
     "--no-default-features", "--features", feature,
   ];
   return {

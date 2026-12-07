@@ -51,7 +51,7 @@ def main() -> int:
         if phrase not in gc_h:
             errors.append(f"gc.h missing expected symbol text: {phrase}")
 
-    if "stdlib/std/gc.vj" not in text and "Present" not in text:
+    if "engine/vj/cpp/std/gc.vj" not in text and "Present" not in text:
         errors.append("inventory must record std.gc presence after 023.3")
 
     if errors:

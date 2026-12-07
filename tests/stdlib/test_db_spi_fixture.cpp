@@ -3,7 +3,7 @@
  * @brief Fictional out-of-tree driver SPI fixture for VJLANG-STDLIB-LAYER-003.3
  *
  * This test proves that a non-SQLite driver can satisfy the VjDbDriver SPI
- * (vj_db_register_driver + the full vtable) without forking stdlib/std/db.vj.
+ * (vj_db_register_driver + the full vtable) without forking engine/vj/cpp/std/db.vj.
  *
  * The driver named "fictional" uses VJ_DB_POSTGRES as its type slot to prove
  * that the URL type can be filled by an out-of-tree package.  It is NOT a
@@ -488,16 +488,16 @@ TEST(test_spi_sqlite_still_works_after_fictional) {
 }
 
 TEST(test_spi_no_stdlib_db_vj_modified) {
-    FILE* f = fopen("stdlib/std/db.vj", "r");
-    ASSERT(f != nullptr, "stdlib/std/db.vj must exist");
+    FILE* f = fopen("engine/vj/cpp/std/db.vj", "r");
+    ASSERT(f != nullptr, "engine/vj/cpp/std/db.vj must exist");
     char buf[8192];
     size_t const n = fread(buf, 1, sizeof(buf) - 1, f);
     fclose(f);
     buf[n] = '\0';
     ASSERT(strstr(buf, "fictional") == nullptr,
-           "stdlib/std/db.vj must not reference the fictional driver");
+           "engine/vj/cpp/std/db.vj must not reference the fictional driver");
     ASSERT(strstr(buf, "FictionalConnection") == nullptr,
-           "stdlib/std/db.vj must not reference FictionalConnection");
+           "engine/vj/cpp/std/db.vj must not reference FictionalConnection");
     TEST_PASS();
 }
 

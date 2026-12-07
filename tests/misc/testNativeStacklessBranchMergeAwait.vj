@@ -3,6 +3,7 @@
 import eventLoop from "std.eventLoop";
 import promise from "std.promise";
 import task from "std.task";
+import io from "intrinsic.io";
 
 async func branchMergeProbe() -> int {
     mut base = 40;
@@ -21,6 +22,6 @@ func main() -> int {
     assert(promise.isPromise(result), "merged async body must return a Promise");
     eventLoop.drainUntilIdle();
     assert((promise.result(result) as int) == 42, "merged await result");
-    println("NATIVE_STACKLESS_BRANCH_MERGE_AWAIT_OK");
+    io.writeStdout("NATIVE_STACKLESS_BRANCH_MERGE_AWAIT_OK\n");
     return 0;
 }

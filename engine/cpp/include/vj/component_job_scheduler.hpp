@@ -669,21 +669,21 @@ private:
 public:
     // Diagnostic identity is bound to the committed HTTP root, never inferred
     // from a cancellation scope or a recycled slot number.
-    void bind_http_request_diagnostic(Id id, std::uint64_t request) noexcept {
-        if (!state_->cost_profile) return;
+    bool bind_http_request_diagnostic(Id id, std::uint64_t request) noexcept {
+        if (!state_->cost_profile) return false;
         auto& ledger=state_->cost_profile->request_tier_ledger();
         if (state_->thread!=std::this_thread::get_id() || !request ||
             id.owner_!=state_->identity.id() || id.slot_>=state_->slots.size() ||
             state_->slots[id.slot_].generation!=id.generation_ ||
             state_->slots[id.slot_].phase!=Phase::Ready) {
-            ledger.mark_incomplete();return;
+            ledger.mark_incomplete();return false;
         }
         const ComponentCostProfile::RequestTierLedger::Identity identity{
             request,id.owner_,id.slot_,id.generation_};
-        const auto& generation = state_->slots[id.slot_].job_generation;
-        if (!generation) { ledger.mark_incomplete(); return; }
-        if (!ledger.register_transfer_request(identity, bool(generation->candidate_map))) return;
+        const auto& generation=state_->slots[id.slot_].job_generation;
+        if (!ledger.register_transfer_request(identity,generation && bool(generation->candidate_map))) return false;
         state_->slots[id.slot_].request_identity=identity;
+        return true;
     }
     void capture_http_abort_diagnostic(Id id, std::uint64_t request) noexcept {
         if (!state_->cost_profile) return;

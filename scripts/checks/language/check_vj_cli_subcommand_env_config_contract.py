@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = ROOT / "docs/plan/vj-language-cli-subcommand-env-config-contract-2026-07-30.md"
 ARGS_HELP = ROOT / "docs/plan/vj-language-cli-argument-help-contract-2026-07-30.md"
 SERIALIZATION = ROOT / "docs/plan/vj-language-serialization-config-boundary-2026-07-30.md"
-ENV = ROOT / "stdlib/std/env.vj"
+ENV = ROOT / "engine/vj/cpp/std/env.vj"
 
 
 def main() -> int:
@@ -45,7 +45,7 @@ def main() -> int:
     if not SERIALIZATION.is_file():
         errors.append("015.1 serialization/config boundary missing")
     if not ENV.is_file():
-        errors.append("stdlib/std/env.vj missing")
+        errors.append("engine/vj/cpp/std/env.vj missing")
 
     if errors:
         for error in errors:

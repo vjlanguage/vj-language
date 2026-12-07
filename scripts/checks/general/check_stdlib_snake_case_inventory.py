@@ -42,7 +42,7 @@ def main() -> int:
     contributing = repo_root / "docs" / "CONTRIBUTING.md"
     if not stdlib_root.is_dir():
         print("status=FAILED")
-        print("missing directory: stdlib/std")
+        print("missing directory: engine/vj/cpp/std")
         return 1
     if not contributing.is_file():
         print("status=FAILED")

@@ -43,9 +43,9 @@ def main() -> int:
 
     observed = {}
     for category, scopes in {
-        "json": ["stdlib/std/json.vj", "stdlib/std/jsonValue.vj"],
-        "database": ["stdlib/std/db.vj", "vjblog/src/db/**/*.vj"],
-        "file_network": ["stdlib/std/net.vj"],
+        "json": ["engine/vj/cpp/std/json.vj", "engine/vj/cpp/std/jsonValue.vj"],
+        "database": ["engine/vj/cpp/std/db.vj", "vjblog/src/db/**/*.vj"],
+        "file_network": ["engine/vj/cpp/std/net.vj"],
         "ffi": []
     }.items():
         paths = [path for scope in scopes for path in files_for(scope)]

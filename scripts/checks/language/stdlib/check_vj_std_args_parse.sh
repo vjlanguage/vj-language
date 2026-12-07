@@ -15,7 +15,7 @@ fi
 
 # Keep installed stdlib in sync for `vj run` (loads zig-out/stdlib).
 mkdir -p zig-out/stdlib/std
-cp -f stdlib/std/args.vj zig-out/stdlib/std/args.vj
+cp -f engine/vj/cpp/std/args.vj zig-out/stdlib/std/args.vj
 
 echo "=== std.args parse (VM) ==="
 vm_out="$(VJ_RUN_CACHE=0 "$vj_bin" run tests/misc/testStdArgsParse.vj)"

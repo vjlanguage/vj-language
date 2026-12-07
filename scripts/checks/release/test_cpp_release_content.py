@@ -44,8 +44,8 @@ class ContentContractTest(unittest.TestCase):
 
     def test_inventory_matches_owned_stdlib(self):
         expected = {f"std/{name}" for name in content.STDLIB_FILES}
-        actual = {p.relative_to(ROOT / "engine/stdlib").as_posix()
-                  for p in (ROOT / "engine/stdlib").rglob("*.vj")}
+        actual = {p.relative_to(ROOT / "engine/vj").as_posix()
+                  for p in (ROOT / "engine/vj").rglob("*.vj")}
         self.assertEqual(expected, actual)
 
     def test_missing_extra_escape_permissions(self):

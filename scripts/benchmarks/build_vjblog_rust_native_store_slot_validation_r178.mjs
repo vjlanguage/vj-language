@@ -10,7 +10,7 @@ import { sourceRoots, writeSourceManifest } from "./bench_vjblog_rust_native_sto
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const evidenceRoot = join(repository, "docs/plan/evidence/runtime-backend-validation/vjblog-rust-native-store-slot-validation-arm64-20261128-r178");
 const producerRoot = join(evidenceRoot, "producer");
-const executionPath = join(repository, "engine/src/execution.rs");
+const executionPath = join(repository, "engine/rust/src/execution.rs");
 const benchmarkPath = join(repository, "scripts/benchmarks/bench_vjblog_rust_native_store_slot_validation_r178.mjs");
 const target = "aarch64-apple-darwin";
 
@@ -72,7 +72,7 @@ async function main() {
     assert.equal(hash(source), metadata.sourceSha256, `${role} source snapshot identity`);
   }
   const binaryPath = join(repository, "engine/target", target, "release/vj");
-  const buildArgs = ["build", "--manifest-path", "engine/Cargo.toml", "--target", target,
+  const buildArgs = ["build", "--manifest-path", "engine/rust/Cargo.toml", "--target", target,
     "--release", "--no-default-features", "--features", "solution-native-baseline", "--bin", "vj"];
   const benchmarkSource = await readFile(benchmarkPath, "utf8");
   const hashPattern = /sha256: "[0-9a-f]{64}"/g;
@@ -113,7 +113,7 @@ async function main() {
   const candidateFiles = new Map(candidateSourceManifest.files.map(file => [file.path, file.sha256]));
   assert.deepEqual([...controlFiles.keys()].sort(), [...candidateFiles.keys()].sort(), "Producer source scopes match");
   assert.deepEqual([...controlFiles.keys()].filter(path => controlFiles.get(path) !== candidateFiles.get(path)),
-    ["engine/src/execution.rs"], "Only the owning heap-handle boundary may differ");
+    ["engine/rust/src/execution.rs"], "Only the owning heap-handle boundary may differ");
   assert.deepEqual(controlSourceManifest.dirtyPaths, candidateSourceManifest.dirtyPaths, "Producer dirty paths match");
 
   const controlMetadata = controlRecord.binarySha256;
@@ -128,7 +128,7 @@ async function main() {
 
   const provenance = {
     schema: "vj.runtime-backend-producer-provenance/v1",
-    changedSourcePaths: ["engine/src/execution.rs"],
+    changedSourcePaths: ["engine/rust/src/execution.rs"],
     controlSourceManifestSha256: controlSourceManifest.manifestSha256,
     candidateSourceManifestSha256: candidateSourceManifest.manifestSha256,
     producers: { control: controlRecord, candidate: candidateRecord },

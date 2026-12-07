@@ -158,7 +158,7 @@ def main() -> None:
         context = evidence / "transitiveContext"
         context.mkdir()
         base_std = stdlib / "std" if (stdlib / "std").is_dir() else stdlib
-        context_std = context / "stdlib/std"
+        context_std = context / "engine/vj/cpp/std"
         shutil.copytree(base_std, context_std)
         (context_std / "string.vj").write_text(
             'import provider from "./trimProvider.vj";\n'

@@ -430,7 +430,7 @@ static void constructed_provider_matches_reserved_std_package() {
     REQUIRE_UNARY(!checked_construction_is_reserved_standard_package(named_package));
 
     vj::PackageTypedProduct::PackageProduct source_package;
-    source_package.canonical_location = "/workspace/engine/stdlib/std";
+    source_package.canonical_location = "/workspace/engine/vj/rust/std";
     REQUIRE_UNARY(!checked_construction_is_reserved_standard_package(source_package));
 }
 static void external_instances_require_registered_use_aliases() {
@@ -6833,7 +6833,7 @@ TEST_CASE("native_string_prefix_leaf_respects_quantum") {
         std::optional<std::string> previous;
         StdlibPath() {
             if (const char* old = std::getenv("VJ_STDLIB_PATH")) previous = old;
-            const auto directory = vj::test::module_source_path("engine/stdlib/std/string.vj").parent_path();
+            const auto directory = vj::test::module_source_path("engine/vj/rust/std/string.vj").parent_path();
             REQUIRE_UNARY(::setenv("VJ_STDLIB_PATH", directory.c_str(), 1) == 0);
         }
         ~StdlibPath() {
@@ -12984,7 +12984,7 @@ static void run_http_generation_scenario() {
             REQUIRE_UNARY(input.good());
             const std::string source_text((std::istreambuf_iterator<char>(input)), {});
             REQUIRE_UNARY(!input.bad());
-            const auto stdlib = vj::test::module_source_path("engine/stdlib/std/http.vj").parent_path();
+            const auto stdlib = vj::test::module_source_path("engine/vj/rust/std/http.vj").parent_path();
             REQUIRE_EQ(::setenv("VJ_STDLIB_PATH", stdlib.c_str(), 1), 0);
             auto source_owner = vj::semantic::CheckedSourceOwner::check(
                 source_text, canonical.string(), error);
@@ -14675,7 +14675,7 @@ static void cpp_async_lambda_shared_cell_survives_pending_timer_await() {
             else (void)::unsetenv(key);
         }
     } stdlib("VJ_STDLIB_PATH", vj::test::module_source_path(
-        "engine/stdlib/std/io.vj").parent_path().string());
+        "engine/vj/rust/std/io.vj").parent_path().string());
     execute_cpp_async_lambda_fixture(
         "tests/fixtures/cppAsyncSharedCellLambdaPendingTimer.vj");
 }
@@ -14704,7 +14704,7 @@ static void execute_cpp_async_lambda_survives_collection_while_suspended(
             else (void)::unsetenv(key);
         }
     } stdlib("VJ_STDLIB_PATH", vj::test::module_source_path(
-        "engine/stdlib/std/io.vj").parent_path().string());
+        "engine/vj/rust/std/io.vj").parent_path().string());
 
     const auto source_path = vj::test::module_source_path(std::string(fixture)).string();
     std::ifstream input(source_path, std::ios::binary);
@@ -14821,7 +14821,7 @@ static void cpp_async_lambda_shared_cell_cancellation_releases_and_recovers() {
             else (void)::unsetenv(key);
         }
     } stdlib("VJ_STDLIB_PATH", vj::test::module_source_path(
-        "engine/stdlib/std/io.vj").parent_path().string());
+        "engine/vj/rust/std/io.vj").parent_path().string());
 
     const auto source_path = vj::test::module_source_path(
         "tests/fixtures/cppAsyncSharedCellLambdaCancel.vj").string();
@@ -14892,7 +14892,7 @@ static void execute_cpp_crypto_fixture(const char* fixture, const char* diagnost
             else (void)::unsetenv(key);
         }
     } stdlib(vj::test::module_source_path(
-        "engine/stdlib/std/io.vj").parent_path().string());
+        "engine/vj/rust/std/io.vj").parent_path().string());
     std::ifstream input(source_path, std::ios::binary);
     REQUIRE_UNARY(input.good());
     const std::string source((std::istreambuf_iterator<char>(input)), {});
@@ -17137,7 +17137,7 @@ static std::shared_ptr<const CheckedComponentProgram> compile_http_worker_fixtur
         std::optional<std::string> previous;
         StdlibEnvironment() {
             if (const char* old = std::getenv("VJ_STDLIB_PATH")) previous = old;
-            const auto directory = vj::test::module_source_path("engine/stdlib/std/http.vj").parent_path();
+            const auto directory = vj::test::module_source_path("engine/vj/rust/std/http.vj").parent_path();
             REQUIRE_EQ(::setenv("VJ_STDLIB_PATH", directory.c_str(), 1), 0);
         }
         ~StdlibEnvironment() {
@@ -17222,7 +17222,7 @@ TEST_CASE("component_product_supervisor_serves_checked_workers_on_one_port") {
         import { sleep } from "std.clock"
         import { ServerConfig, Request, Response, serve } from "std.http"
         async func respond(request: Request) -> Response {
-            return Response { status: 201, headers: [], body: "", filePath: "", removeFileAfterOpen: false }
+            return Response { status: 201, headers: [], bodyBytes: null, body: "", filePath: "", removeFileAfterOpen: false }
         }
         async func main() -> int {
             await sleep(20)

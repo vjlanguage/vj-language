@@ -3,7 +3,7 @@
 import fs from "std.fs";
 
 async func invalidPublicBlockingCall() -> bool {
-    return fs.exists("stdlib/std/fs.vj")
+    return fs.exists("engine/vj/cpp/std/fs.vj")
 }
 
 func main() -> int {

@@ -30,6 +30,7 @@ TEST_CASE("source type representation preserves canonical layouts") {
     }
     second.as.structure.fields = second_fields;
     other.as.structure.definition_declaration = &foreign;
+    other.as.structure.defining_module_path = "/checked/foreign_boxes.vj";
     different.as.structure.applied_args = boolean_args;
     const std::array<const Type*,6> roots{&first,&second,&other,&different,&first_array,&second_array};
     std::unordered_map<const Type*,uint32_t> ids; std::string error;

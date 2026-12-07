@@ -232,7 +232,6 @@ fn addCheckedExecutionSources(
     for ([_][]const u8{
         "include",
         "engine/cpp/include",
-        "engine/include",
         "third_party/vendor/simdutf",
         "src/vendor/yyjson/src",
         "src/vendor/uWebSockets/src",
@@ -289,13 +288,17 @@ pub fn addSteps(context: *const Context) Result {
     const release_subpath = base.release_subpath;
     const strip = base.strip orelse (optimize != .Debug);
     const dynamic_musl_cli = target.result.os.tag == .linux and target.result.abi == .musl;
+    const sdk_root = if (target.result.os.tag == .macos) resolveMacOsSdkRoot(b) else null;
+    if (sdk_root) |path| b.sysroot = path;
     const run_compiler_profile = switch (optimize) {
         .Debug => "debug",
         .ReleaseFast => "release-fast",
         .ReleaseSafe => "release-safe",
         .ReleaseSmall => "release-small",
     };
-    const dependency_result = dependencies.addNetworkBackend(&.{ .base = base });
+    const dependency_result = dependencies.addNetworkBackend(&.{
+        .base = base,
+    });
     const net_backend_lib = dependency_result.net_backend_lib;
     const vj_libuv_lib = b.addLibrary(.{
         .name = "vj_libuv",
@@ -303,7 +306,7 @@ pub fn addSteps(context: *const Context) Result {
         .root_module = b.createModule(.{
             .target = target,
             .optimize = optimize,
-            .pic = dynamic_musl_cli,
+            .pic = dynamic_musl_cli or target.result.os.tag == .macos,
         }),
     });
     vj_libuv_lib.root_module.link_libc = true;
@@ -312,7 +315,7 @@ pub fn addSteps(context: *const Context) Result {
     }
     // Compiler-only ownership: no legacy VM, bytecode runtime, workflow
     // scheduler, hot-reload service, or diagnostic plugin enters this graph.
-    const vj_core = b.addLibrary(.{ .name = "vj_core", .linkage = .static, .root_module = b.createModule(.{ .target = target, .optimize = optimize, .strip = strip, .pic = dynamic_musl_cli }) });
+    const vj_core = b.addLibrary(.{ .name = "vj_core", .linkage = .static, .root_module = b.createModule(.{ .target = target, .optimize = optimize, .strip = strip, .pic = dynamic_musl_cli or target.result.os.tag == .macos }) });
     configureRuntimeSanitizer(vj_core.root_module, use_asan, use_ubsan, use_tsan);
     vj_core.root_module.link_libc = true;
     vj_core.root_module.addIncludePath(b.path("include"));
@@ -339,7 +342,7 @@ pub fn addSteps(context: *const Context) Result {
             .target = target,
             .optimize = optimize,
             // Avoid musl COPY relocations that collapse stdout and stderr.
-            .pic = dynamic_musl_cli,
+            .pic = dynamic_musl_cli or target.result.os.tag == .macos,
             // Checked programs bind to the producer executable. Strip Linux
             // release builds at link time so build and run use identical bytes.
             .strip = strip,
@@ -491,7 +494,6 @@ pub fn addSteps(context: *const Context) Result {
 
     // Both installed commands use the same checked source/artifact owner.
     const host_sanitizers = if (use_tsan) "thread" else if (use_asan and use_ubsan) "address,undefined" else if (use_asan) "address" else if (use_ubsan) "undefined" else "";
-    const sdk_root = if (target.result.os.tag == .macos) resolveMacOsSdkRoot(b) else null;
     const host_archiver: ?[]const u8 = if (target.result.os.tag == .macos) blk: {
         const directory = base.llvm_bindir orelse break :blk null;
         break :blk b.fmt("{s}/llvm-libtool-darwin", .{directory});
@@ -555,7 +557,6 @@ pub fn addSteps(context: *const Context) Result {
     candidate_accounting_test.root_module.linkSystemLibrary("c++", .{});
     candidate_accounting_test.root_module.addIncludePath(b.path("include"));
     candidate_accounting_test.root_module.addIncludePath(b.path("engine/cpp/include"));
-    candidate_accounting_test.root_module.addIncludePath(b.path("engine/include"));
     candidate_accounting_test.root_module.addCMacro("VJ_CPP_PRODUCT_EXECUTION", "1");
     addIsolatedDoctest(b, candidate_accounting_test, cpp_flags);
     candidate_accounting_test.root_module.addCSourceFile(.{
@@ -696,13 +697,15 @@ pub fn addSteps(context: *const Context) Result {
         const stamp = b.addSystemCommand(&.{"python3"});
         stamp.addFileArg(b.path("scripts/build/release/write_checked_runner_producer.py"));
         stamp.addFileArg(product.output);
-        const producer = stamp.addOutputFileArg("vj_run_paired_producer.cpp");
-        runner.root_module.addCSourceFile(.{ .file = producer, .flags = cpp_engine_flags, .language = .cpp });
+        const producer = stamp.addOutputFileArg("vj_run_paired_producer.hpp");
+        runner.root_module.addIncludePath(producer.dirname());
         const executable = host_link.finish(b, runner, host_tools, host_sanitizers);
         const destination = if (release_subpath) |sub| b.fmt("{s}/bin/vj-run", .{sub}) else "bin/vj-run";
         const install_runner = b.addInstallFile(executable.output, destination);
         const runner_step = b.step("vj-run", "Install the checked-program deployment runner paired to this compiler");
         runner_step.dependOn(&install_runner.step);
+        build_cli_step.dependOn(runner_step);
+        b.getInstallStep().dependOn(runner_step);
         checked_runner_install_step = runner_step;
     }
     // Product compilation is independent of the host-linker regression suite.
@@ -789,7 +792,7 @@ pub fn addSteps(context: *const Context) Result {
     });
     clean_stdlib.setCwd(b.path("."));
     const vj_install_stdlib = b.addInstallDirectory(.{
-        .source_dir = b.path("engine/stdlib"),
+        .source_dir = b.path("engine/vj/rust"),
         .install_dir = .prefix,
         .install_subdir = stdlib_install_subdir,
     });
@@ -876,7 +879,6 @@ pub fn addSteps(context: *const Context) Result {
     }
     component_scheduler_test.root_module.addIncludePath(b.path("include"));
     component_scheduler_test.root_module.addIncludePath(b.path("engine/cpp/include"));
-    component_scheduler_test.root_module.addIncludePath(b.path("engine/include"));
     component_scheduler_test.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     component_scheduler_test.root_module.addIncludePath(b.path("src/vendor/sqlite/amalgamation"));
     component_scheduler_test.root_module.addIncludePath(b.path("third_party/vendor/libbcrypt"));
@@ -924,7 +926,6 @@ pub fn addSteps(context: *const Context) Result {
     });
     component_frame_test.root_module.addIncludePath(b.path("include"));
     component_frame_test.root_module.addIncludePath(b.path("engine/cpp/include"));
-    component_frame_test.root_module.addIncludePath(b.path("engine/include"));
     component_frame_test.root_module.link_libc = true;
     component_frame_test.root_module.linkSystemLibrary("c++", .{});
     component_frame_test.root_module.linkLibrary(vj_core);
@@ -959,7 +960,6 @@ pub fn addSteps(context: *const Context) Result {
     });
     component_heap_test.root_module.addIncludePath(b.path("include"));
     component_heap_test.root_module.addIncludePath(b.path("engine/cpp/include"));
-    component_heap_test.root_module.addIncludePath(b.path("engine/include"));
     component_heap_test.root_module.link_libc = true;
     component_heap_test.root_module.linkSystemLibrary("c++", .{});
     component_heap_test.root_module.linkLibrary(vj_core);
@@ -992,7 +992,6 @@ pub fn addSteps(context: *const Context) Result {
     });
     component_resource_test.root_module.addIncludePath(b.path("include"));
     component_resource_test.root_module.addIncludePath(b.path("engine/cpp/include"));
-    component_resource_test.root_module.addIncludePath(b.path("engine/include"));
     component_resource_test.root_module.link_libc = true;
     component_resource_test.root_module.linkSystemLibrary("c++", .{});
     component_resource_test.root_module.linkLibrary(vj_core);
@@ -1024,7 +1023,6 @@ pub fn addSteps(context: *const Context) Result {
     });
     component_environment_builder_test.root_module.addIncludePath(b.path("include"));
     component_environment_builder_test.root_module.addIncludePath(b.path("engine/cpp/include"));
-    component_environment_builder_test.root_module.addIncludePath(b.path("engine/include"));
     component_environment_builder_test.root_module.addIncludePath(.{ .cwd_relative = artifact_layout.dependencyPath(b, "libsodium", "include") });
     component_environment_builder_test.root_module.link_libc = true;
     component_environment_builder_test.root_module.linkSystemLibrary("c++", .{});
@@ -1150,7 +1148,6 @@ pub fn addSteps(context: *const Context) Result {
     });
     component_candidate_allocator_test.root_module.addIncludePath(b.path("include"));
     component_candidate_allocator_test.root_module.addIncludePath(b.path("engine/cpp/include"));
-    component_candidate_allocator_test.root_module.addIncludePath(b.path("engine/include"));
     component_candidate_allocator_test.root_module.link_libc = true;
     component_candidate_allocator_test.root_module.linkSystemLibrary("c++", .{});
     const component_candidate_allocator_executable = host_link.finish(
@@ -1362,7 +1359,6 @@ pub fn addSteps(context: *const Context) Result {
     });
     crypto_uuid_test.root_module.addIncludePath(b.path("include"));
     crypto_uuid_test.root_module.addIncludePath(b.path("engine/cpp/include"));
-    crypto_uuid_test.root_module.addIncludePath(b.path("engine/include"));
     crypto_uuid_test.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     crypto_uuid_test.root_module.link_libc = true;
     crypto_uuid_test.root_module.linkSystemLibrary("c++", .{});
@@ -1413,7 +1409,6 @@ pub fn addSteps(context: *const Context) Result {
         .flags = cpp_flags,
     });
     component_operation_table_test.root_module.addIncludePath(b.path("engine/cpp/include"));
-    component_operation_table_test.root_module.addIncludePath(b.path("engine/include"));
     component_operation_table_test.root_module.addIncludePath(b.path("include"));
     component_operation_table_test.root_module.link_libc = true;
     component_operation_table_test.root_module.linkSystemLibrary("c++", .{});
@@ -1435,7 +1430,6 @@ pub fn addSteps(context: *const Context) Result {
         .flags = cpp_flags,
     });
     cfg_feedback_test.root_module.addIncludePath(b.path("engine/cpp/include"));
-    cfg_feedback_test.root_module.addIncludePath(b.path("engine/include"));
     cfg_feedback_test.root_module.addIncludePath(b.path("include"));
     cfg_feedback_test.root_module.link_libc = true;
     cfg_feedback_test.root_module.linkSystemLibrary("c++", .{});
@@ -1458,7 +1452,6 @@ pub fn addSteps(context: *const Context) Result {
         .flags = cpp_flags,
     });
     cfg_type_transfer_test.root_module.addIncludePath(b.path("engine/cpp/include"));
-    cfg_type_transfer_test.root_module.addIncludePath(b.path("engine/include"));
     cfg_type_transfer_test.root_module.addIncludePath(b.path("include"));
     cfg_type_transfer_test.root_module.addCMacro("VJ_CPP_PRODUCT_EXECUTION", "1");
     cfg_type_transfer_test.root_module.link_libc = true;
@@ -1538,7 +1531,6 @@ pub fn addSteps(context: *const Context) Result {
         doctest.addIsolatedRunner(b, rewrite_test, cpp_flags);
         rewrite_test.root_module.addCSourceFile(.{ .file = b.path(spec.source), .flags = cpp_flags });
         rewrite_test.root_module.addIncludePath(b.path("engine/cpp/include"));
-        rewrite_test.root_module.addIncludePath(b.path("engine/include"));
         rewrite_test.root_module.addIncludePath(b.path("include"));
         rewrite_test.root_module.link_libc = true;
         rewrite_test.root_module.linkSystemLibrary("c++", .{});
@@ -1562,6 +1554,7 @@ pub fn addSteps(context: *const Context) Result {
         .flags = cpp_flags,
     });
     component_gc_test.root_module.addCSourceFiles(.{ .files = &.{
+        "third_party/vendor/simdutf/simdutf.cpp",
         "engine/cpp/src/value_store.cpp",
         "engine/cpp/src/component_json.cpp",
         "engine/cpp/src/sqlite_connection.cpp",
@@ -1582,7 +1575,7 @@ pub fn addSteps(context: *const Context) Result {
     }
     component_gc_test.root_module.addIncludePath(b.path("include"));
     component_gc_test.root_module.addIncludePath(b.path("engine/cpp/include"));
-    component_gc_test.root_module.addIncludePath(b.path("engine/include"));
+    component_gc_test.root_module.addIncludePath(b.path("third_party/vendor/simdutf"));
     component_gc_test.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     component_gc_test.root_module.addIncludePath(b.path("src/vendor/sqlite/amalgamation"));
     component_gc_test.root_module.addIncludePath(b.path("third_party/vendor/libbcrypt"));
@@ -1630,7 +1623,6 @@ pub fn addSteps(context: *const Context) Result {
     component_json_test.root_module.addIncludePath(b.path("include"));
     component_json_test.root_module.addIncludePath(b.path("engine/cpp/include"));
     component_json_test.root_module.addIncludePath(b.path("engine/cpp/src"));
-    component_json_test.root_module.addIncludePath(b.path("engine/include"));
     component_json_test.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     component_json_test.root_module.addIncludePath(b.path("src/vendor/sqlite/amalgamation"));
     component_json_test.root_module.addIncludePath(b.path("third_party/vendor/libbcrypt"));
@@ -1680,7 +1672,6 @@ pub fn addSteps(context: *const Context) Result {
     }, .flags = cpp_flags });
     component_database_test.root_module.addIncludePath(b.path("include"));
     component_database_test.root_module.addIncludePath(b.path("engine/cpp/include"));
-    component_database_test.root_module.addIncludePath(b.path("engine/include"));
     component_database_test.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     component_database_test.root_module.addIncludePath(b.path("src/vendor/sqlite/amalgamation"));
     component_database_test.root_module.addIncludePath(b.path("third_party/vendor/fmt/include"));
@@ -1820,7 +1811,6 @@ pub fn addSteps(context: *const Context) Result {
     for ([_][]const u8{
         "include",
         "engine/cpp/include",
-        "engine/include",
         "third_party/vendor/simdutf",
         "src/vendor/uWebSockets/src",
         "src/vendor/uSockets/src",
@@ -1864,7 +1854,6 @@ pub fn addSteps(context: *const Context) Result {
     for ([_][]const u8{
         "include",
         "engine/cpp/include",
-        "engine/include",
         "third_party/vendor/simdutf",
         "src/vendor/uWebSockets/src",
         "src/vendor/uSockets/src",
@@ -1908,7 +1897,6 @@ pub fn addSteps(context: *const Context) Result {
     for ([_][]const u8{
         "include",
         "engine/cpp/include",
-        "engine/include",
         "src/vendor/uWebSockets/src",
         "src/vendor/uSockets/src",
         "third_party/vendor/libuv/include",
@@ -1950,7 +1938,6 @@ pub fn addSteps(context: *const Context) Result {
     for ([_][]const u8{
         "include",
         "engine/cpp/include",
-        "engine/include",
         "src/vendor/uWebSockets/src",
         "src/vendor/uSockets/src",
         "third_party/vendor/libuv/include",
@@ -1992,7 +1979,6 @@ pub fn addSteps(context: *const Context) Result {
     for ([_][]const u8{
         "include",
         "engine/cpp/include",
-        "engine/include",
         "src/vendor/uWebSockets/src",
         "src/vendor/uSockets/src",
         "third_party/vendor/libuv/include",
@@ -2034,7 +2020,6 @@ pub fn addSteps(context: *const Context) Result {
     for ([_][]const u8{
         "include",
         "engine/cpp/include",
-        "engine/include",
         "src/vendor/uWebSockets/src",
         "src/vendor/uSockets/src",
         "third_party/vendor/libuv/include",
@@ -2076,7 +2061,6 @@ pub fn addSteps(context: *const Context) Result {
     for ([_][]const u8{
         "include",
         "engine/cpp/include",
-        "engine/include",
         "src/vendor/uWebSockets/src",
         "src/vendor/uSockets/src",
         "third_party/vendor/libuv/include",
@@ -2118,7 +2102,6 @@ pub fn addSteps(context: *const Context) Result {
     for ([_][]const u8{
         "include",
         "engine/cpp/include",
-        "engine/include",
         "src/vendor/uWebSockets/src",
         "src/vendor/uSockets/src",
         "third_party/vendor/libuv/include",
@@ -2160,7 +2143,6 @@ pub fn addSteps(context: *const Context) Result {
     for ([_][]const u8{
         "include",
         "engine/cpp/include",
-        "engine/include",
         "src/vendor/uWebSockets/src",
         "src/vendor/uSockets/src",
         "third_party/vendor/libuv/include",
@@ -2202,7 +2184,6 @@ pub fn addSteps(context: *const Context) Result {
     for ([_][]const u8{
         "include",
         "engine/cpp/include",
-        "engine/include",
         "third_party/vendor/simdutf",
         "src/vendor/uWebSockets/src",
         "src/vendor/uSockets/src",
@@ -2246,7 +2227,6 @@ pub fn addSteps(context: *const Context) Result {
     for ([_][]const u8{
         "include",
         "engine/cpp/include",
-        "engine/include",
         "third_party/vendor/simdutf",
         "src/vendor/uWebSockets/src",
         "src/vendor/uSockets/src",
@@ -2338,7 +2318,6 @@ pub fn addSteps(context: *const Context) Result {
         }
         executable.root_module.addIncludePath(b.path("include"));
         executable.root_module.addIncludePath(b.path("engine/cpp/include"));
-        executable.root_module.addIncludePath(b.path("engine/include"));
         executable.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
         executable.root_module.addIncludePath(b.path("src/vendor/sqlite/amalgamation"));
         executable.root_module.addIncludePath(b.path("third_party/vendor/libbcrypt"));
@@ -2502,7 +2481,6 @@ pub fn addSteps(context: *const Context) Result {
             });
             cursor_test.root_module.addIncludePath(b.path("include"));
             cursor_test.root_module.addIncludePath(b.path("engine/cpp/include"));
-            cursor_test.root_module.addIncludePath(b.path("engine/include"));
             cursor_test.root_module.link_libc = true;
             cursor_test.root_module.linkSystemLibrary("c++", .{});
             cursor_test.root_module.addObjectFile(direct_owner.owner_archive);
@@ -2606,7 +2584,6 @@ pub fn addSteps(context: *const Context) Result {
     }
     component_product_test.root_module.addIncludePath(b.path("include"));
     component_product_test.root_module.addIncludePath(b.path("engine/cpp/include"));
-    component_product_test.root_module.addIncludePath(b.path("engine/include"));
     component_product_test.root_module.addIncludePath(b.path("engine/cpp/tests"));
     component_product_test.root_module.addIncludePath(b.path("third_party/vendor/simdutf"));
     component_product_test.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
@@ -2772,7 +2749,6 @@ pub fn addSteps(context: *const Context) Result {
             .flags = cpp_flags,
         });
         pool_recovery_test.root_module.addIncludePath(b.path("engine/cpp/include"));
-        pool_recovery_test.root_module.addIncludePath(b.path("engine/include"));
         pool_recovery_test.root_module.addIncludePath(b.path("include"));
         pool_recovery_test.root_module.addIncludePath(b.path("src"));
         pool_recovery_test.root_module.link_libc = true;

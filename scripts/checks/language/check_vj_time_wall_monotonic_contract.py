@@ -7,7 +7,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = ROOT / "docs/plan/vj-language-time-wall-monotonic-2026-07-30.md"
-TIME_VJ = ROOT / "stdlib/std/time.vj"
+TIME_VJ = ROOT / "engine/vj/cpp/std/time.vj"
 TIME_LIB = ROOT / "src/stdlib/time_lib.cpp"
 
 

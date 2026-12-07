@@ -8,7 +8,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 SURFACES = (
-    ROOT / "engine/stdlib",
+    ROOT / "engine/vj",
     ROOT / "vjblog/api.vj",
     ROOT / "vjblog/src",
     ROOT / "vjblog/tests/integration",

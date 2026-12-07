@@ -8,7 +8,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[3]
 DOC = ROOT / "docs/plan/vj-language-collections-missing-ops-2026-07-30.md"
 AUDIT = ROOT / "docs/plan/vj-language-collections-iteration-audit-2026-07-30.md"
-COLLECTIONS = ROOT / "stdlib/std/collections.vj"
+COLLECTIONS = ROOT / "engine/vj/cpp/std/collections.vj"
 
 
 def main() -> int:

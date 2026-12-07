@@ -147,11 +147,27 @@ static VjValue dummy_task_func(VjTask* task, VjValue arg) {
     return arg;
 }
 
+static VjValue small_int(int64_t value) {
+    VjValue result;
+    result.bits = UINT64_C(0x7FF8000000000000) |
+                  (static_cast<uint64_t>(VJ_TAG_INT) << 48) |
+                  (static_cast<uint64_t>(value) & UINT64_C(0x0000FFFFFFFFFFFF));
+    return result;
+}
+
+static int64_t small_int_value(VjValue value) {
+    int64_t result = static_cast<int64_t>(value.bits & UINT64_C(0x0000FFFFFFFFFFFF));
+    if ((result & (INT64_C(1) << 47)) != 0) {
+        result |= static_cast<int64_t>(UINT64_C(0xFFFF000000000000));
+    }
+    return result;
+}
+
 TEST_CASE("task_create") {
     VjScheduler* sched = vj_scheduler_create(nullptr);
     REQUIRE(sched);
 
-    VjTask const* task = vj_task_create(sched, dummy_task_func, vj_value_int(42));
+    VjTask const* task = vj_task_create(sched, dummy_task_func, small_int(42));
     REQUIRE(task);
     REQUIRE((task->state) == (VJ_TASK_CREATED));
     REQUIRE((task->priority) == (VJ_PRIORITY_NORMAL));
@@ -488,17 +504,17 @@ TEST_CASE("channel_close") {
 }
 
 static void assert_buffered_channel_values(VjChannel* chan) {
-    REQUIRE(vj_channel_try_send(chan, vj_value_int(1)));
+    REQUIRE(vj_channel_try_send(chan, small_int(1)));
     REQUIRE((vj_channel_len(chan)) == (1));
-    REQUIRE(vj_channel_try_send(chan, vj_value_int(2)));
+    REQUIRE(vj_channel_try_send(chan, small_int(2)));
     REQUIRE((vj_channel_len(chan)) == (2));
 
     VjValue val;
     REQUIRE(vj_channel_try_recv(chan, &val));
-    REQUIRE((vj_as_int(val)) == (1));
+    REQUIRE((small_int_value(val)) == (1));
     REQUIRE((vj_channel_len(chan)) == (1));
     REQUIRE(vj_channel_try_recv(chan, &val));
-    REQUIRE((vj_as_int(val)) == (2));
+    REQUIRE((small_int_value(val)) == (2));
     REQUIRE((vj_channel_len(chan)) == (0));
 }
 
@@ -525,8 +541,8 @@ TEST_CASE("channel_len_capacity") {
     REQUIRE((vj_channel_len(chan)) == (0));
     REQUIRE((vj_channel_capacity(chan)) == (5));
     
-    vj_channel_try_send(chan, vj_value_int(1));
-    vj_channel_try_send(chan, vj_value_int(2));
+    vj_channel_try_send(chan, small_int(1));
+    vj_channel_try_send(chan, small_int(2));
     
     REQUIRE((vj_channel_len(chan)) == (2));
     REQUIRE((vj_channel_capacity(chan)) == (5));

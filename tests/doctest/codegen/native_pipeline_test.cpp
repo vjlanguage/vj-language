@@ -657,8 +657,9 @@ TEST_CASE("native_pipeline_prints_embedded_null_bytes") {
     build_path(exe_path, sizeof(exe_path), temp_dir, "print_null_bytes.out");
 
     const char* source =
+        "import io from \"std.io\";\n"
         "func main() -> int {\n"
-        "    print(\"a\\0b\");\n"
+        "    io.write(\"a\\0b\");\n"
         "    return 0;\n"
         "}\n";
 

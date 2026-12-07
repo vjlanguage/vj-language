@@ -589,7 +589,7 @@ static bool create_imported_entry_ir_fixture(const char* relative_path, const ch
     VJModuleResolverConfig const loader_config = {
         .search_paths = search_paths,
         .search_path_count = 1,
-        .std_lib_path = "stdlib/std",
+        .std_lib_path = "engine/vj/cpp/std",
         .project_root = cwd,
         .allow_relative = true,
         .allow_absolute = true,
@@ -647,7 +647,7 @@ static bool build_imported_ready_type_fixture(const char* relative_path,
     VJModuleResolverConfig const loader_config = {
         .search_paths = search_paths,
         .search_path_count = 1,
-        .std_lib_path = "stdlib/std",
+        .std_lib_path = "engine/vj/cpp/std",
         .project_root = cwd,
         .allow_relative = true,
         .allow_absolute = true,
@@ -1091,7 +1091,7 @@ static bool create_imported_callback_loader_fixture(ImportedCallbackLoaderFixtur
     VJModuleResolverConfig const loader_config = {
         .search_paths = search_paths,
         .search_path_count = 1,
-        .std_lib_path = "stdlib/std",
+        .std_lib_path = "engine/vj/cpp/std",
         .project_root = cwd,
         .allow_relative = true,
         .allow_absolute = true,
@@ -1263,7 +1263,7 @@ TEST(test_w15_ir_marks_http_handler_builtin_effects) {
     ASSERT(semantic_register_builtins(analyzer), "builtin contracts should register");
     // Raw _net calls are intentionally private to std/net; the test models
     // that owning module rather than opening a source-level back door.
-    analyzer->source_path = "stdlib/std/net.vj";
+    analyzer->source_path = "engine/vj/cpp/std/net.vj";
     ASSERT(semantic_analyze(analyzer, program), "HTTP effect semantic analysis failed");
 
     IRBuilder* builder = ir_builder_create("w15_http_handler_effects");
@@ -1299,7 +1299,7 @@ TEST(test_w15_function_effect_metadata_reaches_ir_function_refs) {
     SemanticAnalyzer* analyzer = semantic_analyzer_create(nullptr, g_type_ctx, g_arena);
     ASSERT(analyzer != nullptr, "semantic analyzer should be created");
     ASSERT(semantic_register_builtins(analyzer), "builtin contracts should register");
-    analyzer->source_path = "stdlib/std/string.vj";
+    analyzer->source_path = "engine/vj/cpp/std/string.vj";
     ASSERT(semantic_analyze(analyzer, program), "function-effect semantic analysis failed");
 
     Symbol* callable_name = symbol_table_lookup(analyzer->symbol_table, "_string_callable_name");
@@ -1373,7 +1373,7 @@ TEST(test_w15_path_function_effect_metadata_reaches_ir_function_refs) {
     SemanticAnalyzer* analyzer = semantic_analyzer_create(nullptr, g_type_ctx, g_arena);
     ASSERT(analyzer != nullptr, "semantic analyzer should be created");
     ASSERT(semantic_register_builtins(analyzer), "builtin contracts should register");
-    analyzer->source_path = "stdlib/std/path.vj";
+    analyzer->source_path = "engine/vj/cpp/std/path.vj";
     ASSERT(semantic_analyze(analyzer, program), "path effect semantic analysis failed");
 
     const VJBuiltinContractSpec* path_normalize_spec = nullptr;
@@ -1430,26 +1430,26 @@ TEST(test_w15_path_function_effect_metadata_reaches_ir_function_refs) {
 
 TEST(test_w15_trusted_express_export_effect_uses_export_name_not_link_name) {
     ASSERT_EQ(vj_express_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/express/response.vj", "sendText"),
+                  "engine/vj/cpp/std", "stdlib/express/response.vj", "sendText"),
               VJBuiltinContractEffect::HttpResponseTerminal,
               "trusted Express export should receive terminal-response effect");
     ASSERT_EQ(vj_express_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/express/response.vj",
+                  "engine/vj/cpp/std", "stdlib/express/response.vj",
                   "sendJsonWithApiTransportHeaders"),
               VJBuiltinContractEffect::HttpResponseTerminal,
               "API-header JSON export should receive terminal-response effect");
     ASSERT_EQ(vj_express_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/express/response.vj",
+                  "engine/vj/cpp/std", "stdlib/express/response.vj",
                   "_sendJsonWithApiTransportHeaders"),
               VJBuiltinContractEffect::HttpResponseTerminal,
               "trusted API-header alias should receive terminal-response effect");
     ASSERT_EQ(vj_express_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/express/response.vj",
+                  "engine/vj/cpp/std", "stdlib/express/response.vj",
                   "vj_express_response_sendText"),
               VJBuiltinContractEffect::Unknown,
               "compiler link name must not be mistaken for a public export name");
     ASSERT_EQ(vj_express_function_effect_for_trusted_export(
-                  "stdlib/std", "project/express/response.vj", "sendText"),
+                  "engine/vj/cpp/std", "project/express/response.vj", "sendText"),
               VJBuiltinContractEffect::Unknown,
               "project-local lookalike module must not receive Express effect");
 
@@ -1486,15 +1486,15 @@ TEST(test_w15_public_path_wrapper_effect_metadata_is_trusted_and_propagated) {
               "public wrapper effect should reach its IR function reference");
 
     ASSERT_EQ(vj_std_path_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/path.vj", "normalize"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/path.vj", "normalize"),
               VJ_FUNCTION_EFFECT_PURE,
               "canonical std.path export should receive pure metadata");
     ASSERT_EQ(vj_std_path_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/path.vj", "normalize"),
+                  "engine/vj/cpp/std", "project/std/path.vj", "normalize"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike path module must not receive pure metadata");
     ASSERT_EQ(vj_std_path_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/path.vj", "resolveSymlinks"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/path.vj", "resolveSymlinks"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "filesystem-aware path export must remain unknown");
 
@@ -1537,27 +1537,27 @@ TEST(test_w15_public_string_wrapper_effect_metadata_is_trusted_and_propagated) {
               "public string wrapper effect should reach its IR function reference");
 
     ASSERT_EQ(vj_std_string_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/string.vj", "concat"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/string.vj", "concat"),
               VJ_FUNCTION_EFFECT_PURE,
               "canonical std.string export should receive pure metadata");
     ASSERT_EQ(vj_std_string_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/string.vj", "byteLen"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/string.vj", "byteLen"),
               VJ_FUNCTION_EFFECT_PURE,
               "canonical byte length helper should receive pure metadata");
     ASSERT_EQ(vj_std_string_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/string.vj", "allAsciiIn"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/string.vj", "allAsciiIn"),
               VJ_FUNCTION_EFFECT_PURE,
               "canonical ASCII membership helper should receive pure metadata");
     ASSERT_EQ(vj_std_string_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/string.vj", "concat"),
+                  "engine/vj/cpp/std", "project/std/string.vj", "concat"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike string module must not receive pure metadata");
     ASSERT_EQ(vj_std_string_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/string.vj", "allAsciiIn"),
+                  "engine/vj/cpp/std", "project/std/string.vj", "allAsciiIn"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike helper must not receive pure metadata");
     ASSERT_EQ(vj_std_string_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/string.vj", "unknownFunction"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/string.vj", "unknownFunction"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified string export must remain unknown");
 
@@ -1596,15 +1596,15 @@ TEST(test_w15_public_math_wrapper_effect_metadata_is_trusted_and_conservative) {
               "public math wrapper effect should reach its IR function reference");
 
     ASSERT_EQ(vj_std_math_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/math.vj", "sqrt"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/math.vj", "sqrt"),
               VJ_FUNCTION_EFFECT_PURE,
               "canonical std.math export should receive pure metadata");
     ASSERT_EQ(vj_std_math_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/math.vj", "sqrt"),
+                  "engine/vj/cpp/std", "project/std/math.vj", "sqrt"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike math module must not receive pure metadata");
     ASSERT_EQ(vj_std_math_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/math.vj", "random"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/math.vj", "random"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "random-state math export must remain unknown");
 
@@ -1643,15 +1643,15 @@ TEST(test_w15_public_array_wrapper_effect_metadata_is_trusted_and_conservative) 
               "public array wrapper effect should reach its IR function reference");
 
     ASSERT_EQ(vj_std_array_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/array.vj", "len"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/array.vj", "len"),
               VJ_FUNCTION_EFFECT_PURE,
               "canonical std.array observation should receive pure metadata");
     ASSERT_EQ(vj_std_array_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/array.vj", "len"),
+                  "engine/vj/cpp/std", "project/std/array.vj", "len"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike array module must not receive pure metadata");
     ASSERT_EQ(vj_std_array_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/array.vj", "push"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/array.vj", "push"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "array update export must remain unknown");
 
@@ -1690,15 +1690,15 @@ TEST(test_w15_public_bytes_wrapper_effect_metadata_is_trusted_and_conservative) 
               "public bytes wrapper effect should reach its IR function reference");
 
     ASSERT_EQ(vj_std_bytes_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/bytes.vj", "len"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/bytes.vj", "len"),
               VJ_FUNCTION_EFFECT_PURE,
               "canonical std.bytes observation should receive pure metadata");
     ASSERT_EQ(vj_std_bytes_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/bytes.vj", "len"),
+                  "engine/vj/cpp/std", "project/std/bytes.vj", "len"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike bytes module must not receive pure metadata");
     ASSERT_EQ(vj_std_bytes_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/bytes.vj", "set"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/bytes.vj", "set"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "bytes update export must remain unknown");
 
@@ -1737,15 +1737,15 @@ TEST(test_w15_public_object_wrapper_effect_metadata_is_trusted_and_conservative)
               "public object wrapper effect should reach its IR function reference");
 
     ASSERT_EQ(vj_std_object_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/object.vj", "has"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/object.vj", "has"),
               VJ_FUNCTION_EFFECT_PURE,
               "canonical std.object observation should receive pure metadata");
     ASSERT_EQ(vj_std_object_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/object.vj", "has"),
+                  "engine/vj/cpp/std", "project/std/object.vj", "has"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike object module must not receive pure metadata");
     ASSERT_EQ(vj_std_object_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/object.vj", "set"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/object.vj", "set"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "object update export must remain unknown");
 
@@ -1784,15 +1784,15 @@ TEST(test_w15_public_collections_wrapper_effect_metadata_is_trusted_and_conserva
               "public collections wrapper effect should reach its IR function reference");
 
     ASSERT_EQ(vj_std_collections_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/collections.vj", "typedMapHas"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/collections.vj", "typedMapHas"),
               VJ_FUNCTION_EFFECT_PURE,
               "canonical std.collections observation should receive pure metadata");
     ASSERT_EQ(vj_std_collections_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/collections.vj", "typedMapHas"),
+                  "engine/vj/cpp/std", "project/std/collections.vj", "typedMapHas"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike collections module must not receive pure metadata");
     ASSERT_EQ(vj_std_collections_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/collections.vj", "typedMapSet"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/collections.vj", "typedMapSet"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "collections update export must remain unknown");
 
@@ -1827,15 +1827,15 @@ TEST(test_w15_public_markdown_wrapper_effect_metadata_is_trusted_and_conservativ
               "public markdown wrapper effect should reach its IR function reference");
 
     ASSERT_EQ(vj_std_markdown_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/markdown.vj", "renderHtml"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/markdown.vj", "renderHtml"),
               VJ_FUNCTION_EFFECT_PURE,
               "canonical std.markdown export should receive pure metadata");
     ASSERT_EQ(vj_std_markdown_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/markdown.vj", "renderHtml"),
+                  "engine/vj/cpp/std", "project/std/markdown.vj", "renderHtml"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike markdown module must not receive pure metadata");
     ASSERT_EQ(vj_std_markdown_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/markdown.vj", "unknown"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/markdown.vj", "unknown"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified markdown export must remain unknown");
 
@@ -1874,15 +1874,15 @@ TEST(test_w15_public_re_wrapper_effect_metadata_is_trusted_and_conservative) {
               "public re wrapper effect should reach its IR function reference");
 
     ASSERT_EQ(vj_std_re_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/re.vj", "test"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/re.vj", "test"),
               VJ_FUNCTION_EFFECT_PURE,
               "canonical std.re observation should receive pure metadata");
     ASSERT_EQ(vj_std_re_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/re.vj", "test"),
+                  "engine/vj/cpp/std", "project/std/re.vj", "test"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike re module must not receive pure metadata");
     ASSERT_EQ(vj_std_re_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/re.vj", "create"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/re.vj", "create"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "regex handle creation export must remain unknown");
 
@@ -1919,15 +1919,15 @@ TEST(test_w15_public_process_blocking_effect_metadata_is_trusted_and_conservativ
               "unclassified process observation must remain unknown in IR");
 
     ASSERT_EQ(vj_std_process_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/process.vj", "waitFor"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/process.vj", "waitFor"),
               VJ_FUNCTION_EFFECT_BLOCKING | VJ_FUNCTION_EFFECT_UNSAFE_NATIVE,
               "canonical std.process waitFor export should receive blocking metadata");
     ASSERT_EQ(vj_std_process_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/process.vj", "waitFor"),
+                  "engine/vj/cpp/std", "project/std/process.vj", "waitFor"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike process module must remain unknown");
     ASSERT_EQ(vj_std_process_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/process.vj", "isProcess"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/process.vj", "isProcess"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified process export must remain unknown");
 
@@ -1968,15 +1968,15 @@ TEST(test_w15_public_time_sleep_blocking_effect_metadata_is_trusted_and_conserva
     ASSERT_EQ(sleep_spec->function_effects, VJ_FUNCTION_EFFECT_BLOCKING,
               "time sleep builtin contract should be blocking");
     ASSERT_EQ(vj_std_time_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/time.vj", "sleep"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/time.vj", "sleep"),
               VJ_FUNCTION_EFFECT_BLOCKING,
               "canonical std.time sleep export should receive blocking metadata");
     ASSERT_EQ(vj_std_time_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/time.vj", "sleep"),
+                  "engine/vj/cpp/std", "project/std/time.vj", "sleep"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike time module must remain unknown");
     ASSERT_EQ(vj_std_time_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/time.vj", "now"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/time.vj", "now"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified time export must remain unknown");
 
@@ -2020,15 +2020,15 @@ TEST(test_w15_public_net_http_get_blocking_effect_metadata_is_trusted_and_conser
               VJ_FUNCTION_EFFECT_BLOCKING | VJ_FUNCTION_EFFECT_UNSAFE_NATIVE,
               "net httpGet builtin contract should be blocking and native");
     ASSERT_EQ(vj_std_net_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/net.vj", "httpGet"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/net.vj", "httpGet"),
               VJ_FUNCTION_EFFECT_BLOCKING | VJ_FUNCTION_EFFECT_UNSAFE_NATIVE,
               "canonical std.net httpGet export should receive blocking native metadata");
     ASSERT_EQ(vj_std_net_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/net.vj", "httpGet"),
+                  "engine/vj/cpp/std", "project/std/net.vj", "httpGet"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike net module must remain unknown");
     ASSERT_EQ(vj_std_net_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/net.vj", "httpGetResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/net.vj", "httpGetResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified net export must remain unknown");
 
@@ -2072,15 +2072,15 @@ TEST(test_w15_public_fs_exists_blocking_effect_metadata_is_trusted_and_conservat
               VJ_FUNCTION_EFFECT_BLOCKING | VJ_FUNCTION_EFFECT_UNSAFE_NATIVE,
               "fs exists builtin contract should be blocking and native");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "exists"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "exists"),
               VJ_FUNCTION_EFFECT_BLOCKING | VJ_FUNCTION_EFFECT_UNSAFE_NATIVE,
               "canonical std.fs exists export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "exists"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "exists"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs module must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -2126,15 +2126,15 @@ TEST(test_w15_public_fs_exists_result_blocking_effect_metadata_is_trusted_and_co
               VJ_FUNCTION_EFFECT_BLOCKING | VJ_FUNCTION_EFFECT_UNSAFE_NATIVE,
               "fs exists checked builtin contract should be blocking and native");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "existsResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "existsResult"),
               VJ_FUNCTION_EFFECT_BLOCKING | VJ_FUNCTION_EFFECT_UNSAFE_NATIVE,
               "canonical std.fs existsResult export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "existsResult"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "existsResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs existsResult must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -2178,15 +2178,15 @@ TEST(test_w15_public_fs_read_blocking_effect_metadata_is_trusted_and_conservativ
               VJ_FUNCTION_EFFECT_BLOCKING | VJ_FUNCTION_EFFECT_UNSAFE_NATIVE,
               "fs read builtin contract should be blocking and native");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "read"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "read"),
               VJ_FUNCTION_EFFECT_BLOCKING | VJ_FUNCTION_EFFECT_UNSAFE_NATIVE,
               "canonical std.fs read export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "read"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "read"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs read must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -2230,15 +2230,15 @@ TEST(test_w15_public_fs_write_effect_metadata_is_trusted_and_conservative) {
     ASSERT_EQ(write_spec->function_effects, expected_effects,
               "fs write builtin contract should expose mutation blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "write"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "write"),
               expected_effects,
               "canonical std.fs write export should receive mutation blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "write"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "write"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs write must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -2285,15 +2285,15 @@ TEST(test_w15_public_fs_write_checked_effect_metadata_is_trusted_and_conservativ
     ASSERT_EQ(write_checked_spec->function_effects, expected_effects,
               "fs write checked builtin contract should expose mutation blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "writeChecked"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "writeChecked"),
               expected_effects,
               "canonical std.fs writeChecked export should receive mutation blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "writeChecked"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "writeChecked"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs writeChecked must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -2329,15 +2329,15 @@ TEST(test_w15_public_fs_write_result_effect_metadata_is_trusted_and_conservative
               "fs writeResult effect should reach the IR function reference");
 
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "writeResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "writeResult"),
               expected_effects,
               "canonical std.fs writeResult export should receive mutation blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "writeResult"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "writeResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs writeResult must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -2381,15 +2381,15 @@ TEST(test_w15_public_fs_append_effect_metadata_is_trusted_and_conservative) {
     ASSERT_EQ(append_spec->function_effects, expected_effects,
               "fs append builtin contract should expose mutation blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "append"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "append"),
               expected_effects,
               "canonical std.fs append export should receive mutation blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "append"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "append"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs append must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -2435,15 +2435,15 @@ TEST(test_w15_public_fs_append_result_effect_metadata_is_trusted_and_conservativ
     ASSERT_EQ(append_result_spec->function_effects, expected_effects,
               "fs append checked builtin contract should expose mutation blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "appendResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "appendResult"),
               expected_effects,
               "canonical std.fs appendResult export should receive mutation blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "appendResult"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "appendResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs appendResult must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -2487,15 +2487,15 @@ TEST(test_w15_public_fs_open_effect_metadata_is_trusted_and_conservative) {
     ASSERT_EQ(open_spec->function_effects, expected_effects,
               "fs open builtin contract should expose resource mutation blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "open"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "open"),
               expected_effects,
               "canonical std.fs open export should receive resource mutation blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "open"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "open"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs open must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -2541,15 +2541,15 @@ TEST(test_w15_public_fs_open_result_effect_metadata_is_trusted_and_conservative)
     ASSERT_EQ(open_result_spec->function_effects, expected_effects,
               "fs open checked builtin contract should expose resource mutation blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "openResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "openResult"),
               expected_effects,
               "canonical std.fs openResult export should receive resource mutation blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "openResult"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "openResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs openResult must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -2595,15 +2595,15 @@ TEST(test_w15_public_fs_open_dir_effect_metadata_is_trusted_and_conservative) {
     ASSERT_EQ(open_dir_spec->function_effects, expected_effects,
               "fs openDir builtin contract should expose resource blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "openDir"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "openDir"),
               expected_effects,
               "canonical std.fs openDir export should receive resource blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "openDir"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "openDir"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs openDir must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -2651,15 +2651,15 @@ TEST(test_w15_public_fs_open_dir_result_effect_metadata_is_trusted_and_conservat
     ASSERT_EQ(open_dir_result_spec->function_effects, expected_effects,
               "fs openDir checked builtin contract should expose resource blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "openDirResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "openDirResult"),
               expected_effects,
               "canonical std.fs openDirResult export should receive resource blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "openDirResult"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "openDirResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs openDirResult must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -2703,15 +2703,15 @@ TEST(test_w15_public_fs_close_effect_metadata_is_trusted_and_conservative) {
     ASSERT_EQ(close_spec->function_effects, expected_effects,
               "fs close builtin contract should expose resource mutation blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "close"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "close"),
               expected_effects,
               "canonical std.fs close export should receive resource mutation blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "close"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "close"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs close must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -2759,15 +2759,15 @@ TEST(test_w15_public_fs_close_result_effect_metadata_is_trusted_and_conservative
     ASSERT_EQ(close_result_spec->function_effects, expected_effects,
               "fs close checked builtin contract should expose resource mutation blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "closeResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "closeResult"),
               expected_effects,
               "canonical std.fs closeResult export should receive resource mutation blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "closeResult"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "closeResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs closeResult must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -2812,15 +2812,15 @@ TEST(test_w15_public_fs_read_chunk_effect_metadata_is_trusted_and_conservative) 
     ASSERT_EQ(read_chunk_spec->function_effects, expected_effects,
               "fs readChunk builtin contract should expose blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "readChunk"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "readChunk"),
               expected_effects,
               "canonical std.fs readChunk export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "readChunk"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "readChunk"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs readChunk must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -2867,15 +2867,15 @@ TEST(test_w15_public_fs_read_chunk_result_effect_metadata_is_trusted_and_conserv
     ASSERT_EQ(read_chunk_result_spec->function_effects, expected_effects,
               "fs readChunk checked builtin contract should expose blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "readChunkResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "readChunkResult"),
               expected_effects,
               "canonical std.fs readChunkResult export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "readChunkResult"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "readChunkResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs readChunkResult must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -2922,15 +2922,15 @@ TEST(test_w15_public_fs_write_chunk_effect_metadata_is_trusted_and_conservative)
     ASSERT_EQ(write_chunk_spec->function_effects, expected_effects,
               "fs writeChunk builtin contract should expose mutation blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "writeChunk"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "writeChunk"),
               expected_effects,
               "canonical std.fs writeChunk export should receive mutation blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "writeChunk"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "writeChunk"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs writeChunk must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -2978,15 +2978,15 @@ TEST(test_w15_public_fs_write_chunk_result_effect_metadata_is_trusted_and_conser
     ASSERT_EQ(write_chunk_result_spec->function_effects, expected_effects,
               "fs writeChunk checked builtin contract should expose mutation blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "writeChunkResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "writeChunkResult"),
               expected_effects,
               "canonical std.fs writeChunkResult export should receive mutation blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "writeChunkResult"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "writeChunkResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs writeChunkResult must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -3031,15 +3031,15 @@ TEST(test_w15_public_fs_flush_effect_metadata_is_trusted_and_conservative) {
     ASSERT_EQ(flush_spec->function_effects, expected_effects,
               "fs flush builtin contract should expose mutation blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "flush"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "flush"),
               expected_effects,
               "canonical std.fs flush export should receive mutation blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "flush"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "flush"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs flush must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -3087,15 +3087,15 @@ TEST(test_w15_public_fs_flush_result_effect_metadata_is_trusted_and_conservative
     ASSERT_EQ(flush_result_spec->function_effects, expected_effects,
               "fs flush checked builtin contract should expose mutation blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "flushResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "flushResult"),
               expected_effects,
               "canonical std.fs flushResult export should receive mutation blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "flushResult"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "flushResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs flushResult must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -3140,15 +3140,15 @@ TEST(test_w15_public_fs_seek_effect_metadata_is_trusted_and_conservative) {
     ASSERT_EQ(seek_spec->function_effects, expected_effects,
               "fs seek builtin contract should expose mutation blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "seek"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "seek"),
               expected_effects,
               "canonical std.fs seek export should receive mutation blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "seek"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "seek"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs seek must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -3195,15 +3195,15 @@ TEST(test_w15_public_fs_seek_result_effect_metadata_is_trusted_and_conservative)
     ASSERT_EQ(seek_result_spec->function_effects, expected_effects,
               "fs seek checked builtin contract should expose mutation blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "seekResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "seekResult"),
               expected_effects,
               "canonical std.fs seekResult export should receive mutation blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "seekResult"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "seekResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs seekResult must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -3247,15 +3247,15 @@ TEST(test_w15_public_fs_tell_effect_metadata_is_trusted_and_conservative) {
     ASSERT_EQ(tell_spec->function_effects, expected_effects,
               "fs tell builtin contract should expose blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "tell"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "tell"),
               expected_effects,
               "canonical std.fs tell export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "tell"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "tell"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs tell must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -3301,15 +3301,15 @@ TEST(test_w15_public_fs_tell_result_effect_metadata_is_trusted_and_conservative)
     ASSERT_EQ(tell_result_spec->function_effects, expected_effects,
               "fs tell checked builtin contract should expose blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "tellResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "tellResult"),
               expected_effects,
               "canonical std.fs tellResult export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "tellResult"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "tellResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs tellResult must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -3353,15 +3353,15 @@ TEST(test_w15_public_fs_eof_effect_metadata_is_trusted_and_conservative) {
     ASSERT_EQ(eof_spec->function_effects, expected_effects,
               "fs eof builtin contract should expose blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "eof"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "eof"),
               expected_effects,
               "canonical std.fs eof export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "eof"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "eof"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs eof must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -3407,15 +3407,15 @@ TEST(test_w15_public_fs_eof_result_effect_metadata_is_trusted_and_conservative) 
     ASSERT_EQ(eof_result_spec->function_effects, expected_effects,
               "fs eof checked builtin contract should expose blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "eofResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "eofResult"),
               expected_effects,
               "canonical std.fs eofResult export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "eofResult"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "eofResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs eofResult must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -3461,15 +3461,15 @@ TEST(test_w15_public_fs_is_open_result_effect_metadata_is_trusted_and_conservati
     ASSERT_EQ(is_open_spec->function_effects, expected_effects,
               "fs isOpen checked builtin contract should expose blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "isOpenResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "isOpenResult"),
               expected_effects,
               "canonical std.fs isOpenResult export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "isOpenResult"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "isOpenResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs isOpenResult must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -3515,15 +3515,15 @@ TEST(test_w15_public_fs_is_file_handle_result_effect_metadata_is_trusted_and_con
     ASSERT_EQ(is_file_spec->function_effects, expected_effects,
               "fs isFileHandle checked builtin contract should expose blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "isFileHandleResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "isFileHandleResult"),
               expected_effects,
               "canonical std.fs isFileHandleResult export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "isFileHandleResult"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "isFileHandleResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs isFileHandleResult must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -3569,15 +3569,15 @@ TEST(test_w15_public_fs_is_dir_handle_result_effect_metadata_is_trusted_and_cons
     ASSERT_EQ(is_dir_spec->function_effects, expected_effects,
               "fs isDirHandle checked builtin contract should expose blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "isDirHandleResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "isDirHandleResult"),
               expected_effects,
               "canonical std.fs isDirHandleResult export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "isDirHandleResult"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "isDirHandleResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs isDirHandleResult must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -3622,15 +3622,15 @@ TEST(test_w15_public_fs_is_open_effect_metadata_is_trusted_and_conservative) {
     ASSERT_EQ(is_open_spec->function_effects, expected_effects,
               "fs isOpen builtin contract should expose blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "isOpen"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "isOpen"),
               expected_effects,
               "canonical std.fs isOpen export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "isOpen"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "isOpen"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs isOpen must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -3676,15 +3676,15 @@ TEST(test_w15_public_fs_is_file_handle_effect_metadata_is_trusted_and_conservati
     ASSERT_EQ(is_file_spec->function_effects, expected_effects,
               "fs isFileHandle builtin contract should expose blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "isFileHandle"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "isFileHandle"),
               expected_effects,
               "canonical std.fs isFileHandle export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "isFileHandle"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "isFileHandle"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs isFileHandle must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -3730,15 +3730,15 @@ TEST(test_w15_public_fs_is_dir_handle_effect_metadata_is_trusted_and_conservativ
     ASSERT_EQ(is_dir_spec->function_effects, expected_effects,
               "fs isDirHandle builtin contract should expose blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "isDirHandle"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "isDirHandle"),
               expected_effects,
               "canonical std.fs isDirHandle export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "isDirHandle"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "isDirHandle"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs isDirHandle must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -3784,15 +3784,15 @@ TEST(test_w15_public_fs_read_dir_next_effect_metadata_is_trusted_and_conservativ
     ASSERT_EQ(read_dir_next_spec->function_effects, expected_effects,
               "fs readDirNext builtin contract should expose blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "readDirNext"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "readDirNext"),
               expected_effects,
               "canonical std.fs readDirNext export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "readDirNext"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "readDirNext"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs readDirNext must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -3837,15 +3837,15 @@ TEST(test_w15_public_fs_delete_effect_metadata_is_trusted_and_conservative) {
     ASSERT_EQ(delete_spec->function_effects, expected_effects,
               "fs delete builtin contract should expose mutating blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "delete"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "delete"),
               expected_effects,
               "canonical std.fs delete export should receive mutating blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "delete"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "delete"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs delete must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -3893,15 +3893,15 @@ TEST(test_w15_public_fs_delete_checked_effect_metadata_is_trusted_and_conservati
     ASSERT_EQ(delete_checked_spec->function_effects, expected_effects,
               "fs delete checked builtin contract should expose mutation blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "deleteChecked"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "deleteChecked"),
               expected_effects,
               "canonical std.fs deleteChecked export should receive mutation blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "deleteChecked"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "deleteChecked"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs deleteChecked must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -3937,15 +3937,15 @@ TEST(test_w15_public_fs_delete_result_effect_metadata_is_trusted_and_conservativ
     ASSERT_EQ(delete_result_call->call.function->function_effects, expected_effects,
               "fs deleteResult effect should reach the IR function reference");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "deleteResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "deleteResult"),
               expected_effects,
               "canonical std.fs deleteResult export should receive mutation blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "deleteResult"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "deleteResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs deleteResult must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -3989,15 +3989,15 @@ TEST(test_w15_public_fs_list_dir_effect_metadata_is_trusted_and_conservative) {
     ASSERT_EQ(list_dir_spec->function_effects, expected_effects,
               "fs listDir builtin contract should expose blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "listDir"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "listDir"),
               expected_effects,
               "canonical std.fs listDir export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "listDir"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "listDir"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs listDir must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -4044,15 +4044,15 @@ TEST(test_w15_public_fs_list_dir_checked_effect_metadata_is_trusted_and_conserva
     ASSERT_EQ(list_dir_checked_spec->function_effects, expected_effects,
               "fs list dir checked builtin contract should expose blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "listDirChecked"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "listDirChecked"),
               expected_effects,
               "canonical std.fs listDirChecked export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "listDirChecked"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "listDirChecked"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs listDirChecked must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -4088,15 +4088,15 @@ TEST(test_w15_public_fs_list_dir_result_effect_metadata_is_trusted_and_conservat
               "fs listDirResult effect should reach the IR function reference");
 
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "listDirResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "listDirResult"),
               expected_effects,
               "canonical std.fs listDirResult export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "listDirResult"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "listDirResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs listDirResult must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -4141,15 +4141,15 @@ TEST(test_w15_public_fs_mkdir_effect_metadata_is_trusted_and_conservative) {
     ASSERT_EQ(mkdir_spec->function_effects, expected_effects,
               "fs mkdir builtin contract should expose mutating blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "mkdir"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "mkdir"),
               expected_effects,
               "canonical std.fs mkdir export should receive mutating blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "mkdir"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "mkdir"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs mkdir must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -4196,15 +4196,15 @@ TEST(test_w15_public_fs_mkdir_all_effect_metadata_is_trusted_and_conservative) {
     ASSERT_EQ(mkdir_all_spec->function_effects, expected_effects,
               "fs mkdirAll builtin contract should expose mutating blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "mkdirAll"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "mkdirAll"),
               expected_effects,
               "canonical std.fs mkdirAll export should receive mutating blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "mkdirAll"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "mkdirAll"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs mkdirAll must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -4252,15 +4252,15 @@ TEST(test_w15_public_fs_mkdir_all_checked_effect_metadata_is_trusted_and_conserv
     ASSERT_EQ(mkdir_all_checked_spec->function_effects, expected_effects,
               "fs mkdir all checked builtin contract should expose mutation blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "mkdirAllChecked"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "mkdirAllChecked"),
               expected_effects,
               "canonical std.fs mkdirAllChecked export should receive mutation blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "mkdirAllChecked"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "mkdirAllChecked"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs mkdirAllChecked must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -4297,15 +4297,15 @@ TEST(test_w15_public_fs_mkdir_all_result_effect_metadata_is_trusted_and_conserva
               "fs mkdirAllResult effect should reach the IR function reference");
 
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "mkdirAllResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "mkdirAllResult"),
               expected_effects,
               "canonical std.fs mkdirAllResult export should receive mutation blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "mkdirAllResult"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "mkdirAllResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs mkdirAllResult must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -4351,15 +4351,15 @@ TEST(test_w15_public_fs_permissions_effect_metadata_is_trusted_and_conservative)
     ASSERT_EQ(permissions_spec->function_effects, expected_effects,
               "fs permissions builtin contract should expose blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "permissions"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "permissions"),
               expected_effects,
               "canonical std.fs permissions export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "permissions"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "permissions"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs permissions must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -4408,15 +4408,15 @@ TEST(test_w15_public_fs_permissions_checked_effect_metadata_is_trusted_and_conse
     ASSERT_EQ(permissions_checked_spec->function_effects, expected_effects,
               "fs permissions checked builtin contract should expose blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "permissionsChecked"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "permissionsChecked"),
               expected_effects,
               "canonical std.fs permissionsChecked export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "permissionsChecked"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "permissionsChecked"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs permissionsChecked must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -4453,15 +4453,15 @@ TEST(test_w15_public_fs_permissions_result_effect_metadata_is_trusted_and_conser
     ASSERT_EQ(permissions_result_call->call.function->function_effects, expected_effects,
               "fs permissionsResult effect should reach the IR function reference");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "permissionsResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "permissionsResult"),
               expected_effects,
               "canonical std.fs permissionsResult export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "permissionsResult"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "permissionsResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs permissionsResult must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -4509,15 +4509,15 @@ TEST(test_w15_public_fs_set_permissions_effect_metadata_is_trusted_and_conservat
     ASSERT_EQ(set_permissions_spec->function_effects, expected_effects,
               "fs setPermissions builtin contract should expose mutating blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "setPermissions"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "setPermissions"),
               expected_effects,
               "canonical std.fs setPermissions export should receive mutating blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "setPermissions"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "setPermissions"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs setPermissions must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -4567,15 +4567,15 @@ TEST(test_w15_public_fs_set_permissions_checked_effect_metadata_is_trusted_and_c
     ASSERT_EQ(set_permissions_checked_spec->function_effects, expected_effects,
               "fs set permissions checked builtin contract should expose mutating blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "setPermissionsChecked"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "setPermissionsChecked"),
               expected_effects,
               "canonical std.fs setPermissionsChecked export should receive mutating blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "setPermissionsChecked"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "setPermissionsChecked"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs setPermissionsChecked must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -4613,15 +4613,15 @@ TEST(test_w15_public_fs_set_permissions_result_effect_metadata_is_trusted_and_co
     ASSERT_EQ(set_permissions_result_call->call.function->function_effects, expected_effects,
               "fs setPermissionsResult effect should reach the IR function reference");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "setPermissionsResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "setPermissionsResult"),
               expected_effects,
               "canonical std.fs setPermissionsResult export should receive mutating blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "setPermissionsResult"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "setPermissionsResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs setPermissionsResult must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -4666,15 +4666,15 @@ TEST(test_w15_public_fs_temp_file_effect_metadata_is_trusted_and_conservative) {
     ASSERT_EQ(temp_file_spec->function_effects, expected_effects,
               "fs tempFile builtin contract should expose resource-consuming mutating blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "tempFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "tempFile"),
               expected_effects,
               "canonical std.fs tempFile export should receive resource-consuming mutating blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "tempFile"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "tempFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs tempFile must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -4724,15 +4724,15 @@ TEST(test_w15_public_fs_temp_file_checked_effect_metadata_is_trusted_and_conserv
     ASSERT_EQ(temp_file_checked_spec->function_effects, expected_effects,
               "fs temp file checked builtin contract should expose resource-consuming mutating blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "tempFileChecked"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "tempFileChecked"),
               expected_effects,
               "canonical std.fs tempFileChecked export should receive resource-consuming mutating blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "tempFileChecked"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "tempFileChecked"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs tempFileChecked must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -4770,15 +4770,15 @@ TEST(test_w15_public_fs_temp_file_result_effect_metadata_is_trusted_and_conserva
     ASSERT_EQ(temp_file_result_call->call.function->function_effects, expected_effects,
               "fs tempFileResult effect should reach the IR function reference");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "tempFileResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "tempFileResult"),
               expected_effects,
               "canonical std.fs tempFileResult export should receive resource-consuming mutating blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "tempFileResult"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "tempFileResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs tempFileResult must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -4823,15 +4823,15 @@ TEST(test_w15_public_fs_temp_dir_effect_metadata_is_trusted_and_conservative) {
     ASSERT_EQ(temp_dir_spec->function_effects, expected_effects,
               "fs tempDir builtin contract should expose resource-consuming mutating blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "tempDir"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "tempDir"),
               expected_effects,
               "canonical std.fs tempDir export should receive resource-consuming mutating blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "tempDir"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "tempDir"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs tempDir must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -4881,15 +4881,15 @@ TEST(test_w15_public_fs_temp_dir_checked_effect_metadata_is_trusted_and_conserva
     ASSERT_EQ(temp_dir_checked_spec->function_effects, expected_effects,
               "fs tempDirChecked builtin contract should expose resource-consuming mutating blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "tempDirChecked"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "tempDirChecked"),
               expected_effects,
               "canonical std.fs tempDirChecked export should receive resource-consuming mutating blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "tempDirChecked"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "tempDirChecked"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs tempDirChecked must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -4927,15 +4927,15 @@ TEST(test_w15_public_fs_temp_dir_result_effect_metadata_is_trusted_and_conservat
     ASSERT_EQ(temp_dir_result_call->call.function->function_effects, expected_effects,
               "fs tempDirResult effect should reach the IR function reference");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "tempDirResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "tempDirResult"),
               expected_effects,
               "canonical std.fs tempDirResult export should receive resource-consuming mutating blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "tempDirResult"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "tempDirResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs tempDirResult must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -5074,15 +5074,15 @@ TEST(test_w15_public_fs_temp_path_effect_metadata_is_trusted_and_conservative) {
     ASSERT_EQ(temp_path_spec->function_effects, expected_effects,
               "fs tempPath builtin contract should expose blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "tempPath"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "tempPath"),
               expected_effects,
               "canonical std.fs tempPath export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "tempPath"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "tempPath"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs tempPath must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -5128,15 +5128,15 @@ TEST(test_w15_public_fs_read_checked_effect_metadata_is_trusted_and_conservative
     ASSERT_EQ(read_checked_spec->function_effects, expected_effects,
               "fs readChecked builtin contract should expose blocking native effects");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "readChecked"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "readChecked"),
               expected_effects,
               "canonical std.fs readChecked export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "readChecked"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "readChecked"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs readChecked must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -5171,15 +5171,15 @@ TEST(test_w15_public_fs_read_result_effect_metadata_is_trusted_and_conservative)
               "fs readResult effect should reach the IR function reference");
 
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "readResult"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "readResult"),
               expected_effects,
               "canonical std.fs readResult export should receive blocking native metadata");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "project/std/fs.vj", "readResult"),
+                  "engine/vj/cpp/std", "project/std/fs.vj", "readResult"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike fs readResult must remain unknown");
     ASSERT_EQ(vj_std_fs_function_effect_for_trusted_export(
-                  "stdlib/std", "stdlib/std/fs.vj", "scriptFile"),
+                  "engine/vj/cpp/std", "engine/vj/cpp/std/fs.vj", "scriptFile"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "unclassified fs scriptFile export must remain unknown");
 
@@ -6225,7 +6225,7 @@ static bool create_prefinalized_raw_owner_fixture(PrefinalizedRawOwnerFixture* f
     VJModuleResolverConfig const loader_config = {
         .search_paths = search_paths,
         .search_path_count = 1,
-        .std_lib_path = "stdlib/std",
+        .std_lib_path = "engine/vj/cpp/std",
         .project_root = cwd,
         .allow_relative = true,
         .allow_absolute = true,

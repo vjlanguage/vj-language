@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[3]
 BUILD = ROOT / "build/dependencies.zig"
 RUNTIME = ROOT / "build/runtime.zig"
 PROVIDER = ROOT / "src/vm/net_backend_uws.cpp"
-STDLIB = ROOT / "stdlib/std/ws.vj"
+STDLIB = ROOT / "engine/vj/cpp/std/ws.vj"
 
 
 def validate(build: str, runtime: str, provider: str, stdlib: str) -> None:

@@ -230,17 +230,10 @@ struct Frontend final {
                     // remains a hard authenticated input.
                     return true;
                 }
-                if (!explicit_pack && !application_pack &&
-                    load_outcome == VJSemanticPackLoadOutcome::INVALID_ARTIFACT) {
-                    // The loader has already authenticated the pack and
-                    // aggregate. A malformed or stale discovered artifact
-                    // is a cache miss; do not read and hash it twice before
-                    // taking the ordinary source path.
-                    return true;
-                }
-                if (!explicit_pack && !application_pack &&
-                    load_outcome == VJSemanticPackLoadOutcome::UNRESOLVED_ENTRY_IMPORT) {
-                    // Package discovery owns diagnostics for source imports.
+                if (!explicit_pack && !application_pack) {
+                    // Automatically discovered dependency packs are optional
+                    // caches. Any rejected candidate falls back to the source
+                    // package graph, which owns user-facing diagnostics.
                     return true;
                 }
                 std::fprintf(stderr,

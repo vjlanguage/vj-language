@@ -14,7 +14,7 @@ if [[ ! -x "$vj_bin" ]]; then
 fi
 
 mkdir -p zig-out/stdlib/std
-cp -f stdlib/std/collections.vj zig-out/stdlib/std/collections.vj
+cp -f engine/vj/cpp/std/collections.vj zig-out/stdlib/std/collections.vj
 
 fixture=tests/misc/testStdTypedForInLibraryProof.vj
 
@@ -33,7 +33,7 @@ echo "$native_out" | grep -q "TYPED_FOR_IN_LIBRARY_OK"
 
 python3 - <<'PY'
 from pathlib import Path
-text = Path("stdlib/std/collections.vj").read_text(encoding="utf-8")
+text = Path("engine/vj/cpp/std/collections.vj").read_text(encoding="utf-8")
 for phrase in (
     "export func typedMapEntries(",
     "export func typedSetValues(",

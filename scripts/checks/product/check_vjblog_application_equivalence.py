@@ -193,9 +193,16 @@ class Flow:
     def now(self, value: Any, field: str) -> Any:
         if field not in CLOCK_FIELDS or value in (None, "", SEED) or not isinstance(value, str):
             return value
-        try:
-            stamp = dt.datetime.strptime(value, "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.timezone.utc).timestamp()
-        except ValueError:
+        stamp = None
+        for date_format in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M:%S.%f"):
+            try:
+                stamp = dt.datetime.strptime(value, date_format).replace(
+                    tzinfo=dt.timezone.utc
+                ).timestamp()
+                break
+            except ValueError:
+                pass
+        if stamp is None:
             raise ValueError("invalid generated UTC field: " + field)
         if value in self.fixed_times:
             return value
@@ -649,7 +656,7 @@ def main() -> int:
         base += [
                 ROOT / "scripts/checks/product/check_http_application_equivalence.py", ROOT / "scripts/checks/product/check_vj_service_correctness.py",
                 ROOT / "tests/unit/test_vjblog_equivalence_oracle.py"]
-        trees = [ROOT / "vjblog", ROOT / "engine/stdlib"]
+        trees = [ROOT / "vjblog", ROOT / "engine/vj"]
         if not args.vj_only:
             trees += [ROOT / "benchmarks/http/node_modules", Path(cryptography.__file__).parent]
         trees += [

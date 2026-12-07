@@ -1430,7 +1430,7 @@ class ProcessDiagnosticModeTests(unittest.TestCase):
                 "VJBLOG_ADMIN_PASSWORD": "runtime-only-secret",
             }
 
-            with self.assertRaisesRegex(MODULE.CheckFailure, "legacy stdlib/std tree is not a match"):
+            with self.assertRaisesRegex(MODULE.CheckFailure, "legacy engine/vj/cpp/std tree is not a match"):
                 MODULE.blog_process_environment(environment, package_root)
 
     def test_blog_process_environment_prefers_producer_runtime_stdlib(self):

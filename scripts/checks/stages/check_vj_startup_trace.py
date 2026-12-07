@@ -254,7 +254,7 @@ def main() -> int:
         environment = os.environ.copy()
         environment["VJ_RUN_CACHE"] = "0"
         environment["VJ_STARTUP_TRACE_FILE"] = str(trace)
-        environment["VJ_STDLIB_PATH"] = str(repo_root / "engine/stdlib")
+        environment["VJ_STDLIB_PATH"] = str(repo_root / "engine/vj")
         environment["VJBLOG_PORT"] = str(reserve_port())
         run_server_fixture(
             [str(binary), "run", str(source)],

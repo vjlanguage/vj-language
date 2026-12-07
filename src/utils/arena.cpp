@@ -8,14 +8,6 @@ namespace {
 constexpr size_t ARENA_DEFAULT_BLOCK_SIZE = size_t{64} * 1024;  // 64 KB
 constexpr size_t ARENA_ALIGNMENT = 8;
 
-size_t align_forward(size_t ptr, size_t alignment) {
-    const size_t mod = ptr % alignment;
-    if (mod != 0) {
-        ptr += alignment - mod;
-    }
-    return ptr;
-}
-
 // NOLINTNEXTLINE(misc-include-cleaner) -- ArenaBlock is declared by the C ABI header.
 ArenaBlock* create_block(size_t size) {
     ArenaBlock* block = static_cast<ArenaBlock*>(vj_heap_alloc(sizeof(ArenaBlock)));
@@ -23,7 +15,7 @@ ArenaBlock* create_block(size_t size) {
         return nullptr;
     }
 
-    block->memory = vj_heap_alloc(size);
+    block->memory = vj_heap_aligned_alloc(alignof(std::max_align_t), size);
     if (!block->memory) {
         vj_heap_free(block);
         return nullptr;
@@ -67,7 +59,7 @@ void arena_destroy_contents_impl(Arena* arena) {
     ArenaBlock* block = arena->current;
     while (block) {
         ArenaBlock* next = block->next;
-        vj_heap_free(block->memory);
+        vj_heap_aligned_free(block->memory);
         vj_heap_free(block);
         block = next;
     }
@@ -104,7 +96,7 @@ void arena_destroy_impl(Arena* arena) {
     ArenaBlock* block = arena->current;
     while (block) {
         ArenaBlock* next = block->next;
-        vj_heap_free(block->memory);
+        vj_heap_aligned_free(block->memory);
         vj_heap_free(block);
         block = next;
     }
@@ -123,16 +115,20 @@ void* arena_alloc_aligned_impl(Arena* arena, size_t size, size_t alignment) {
 
     ArenaBlock* block = arena->current;
 
-    // Align the current used pointer
-    size_t aligned_used = align_forward(block->used, alignment);
+    // Align the absolute address: the block base only guarantees max_align_t.
+    uintptr_t const base = reinterpret_cast<uintptr_t>(block->memory);
+    uintptr_t const current = base + block->used;
+    uintptr_t const aligned = (current + alignment - 1) & ~(alignment - 1);
+    size_t aligned_used = static_cast<size_t>(aligned - base);
     size_t const required = aligned_used + size;
 
     // Check if current block has enough space
     if (required > block->size) {
         // Need a new block
         size_t new_block_size = arena->block_size;
-        if (size > new_block_size) {
-            new_block_size = size + alignment;  // Ensure it fits
+        if (size > static_cast<size_t>(-1) - (alignment - 1)) return nullptr;
+        if (size + alignment - 1 > new_block_size) {
+            new_block_size = size + alignment - 1;  // Ensure it fits
         }
 
         ArenaBlock* new_block = create_block(new_block_size);
@@ -145,7 +141,9 @@ void* arena_alloc_aligned_impl(Arena* arena, size_t size, size_t alignment) {
         arena->current = new_block;
 
         block = new_block;
-        aligned_used = 0;
+        const uintptr_t new_base = reinterpret_cast<uintptr_t>(block->memory);
+        const uintptr_t new_aligned = (new_base + alignment - 1) & ~(alignment - 1);
+        aligned_used = static_cast<size_t>(new_aligned - new_base);
     }
 
     void* ptr = static_cast<char*>(block->memory) + aligned_used;

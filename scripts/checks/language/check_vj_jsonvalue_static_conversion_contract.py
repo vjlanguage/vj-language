@@ -7,7 +7,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = ROOT / "docs/plan/vj-language-jsonvalue-static-conversion-contract-2026-07-30.md"
-JSON_VALUE = ROOT / "stdlib/std/jsonValue.vj"
+JSON_VALUE = ROOT / "engine/vj/cpp/std/jsonValue.vj"
 EXPLICIT = ROOT / "tests/misc/testJsonValueExplicitAsCast.vj"
 FORBIDDEN = ROOT / "tests/misc/testJsonValueImplicitAssignForbidden.vj"
 

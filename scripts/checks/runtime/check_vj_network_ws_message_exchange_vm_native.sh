@@ -16,7 +16,7 @@ trap cleanup EXIT INT TERM
 
 cd "$root_dir"
 export VJ_ARTIFACT_ROOT="$artifact_root"
-export VJ_STDLIB_PATH="$root_dir/stdlib/std"
+export VJ_STDLIB_PATH="$root_dir/engine/vj/cpp/std"
 export VJ_STDLIB_SEMANTIC_PACK="$run_root/missing.vjsi"
 export VJ_STDLIB_MODULE_PACK_DIR="$run_root/missing-pack"
 

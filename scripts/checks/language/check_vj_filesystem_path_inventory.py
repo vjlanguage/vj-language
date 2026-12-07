@@ -8,7 +8,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 AUDIT = ROOT / "docs/plan/vj-language-filesystem-path-audit-2026-07-29.md"
-FS_MODULE = ROOT / "stdlib/std/fs.vj"
+FS_MODULE = ROOT / "engine/vj/cpp/std/fs.vj"
 CONTRACT = ROOT / "src/semantic/fs_builtin_contracts.hpp"
 
 EXPECTED_PUBLIC = {

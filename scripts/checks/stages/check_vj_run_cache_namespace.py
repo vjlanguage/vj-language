@@ -44,7 +44,7 @@ def main() -> int:
         root = Path(temporary)
         package = root / "stdlib/demo"
         package.mkdir(parents=True)
-        (root / "stdlib/std").mkdir()
+        (root / "engine/vj/cpp/std").mkdir()
         (package / "leaf.vj").write_text(
             "export func portableValue() -> int { return 7; }\n",
             encoding="utf-8",

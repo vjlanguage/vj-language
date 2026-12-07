@@ -10,7 +10,7 @@ BUDGETS = ROOT / "docs/plan/vj-language-gc-control-budgets-manual-2026-07-30.md"
 LIMITS = ROOT / "docs/plan/vj-language-gc-memory-limits-failure-2026-07-30.md"
 BACKGROUND = ROOT / "docs/plan/vj-language-gc-background-collection-2026-07-30.md"
 PRODUCT = ROOT / "docs/plan/vj-language-product-validation-2026-07-29.md"
-STD_GC = ROOT / "stdlib/std/gc.vj"
+STD_GC = ROOT / "engine/vj/cpp/std/gc.vj"
 GC_H = ROOT / "include/vj/gc.hpp"
 
 
@@ -28,7 +28,7 @@ def main() -> int:
         (LIMITS, "024.2 limits contract"),
         (BACKGROUND, "024.3 background contract"),
         (PRODUCT, "product validation doc"),
-        (STD_GC, "stdlib/std/gc.vj"),
+        (STD_GC, "engine/vj/cpp/std/gc.vj"),
         (GC_H, "include/vj/gc.hpp"),
     ):
         if not path.is_file():
@@ -54,7 +54,7 @@ def main() -> int:
         "Forbidden",
         "Prefer",
         "Deferred to `024.5`",
-        "stdlib/std/gc.vj",
+        "engine/vj/cpp/std/gc.vj",
         "hard-real-time",
         "Forbidden claims",
     )
@@ -75,10 +75,10 @@ def main() -> int:
     )
     for name in control_like:
         if name in std_gc:
-            errors.append(f"stdlib/std/gc.vj prematurely exposes control-like API: {name}")
+            errors.append(f"engine/vj/cpp/std/gc.vj prematurely exposes control-like API: {name}")
 
     if "exportReport" not in std_gc or "_gc_metric" not in std_gc:
-        errors.append("stdlib/std/gc.vj missing diagnostic surface required by matrix")
+        errors.append("engine/vj/cpp/std/gc.vj missing diagnostic surface required by matrix")
 
     if "Forbidden" not in text or "Background" not in text:
         errors.append("matrix must forbid background GC for all product shapes")

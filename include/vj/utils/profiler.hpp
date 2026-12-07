@@ -15,16 +15,11 @@
 #include <cstdint>
 #include <cstdio>
 
-struct VjDiagnosticsProfileSnapshot;
-
 namespace vj::utils {
 
 VJProfiler* vj_profiler_global_impl(void);
 void vj_profiler_global_reset_impl(void);
 void vj_profiler_global_report_impl(FILE* output, VJProfileFormat format);
-
-bool vj_diagnostics_profile_capture_global_impl(VjDiagnosticsProfileSnapshot** out_snapshot);
-void vj_diagnostics_profile_release_snapshot_impl(VjDiagnosticsProfileSnapshot* snapshot);
 
 VJProfiler* vj_profiler_create_impl(void);
 void vj_profiler_destroy_impl(VJProfiler* profiler);

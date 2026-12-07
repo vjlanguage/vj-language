@@ -216,7 +216,18 @@ private:
             for (std::size_t identity = 1; identity <= std::size(vj_compiler_host_type_nodes); ++identity) {
                 const auto* contract = vj_compiler_host_type_node(static_cast<VJCompilerHostType>(identity));
                 if (!contract || !contract->native_resource || contract->kind != VJCompilerHostTypeKind::Nominal ||
-                    !contract->nominal_name || node.name != contract->nominal_name) continue;
+                    !contract->owner_module || !contract->nominal_name || node.name != contract->nominal_name)
+                    continue;
+                const std::string_view owner_module{contract->owner_module};
+                std::string owner_path{owner_module};
+                std::replace(owner_path.begin(), owner_path.end(), '.', '/');
+                owner_path.insert(owner_path.begin(), '/');
+                owner_path += ".vj";
+                const bool owner_matches = node.defining_module == owner_module ||
+                    (node.defining_module.size() >= owner_path.size() &&
+                     node.defining_module.compare(node.defining_module.size() - owner_path.size(),
+                         owner_path.size(), owner_path) == 0);
+                if (!owner_matches) continue;
                 auto& kind = resource_kinds[*owner.graph_ref().identity(id) - 1];
                 if (kind && kind != identity) { error = "component resource shape has conflicting required native kinds"; return std::nullopt; }
                 kind = static_cast<std::uint32_t>(identity);

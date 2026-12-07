@@ -52,11 +52,16 @@ inline constexpr const char* module_output_variables[] = {
 };
 
 inline constexpr const char* module_input_variables[] = {
+    "PATH",
     "LD_LIBRARY_PATH",
     "DYLD_LIBRARY_PATH",
     "DYLD_FALLBACK_LIBRARY_PATH",
     "VJ_ARTIFACT_ROOT",
     "VJ_VJ_BINARY",
+    "VJ_STDLIB_PATH",
+    "VJ_DISABLE_INSTALLED_PACKAGES",
+    "VJ_SQLITE_PERSIST_RECOVERY_CHILD_MODE",
+    "VJ_SQLITE_PERSIST_RECOVERY_CHILD_FILE",
     "VJ_TEST_BLOG_API_ARTIFACT",
     "VJ_TEST_BLOG_API_SOURCE",
     "VJ_TEST_BLOG_API_PRODUCER",

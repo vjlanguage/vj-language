@@ -38,11 +38,11 @@ const candidateDefinitions = [
   },
 ];
 const sourceRoots = [
-  "build.zig", "build.zig.zon", "src", "include/vj", "engine/cpp", "engine/src", "engine/stdlib",
-  "engine/build.rs", "engine/Cargo.toml", "engine/Cargo.lock", "vjblog/api.vj", "vjblog/vj.json",
+  "build.zig", "build.zig.zon", "src", "include/vj", "engine/cpp", "engine/rust/src", "engine/vj",
+  "engine/rust/build.rs", "engine/rust/Cargo.toml", "engine/rust/Cargo.lock", "vjblog/api.vj", "vjblog/vj.json",
   "vjblog/src", "vjblog/migrate.vj", "scripts/benchmarks/bench_vjblog_rust_cpp_parity.mjs",
   "scripts/benchmarks/bench_vjblog_rust_cpp_parity.test.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_cranelift_speed_r52.mjs",
-  "scripts/benchmarks/bench_vjblog_rust_cpp_type_fact_tables_r54.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_borrowed_native_literals_r55.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_struct_field_validation_r56.mjs", "scripts/benchmarks/bench_vjblog_rust_native_value_gc_slot_mark_epochs_r168.mjs", "engine/src/native_baseline.rs", "engine/src/native_values.rs",
+  "scripts/benchmarks/bench_vjblog_rust_cpp_type_fact_tables_r54.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_borrowed_native_literals_r55.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_struct_field_validation_r56.mjs", "scripts/benchmarks/bench_vjblog_rust_native_value_gc_slot_mark_epochs_r168.mjs", "engine/rust/src/native_baseline.rs", "engine/rust/src/native_values.rs",
   "scripts/benchmarks/bench_vjblog_rust_native_array_append_validation_r177.mjs",
   "third_party/vendor/sqlx-sqlite",
   "scripts/benchmarks/run_vjblog_api_promotion_lanes_vj_only_current.mjs",
@@ -145,7 +145,7 @@ async function verifyProducerProvenance(candidates, currentManifest) {
   assert.deepEqual([...controlFiles.keys()].sort(), [...candidateFiles.keys()].sort(),
     "Control and candidate source manifests must contain the same files");
   const changedPaths = [...controlFiles.keys()].filter(path => controlFiles.get(path) !== candidateFiles.get(path)).sort();
-  assert.deepEqual(changedPaths, ["engine/src/native_baseline.rs"],
+  assert.deepEqual(changedPaths, ["engine/rust/src/native_baseline.rs"],
     "The only source change may be the native array append owner");
   const acquisitionHarness = "scripts/benchmarks/bench_vjblog_rust_native_array_append_validation_r177.mjs";
   const currentFiles = new Map(currentManifest.files.map(file => [file.path, file.sha256]));

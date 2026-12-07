@@ -318,7 +318,10 @@ public:
                 return std::nullopt;
             }
             if (program->stmt_count || (program->decl_count && !program->declarations)) {
-                error = "compilation graph has unsupported top-level statements or missing declarations";
+                error = "compilation graph has unsupported top-level statements or missing declarations: " +
+                    std::string(session->source_path ? session->source_path : "<unknown>") +
+                    " (statements=" + std::to_string(program->stmt_count) +
+                    ", declarations=" + std::to_string(program->decl_count) + ")";
                 return std::nullopt;
             }
             std::vector<Edge> imports;

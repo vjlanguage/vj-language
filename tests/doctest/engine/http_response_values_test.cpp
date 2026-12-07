@@ -76,7 +76,7 @@ TEST_CASE("HTTP response values enforce checked owner schemas") {
     const auto binary_output = contract->read(values, binary_source, error);
     REQUIRE((binary_output && binary_output->body.view() == std::string_view(reinterpret_cast<const char*>(binary_data), sizeof(binary_data))));
     REQUIRE((!values.inspect_array_element(list, 2, error)));
-    REQUIRE((!values.inspect_record_field(source, response_layout, 5, error)));
+    REQUIRE((!values.inspect_record_field(source, response_layout, 6, error)));
     auto copied = *values.record_get(source, response_layout, 1, error);
     REQUIRE((copied.payload == list.payload));
     REQUIRE((values.array_append(copied, field, error)));

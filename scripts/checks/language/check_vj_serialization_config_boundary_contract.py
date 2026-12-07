@@ -7,9 +7,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = ROOT / "docs/plan/vj-language-serialization-config-boundary-2026-07-30.md"
-JSON = ROOT / "stdlib/std/json.vj"
-JSON_VALUE = ROOT / "stdlib/std/jsonValue.vj"
-ENV = ROOT / "stdlib/std/env.vj"
+JSON = ROOT / "engine/vj/cpp/std/json.vj"
+JSON_VALUE = ROOT / "engine/vj/cpp/std/jsonValue.vj"
+ENV = ROOT / "engine/vj/cpp/std/env.vj"
 
 
 def main() -> int:

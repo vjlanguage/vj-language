@@ -45,23 +45,11 @@ inline bool authenticate_source_nominals(const vj::semantic::CheckedCompilationG
         const auto* owner = sources.declaration_owner(origin.declaration);
         bool external_owner = false;
         if (!owner && origin.declaration) {
-            const auto* declaration = origin.declaration;
-            const char* name = declaration->type == ASTDeclType::DECL_STRUCT
-                ? declaration->as.struct_decl.name
-                : declaration->type == ASTDeclType::DECL_ENUM
-                    ? declaration->as.enum_decl.name : nullptr;
-            const std::size_t length = declaration->type == ASTDeclType::DECL_STRUCT
-                ? declaration->as.struct_decl.name_length
-                : declaration->type == ASTDeclType::DECL_ENUM
-                    ? declaration->as.enum_decl.name_length : 0;
-            if (name && length)
-                owner = sources.nominal_declaration_owner(
-                    node.defining_module, std::string_view(name, length),
-                    node.declaration_offset);
-            if (!owner && name && length)
-                external_owner = sources.has_external_nominal_declaration(
-                    node.defining_module, std::string_view(name, length),
-                    node.declaration_offset);
+            error = "nominal type refers to a declaration outside the admitted source graph: ";
+            error.append(node.name.data(), node.name.size());
+            error += " in ";
+            error.append(node.defining_module.data(), node.defining_module.size());
+            return false;
         }
         // Hydrated interface types can legitimately omit the borrowed AST
         // declaration pointer. Their checked graph still carries the

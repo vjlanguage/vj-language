@@ -18,10 +18,10 @@ TEST_CASE("minimal parser accepts an empty program") {
 TEST_CASE("minimal parser accepts a return statement") {
     Arena* arena = arena_create(1024U * 1024U);
     REQUIRE(arena != nullptr);
-    LLStarParser* parser = llstar_parser_create("return 42;", arena);
+    LLStarParser* parser = llstar_parser_create("func main() { return 42; }", arena);
     REQUIRE(parser != nullptr);
 
-    CHECK(llstar_parse_statement(parser) != nullptr);
+    CHECK(llstar_parse_program(parser) != nullptr);
     CHECK_FALSE(llstar_has_errors(parser));
 
     llstar_parser_destroy(parser);

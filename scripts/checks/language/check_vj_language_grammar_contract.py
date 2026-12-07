@@ -29,7 +29,7 @@ INVENTORY = ROOT / "docs/plan/vj-language-syntax-inventory.md"
 DESIGN_GRAMMAR = ROOT / "docs/design/grammar.md"
 LANGUAGE_REFERENCE = ROOT / "docs/reference/language-reference.md"
 LEXER_IMPL = ROOT / "src/lexer/lexer.cpp"
-ARRAY_MODULE = ROOT / "stdlib/std/array.vj"
+ARRAY_MODULE = ROOT / "engine/vj/cpp/std/array.vj"
 API_REFERENCE = ROOT / "docs/reference/api-reference.md"
 OPERATOR_MATRIX = ROOT / "docs/plan/vj-language-operator-capability-matrix.md"
 OPERATOR_FORMATTER_EVIDENCE = "tests/doctest/parser/test_ast_visualizer.cpp"
@@ -511,9 +511,9 @@ def check_api_reference_modules() -> None:
     modules = set(re.findall(r"\b(std\.[a-zA-Z][a-zA-Z0-9_]*)\b", table))
     missing = sorted(
         module for module in modules
-        if not (ROOT / "stdlib/std" / f"{module.removeprefix('std.')}.vj").is_file()
+        if not (ROOT / "engine/vj/cpp/std" / f"{module.removeprefix('std.')}.vj").is_file()
     )
-    links = re.findall(r"\]\((\.\./\.\./stdlib/std/[^)]+)\)", reference)
+    links = re.findall(r"\]\((\.\./\.\./engine/vj/cpp/std/[^)]+)\)", reference)
     broken_links = sorted(
         link for link in links if not (API_REFERENCE.parent / link).resolve().is_file()
     )

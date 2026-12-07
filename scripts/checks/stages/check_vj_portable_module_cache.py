@@ -16,7 +16,7 @@ SUMMARY = re.compile(r"reused=(\d+), rebuilt=(\d+)")
 
 
 def write_project(root: Path, value: int) -> Path:
-    (root / "stdlib/std").mkdir(parents=True, exist_ok=True)
+    (root / "engine/vj/cpp/std").mkdir(parents=True, exist_ok=True)
     package = root / "stdlib/demo"
     package.mkdir(parents=True, exist_ok=True)
     (package / "leaf.vj").write_text(

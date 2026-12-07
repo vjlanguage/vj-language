@@ -64,7 +64,7 @@ TEST_CASE("product_prelude_declares_one_typed_core_capability") {
         ++compiler_private;
         REQUIRE_UNARY(!symbol_table_lookup(analyzer->symbol_table, contract.name));
     }
-    REQUIRE_UNARY(compiler_private == 4);
+    REQUIRE_UNARY(compiler_private == 7);
     const auto* task_close = symbol_table_lookup(analyzer->symbol_table, "_task_close");
     REQUIRE_UNARY(task_close && (task_close->flags & SYMBOL_FLAG_COMPILER_PRIVATE));
     for (const auto* name : {"int", "float", "bool", "string", "void", "Bytes", "Map", "Set"})
