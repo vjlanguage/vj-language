@@ -1904,7 +1904,7 @@ fingerprint. This path does not edit or call the Rust checked-CFG translation
 layer.
 
 The persistent fixture
-`engine/cpp/fixtures/productRunnerLocals.vj` is parsed, statically checked, and
+`engine/vj/fixtures/productRunnerLocals.vj` is parsed, statically checked, and
 lowered through ordinary `vj run --no-cache`. With the same source and current
 Debug build settings, A, B, C, and D each completed successfully and returned
 the same C++ scalar result (`tag=3`, `payload=42`). The B CMake Release tree
@@ -1914,7 +1914,7 @@ reproduction command for each selected artifact is:
 ```sh
 VJ_CPP_EXECUTION_TRACE=1 VJ_STDLIB_PATH="$PWD/stdlib" \
   <selected-artifact>/bin/vj-compiler run \
-  engine/cpp/fixtures/productRunnerLocals.vj --no-cache
+  engine/vj/fixtures/productRunnerLocals.vj --no-cache
 ```
 
 E also builds with the ordinary CLI selection, parses/checks/lowers the same

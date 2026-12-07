@@ -6,7 +6,7 @@ that surface; this page makes no product acceptance claim for it.
 
 ## Current owners
 
-- Public module: [`engine/stdlib/std/task.vj`](../../engine/stdlib/std/task.vj)
+- Public module: [`engine/vj/rust/std/task.vj`](../../engine/vj/rust/std/task.vj)
 - Task settlement, aliases, and collection: [`component_task_store.hpp`](../../engine/cpp/include/vj/component_task_store.hpp)
 - Checked `Task.close` admission and execution: [`component_task_close_test.cpp`](../../tests/doctest/engine/component_task_close_test.cpp)
 - Task store regressions: [`component_task_store_test.cpp`](../../tests/doctest/engine/component_task_store_test.cpp)

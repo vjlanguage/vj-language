@@ -69,4 +69,4 @@ image can provide the packaged baseline.
 - [C++ launcher](../../src/main.cpp) and [product runner](../../engine/cpp/src/cpp_product_runner.cpp)
 - [Artifact reader](../../engine/cpp/src/cpp_product_artifact_reader.cpp), [execution tiers](../../engine/cpp/include/vj/component_job_runtime.hpp), and [runtime build](../../build/runtime.zig)
 - [Product build](../../build/runtime.zig), [tool build](../../build/tools.zig), and [build guard](../../scripts/maintenance/vj_build.sh)
-- [Rust package](../../engine/Cargo.toml) and [Rust launcher](../../engine/src/main.rs)
+- [Rust package](../../engine/rust/Cargo.toml) and [Rust launcher](../../engine/rust/src/main.rs)

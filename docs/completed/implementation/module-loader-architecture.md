@@ -6,11 +6,11 @@
 > are not current contracts.
 
 Current source-module graph loading and initialization live in the separate Rust
-package: [module graph](../../../engine/src/module_graph.rs), [initialization
-planner](../../../engine/src/module_initialization.rs), and [analysis](../../../engine/src/module_analysis.rs).
+package: [module graph](../../../engine/rust/src/module_graph.rs), [initialization
+planner](../../../engine/rust/src/module_initialization.rs), and [analysis](../../../engine/rust/src/module_analysis.rs).
 The package's library and CLI targets are defined in
-[Cargo.toml](../../../engine/Cargo.toml); its focused and integration tests run
-with `cargo test --manifest-path engine/Cargo.toml --lib` and the corresponding
+[Cargo.toml](../../../engine/rust/Cargo.toml); its focused and integration tests run
+with `cargo test --manifest-path engine/rust/Cargo.toml --lib` and the corresponding
 CLI test target.
 
 The current ordinary product route remains the C++ component runtime, as recorded
