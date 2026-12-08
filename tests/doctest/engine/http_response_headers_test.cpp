@@ -52,10 +52,11 @@ TEST_CASE("HTTP response headers reject invalid syntax and transport-owned frami
     CHECK_FALSE(validate_http_response_headers(Headers{{"transfer-encoding", "chunked"}}).valid);
 }
 
-TEST_CASE("HTTP response headers preserve repeated ordinary fields and Set-Cookie") {
-    CHECK(validate_http_response_headers(
-              Headers{{"content-type", "text/plain"}, {"Content-Type", "application/json"}})
-              .valid);
+TEST_CASE("HTTP response headers reject repeated Content-Type and preserve list fields") {
+    const auto repeated_content_type = validate_http_response_headers(
+        Headers{{"content-type", "text/plain"}, {"Content-Type", "application/json"}});
+    CHECK_FALSE(repeated_content_type.valid);
+    CHECK(repeated_content_type.invalid_header_index == 1);
     CHECK(validate_http_response_headers(
               Headers{{"x-custom", "one"}, {"X-CUSTOM", "two"},
                       {"set-cookie", "a=1; Path=/"}, {"Set-Cookie", "b=2; Path=/"}})

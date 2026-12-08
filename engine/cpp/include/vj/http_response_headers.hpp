@@ -87,12 +87,15 @@ HttpResponseHeaderValidation validate_http_response_headers(const Headers& heade
                                                             bool live = false) {
     HttpResponseHeaderValidation result;
     result.invalid_header_index = headers.size();
+    bool content_type_seen = false;
     for (std::size_t index = 0; index < headers.size(); ++index) {
         const auto& [name, value] = headers[index];
-        if (!valid_http_response_header(name, value, live)) {
+        if (!valid_http_response_header(name, value, live) ||
+            (http_response_header_name_is(name, "content-type") && content_type_seen)) {
             result.invalid_header_index = index;
             return result;
         }
+        content_type_seen = content_type_seen || http_response_header_name_is(name, "content-type");
     }
     result.valid = true;
     return result;

@@ -141,8 +141,14 @@ TEST_CASE("Invalid application response returns request-local 500 and keeps list
 
     REQUIRE(client_error.empty());
     REQUIRE(dispatched == 2);
-    MESSAGE("invalid response prefix: " << invalid_response.substr(0, 200));
     REQUIRE(invalid_response.starts_with("HTTP/1.1 500 "));
+    const auto header_end = invalid_response.find("\r\n\r\n");
+    REQUIRE(header_end != std::string::npos);
+    const auto response_headers = invalid_response.substr(0, header_end);
+    CHECK(response_headers.find("content-type: application/json") != std::string::npos);
+    CHECK(response_headers.find("text/plain") == std::string::npos);
+    CHECK(response_headers.find("content-type:", response_headers.find("content-type:") + 1) ==
+          std::string::npos);
     REQUIRE(invalid_response.ends_with("\r\n\r\n{\"error\":\"internal_error\"}"));
     REQUIRE(valid_response.starts_with("HTTP/1.1 200 "));
     REQUIRE(valid_response.ends_with("\r\n\r\nok"));
