@@ -91,7 +91,15 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func parseJsonValue(text: string) -> JsonValue { return _vjJsonParseValue(text); }\n"
         "export func stringifyJsonValue(value: JsonValue) -> string { return _vjJsonStringifyValue(value); }\n"
         "export func createJsonObject() -> JsonObject { return _vjJsonObjectCreate(); }\n"
-        "export func setJsonObject(value: any, key: string, child: any) -> bool { return _vjJsonObjectSet(value, key, child); }\n";
+        "export func setJsonObject(value: any, key: string, child: any) -> bool { return _vjJsonObjectSet(value, key, child); }\n"
+        "export func asObjectValue(value: any) -> object { return _json_as_object(value); }\n"
+        "export func objectGetIntPairDefault(value: any, first: string, second: string, fallback: int) -> int { return _json_object_get_int_pair_default(value, first, second, fallback); }\n"
+        "export func objectKeyCount(value: any) -> int { return _json_object_key_count(value); }\n"
+        "export func arrayGetJsonText(value: string, index: int) -> string { return _json_array_get(value, index); }\n"
+        "export func hasJsonPath(value: string, path: string) -> bool { return _json_has(value, path); }\n"
+        "export func arraySetJsonText(value: string, index: int, child: string) -> string { return _json_array_set(value, index, child); }\n"
+        "export func dynamicLength(value: any) -> int { return _vjJsonDynamicLength(value); }\n"
+        "export func cloneValue(value: any) -> any { return _vjJsonCloneValue(value); }\n";
     static constexpr char clock_source[] =
         "export func unixSeconds() -> int { return _vjClockUnixSeconds(); }\n"
         "export func unixMilliseconds() -> int { return _vjClockUnixMilliseconds(); }\n"
@@ -276,6 +284,14 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"stringifyJsonValue", VJCompilerHostIdentity::JsonStringifyValue},
         {"createJsonObject", VJCompilerHostIdentity::JsonObjectCreate},
         {"setJsonObject", VJCompilerHostIdentity::JsonObjectSet},
+        {"asObjectValue", VJCompilerHostIdentity::JsonAsObject},
+        {"objectGetIntPairDefault", VJCompilerHostIdentity::JsonObjectGetIntPairDefault},
+        {"objectKeyCount", VJCompilerHostIdentity::JsonObjectKeyCount},
+        {"arrayGetJsonText", VJCompilerHostIdentity::JsonLegacyArrayGet},
+        {"hasJsonPath", VJCompilerHostIdentity::JsonLegacyHas},
+        {"arraySetJsonText", VJCompilerHostIdentity::JsonLegacyArraySet},
+        {"dynamicLength", VJCompilerHostIdentity::JsonDynamicLength},
+        {"cloneValue", VJCompilerHostIdentity::JsonCloneValue},
     };
     static constexpr VJIntrinsicFunction clock_functions[] = {
         {"unixSeconds", VJCompilerHostIdentity::ClockUnixSeconds},

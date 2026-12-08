@@ -281,6 +281,7 @@ private:
                         layout.words = 1;
                         break;
                     case IR_TYPE_STRING: case IR_TYPE_BYTES: case IR_TYPE_ARRAY: case IR_TYPE_ANY:
+                    case IR_TYPE_DYNAMIC_OBJECT:
                     case IR_TYPE_FUNCTION: case IR_TYPE_TASK:
                         layout.kind = ValueLayoutKind::Reference;
                         layout.words = 1;

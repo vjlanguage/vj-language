@@ -320,10 +320,6 @@ public:
             if (!layout) return std::nullopt;
             source_layouts.push_back(std::move(*layout));
         }
-        auto linked_layout = CheckedAggregateLayoutPlan::capture(
-            result.checked_types_, error, candidate_memory_owner);
-        if (!linked_layout) return std::nullopt;
-
         // Host nominal identities are process-wide declarations. Each
         // package captures its own source graph and therefore assigns a
         // different local declaration number to the same host shape. Compare
@@ -353,6 +349,29 @@ public:
             return true;
         };
 
+        for (std::size_t package_index = 0; package_index < packages.size(); ++package_index) {
+            const auto& source = *packages[package_index];
+            const auto& raw_remap = linked_graph->remaps[package_index];
+            for (const auto& [identity, index] : source.host_nominals_) {
+                if (index >= raw_remap.size()) {
+                    error = "program table link found an invalid host nominal anchor";
+                    return std::nullopt;
+                }
+                const auto relocated = raw_remap[index];
+                if (const auto found = result.host_nominals_.find(identity); found != result.host_nominals_.end()) {
+                    SeenTypePairs seen{candidate_resource};
+                    if (!same_host_shape(same_host_shape, found->second, relocated, seen) ||
+                        !result.checked_types_.merge_representatives(found->second, relocated)) {
+                        error = "program table link found conflicting host nominal anchors";
+                        return std::nullopt;
+                    }
+                } else result.host_nominals_.emplace(identity, relocated);
+            }
+        }
+        auto linked_layout = CheckedAggregateLayoutPlan::capture(
+            result.checked_types_, error, candidate_memory_owner);
+        if (!linked_layout) return std::nullopt;
+
         std::uint32_t function_base = 0, global_base = 0, capture_base = 0;
         for (std::size_t package_index = 0; package_index < packages.size(); ++package_index) {
             const auto& source = *packages[package_index];
@@ -363,22 +382,14 @@ public:
             const auto relocate_index = [&](std::uint32_t index) -> std::optional<std::uint32_t> {
                 return index < raw_remap.size() ? std::optional<std::uint32_t>(raw_remap[index]) : std::nullopt;
             };
-            for (const auto& [identity, index] : source.host_nominals_) {
-                const auto relocated = relocate_index(index);
-                if (!relocated) { error = "program table link found an invalid host nominal anchor"; return std::nullopt; }
-                if (const auto found = result.host_nominals_.find(identity); found != result.host_nominals_.end()) {
-                    SeenTypePairs seen{candidate_resource};
-                    if (!same_host_shape(same_host_shape, found->second, *relocated, seen)) {
-                        error = "program table link found conflicting host nominal anchors"; return std::nullopt;
-                    }
-                } else result.host_nominals_.emplace(identity, *relocated);
-            }
             for (const auto& [identity, index] : source.host_signatures_) {
                 const auto relocated = relocate_index(index);
                 if (!relocated) { error = "program table link found an invalid host signature"; return std::nullopt; }
                 if (const auto found = result.host_signatures_.find(identity); found != result.host_signatures_.end()) {
-                    if (!result.checked_types_.equivalent(found->second, *relocated)) {
-                        error = "program table link found conflicting host signatures"; return std::nullopt;
+                    SeenTypePairs seen{candidate_resource};
+                    if (!same_host_shape(same_host_shape, found->second, *relocated, seen)) {
+                        error = "program table link found conflicting host signatures for identity " +
+                            std::to_string(identity); return std::nullopt;
                     }
                 } else result.host_signatures_.emplace(identity, *relocated);
             }

@@ -152,7 +152,7 @@ public:
         // stack recursion. Build a local node: interning can reallocate nodes_.
         for (std::size_t cursor = 0; cursor < pending.size(); ++cursor) {
             const IRType& source = *pending[cursor];
-            if (source.kind < IR_TYPE_VOID || source.kind > IR_TYPE_BYTES) {
+            if (source.kind < IR_TYPE_VOID || source.kind > IR_TYPE_DYNAMIC_OBJECT) {
                 error = "checked type graph contains an invalid kind";
                 return std::nullopt;
             }
@@ -198,7 +198,7 @@ public:
                 case IR_TYPE_VOID: case IR_TYPE_I1: case IR_TYPE_I8:
                 case IR_TYPE_I16: case IR_TYPE_I32: case IR_TYPE_I64:
                 case IR_TYPE_F32: case IR_TYPE_F64: case IR_TYPE_STRING:
-                case IR_TYPE_NULL: case IR_TYPE_BYTES:
+                case IR_TYPE_NULL: case IR_TYPE_BYTES: case IR_TYPE_DYNAMIC_OBJECT:
                     break;
                 case IR_TYPE_TASK:
                     if (!edge(source.task_result, node.children)) return std::nullopt;
@@ -763,6 +763,21 @@ private:
 public:
     [[nodiscard]] std::span<const CheckedTypeNode> nodes() const noexcept { return nodes_; }
     [[nodiscard]] std::span<const std::uint32_t> roots() const noexcept { return roots_; }
+    [[nodiscard]] std::optional<std::uint32_t> ensure_dynamic_object(std::string& error) {
+        error.clear();
+        for (std::uint32_t index = 0; index < nodes_.size(); ++index)
+            if (nodes_[index].kind == IR_TYPE_DYNAMIC_OBJECT) return index;
+        if (nodes_.size() >= UINT32_MAX) {
+            error = "checked type graph cannot add a dynamic object"; return std::nullopt;
+        }
+        const auto index = static_cast<std::uint32_t>(nodes_.size());
+        CheckedTypeNode object{resource()};
+        object.kind = IR_TYPE_DYNAMIC_OBJECT;
+        nodes_.push_back(std::move(object));
+        roots_.push_back(index);
+        if (!finish_admission(error)) return std::nullopt;
+        return index;
+    }
 
     // Canonical identities preserve exact child edges and nominal records.
     // Zero remains available as absent metadata at the runtime ABI boundary.
@@ -915,7 +930,7 @@ private:
         std::pmr::map<NominalKey, std::uint32_t> declarations{resource()};
         for (std::size_t index = 0; index < nodes_.size(); ++index) {
             const auto& node = nodes_[index];
-            if (node.kind < IR_TYPE_VOID || node.kind > IR_TYPE_BYTES)
+            if (node.kind < IR_TYPE_VOID || node.kind > IR_TYPE_DYNAMIC_OBJECT)
                 return reject("owned type kind is invalid or erased");
             if (node.metadata_kind > VJ_TYPE_COUNT || node.visibility > VJ_METADATA_INTERNAL)
                 return reject("owned type reflection metadata is invalid");

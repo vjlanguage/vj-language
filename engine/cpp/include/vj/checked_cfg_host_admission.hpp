@@ -10,6 +10,7 @@
 #include "vj/integer_runtime.hpp"
 #include "vj/any_runtime.hpp"
 #include "vj/interface_runtime.hpp"
+#include "vj/object_runtime.hpp"
 #include <memory_resource>
 
 namespace vj::engine::cpp {
@@ -51,6 +52,7 @@ namespace vj::engine::cpp {
             (module == variant_runtime_module && operation >= 1 && operation <= 5) ||
             (module == any_runtime_module && operation >= 1 && operation <= 3) ||
             (module == interface_runtime_module && operation >= 1 && operation <= 2) ||
+            (module == object_runtime_module && operation >= 1 && operation <= 8) ||
             (module == integer_runtime_module && operation >= 1 && operation <= 2);
     };
     for (const auto& block : function.blocks) for (const auto& op : block.instructions) {
@@ -77,8 +79,10 @@ namespace vj::engine::cpp {
         if (!known_contract && !primitive(module, operation_id))
             return reject("checked host operation has an unknown module or operation");
         if (known_contract && contract->publication == VJCompilerHostPublication::SourceIntrinsic &&
-            !tables.host_signatures_.contains(operation_id))
-            return reject("checked source host operation lacks owned signature metadata");
+            !tables.host_signatures_.contains(operation_id)) {
+            error = std::string("checked source host operation lacks owned signature metadata: ") + contract->name;
+            return false;
+        }
         if (op.opcode == Opcode::HostFunctionId) continue;
         const auto& args = op.call_arguments;
         const auto matches = [&](std::size_t index, ScalarType type) {
@@ -98,10 +102,29 @@ namespace vj::engine::cpp {
                 const auto signature = tables.host_signatures_.find(operation_id);
                 if (signature == tables.host_signatures_.end()) return reject("checked aggregate host result lacks signature metadata");
                 const auto node = tables.checked_types_.nodes()[signature->second].children[0];
-                if (plan.layout(node) != op.host_result_type_index)
-                    return reject("checked aggregate host completion differs from its admitted result layout");
+                if (plan.layout(node) != op.host_result_type_index) {
+                    error = "checked aggregate host completion differs from its admitted result layout: " +
+                        std::to_string(operation_id) + "/" + std::to_string(node) + "/" +
+                        std::to_string(op.host_result_type_index);
+                    return false;
+                }
             } else if (op.host_result_type_index != static_cast<std::uint32_t>(contract->result))
                 return reject("checked host completion identity differs from compiler contract");
+            continue;
+        }
+        if (module == object_runtime_module) {
+            const auto operation = static_cast<ObjectOperation>(operation_id);
+            const auto count = operation == ObjectOperation::Construct ? 0u : operation == ObjectOperation::Narrow ? 1u :
+                (operation == ObjectOperation::Write || operation == ObjectOperation::IndexWrite) ? 3u : 2u;
+            if (args.size() != count || op.result_type != (operation == ObjectOperation::Equal ? ScalarType::Bool : ScalarType::Handle) ||
+                op.host_result_type_index != 0 ||
+                (count && !matches(0, ScalarType::Handle)) ||
+                ((operation == ObjectOperation::Read || operation == ObjectOperation::Write) &&
+                    !matches(1, ScalarType::String)) ||
+                ((operation == ObjectOperation::Index || operation == ObjectOperation::IndexWrite) && !matches(1, ScalarType::Int)) ||
+                ((operation == ObjectOperation::Write || operation == ObjectOperation::IndexWrite) && !matches(2, ScalarType::Handle)) ||
+                ((operation == ObjectOperation::Spread || operation == ObjectOperation::Equal) && !matches(1, ScalarType::Handle)))
+                return reject("checked object helper has an invalid signature");
             continue;
         }
         if (module == integer_runtime_module) {

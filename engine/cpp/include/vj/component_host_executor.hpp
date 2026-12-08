@@ -1077,18 +1077,24 @@ public:
             if (!owner->json_dynamic_) return {};
         }
         for (const auto identity : {VJCompilerHostIdentity::JsonObjectCreate,
-                VJCompilerHostIdentity::JsonObjectSet, VJCompilerHostIdentity::JsonArrayGetInt,
+                VJCompilerHostIdentity::JsonObjectSet, VJCompilerHostIdentity::JsonObjectRemove, VJCompilerHostIdentity::JsonArrayGetInt, VJCompilerHostIdentity::JsonArrayGetString, VJCompilerHostIdentity::JsonArrayGetBool,
+                VJCompilerHostIdentity::JsonArraySetValue, VJCompilerHostIdentity::JsonArrayPushValue, VJCompilerHostIdentity::JsonArrayCreate,
+                VJCompilerHostIdentity::JsonLegacyArrayGet,
                 VJCompilerHostIdentity::JsonObjectKeys, VJCompilerHostIdentity::JsonObjectKeyCount,
-                VJCompilerHostIdentity::JsonLegacyGet, VJCompilerHostIdentity::JsonArrayGetValue,
+                VJCompilerHostIdentity::JsonLegacyGet, VJCompilerHostIdentity::JsonLegacyHas, VJCompilerHostIdentity::JsonPretty, VJCompilerHostIdentity::JsonArrayGetValue,
                 VJCompilerHostIdentity::JsonGetArrayPath,
                 VJCompilerHostIdentity::JsonObjectGetTextInsensitive,
                 VJCompilerHostIdentity::JsonObjectGetArray,
-                VJCompilerHostIdentity::JsonGetBoolPath, VJCompilerHostIdentity::JsonLegacyGetInt,
-                VJCompilerHostIdentity::JsonNodeType, VJCompilerHostIdentity::JsonLegacyValues,
+                VJCompilerHostIdentity::JsonGetBoolPath, VJCompilerHostIdentity::JsonGetIntPath, VJCompilerHostIdentity::JsonGetStringPath, VJCompilerHostIdentity::JsonGetValuePath, VJCompilerHostIdentity::JsonLegacyGetInt,
+                VJCompilerHostIdentity::JsonNodeType, VJCompilerHostIdentity::JsonTextValue, VJCompilerHostIdentity::JsonValueType, VJCompilerHostIdentity::JsonLegacyValues,
                 VJCompilerHostIdentity::JsonObjectGetStringDefault,
                 VJCompilerHostIdentity::JsonLegacyArraySet,
                 VJCompilerHostIdentity::JsonAsObject,
-                VJCompilerHostIdentity::JsonObjectGetIntPairDefault}) {
+                VJCompilerHostIdentity::JsonObjectGetIntPairDefault,
+                VJCompilerHostIdentity::JsonDynamicLength,
+                VJCompilerHostIdentity::JsonCloneValue,
+                VJCompilerHostIdentity::JsonObjectGetValue, VJCompilerHostIdentity::JsonObjectGetBool,
+                VJCompilerHostIdentity::JsonObjectGetInt, VJCompilerHostIdentity::JsonObjectHas}) {
             const auto signature = source.host_signature({vj_json_host_module, static_cast<unsigned>(identity)});
             if (!signature) continue;
             const auto& type = graph.nodes()[*signature];
@@ -1101,8 +1107,10 @@ public:
                 parameters.push_back(*graph.identity(type.children[index]));
             owner->bindings_.emplace(binding_key(vj_json_host_module, static_cast<unsigned>(identity)),
                 Binding{std::move(parameters), *graph.identity(type.children[0]),
-                    vj_json_host_module, identity == VJCompilerHostIdentity::JsonObjectCreate ||
-                        identity == VJCompilerHostIdentity::JsonAsObject});
+                    vj_json_host_module, identity == VJCompilerHostIdentity::JsonObjectCreate || identity == VJCompilerHostIdentity::JsonArrayCreate ||
+                        identity == VJCompilerHostIdentity::JsonCloneValue ||
+                        identity == VJCompilerHostIdentity::JsonAsObject ||
+                        identity == VJCompilerHostIdentity::JsonObjectGetValue || identity == VJCompilerHostIdentity::JsonGetValuePath});
         }
         if (const auto signature=source.host_signature({vj_http_host_module,
             static_cast<unsigned>(VJCompilerHostIdentity::HttpRateLimitConsume)})) {
@@ -1719,6 +1727,79 @@ public:
         const auto& binding=*admitted_binding;
         Busy guard(busy_);
         const auto identity=static_cast<VJCompilerHostIdentity>(host.function_ordinal);
+        const auto publish_json_item = [&](yyjson_val* item) -> bool {
+            const auto& graph = program_->shapes()->graph();
+            const auto decode = [&](auto&& self, yyjson_val* item, unsigned depth) -> std::optional<VjValue> {
+                if (depth > 512) { error = "component JSON value exceeds its nesting limit"; return std::nullopt; }
+                if (item && yyjson_is_arr(item)) {
+                    const auto node = std::find_if(graph.nodes().begin(), graph.nodes().end(), [&](const auto& candidate) {
+                        return candidate.kind == IR_TYPE_ARRAY && !candidate.array_fixed_length &&
+                            candidate.children.size() == 1 && graph.nodes()[candidate.children[0]].kind == IR_TYPE_ANY;
+                    });
+                    const auto word = node == graph.nodes().end() ? std::optional<std::uint32_t>{}
+                        : graph.identity(static_cast<std::uint32_t>(node - graph.nodes().begin()));
+                    if (!word) { error = "component JSON value lacks its checked array type"; return std::nullopt; }
+                    std::vector<std::uint64_t> elements;
+                    auto iterator = yyjson_arr_iter_with(item);
+                    while (auto* child = yyjson_arr_iter_next(&iterator)) {
+                        const auto value = self(self, child, depth + 1);
+                        if (!value) return std::nullopt;
+                        elements.push_back(value->payload);
+                    }
+                    const auto count = elements.size();
+                    const auto array = heap_->make_array_owned(*word, count, std::move(elements), error);
+                    if (!array) return std::nullopt;
+                    const std::array<std::uint64_t, 1> words{array->payload};
+                    return heap_->make_any(binding.result_word, *word, words, error);
+                }
+                IRTypeKind kind = IR_TYPE_NULL;
+                if (item && yyjson_is_str(item)) kind = IR_TYPE_STRING;
+                else if (item && yyjson_is_bool(item)) kind = IR_TYPE_I1;
+                else if (item && yyjson_is_int(item) &&
+                         (!yyjson_is_uint(item) || yyjson_get_uint(item) <= INT64_MAX)) kind = IR_TYPE_I64;
+                else if (item && yyjson_is_num(item)) kind = IR_TYPE_F64;
+                else if (item && !yyjson_is_null(item)) kind = IR_TYPE_STRUCT;
+                if (kind != IR_TYPE_STRUCT) {
+                    const auto node = std::find_if(graph.nodes().begin(), graph.nodes().end(),
+                        [kind](const auto& candidate) { return candidate.kind == kind; });
+                    const auto word = node == graph.nodes().end() ? std::optional<std::uint32_t>{}
+                        : graph.identity(static_cast<std::uint32_t>(node - graph.nodes().begin()));
+                    if (!word) { error = "component JSON value lacks its checked scalar type"; return std::nullopt; }
+                    std::array<std::uint64_t, 1> words{};
+                    if (kind == IR_TYPE_STRING) {
+                        const auto text = heap_->make_string(*word,
+                            std::string_view(yyjson_get_str(item), yyjson_get_len(item)), error);
+                        if (!text) return std::nullopt;
+                        words[0] = text->payload;
+                    } else if (kind == IR_TYPE_I1) words[0] = yyjson_get_bool(item);
+                    else if (kind == IR_TYPE_I64) words[0] = std::bit_cast<std::uint64_t>(yyjson_get_sint(item));
+                    else if (kind == IR_TYPE_F64) words[0] = std::bit_cast<std::uint64_t>(yyjson_get_num(item));
+                    return heap_->make_any(binding.result_word, *word,
+                        std::span(words).first(kind == IR_TYPE_NULL ? 0 : 1), error);
+                }
+                const auto node = program_->source()->host_nominal_node(VJCompilerHostType::JsonObject);
+                const auto word = node ? graph.identity(*node) : std::nullopt;
+                if (!word) { error = "component JSON value lacks its checked object type"; return std::nullopt; }
+                auto object = std::make_shared<ComponentJsonObjectResource>(
+                    static_cast<std::uint32_t>(VJCompilerHostType::JsonObject));
+                size_t index, maximum;
+                yyjson_val *key, *value;
+                yyjson_obj_foreach(item, index, maximum, key, value) {
+                    std::size_t length = 0;
+                    std::unique_ptr<char, decltype(&std::free)> serialized(
+                        yyjson_val_write(value, YYJSON_WRITE_NOFLAG, &length), std::free);
+                    if (!serialized) { error = "component JSON value serialization failed"; return std::nullopt; }
+                    object->set(std::string_view(yyjson_get_str(key), yyjson_get_len(key)),
+                        std::string(serialized.get(), length));
+                }
+                const auto resource = heap_->make_resource(*word, std::move(object), error);
+                if (!resource) return std::nullopt;
+                const std::array<std::uint64_t, 1> words{resource->payload};
+                return heap_->make_any(binding.result_word, *word, words, error);
+            };
+            const auto result = decode(decode, item, 0);
+            return result && publish(op.result, std::array<std::uint64_t, 1>{result->payload}, error);
+        };
         if (host.module_index == vj_core_host_module && identity == VJCompilerHostIdentity::Assert) {
             const auto condition = frame.read(expected_body->call_arguments[op.first_call_argument].value, error);
             if (!error.empty() || condition.size() != 1) return false;
@@ -2554,6 +2635,41 @@ public:
             if(void_result)return true;
             return output->borrow([&](auto words,std::string& detail){return publish(op.result,words,detail);},error);
         }
+        if (host.module_index == vj_json_host_module && identity == VJCompilerHostIdentity::JsonPretty) {
+            if (binding.parameters.size() != 1 || op.call_argument_count != 1) {
+                error = "component JSON pretty print has an invalid admitted signature"; return false;
+            }
+            const auto words = frame.read(expected_body->call_arguments[op.first_call_argument].value, error);
+            if (!error.empty() || words.size() != 1) return false;
+            const auto input = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), words[0]}, error);
+            if (!input) return false;
+            std::string buffer(*input);
+            std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)> document(
+                yyjson_read_opts(buffer.data(), buffer.size(), YYJSON_READ_NOFLAG, nullptr, nullptr), yyjson_doc_free);
+            std::size_t length = 0;
+            std::unique_ptr<char, decltype(&std::free)> output(
+                document ? yyjson_write(document.get(), YYJSON_WRITE_PRETTY, &length) : nullptr, std::free);
+            const auto result = heap_->make_string(binding.result_word,
+                output ? std::string_view(output.get(), length) : std::string_view{}, error);
+            return result && publish(op.result, std::array<std::uint64_t, 1>{result->payload}, error);
+        }
+        if (host.module_index == vj_json_host_module && identity == VJCompilerHostIdentity::JsonArrayCreate) {
+            const auto& graph = program_->shapes()->graph();
+            for (std::uint32_t id = 0; id < graph.nodes().size(); ++id) {
+                const auto& node = graph.nodes()[id];
+                if (node.kind != IR_TYPE_ARRAY || node.children.size() != 1 ||
+                    graph.nodes()[node.children[0]].kind != IR_TYPE_ANY || node.array_fixed_length) continue;
+                const auto word = graph.identity(id);
+                if (!word) continue;
+                const auto array = heap_->make_array(*word, 0, {}, error);
+                if (!array) return false;
+                const std::array<std::uint64_t, 1> words{array->payload};
+                const auto boxed = heap_->make_any(binding.result_word, *word, words, error);
+                return boxed && publish(op.result, std::array<std::uint64_t, 1>{boxed->payload}, error);
+            }
+            error = "component JSON array creation lacks its checked array type";
+            return false;
+        }
         if (host.module_index == vj_json_host_module &&
             identity == VJCompilerHostIdentity::JsonAsObject) {
             if (binding.parameters.size() != 1 || op.call_argument_count != 1 || !json_dynamic_) {
@@ -2563,7 +2679,7 @@ public:
             const auto input_words = frame.read(
                 expected_body->call_arguments[op.first_call_argument].value, error);
             if (!error.empty() || input_words.size() != 1) return false;
-            const auto input = heap_->any_view(binding.parameters[0],
+            const auto input = heap_->any_view(binding.parameters[0] - 1,
                 {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input_words[0]}, error);
             if (!input) return false;
             const auto& graph = program_->shapes()->graph();
@@ -2627,9 +2743,16 @@ public:
         }
         if (host.module_index == vj_json_host_module &&
             identity == VJCompilerHostIdentity::JsonObjectCreate) {
+            const auto nominal_node = program_->source()->host_nominal_node(VJCompilerHostType::JsonObject);
+            const auto nominal_word = nominal_node
+                ? program_->shapes()->graph().identity(*nominal_node) : std::nullopt;
+            if (!nominal_word || binding.result_word != *nominal_word) {
+                error = "component JSON object creation lacks its checked JsonObject resource type";
+                return false;
+            }
             auto resource = std::make_shared<ComponentJsonObjectResource>(
                 static_cast<std::uint32_t>(VJCompilerHostType::JsonObject));
-            const auto value = heap_->make_resource(binding.result_word, std::move(resource), error);
+            const auto value = heap_->make_resource(*nominal_word, std::move(resource), error);
             if (!value) return false;
             return publish(op.result, std::array<std::uint64_t, 1>{value->payload}, error);
         }
@@ -2645,7 +2768,7 @@ public:
                     expected_body->call_arguments[op.first_call_argument + index].value, error);
                 if (!error.empty() || arguments[index].size() != 1) return false;
             }
-            const auto object = heap_->any_view(binding.parameters[0],
+            const auto object = heap_->any_view(binding.parameters[0] - 1,
                 {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), arguments[0][0]}, error);
             const auto first = heap_->string(
                 {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), arguments[1][0]}, error);
@@ -2678,6 +2801,193 @@ public:
             return publish(op.result, std::array<std::uint64_t, 1>{
                 std::bit_cast<std::uint64_t>(value.value_or(fallback))}, error);
         }
+        if (host.module_index == vj_json_host_module && identity == VJCompilerHostIdentity::JsonCloneValue) {
+            if (binding.parameters.size() != 1 || op.call_argument_count != 1) {
+                error = "component JSON clone has an invalid admitted signature"; return false;
+            }
+            const auto words = frame.read(expected_body->call_arguments[op.first_call_argument].value, error);
+            if (!error.empty() || words.size() != 1) return false;
+            const auto input = heap_->any_view(binding.parameters[0] - 1,
+                {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), words[0]}, error);
+            if (!input) return false;
+            std::vector<std::uint64_t> copy;
+            bool supported = false;
+            if (!ComponentJson::clone_dynamic(heap_, input->dynamic_type_word - 1, input->words,
+                    copy, supported, error)) return false;
+            if (!supported) return publish_json_item(nullptr);
+            const auto result = heap_->make_any(binding.result_word, input->dynamic_type_word, copy, error);
+            return result && publish(op.result, std::array<std::uint64_t, 1>{result->payload}, error);
+        }
+        if (host.module_index == vj_json_host_module &&
+            identity == VJCompilerHostIdentity::JsonDynamicLength) {
+            if (binding.parameters.size() != 1 || op.call_argument_count != 1) {
+                error = "component dynamic length has an invalid admitted signature";
+                return false;
+            }
+            const auto input_words = frame.read(
+                expected_body->call_arguments[op.first_call_argument].value, error);
+            if (!error.empty() || input_words.size() != 1) return false;
+            const auto input = heap_->any_view(binding.parameters[0] - 1,
+                {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input_words[0]}, error);
+            if (!input || !input->dynamic_type_word) return false;
+            const auto shape = input->dynamic_type_word - 1;
+            const auto& graph = program_->shapes()->graph();
+            if (shape >= graph.nodes().size()) {
+                error = "component dynamic length has an invalid checked value type";
+                return false;
+            }
+            const VjValue value{VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input->words[0]};
+            std::size_t length = 0;
+            switch (graph.nodes()[shape].kind) {
+            case IR_TYPE_STRING: {
+                const auto text = heap_->string(value, error);
+                if (!text) return false;
+                length = text->size();
+                break;
+            }
+            case IR_TYPE_ARRAY: {
+                const auto count = heap_->array_count(value, error);
+                if (!count) return false;
+                length = *count;
+                break;
+            }
+            case IR_TYPE_BYTES: {
+                const auto bytes = heap_->bytes(value, error);
+                if (!bytes) return false;
+                length = bytes->size();
+                break;
+            }
+            case IR_TYPE_STRUCT: {
+                const auto object_shape = program_->source()->host_nominal_node(VJCompilerHostType::JsonObject);
+                const auto object_word = object_shape ? graph.identity(*object_shape) : std::nullopt;
+                if (object_word && input->dynamic_type_word == *object_word) {
+                    const auto resource = std::dynamic_pointer_cast<ComponentJsonObjectResource>(
+                        heap_->resource(value, *object_word, error));
+                    if (!resource) {
+                        if (error.empty()) error = "component JSON object value has an invalid resource owner";
+                        return false;
+                    }
+                    length = resource->fields().size();
+                } else if (json_dynamic_) {
+                    std::string encoded;
+                    if (!json_dynamic_->stringify_dynamic(shape, input->words, encoded, error)) return false;
+                    yyjson_read_err parse_error{};
+                    std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)> document(
+                        yyjson_read_opts(encoded.data(), encoded.size(), YYJSON_READ_NOFLAG,
+                            nullptr, &parse_error), yyjson_doc_free);
+                    auto* root = document ? yyjson_doc_get_root(document.get()) : nullptr;
+                    if (root && yyjson_is_obj(root)) length = yyjson_obj_size(root);
+                    else if (root && yyjson_is_arr(root)) length = yyjson_arr_size(root);
+                }
+                break;
+            }
+            default:
+                return publish(op.result, std::array<std::uint64_t, 1>{0}, error);
+            }
+            return publish(op.result, std::array<std::uint64_t, 1>{length}, error);
+        }
+        if (host.module_index == vj_json_host_module &&
+            (identity == VJCompilerHostIdentity::JsonObjectGetValue ||
+             identity == VJCompilerHostIdentity::JsonObjectGetBool || identity == VJCompilerHostIdentity::JsonObjectGetInt || identity == VJCompilerHostIdentity::JsonObjectHas)) {
+            if (binding.parameters.size() != 2 || op.call_argument_count != 2 || !json_ || !json_dynamic_) {
+                error = "component JSON object lookup requires its checked dynamic codecs";
+                return false;
+            }
+            const auto object_words = frame.read(
+                expected_body->call_arguments[op.first_call_argument].value, error);
+            const auto key_words = frame.read(
+                expected_body->call_arguments[op.first_call_argument + 1].value, error);
+            if (!error.empty() || object_words.size() != 1 || key_words.size() != 1) return false;
+            const auto object = heap_->any_view(binding.parameters[0] - 1,
+                {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), object_words[0]}, error);
+            const auto key = heap_->string(
+                {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), key_words[0]}, error);
+            if (!object || !key) return false;
+            const auto object_shape = program_->source()->host_nominal_node(VJCompilerHostType::JsonObject);
+            const auto object_word = object_shape ? program_->shapes()->graph().identity(*object_shape) : std::nullopt;
+            const auto& graph = program_->shapes()->graph();
+            const bool dynamic_object = object->dynamic_type_word &&
+                object->dynamic_type_word <= graph.nodes().size() &&
+                graph.nodes()[object->dynamic_type_word - 1].kind == IR_TYPE_DYNAMIC_OBJECT;
+            std::optional<VjValue> object_field;
+            if (dynamic_object) {
+                object_field = heap_->dynamic_object_field(
+                    {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), object->words[0]}, *key, error);
+                if (!error.empty()) return false;
+                if (object_field && identity == VJCompilerHostIdentity::JsonObjectGetValue)
+                    return publish(op.result, std::array<std::uint64_t, 1>{object_field->payload}, error);
+                if (identity == VJCompilerHostIdentity::JsonObjectHas)
+                    return publish(op.result, std::array<std::uint64_t, 1>{object_field ? 1u : 0u}, error);
+                if (identity != VJCompilerHostIdentity::JsonObjectGetValue) {
+                    std::uint64_t result = 0;
+                    if (object_field) {
+                        const auto field = heap_->any_view(binding.parameters[0] - 1, *object_field, error);
+                        if (!field) return false;
+                        const auto kind = graph.nodes()[field->dynamic_type_word - 1].kind;
+                        if (identity == VJCompilerHostIdentity::JsonObjectGetBool && kind == IR_TYPE_I1)
+                            result = field->words[0] ? 1 : 0;
+                        if (identity == VJCompilerHostIdentity::JsonObjectGetInt) {
+                            if (kind == IR_TYPE_I64) result = field->words[0];
+                            else if (kind == IR_TYPE_F64) {
+                                const auto number = std::bit_cast<double>(field->words[0]);
+                                if (std::isfinite(number) && number >= -0x1p63 && number < 0x1p63)
+                                    result = std::bit_cast<std::uint64_t>(static_cast<std::int64_t>(number));
+                            }
+                        }
+                    }
+                    return publish(op.result, std::array<std::uint64_t, 1>{result}, error);
+                }
+                return publish_json_item(nullptr);
+            }
+            if (object_word && object->dynamic_type_word == *object_word) {
+                const auto dynamic = heap_->json_dynamic_field(
+                    {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), object->words[0]}, *key, error);
+                if (!error.empty()) return false;
+                if (dynamic) {
+                    if (identity == VJCompilerHostIdentity::JsonObjectGetValue)
+                        return publish(op.result, std::array<std::uint64_t, 1>{dynamic->payload}, error);
+                    return publish(op.result, std::array<std::uint64_t, 1>{
+                        identity == VJCompilerHostIdentity::JsonObjectHas ? 1u : 0u}, error);
+                }
+            }
+            std::string encoded;
+            bool direct_field = false;
+            if (object_word && object->dynamic_type_word == *object_word) {
+                const auto resource = std::dynamic_pointer_cast<ComponentJsonObjectResource>(heap_->resource(
+                    {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), object->words[0]}, *object_word, error));
+                if (!resource) return false;
+                const auto field = std::find_if(resource->fields().begin(), resource->fields().end(),
+                    [&](const auto& candidate) { return candidate.key == *key; });
+                if (field != resource->fields().end()) { encoded = field->encoded_value; direct_field = true; }
+            } else if (!json_dynamic_->stringify_dynamic(
+                    object->dynamic_type_word - 1, object->words, encoded, error)) return false;
+            yyjson_read_err parse_error{};
+            std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)> document(
+                yyjson_read_opts(encoded.data(), encoded.size(), YYJSON_READ_NOFLAG,
+                    nullptr, &parse_error), yyjson_doc_free);
+            if (!document && parse_error.code == YYJSON_READ_ERROR_MEMORY_ALLOCATION) {
+                error = "component JSON object lookup allocation failed";
+                return false;
+            }
+            auto* root = document ? yyjson_doc_get_root(document.get()) : nullptr;
+            auto* item = direct_field ? root : root && yyjson_is_obj(root)
+                ? yyjson_obj_getn(root, key->data(), key->size()) : nullptr;
+            if (identity == VJCompilerHostIdentity::JsonObjectHas)
+                return publish(op.result, std::array<std::uint64_t, 1>{item ? 1u : 0u}, error);
+            if (identity == VJCompilerHostIdentity::JsonObjectGetBool)
+                return publish(op.result, std::array<std::uint64_t, 1>{item && yyjson_is_bool(item) && yyjson_get_bool(item) ? 1u : 0u}, error);
+            if (identity == VJCompilerHostIdentity::JsonObjectGetInt) {
+                std::int64_t number = 0;
+                if (item && yyjson_is_int(item)) number = yyjson_get_sint(item);
+                else if (item && yyjson_is_real(item)) {
+                    const auto value = yyjson_get_real(item);
+                    if (std::isfinite(value) && value >= -0x1p63 && value < 0x1p63)
+                        number = static_cast<std::int64_t>(value);
+                }
+                return publish(op.result, std::array<std::uint64_t, 1>{std::bit_cast<std::uint64_t>(number)}, error);
+            }
+            return publish_json_item(item);
+        }
         if (host.module_index == vj_json_host_module &&
             (identity == VJCompilerHostIdentity::JsonObjectKeys ||
              identity == VJCompilerHostIdentity::JsonObjectKeyCount)) {
@@ -2688,7 +2998,7 @@ public:
             const auto object_words = frame.read(
                 expected_body->call_arguments[op.first_call_argument].value, error);
             if (!error.empty() || object_words.size() != 1) return false;
-            const auto object = heap_->any_view(binding.parameters[0],
+            const auto object = heap_->any_view(binding.parameters[0] - 1,
                 {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), object_words[0]}, error);
             if (!object) return false;
             const auto expected_object_shape = program_->source()->host_nominal_node(VJCompilerHostType::JsonObject);
@@ -2702,23 +3012,47 @@ public:
                 ? std::optional<std::uint32_t>{}
                 : program_->shapes()->graph().identity(static_cast<std::uint32_t>(
                     object_type - program_->shapes()->graph().nodes().begin()));
-            if ((!expected_object_word || object->dynamic_type_word != *expected_object_word) &&
-                (!object_word || object->dynamic_type_word != *object_word)) {
-                if (identity == VJCompilerHostIdentity::JsonObjectKeyCount)
-                    return publish(op.result, std::array<std::uint64_t, 1>{0}, error);
-                const auto empty = heap_->make_array_owned(binding.result_word, 0, {}, error);
-                return empty && publish(op.result, std::array<std::uint64_t, 1>{empty->payload}, error);
-            }
-            const auto resource = std::dynamic_pointer_cast<ComponentJsonObjectResource>(heap_->resource(
-                {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), object->words[0]}, object->dynamic_type_word, error));
-            if (!resource) {
-                if (error.empty()) error = "component JSON object value has an invalid resource owner";
-                return false;
+            std::vector<std::string> names;
+            const auto& object_graph = program_->shapes()->graph();
+            if (object->dynamic_type_word && object->dynamic_type_word <= object_graph.nodes().size() &&
+                object_graph.nodes()[object->dynamic_type_word - 1].kind == IR_TYPE_DYNAMIC_OBJECT) {
+                const auto fields = heap_->dynamic_object_fields(
+                    {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), object->words[0]}, error);
+                if (!fields) return false;
+                names.reserve(fields->size());
+                for (const auto& field : *fields) names.push_back(field.name);
+            } else if ((expected_object_word && object->dynamic_type_word == *expected_object_word) ||
+                (object_word && object->dynamic_type_word == *object_word)) {
+                const auto resource = std::dynamic_pointer_cast<ComponentJsonObjectResource>(heap_->resource(
+                    {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), object->words[0]}, object->dynamic_type_word, error));
+                if (!resource) {
+                    if (error.empty()) error = "component JSON object value has an invalid resource owner";
+                    return false;
+                }
+                names.reserve(resource->fields().size());
+                for (const auto& field : resource->fields()) names.push_back(field.key);
+            } else {
+                if (!json_dynamic_) { error = "component JSON object inspection lacks its dynamic codec"; return false; }
+                std::string encoded;
+                if (!json_dynamic_->stringify_dynamic(object->dynamic_type_word - 1,
+                        object->words, encoded, error)) return false;
+                yyjson_read_err parse_error{};
+                std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)> document(
+                    yyjson_read_opts(encoded.data(), encoded.size(), YYJSON_READ_NOFLAG,
+                        nullptr, &parse_error), yyjson_doc_free);
+                auto* root = document ? yyjson_doc_get_root(document.get()) : nullptr;
+                if (root && yyjson_is_obj(root)) {
+                    size_t index, maximum;
+                    yyjson_val *key, *value;
+                    yyjson_obj_foreach(root, index, maximum, key, value) {
+                        names.emplace_back(yyjson_get_str(key), yyjson_get_len(key));
+                    }
+                }
             }
             if (identity == VJCompilerHostIdentity::JsonObjectKeyCount)
-                return publish(op.result, std::array<std::uint64_t, 1>{resource->fields().size()}, error);
+                return publish(op.result, std::array<std::uint64_t, 1>{names.size()}, error);
             std::vector<std::uint64_t> keys;
-            keys.reserve(resource->fields().size());
+            keys.reserve(names.size());
             std::optional<std::uint32_t> string_word;
             const auto& graph = program_->shapes()->graph();
             for (std::uint32_t node = 0; node < graph.nodes().size(); ++node) {
@@ -2728,8 +3062,8 @@ public:
                 }
             }
             if (!string_word) { error = "component JSON object keys lack the checked String type"; return false; }
-            for (const auto& field : resource->fields()) {
-                const auto key = heap_->make_string(*string_word, field.key, error);
+            for (const auto& name : names) {
+                const auto key = heap_->make_string(*string_word, name, error);
                 if (!key) return false;
                 keys.push_back(key->payload);
             }
@@ -2838,7 +3172,7 @@ public:
             return result && publish(op.result, std::array<std::uint64_t, 1>{result->payload}, error);
         }
         if (host.module_index == vj_json_host_module &&
-            identity == VJCompilerHostIdentity::JsonLegacyGet) {
+            (identity == VJCompilerHostIdentity::JsonLegacyGet || identity == VJCompilerHostIdentity::JsonLegacyHas)) {
             if (binding.parameters.size() != 2 || op.call_argument_count != 2) {
                 error = "component JSON path lookup has an invalid admitted signature";
                 return false;
@@ -2885,6 +3219,8 @@ public:
                 value = yyjson_obj_getn(value, path->data() + start, cursor - start);
                 found = value != nullptr;
             }
+            if (identity == VJCompilerHostIdentity::JsonLegacyHas)
+                return publish(op.result, std::array<std::uint64_t, 1>{found ? 1u : 0u}, error);
             std::string result_text = "null";
             if (found && !yyjson_is_null(value)) {
                 if (yyjson_is_str(value)) {
@@ -2913,7 +3249,7 @@ public:
             const auto root_words = frame.read(
                 expected_body->call_arguments[op.first_call_argument].value, error);
             if (!error.empty() || root_words.size() != 1) return false;
-            const auto root_value = heap_->any_view(binding.parameters[0],
+            const auto root_value = heap_->any_view(binding.parameters[0] - 1,
                 {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), root_words[0]}, error);
             if (!root_value) return false;
             std::string encoded;
@@ -3009,7 +3345,7 @@ public:
             const auto object_words = frame.read(
                 expected_body->call_arguments[op.first_call_argument].value, error);
             if (!error.empty() || object_words.size() != 1) return false;
-            const auto object = heap_->any_view(binding.parameters[0],
+            const auto object = heap_->any_view(binding.parameters[0] - 1,
                 {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), object_words[0]}, error);
             if (!object) return false;
             const auto key_words = frame.read(
@@ -3018,20 +3354,53 @@ public:
             const auto requested = heap_->string(
                 {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), key_words[0]}, error);
             if (!requested) return false;
+            const auto fold_ascii = [](unsigned char ch) {
+                return ch >= 'A' && ch <= 'Z' ? static_cast<unsigned char>(ch + ('a' - 'A')) : ch;
+            };
             std::string encoded;
-            if (!json_dynamic_->stringify_dynamic(object->dynamic_type_word - 1,
+            bool direct_field = false;
+            const auto object_shape = program_->source()->host_nominal_node(VJCompilerHostType::JsonObject);
+            const auto object_word = object_shape ? program_->shapes()->graph().identity(*object_shape) : std::nullopt;
+            if (object_word && object->dynamic_type_word == *object_word) {
+                const VjValue handle{VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), object->words[0]};
+                const auto resource = std::dynamic_pointer_cast<ComponentJsonObjectResource>(
+                    heap_->resource(handle, *object_word, error));
+                if (!resource) return false;
+                auto field = std::find_if(resource->fields().begin(), resource->fields().end(),
+                    [&](const auto& candidate) { return candidate.key == *requested; });
+                if (field == resource->fields().end())
+                    field = std::find_if(resource->fields().begin(), resource->fields().end(), [&](const auto& candidate) {
+                        if (candidate.key.size() != requested->size()) return false;
+                        for (std::size_t index = 0; index < requested->size(); ++index)
+                            if (fold_ascii(static_cast<unsigned char>(candidate.key[index])) !=
+                                fold_ascii(static_cast<unsigned char>((*requested)[index]))) return false;
+                        return true;
+                    });
+                if (field != resource->fields().end()) {
+                    const auto dynamic = heap_->json_dynamic_field(handle, field->key, error);
+                    if (!error.empty()) return false;
+                    if (dynamic) {
+                        const auto boxed = heap_->any_view(binding.parameters[0] - 1, *dynamic, error);
+                        if (!boxed) return false;
+                        bool cyclic = false, unsupported = false;
+                        if (!json_dynamic_->stringify_dynamic(boxed->dynamic_type_word - 1, boxed->words,
+                                encoded, error, &cyclic, &unsupported)) {
+                            if (!cyclic && !unsupported) return false;
+                            error.clear();
+                        }
+                    } else encoded = field->encoded_value;
+                    direct_field = true;
+                }
+            } else if (!json_dynamic_->stringify_dynamic(object->dynamic_type_word - 1,
                     object->words, encoded, error)) return false;
             yyjson_read_err parse_error{};
             std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)> document(
                 yyjson_read_opts(encoded.data(), encoded.size(), YYJSON_READ_NOFLAG,
                     nullptr, &parse_error), yyjson_doc_free);
             auto* root = document ? yyjson_doc_get_root(document.get()) : nullptr;
-            yyjson_val* item = root && yyjson_is_obj(root)
+            yyjson_val* item = direct_field ? root : root && yyjson_is_obj(root)
                 ? yyjson_obj_getn(root, requested->data(), requested->size()) : nullptr;
             if (!item && root && yyjson_is_obj(root)) {
-                const auto fold_ascii = [](unsigned char ch) {
-                    return ch >= 'A' && ch <= 'Z' ? static_cast<unsigned char>(ch + ('a' - 'A')) : ch;
-                };
                 auto iterator = yyjson_obj_iter_with(root);
                 yyjson_val* key = nullptr;
                 while ((key = yyjson_obj_iter_next(&iterator))) {
@@ -3076,7 +3445,7 @@ public:
             const auto object_words = frame.read(
                 expected_body->call_arguments[op.first_call_argument].value, error);
             if (!error.empty() || object_words.size() != 1) return false;
-            const auto object = heap_->any_view(binding.parameters[0],
+            const auto object = heap_->any_view(binding.parameters[0] - 1,
                 {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), object_words[0]}, error);
             if (!object) return false;
             const auto key_words = frame.read(
@@ -3091,15 +3460,50 @@ public:
             const auto fallback = heap_->string(
                 {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), fallback_words[0]}, error);
             if (!fallback) return false;
+            const auto& graph = program_->shapes()->graph();
+            if (object->dynamic_type_word && object->dynamic_type_word <= graph.nodes().size() &&
+                graph.nodes()[object->dynamic_type_word - 1].kind == IR_TYPE_DYNAMIC_OBJECT) {
+                const auto field = heap_->dynamic_object_field(
+                    {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), object->words[0]}, *key, error);
+                if (!error.empty()) return false;
+                std::string_view result_text = *fallback;
+                if (field) {
+                    const auto value = heap_->any_view(binding.parameters[0] - 1, *field, error);
+                    if (!value) return false;
+                    if (graph.nodes()[value->dynamic_type_word - 1].kind == IR_TYPE_STRING) {
+                        const auto text = heap_->string(
+                            {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), value->words[0]}, error);
+                        if (!text) return false;
+                        result_text = *text;
+                    }
+                }
+                const auto result = heap_->make_string(binding.result_word, result_text, error);
+                return result && publish(op.result, std::array<std::uint64_t, 1>{result->payload}, error);
+            }
             std::string encoded;
-            if (!json_dynamic_->stringify_dynamic(object->dynamic_type_word - 1,
+            bool direct_field = false;
+            const auto object_shape = program_->source()->host_nominal_node(VJCompilerHostType::JsonObject);
+            const auto object_word = object_shape ? program_->shapes()->graph().identity(*object_shape) : std::nullopt;
+            if (object_word && object->dynamic_type_word == *object_word) {
+                const VjValue handle{VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), object->words[0]};
+                const auto dynamic = heap_->json_dynamic_field(handle, *key, error);
+                if (!error.empty()) return false;
+                if (!dynamic) {
+                    const auto resource = std::dynamic_pointer_cast<ComponentJsonObjectResource>(
+                        heap_->resource(handle, *object_word, error));
+                    if (!resource) return false;
+                    const auto field = std::find_if(resource->fields().begin(), resource->fields().end(),
+                        [&](const auto& candidate) { return candidate.key == *key; });
+                    if (field != resource->fields().end()) { encoded = field->encoded_value; direct_field = true; }
+                }
+            } else if (!json_dynamic_->stringify_dynamic(object->dynamic_type_word - 1,
                     object->words, encoded, error)) return false;
             yyjson_read_err parse_error{};
             std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)> document(
                 yyjson_read_opts(encoded.data(), encoded.size(), YYJSON_READ_NOFLAG,
                     nullptr, &parse_error), yyjson_doc_free);
             auto* root = document ? yyjson_doc_get_root(document.get()) : nullptr;
-            auto* value = root && yyjson_is_obj(root)
+            auto* value = direct_field ? root : root && yyjson_is_obj(root)
                 ? yyjson_obj_getn(root, key->data(), key->size()) : nullptr;
             const std::string_view result_text = value && yyjson_is_str(value)
                 ? std::string_view(yyjson_get_str(value), yyjson_get_len(value))
@@ -3108,7 +3512,7 @@ public:
             return result && publish(op.result, std::array<std::uint64_t, 1>{result->payload}, error);
         }
         if (host.module_index == vj_json_host_module &&
-            identity == VJCompilerHostIdentity::JsonGetBoolPath) {
+            (identity == VJCompilerHostIdentity::JsonGetBoolPath || identity == VJCompilerHostIdentity::JsonGetIntPath || identity == VJCompilerHostIdentity::JsonGetStringPath || identity == VJCompilerHostIdentity::JsonGetValuePath)) {
             if (binding.parameters.size() != 2 || op.call_argument_count != 2 || !json_dynamic_) {
                 error = "component JSON boolean path lookup requires its checked dynamic codec";
                 return false;
@@ -3116,25 +3520,54 @@ public:
             const auto root_words = frame.read(
                 expected_body->call_arguments[op.first_call_argument].value, error);
             if (!error.empty() || root_words.size() != 1) return false;
-            const auto root = heap_->any_view(binding.parameters[0],
+            const auto root = heap_->any_view(binding.parameters[0] - 1,
                 {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), root_words[0]}, error);
             if (!root) return false;
-            std::string encoded;
-            if (!json_dynamic_->stringify_dynamic(root->dynamic_type_word - 1, root->words, encoded, error))
-                return false;
             const auto path_words = frame.read(
                 expected_body->call_arguments[op.first_call_argument + 1].value, error);
             if (!error.empty() || path_words.size() != 1) return false;
             const auto path = heap_->string(
                 {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), path_words[0]}, error);
             if (!path) return false;
+            std::string encoded;
+            std::size_t cursor = 0;
+            const auto object_shape = program_->source()->host_nominal_node(VJCompilerHostType::JsonObject);
+            const auto object_word = object_shape ? program_->shapes()->graph().identity(*object_shape) : std::nullopt;
+            if (object_word && root->dynamic_type_word == *object_word && !path->empty()) {
+                while (cursor < path->size() && (*path)[cursor] == '.') ++cursor;
+                const auto start = cursor;
+                while (cursor < path->size() && (*path)[cursor] != '.' && (*path)[cursor] != '[') ++cursor;
+                const auto name = path->substr(start, cursor - start);
+                const VjValue handle{VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), root->words[0]};
+                const auto dynamic = heap_->json_dynamic_field(handle, name, error);
+                if (!error.empty()) return false;
+                if (dynamic) {
+                    if (cursor == path->size() && identity == VJCompilerHostIdentity::JsonGetValuePath)
+                        return publish(op.result, std::array<std::uint64_t, 1>{dynamic->payload}, error);
+                    const auto boxed = heap_->any_view(binding.parameters[0] - 1, *dynamic, error);
+                    if (!boxed) return false;
+                    bool cyclic = false, unsupported = false;
+                    if (!json_dynamic_->stringify_dynamic(boxed->dynamic_type_word - 1, boxed->words,
+                            encoded, error, &cyclic, &unsupported)) {
+                        if (!cyclic && !unsupported) return false;
+                        error.clear();
+                    }
+                } else {
+                    const auto resource = std::dynamic_pointer_cast<ComponentJsonObjectResource>(
+                        heap_->resource(handle, *object_word, error));
+                    if (!resource) return false;
+                    const auto field = std::find_if(resource->fields().begin(), resource->fields().end(),
+                        [&](const auto& candidate) { return candidate.key == name; });
+                    if (field != resource->fields().end()) encoded = field->encoded_value;
+                }
+            } else if (!json_dynamic_->stringify_dynamic(root->dynamic_type_word - 1, root->words, encoded, error))
+                return false;
             yyjson_read_err parse_error{};
             std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)> document(
                 yyjson_read_opts(encoded.data(), encoded.size(), YYJSON_READ_NOFLAG,
                     nullptr, &parse_error), yyjson_doc_free);
             auto* value = document ? yyjson_doc_get_root(document.get()) : nullptr;
             bool found = value != nullptr;
-            std::size_t cursor = 0;
             while (found && cursor < path->size()) {
                 if ((*path)[cursor] == '.') { ++cursor; continue; }
                 if ((*path)[cursor] == '[') {
@@ -3155,11 +3588,30 @@ public:
                 value = yyjson_obj_getn(value, path->data() + start, cursor - start);
                 found = value != nullptr;
             }
+            if (identity == VJCompilerHostIdentity::JsonGetValuePath) {
+                return publish_json_item(found ? value : nullptr);
+            }
+            if (identity == VJCompilerHostIdentity::JsonGetStringPath) {
+                const std::string_view text = found && yyjson_is_str(value)
+                    ? std::string_view(yyjson_get_str(value), yyjson_get_len(value)) : std::string_view{};
+                const auto result = heap_->make_string(binding.result_word, text, error);
+                return result && publish(op.result, std::array<std::uint64_t, 1>{result->payload}, error);
+            }
+            if (identity == VJCompilerHostIdentity::JsonGetIntPath) {
+                std::int64_t result = 0;
+                if (found && yyjson_is_int(value)) result = yyjson_get_sint(value);
+                else if (found && yyjson_is_real(value)) {
+                    const auto number = yyjson_get_real(value);
+                    if (std::isfinite(number) && number >= -0x1p63 && number < 0x1p63)
+                        result = static_cast<std::int64_t>(number);
+                }
+                return publish(op.result, std::array<std::uint64_t, 1>{std::bit_cast<std::uint64_t>(result)}, error);
+            }
             const bool result = found && yyjson_is_bool(value) && yyjson_get_bool(value);
             return publish(op.result, std::array<std::uint64_t, 1>{static_cast<std::uint64_t>(result)}, error);
         }
         if (host.module_index == vj_json_host_module &&
-            identity == VJCompilerHostIdentity::JsonNodeType) {
+            (identity == VJCompilerHostIdentity::JsonNodeType || identity == VJCompilerHostIdentity::JsonTextValue || identity == VJCompilerHostIdentity::JsonValueType)) {
             if (binding.parameters.size() != 1 || op.call_argument_count != 1 || !json_dynamic_) {
                 error = "component JSON node classification requires its checked dynamic codec";
                 return false;
@@ -3167,9 +3619,31 @@ public:
             const auto input_words = frame.read(
                 expected_body->call_arguments[op.first_call_argument].value, error);
             if (!error.empty() || input_words.size() != 1) return false;
-            const auto input = heap_->any_view(binding.parameters[0],
+            const auto input = heap_->any_view(binding.parameters[0] - 1,
                 {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input_words[0]}, error);
             if (!input) return false;
+            if (identity == VJCompilerHostIdentity::JsonValueType) {
+                const auto shape = input->dynamic_type_word - 1;
+                const auto& graph = program_->shapes()->graph();
+                const auto nominal = program_->source()->host_nominal_node(VJCompilerHostType::JsonValue);
+                const auto object = program_->source()->host_nominal_node(VJCompilerHostType::JsonObject);
+                std::string_view name = "unknown";
+                if ((nominal && graph.identity(*nominal) == input->dynamic_type_word) ||
+                    (object && graph.identity(*object) == input->dynamic_type_word)) name = "json";
+                else switch (graph.nodes()[shape].kind) {
+                    case IR_TYPE_NULL: name = "null"; break;
+                    case IR_TYPE_I1: name = "bool"; break;
+                    case IR_TYPE_I8: case IR_TYPE_I16: case IR_TYPE_I32: case IR_TYPE_I64: name = "int"; break;
+                    case IR_TYPE_F32: case IR_TYPE_F64: name = "float"; break;
+                    case IR_TYPE_STRING: name = "string"; break;
+                    case IR_TYPE_ARRAY: name = "array"; break;
+                    case IR_TYPE_DYNAMIC_OBJECT: name = "object"; break;
+                    case IR_TYPE_STRUCT: name = "object"; break;
+                    default: break;
+                }
+                const auto result = heap_->make_string(binding.result_word, name, error);
+                return result && publish(op.result, std::array<std::uint64_t, 1>{result->payload}, error);
+            }
             std::string encoded;
             if (!json_dynamic_->stringify_dynamic(input->dynamic_type_word - 1,
                     input->words, encoded, error)) return false;
@@ -3178,6 +3652,12 @@ public:
                 yyjson_read_opts(encoded.data(), encoded.size(), YYJSON_READ_NOFLAG,
                     nullptr, &parse_error), yyjson_doc_free);
             auto* value = document ? yyjson_doc_get_root(document.get()) : nullptr;
+            if (identity == VJCompilerHostIdentity::JsonTextValue) {
+                const std::string_view text = value && yyjson_is_str(value)
+                    ? std::string_view(yyjson_get_str(value), yyjson_get_len(value)) : std::string_view{};
+                const auto result = heap_->make_string(binding.result_word, text, error);
+                return result && publish(op.result, std::array<std::uint64_t, 1>{result->payload}, error);
+            }
             std::string_view type_name = "invalid";
             if (value) {
                 if (yyjson_is_null(value)) type_name = "null";
@@ -3270,32 +3750,184 @@ public:
             return result && publish(op.result, std::array<std::uint64_t, 1>{result->payload}, error);
         }
         if (host.module_index == vj_json_host_module &&
-            identity == VJCompilerHostIdentity::JsonArrayGetInt) {
-            if (binding.parameters.size() != 2 || op.call_argument_count != 2 || !json_dynamic_) {
-                error = "component JSON array lookup requires its checked dynamic codec"; return false;
+            identity == VJCompilerHostIdentity::JsonLegacyArrayGet) {
+            if (binding.parameters.size() != 2 || op.call_argument_count != 2) {
+                error = "component JSON array lookup has an invalid admitted signature";
+                return false;
             }
             const auto input_words = frame.read(
                 expected_body->call_arguments[op.first_call_argument].value, error);
             if (!error.empty() || input_words.size() != 1) return false;
-            const auto input = heap_->any_view(binding.parameters[0],
+            const auto input = heap_->string(
                 {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input_words[0]}, error);
             if (!input) return false;
-            std::string encoded;
-            if (!json_dynamic_->stringify_dynamic(input->dynamic_type_word - 1,
-                    input->words, encoded, error)) return false;
             const auto index_words = frame.read(
                 expected_body->call_arguments[op.first_call_argument + 1].value, error);
             if (!error.empty() || index_words.size() != 1) return false;
+            const auto index = std::bit_cast<std::int64_t>(index_words[0]);
+            std::string result_text;
+            if (index >= 0) {
+                std::string input_buffer(*input);
+                yyjson_read_err parse_error{};
+                std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)> document(
+                    yyjson_read_opts(input_buffer.data(), input_buffer.size(), YYJSON_READ_NOFLAG,
+                        nullptr, &parse_error), yyjson_doc_free);
+                auto* root = document ? yyjson_doc_get_root(document.get()) : nullptr;
+                auto* item = root && yyjson_is_arr(root)
+                    ? yyjson_arr_get(root, static_cast<std::size_t>(index)) : nullptr;
+                if (item) {
+                    std::size_t length = 0;
+                    std::unique_ptr<char, decltype(&std::free)> serialized(
+                        yyjson_val_write(item, YYJSON_WRITE_NOFLAG, &length), std::free);
+                    if (!serialized) {
+                        error = "component JSON array element serialization failed";
+                        return false;
+                    }
+                    result_text.assign(serialized.get(), length);
+                }
+            }
+            const auto result = heap_->make_string(binding.result_word, result_text, error);
+            return result && publish(op.result,
+                std::array<std::uint64_t, 1>{result->payload}, error);
+        }
+        if (host.module_index == vj_json_host_module &&
+            (identity == VJCompilerHostIdentity::JsonArraySetValue ||
+             identity == VJCompilerHostIdentity::JsonArrayPushValue)) {
+            const bool append = identity == VJCompilerHostIdentity::JsonArrayPushValue;
+            const std::size_t expected = append ? 2 : 3;
+            if (binding.parameters.size() != expected || op.call_argument_count != expected) {
+                error = "component JSON array update has an invalid admitted signature"; return false;
+            }
+            const auto input_words = frame.read(expected_body->call_arguments[op.first_call_argument].value, error);
+            if (!error.empty() || input_words.size() != 1) return false;
+            const auto input = heap_->any_view(binding.parameters[0] - 1,
+                {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input_words[0]}, error);
+            if (!input) return false;
+            const auto& graph = program_->shapes()->graph();
+            const auto array_shape = input->dynamic_type_word - 1;
+            if (graph.nodes()[array_shape].kind != IR_TYPE_ARRAY || input->words.size() != 1)
+                return publish(op.result, std::array<std::uint64_t, 1>{0}, error);
+            const VjValue array{VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input->words[0]};
+            const auto count = heap_->array_count(array, error);
+            if (!count) return false;
+            std::int64_t index = static_cast<std::int64_t>(*count);
+            if (!append) {
+                const auto index_words = frame.read(expected_body->call_arguments[op.first_call_argument + 1].value, error);
+                if (!error.empty() || index_words.size() != 1) return false;
+                index = std::bit_cast<std::int64_t>(index_words[0]);
+            }
+            if (index < 0)
+                return publish(op.result, std::array<std::uint64_t, 1>{0}, error);
+            const auto value_index = append ? 1u : 2u;
+            const auto value_words = frame.read(expected_body->call_arguments[op.first_call_argument + value_index].value, error);
+            if (!error.empty() || value_words.size() != 1) return false;
+            const auto value = heap_->any_view(binding.parameters[value_index] - 1,
+                {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), value_words[0]}, error);
+            if (!value) return false;
+            const auto element = graph.nodes()[array_shape].children[0];
+            const auto replacement = graph.nodes()[element].kind == IR_TYPE_ANY ? value_words : value->words;
+            if (graph.nodes()[element].kind != IR_TYPE_ANY && graph.identity(element) != value->dynamic_type_word)
+                return publish(op.result, std::array<std::uint64_t, 1>{0}, error);
+            if (static_cast<std::uint64_t>(index) > *count) {
+                if (graph.nodes()[element].kind != IR_TYPE_ANY)
+                    return publish(op.result, std::array<std::uint64_t, 1>{0}, error);
+                const auto null_node = std::find_if(graph.nodes().begin(), graph.nodes().end(),
+                    [](const auto& node) { return node.kind == IR_TYPE_NULL; });
+                const auto element_word = graph.identity(element);
+                const auto null_word = null_node == graph.nodes().end() ? std::optional<std::uint32_t>{}
+                    : graph.identity(static_cast<std::uint32_t>(null_node - graph.nodes().begin()));
+                if (!element_word || !null_word) {
+                    error = "component JSON sparse array update lacks its checked null type";
+                    return false;
+                }
+                const auto null_value = heap_->make_any(*element_word, *null_word, {}, error);
+                if (!null_value) return false;
+                const std::array<std::uint64_t, 1> null_words{null_value->payload};
+                for (auto position = *count; position < static_cast<std::size_t>(index); ++position)
+                    if (!heap_->update_shared_array(input->dynamic_type_word, array, position,
+                            null_words, true, error)) return false;
+            }
+            const auto updated = heap_->update_shared_array(input->dynamic_type_word, array,
+                static_cast<std::size_t>(index), replacement, static_cast<std::size_t>(index) >= *count, error);
+            return updated && publish(op.result, std::array<std::uint64_t, 1>{1}, error);
+        }
+        if (host.module_index == vj_json_host_module &&
+            (identity == VJCompilerHostIdentity::JsonArrayGetInt || identity == VJCompilerHostIdentity::JsonArrayGetString || identity == VJCompilerHostIdentity::JsonArrayGetBool)) {
+            if (binding.parameters.size() != 2 || op.call_argument_count != 2) {
+                error = "component JSON array lookup has an invalid admitted signature"; return false;
+            }
+            const auto input_words = frame.read(
+                expected_body->call_arguments[op.first_call_argument].value, error);
+            if (!error.empty() || input_words.size() != 1) return false;
+            const auto input = heap_->any_view(binding.parameters[0] - 1,
+                {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input_words[0]}, error);
+            if (!input) return false;
+            const auto index_words = frame.read(
+                expected_body->call_arguments[op.first_call_argument + 1].value, error);
+            if (!error.empty() || index_words.size() != 1) return false;
+            const auto index = std::bit_cast<std::int64_t>(index_words[0]);
+            const auto shape = input->dynamic_type_word - 1;
+            const auto& graph = program_->shapes()->graph();
+            if (graph.nodes()[shape].kind == IR_TYPE_ARRAY) {
+                const auto array = heap_->array_view(shape,
+                    {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input->words[0]}, error);
+                if (!array) return false;
+                std::int64_t number = 0;
+                std::string_view text;
+                if (index >= 0 && static_cast<std::uint64_t>(index) < array->size()) {
+                    const auto words = array->get(static_cast<std::size_t>(index));
+                    if (!words) { error = "component JSON array element is missing"; return false; }
+                    auto element = graph.nodes()[shape].children[0];
+                    auto payload = *words;
+                    if (graph.nodes()[element].kind == IR_TYPE_ANY) {
+                        const auto boxed = heap_->any_view(element,
+                            {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), payload[0]}, error);
+                        if (!boxed) return false;
+                        element = boxed->dynamic_type_word - 1;
+                        payload = boxed->words;
+                    }
+                    const auto kind = graph.nodes()[element].kind;
+                    if (identity == VJCompilerHostIdentity::JsonArrayGetString && kind == IR_TYPE_STRING) {
+                        const auto value = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), payload[0]}, error);
+                        if (!value) return false;
+                        text = *value;
+                    } else if (identity == VJCompilerHostIdentity::JsonArrayGetBool && kind == IR_TYPE_I1) {
+                        number = static_cast<std::int64_t>(payload[0]);
+                    } else if (identity == VJCompilerHostIdentity::JsonArrayGetInt) {
+                        if (kind == IR_TYPE_I8) number = std::bit_cast<std::int8_t>(static_cast<std::uint8_t>(payload[0]));
+                        else if (kind == IR_TYPE_I16) number = std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(payload[0]));
+                        else if (kind == IR_TYPE_I32) number = std::bit_cast<std::int32_t>(static_cast<std::uint32_t>(payload[0]));
+                        else if (kind == IR_TYPE_I64) number = std::bit_cast<std::int64_t>(payload[0]);
+                        else if (kind == IR_TYPE_F32 || kind == IR_TYPE_F64) {
+                            const auto value = kind == IR_TYPE_F32
+                                ? static_cast<double>(std::bit_cast<float>(static_cast<std::uint32_t>(payload[0])))
+                                : std::bit_cast<double>(payload[0]);
+                            if (std::isfinite(value) && value >= -0x1p63 && value < 0x1p63)
+                                number = static_cast<std::int64_t>(value);
+                        }
+                    }
+                }
+                if (identity == VJCompilerHostIdentity::JsonArrayGetString) {
+                    const auto result = heap_->make_string(binding.result_word, text, error);
+                    return result && publish(op.result, std::array<std::uint64_t, 1>{result->payload}, error);
+                }
+                return publish(op.result, std::array<std::uint64_t, 1>{std::bit_cast<std::uint64_t>(number)}, error);
+            }
+            std::string encoded;
+            if (!json_dynamic_) { error = "component JSON array lookup lacks its checked codec"; return false; }
+            if (!json_dynamic_->stringify_dynamic(shape, input->words, encoded, error)) return false;
             yyjson_read_err parse_error{};
             std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)> document(
                 yyjson_read_opts(encoded.data(), encoded.size(), YYJSON_READ_NOFLAG,
                     nullptr, &parse_error), yyjson_doc_free);
             std::int64_t result = 0;
+            std::string text;
             if (document) {
                 auto* root = yyjson_doc_get_root(document.get());
-                const auto index = std::bit_cast<std::int64_t>(index_words[0]);
                 if (root && yyjson_is_arr(root) && index >= 0) {
                     auto* item = yyjson_arr_get(root, static_cast<std::size_t>(index));
+                    if (item && yyjson_is_str(item)) text.assign(yyjson_get_str(item), yyjson_get_len(item));
+                    if (identity == VJCompilerHostIdentity::JsonArrayGetBool && item && yyjson_is_bool(item)) result = yyjson_get_bool(item);
                     if (item && yyjson_is_int(item)) {
                         result = yyjson_get_sint(item);
                     } else if (item && yyjson_is_real(item)) {
@@ -3307,28 +3939,50 @@ public:
             } else if (parse_error.code == YYJSON_READ_ERROR_MEMORY_ALLOCATION) {
                 error = "component JSON array lookup allocation failed"; return false;
             }
+            if (identity == VJCompilerHostIdentity::JsonArrayGetString) {
+                const auto string = heap_->make_string(binding.result_word, text, error);
+                return string && publish(op.result, std::array<std::uint64_t, 1>{string->payload}, error);
+            }
             return publish(op.result, std::array<std::uint64_t, 1>{
                 static_cast<std::uint64_t>(result)}, error);
         }
         if (host.module_index == vj_json_host_module &&
             identity == VJCompilerHostIdentity::JsonArrayGetValue) {
-            if (binding.parameters.size() != 2 || op.call_argument_count != 2 || !json_dynamic_ || !json_) {
-                error = "component JSON array value lookup requires its checked codecs";
+            if (binding.parameters.size() != 2 || op.call_argument_count != 2) {
+                error = "component JSON array value lookup has an invalid admitted signature";
                 return false;
             }
             const auto input_words = frame.read(
                 expected_body->call_arguments[op.first_call_argument].value, error);
             if (!error.empty() || input_words.size() != 1) return false;
-            const auto input = heap_->any_view(binding.parameters[0],
+            const auto input = heap_->any_view(binding.parameters[0] - 1,
                 {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input_words[0]}, error);
             if (!input) return false;
-            std::string encoded;
-            if (!json_dynamic_->stringify_dynamic(input->dynamic_type_word - 1,
-                    input->words, encoded, error)) return false;
             const auto index_words = frame.read(
                 expected_body->call_arguments[op.first_call_argument + 1].value, error);
             if (!error.empty() || index_words.size() != 1) return false;
             const auto index = std::bit_cast<std::int64_t>(index_words[0]);
+            const auto shape = input->dynamic_type_word - 1;
+            const auto& graph = program_->shapes()->graph();
+            if (graph.nodes()[shape].kind == IR_TYPE_ARRAY) {
+                const auto array = heap_->array_view(shape,
+                    {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input->words[0]}, error);
+                if (!array) return false;
+                if (index < 0 || static_cast<std::uint64_t>(index) >= array->size())
+                    return publish_json_item(nullptr);
+                const auto words = array->get(static_cast<std::size_t>(index));
+                if (!words) { error = "component JSON array element is missing"; return false; }
+                const auto element = graph.nodes()[shape].children[0];
+                if (graph.nodes()[element].kind == IR_TYPE_ANY)
+                    return publish(op.result, *words, error);
+                const auto word = graph.identity(element);
+                if (!word) { error = "component JSON array element lacks its checked type"; return false; }
+                const auto boxed = heap_->make_any(binding.result_word, *word, *words, error);
+                return boxed && publish(op.result, std::array<std::uint64_t, 1>{boxed->payload}, error);
+            }
+            if (!json_dynamic_) { error = "component JSON array lookup lacks its checked codec"; return false; }
+            std::string encoded;
+            if (!json_dynamic_->stringify_dynamic(shape, input->words, encoded, error)) return false;
             yyjson_read_err parse_error{};
             std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)> document(
                 yyjson_read_opts(encoded.data(), encoded.size(), YYJSON_READ_NOFLAG,
@@ -3336,35 +3990,40 @@ public:
             auto* root = document ? yyjson_doc_get_root(document.get()) : nullptr;
             auto* item = root && yyjson_is_arr(root) && index >= 0
                 ? yyjson_arr_get(root, static_cast<std::size_t>(index)) : nullptr;
-            std::string item_text = "null";
-            if (item) {
-                std::size_t item_length = 0;
-                std::unique_ptr<char, decltype(&std::free)> serialized(
-                    yyjson_val_write(item, YYJSON_WRITE_NOFLAG, &item_length), std::free);
-                if (!serialized) { error = "component JSON array element serialization failed"; return false; }
-                item_text.assign(serialized.get(), item_length);
-            }
-            const auto value_node = program_->source()->host_nominal_node(VJCompilerHostType::JsonValue);
-            const auto value_word = value_node
-                ? program_->shapes()->graph().identity(*value_node) : std::nullopt;
-            if (!value_word) { error = "component JSON array lookup lacks its checked JsonValue type"; return false; }
-            auto output = ValueConstruction::create(program_->shapes(), roots_, *value_word, error);
-            if (!output || !json_->parse(item_text, *output, error)) return false;
-            return output->borrow([&](auto words, std::string& detail) {
-                const auto boxed = heap_->make_any(binding.result_word, *value_word, words, detail);
-                return boxed && publish(op.result, std::array<std::uint64_t, 1>{boxed->payload}, detail);
-            }, error);
+            return publish_json_item(item);
         }
         if (host.module_index == vj_json_host_module &&
-            identity == VJCompilerHostIdentity::JsonObjectSet) {
-            if (binding.parameters.size() != 3 || op.call_argument_count != 3 || !json_dynamic_) {
+            (identity == VJCompilerHostIdentity::JsonObjectSet || identity == VJCompilerHostIdentity::JsonObjectRemove)) {
+            const auto expected_arguments = identity == VJCompilerHostIdentity::JsonObjectRemove ? 2u : 3u;
+            if (binding.parameters.size() != expected_arguments || op.call_argument_count != expected_arguments || !json_dynamic_) {
                 error = "component JSON object update requires its checked dynamic codec"; return false;
             }
             const auto object_words = frame.read(expected_body->call_arguments[op.first_call_argument].value, error);
             if (!error.empty() || object_words.size() != 1) return false;
-            const auto object = heap_->any_view(binding.parameters[0],
+            const auto object = heap_->any_view(binding.parameters[0] - 1,
                 {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), object_words[0]}, error);
-            if (!object) return false;
+            if (!object) {
+                error = "component JSON object update receiver: " + error;
+                return false;
+            }
+            const auto& graph = program_->shapes()->graph();
+            if (object->dynamic_type_word && object->dynamic_type_word <= graph.nodes().size() &&
+                graph.nodes()[object->dynamic_type_word - 1].kind == IR_TYPE_DYNAMIC_OBJECT) {
+                const auto key_words = frame.read(expected_body->call_arguments[op.first_call_argument + 1].value, error);
+                if (!error.empty() || key_words.size() != 1) return false;
+                const auto key = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), key_words[0]}, error);
+                if (!key) return false;
+                const VjValue handle{VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), object->words[0]};
+                if (identity == VJCompilerHostIdentity::JsonObjectRemove) {
+                    const bool removed = heap_->remove_dynamic_object_field(handle, *key, error);
+                    return error.empty() && publish(op.result, std::array<std::uint64_t, 1>{removed ? 1u : 0u}, error);
+                }
+                const auto value_words = frame.read(expected_body->call_arguments[op.first_call_argument + 2].value, error);
+                if (!error.empty() || value_words.size() != 1) return false;
+                if (!heap_->set_dynamic_object_field(handle, *key,
+                        {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), value_words[0]}, error)) return false;
+                return publish(op.result, std::array<std::uint64_t, 1>{1}, error);
+            }
             const auto expected_object_shape = program_->source()->host_nominal_node(VJCompilerHostType::JsonObject);
             const auto expected_object_word = expected_object_shape
                 ? program_->shapes()->graph().identity(*expected_object_shape) : std::nullopt;
@@ -3380,25 +4039,56 @@ public:
                 (!object_word || object->dynamic_type_word != *object_word)) {
                 return publish(op.result, std::array<std::uint64_t, 1>{0}, error);
             }
+            if (!expected_object_word) {
+                error = "component JSON object update lacks its checked JsonObject resource type";
+                return false;
+            }
             const auto resource = std::dynamic_pointer_cast<ComponentJsonObjectResource>(heap_->resource(
-                {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), object->words[0]}, object->dynamic_type_word, error));
+                {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), object->words[0]}, *expected_object_word, error));
             if (!resource) {
+                if (!error.empty()) error = "component JSON object update resource: " + error;
                 if (error.empty()) error = "component JSON object value has an invalid resource owner";
                 return false;
             }
             const auto key_words = frame.read(expected_body->call_arguments[op.first_call_argument + 1].value, error);
             if (!error.empty() || key_words.size() != 1) return false;
             const auto key = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), key_words[0]}, error);
-            if (!key) return false;
+            if (!key) {
+                error = "component JSON object update key: " + error;
+                return false;
+            }
+            const VjValue object_handle{VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), object->words[0]};
+            if (identity == VJCompilerHostIdentity::JsonObjectRemove) {
+                const bool removed = resource->remove(*key);
+                heap_->remove_json_dynamic_field(object_handle, *key, error);
+                if (!error.empty()) return false;
+                return publish(op.result, std::array<std::uint64_t, 1>{removed ? 1u : 0u}, error);
+            }
             const auto value_words = frame.read(expected_body->call_arguments[op.first_call_argument + 2].value, error);
             if (!error.empty() || value_words.size() != 1) return false;
-            const auto value = heap_->any_view(binding.parameters[2],
+            const auto value = heap_->any_view(binding.parameters[2] - 1,
                 {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), value_words[0]}, error);
-            if (!value) return false;
-            std::string encoded;
-            if (!json_dynamic_->stringify_dynamic(value->dynamic_type_word - 1, value->words, encoded, error))
+            if (!value) {
+                error = "component JSON object update value: " + error;
                 return false;
-            resource->set(*key, std::move(encoded));
+            }
+            std::string encoded;
+            bool cyclic = false, unsupported = false;
+            if (!json_dynamic_->stringify_dynamic(value->dynamic_type_word - 1, value->words,
+                    encoded, error, &cyclic, &unsupported)) {
+                if (!cyclic && !unsupported) {
+                    error = "component JSON object update value encoding: " + error;
+                    return false;
+                }
+                error.clear();
+                if (!heap_->set_json_dynamic_field(object_handle, *key,
+                        {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), value_words[0]}, error)) return false;
+                resource->set(*key, "null");
+            } else {
+                heap_->remove_json_dynamic_field(object_handle, *key, error);
+                if (!error.empty()) return false;
+                resource->set(*key, std::move(encoded));
+            }
             return publish(op.result, std::array<std::uint64_t, 1>{1}, error);
         }
         if(identity==VJCompilerHostIdentity::JsonStringify ||
@@ -3414,7 +4104,13 @@ public:
             const auto input=frame.read(expected_body->call_arguments[op.first_call_argument].value,error);if(!error.empty())return false;
             if(identity==VJCompilerHostIdentity::JsonStringify){
                 if(binding.parameters.size()!=1 || binding.parameters[0]==0){error="job dynamic JSON host has no checked Any shape";return false;}
-                std::string encoded;if(!json_dynamic_->stringify_dynamic(binding.parameters[0]-1,input,encoded,error))return false;
+                std::string encoded;
+                bool cyclic = false;
+                bool unsupported = false;
+                if (!json_dynamic_->stringify_dynamic(binding.parameters[0]-1,input,encoded,error,&cyclic,&unsupported)) {
+                    if (!cyclic && !unsupported) return false;
+                    error.clear();
+                }
                 auto value=heap_->make_string(binding.result_word,encoded,error);if(!value)return false;
                 return publish(op.result,std::array<std::uint64_t,1>{value->payload},error);
             }
@@ -3444,23 +4140,15 @@ public:
             const auto text = heap_->string(
                 {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input[0]}, error);
             if (!text) return false;
-            const auto value_node = program_->source()->host_nominal_node(VJCompilerHostType::JsonValue);
-            if (!value_node) {
-                error = "component JSON value parsing lacks its checked JsonValue type";
-                return false;
+            std::string source(*text);
+            yyjson_read_err parse_error{};
+            std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)> document(
+                yyjson_read_opts(source.data(), source.size(), YYJSON_READ_NOFLAG,
+                    nullptr, &parse_error), yyjson_doc_free);
+            if (!document && parse_error.code == YYJSON_READ_ERROR_MEMORY_ALLOCATION) {
+                error = "component JSON value parsing allocation failed"; return false;
             }
-            const auto value_word = program_->shapes()->graph().identity(*value_node);
-            if (!value_word) {
-                error = "component JSON value parsing lacks its JsonValue type identity";
-                return false;
-            }
-            auto parsed = ValueConstruction::create(
-                program_->shapes(), roots_, *value_word, error);
-            if (!parsed || !json_->parse(*text, *parsed, error)) return false;
-            return parsed->borrow([&](auto words, std::string& detail) {
-                const auto boxed = heap_->make_any(binding.result_word, *value_word, words, detail);
-                return boxed && publish(op.result, std::array<std::uint64_t, 1>{boxed->payload}, detail);
-            }, error);
+            return publish_json_item(document ? yyjson_doc_get_root(document.get()) : nullptr);
         }
         if (host.module_index == vj_json_host_module &&
             identity == VJCompilerHostIdentity::JsonLegacyMergeValue) {
@@ -3473,7 +4161,7 @@ public:
                 const auto words = frame.read(
                     expected_body->call_arguments[op.first_call_argument + index].value, error);
                 if (!error.empty() || words.size() != 1) return false;
-                const auto value = heap_->any_view(binding.parameters[index],
+                const auto value = heap_->any_view(binding.parameters[index] - 1,
                     {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), words[0]}, error);
                 if (!value || !json_dynamic_->stringify_dynamic(
                         value->dynamic_type_word - 1, value->words, encoded_inputs[index], error))

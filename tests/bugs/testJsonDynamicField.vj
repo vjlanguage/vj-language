@@ -1,0 +1,16 @@
+import json from "std/json";
+
+func main() -> int {
+    let value = json.object();
+    let callback = (input: int) => input + 1;
+    assert(json.objectSet(value, "callback", callback), "object stores a callable");
+    let recovered = json.objectGet(value, "callback");
+    assert((recovered as func(int) -> int)(2) == 3, "object returns the callable");
+    assert(json.objectSet(value, "Label", "ok"), "object stores a string");
+    assert(json.readObjectTextInsensitive(value, "label") == "ok", "case-insensitive lookup reads the selected field");
+    assert(json.objectSet(value, "label", "exact"), "object stores case-distinct keys");
+    assert(json.readObjectTextInsensitive(value, "label") == "exact", "exact key takes precedence");
+    assert(json.objectRemove(value, "callback"), "object removes the callable");
+    assert(!json.objectHas(value, "callback"), "removed field is absent");
+    return 0;
+}

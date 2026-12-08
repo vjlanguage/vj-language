@@ -37,6 +37,7 @@ class ComponentAggregateExecutor;
 
 class ComponentHeap final {
 public:
+    struct ObjectField { std::string name; VjValue value; };
     enum class AllocationOrigin : std::uint8_t { Unknown, HttpInput, Json, Aggregate, HostResult, LiteralPool, StringRuntime, AggregateBuild, AggregateUpdate, AggregateAppend, Count };
     class AllocationOriginScope final {
         ComponentHeap* heap_;
@@ -185,9 +186,11 @@ private:
         std::vector<std::uint64_t> words;
         std::vector<std::uint32_t> methods;
     };
+    struct DynamicObject { std::vector<ObjectField> fields; };
     using Data = std::variant<String, std::vector<std::uint8_t>, Array, BoxedAny, BoxedInterface,
-        std::shared_ptr<NativeResource>>;
-    struct Entry { std::uint32_t shape; Data data; };
+        std::shared_ptr<NativeResource>, DynamicObject>;
+    struct DynamicField { std::string name; VjValue value; };
+    struct Entry { std::uint32_t shape; Data data; std::vector<DynamicField> dynamic_fields; };
     static_assert(std::is_nothrow_move_constructible_v<Data>);
     struct Slot { std::uint32_t generation = 1; std::optional<Entry> entry; };
     ArenaIdentity arena_;
@@ -477,12 +480,76 @@ public:
             value.size() != shapes_->layouts()[*dynamic].words || value.size() > max_words_) {
             error = "typed Any requires its admitted shape and complete dynamic value"; return {};
         }
-        BoxedAny pending{*dynamic, {value.begin(), value.end()}};
-        if (!walk_component_value(*shapes_, *dynamic, pending.words, {}, true, scratch_,
+        auto concrete = *dynamic;
+        auto words = value;
+        while (shapes_->graph().nodes()[concrete].kind == IR_TYPE_ANY) {
+            if (words.size() != 1) { error = "typed Any contains an invalid nested value"; return {}; }
+            const auto* entry = resolve_checked(concrete,
+                {VJ_VALUE_HEAP_HANDLE, arena_id(), words[0]}, error);
+            if (!entry) return {};
+            const auto* nested = std::get_if<BoxedAny>(&entry->data);
+            if (!nested) { error = "typed Any contains an invalid nested box"; return {}; }
+            concrete = nested->dynamic_shape;
+            words = nested->words;
+        }
+        BoxedAny pending{concrete, {words.begin(), words.end()}};
+        if (!walk_component_value(*shapes_, concrete, pending.words, {}, true, scratch_,
             [&](std::uint32_t child, IRTypeKind kind, std::uint64_t payload) {
                 return validate_edge(child, kind, payload, error);
             }, error)) return {};
         return publish(*id, std::move(pending), error);
+    }
+    std::optional<VjValue> make_dynamic_object(std::uint32_t word, std::string& error) {
+        error.clear(); if (!enter(error)) return {}; Busy guard(busy_);
+        const auto id = shape(word, error); if (!id) return {};
+        if (shapes_->graph().nodes()[*id].kind != IR_TYPE_DYNAMIC_OBJECT) {
+            error = "dynamic object requires its checked shape"; return {};
+        }
+        return publish(*id, DynamicObject{}, error);
+    }
+    bool set_dynamic_object_field(VjValue object, std::string_view name, VjValue value, std::string& error) {
+        error.clear(); if (!enter(error)) return false; Busy guard(busy_);
+        const auto* owner = resolve(object, error);
+        const auto* child = resolve(value, error);
+        if (!owner || !child) return false;
+        if (!std::holds_alternative<DynamicObject>(owner->data) ||
+            shapes_->graph().nodes()[child->shape].kind != IR_TYPE_ANY) {
+            error = "dynamic object field requires a checked Any value"; return false;
+        }
+        auto& fields = std::get<DynamicObject>(slots_[static_cast<std::uint32_t>(object.payload) - 1].entry->data).fields;
+        const auto found = std::find_if(fields.begin(), fields.end(),
+            [name](const auto& field) { return field.name == name; });
+        if (found == fields.end()) fields.push_back({std::string(name), value});
+        else found->value = value;
+        return true;
+    }
+    std::optional<VjValue> dynamic_object_field(VjValue object, std::string_view name, std::string& error) const {
+        error.clear();
+        const auto* owner = resolve(object, error); if (!owner) return {};
+        const auto* data = std::get_if<DynamicObject>(&owner->data);
+        if (!data) { error = "typed reference is not a dynamic object"; return {}; }
+        const auto found = std::find_if(data->fields.begin(), data->fields.end(),
+            [name](const auto& field) { return field.name == name; });
+        return found == data->fields.end() ? std::optional<VjValue>{} : std::optional<VjValue>{found->value};
+    }
+    std::optional<std::span<const ObjectField>> dynamic_object_fields(VjValue object, std::string& error) const {
+        error.clear();
+        const auto* owner = resolve(object, error); if (!owner) return {};
+        const auto* data = std::get_if<DynamicObject>(&owner->data);
+        if (!data) { error = "typed reference is not a dynamic object"; return {}; }
+        return std::span<const ObjectField>(data->fields);
+    }
+    bool remove_dynamic_object_field(VjValue object, std::string_view name, std::string& error) {
+        error.clear(); if (!enter(error)) return false; Busy guard(busy_);
+        const auto* owner = resolve(object, error); if (!owner) return false;
+        if (!std::holds_alternative<DynamicObject>(owner->data)) {
+            error = "typed reference is not a dynamic object"; return false;
+        }
+        auto& fields = std::get<DynamicObject>(slots_[static_cast<std::uint32_t>(object.payload) - 1].entry->data).fields;
+        const auto found = std::find_if(fields.begin(), fields.end(),
+            [name](const auto& field) { return field.name == name; });
+        if (found == fields.end()) return false;
+        fields.erase(found); return true;
     }
     std::optional<VjValue> make_interface(std::uint32_t interface_word, std::uint32_t concrete_word,
         std::span<const std::uint64_t> value, std::span<const std::uint32_t> methods,
@@ -582,6 +649,14 @@ public:
         std::size_t index, std::span<const std::uint64_t> replacement,
         bool append, std::string& error) {
         return make_array_update_impl(word, source, index, replacement, append, false, error);
+    }
+
+    // Mutate the addressed array handle so its aliases observe the update.
+    // Other persistent array values retain their own chunk index and prefix.
+    std::optional<VjValue> update_shared_array(std::uint32_t word, VjValue source,
+        std::size_t index, std::span<const std::uint64_t> replacement,
+        bool append, std::string& error) {
+        return make_array_update_impl(word, source, index, replacement, append, true, error);
     }
 
 private:
@@ -816,6 +891,39 @@ public:
         }
         if (!native_.validate(native_.context.get(), kind, *resource, error)) return {};
         return *resource;
+    }
+    bool set_json_dynamic_field(VjValue object, std::string_view name, VjValue value, std::string& error) {
+        error.clear(); if (!enter(error)) return false; Busy guard(busy_);
+        const auto* owner = resolve(object, error);
+        const auto* child = resolve(value, error);
+        if (!owner || !child) return false;
+        if (shapes_->layouts()[owner->shape].resource_kind != static_cast<std::uint32_t>(VJCompilerHostType::JsonObject) ||
+            shapes_->graph().nodes()[child->shape].kind != IR_TYPE_ANY) {
+            error = "JSON dynamic field requires an object and checked Any value"; return false;
+        }
+        auto& fields = slots_[static_cast<std::uint32_t>(object.payload) - 1].entry->dynamic_fields;
+        const auto found = std::find_if(fields.begin(), fields.end(),
+            [name](const auto& field) { return field.name == name; });
+        if (found != fields.end()) found->value = value;
+        else fields.push_back({std::string(name), value});
+        return true;
+    }
+    std::optional<VjValue> json_dynamic_field(VjValue object, std::string_view name, std::string& error) const {
+        error.clear();
+        const auto* owner = resolve(object, error);
+        if (!owner) return std::nullopt;
+        const auto found = std::find_if(owner->dynamic_fields.begin(), owner->dynamic_fields.end(),
+            [name](const auto& field) { return field.name == name; });
+        return found == owner->dynamic_fields.end() ? std::nullopt : std::optional<VjValue>(found->value);
+    }
+    bool remove_json_dynamic_field(VjValue object, std::string_view name, std::string& error) {
+        error.clear(); if (!enter(error)) return false; Busy guard(busy_);
+        if (!resolve(object, error)) return false;
+        auto& fields = slots_[static_cast<std::uint32_t>(object.payload) - 1].entry->dynamic_fields;
+        const auto found = std::find_if(fields.begin(), fields.end(),
+            [name](const auto& field) { return field.name == name; });
+        if (found == fields.end()) return false;
+        fields.erase(found); return true;
     }
     // Rooted immutable views survive publication of new entries: Entry objects
     // stay at stable addresses even when the slot vector grows. Views must end

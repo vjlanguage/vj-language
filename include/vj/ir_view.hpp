@@ -405,6 +405,7 @@ enum class IRTypeKindEnum : int {
     Union,
     Task,
     Bytes,
+    DynamicObject,
 };
 
 [[nodiscard]] inline std::string_view ir_typekind_sv(IRTypeKindEnum k) noexcept {
@@ -445,6 +446,8 @@ enum class IRTypeKindEnum : int {
             return "task";
         case IRTypeKindEnum::Bytes:
             return "bytes";
+        case IRTypeKindEnum::DynamicObject:
+            return "dynamic_object";
         case IRTypeKindEnum::Union:
             return "union";
     }

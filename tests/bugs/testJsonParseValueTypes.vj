@@ -1,0 +1,24 @@
+import json from "std/json";
+
+func main() -> int {
+    let value = json.parseValue("{\"name\":\"VJ\"}");
+    assert(json.objectSet(value, "version", 2), "parsed object is mutable");
+    assert(json.stringifyValue(value) == "{\"name\":\"VJ\",\"version\":2}",
+        "parsed object retains its fields");
+    let array: [any] = json.parseValue("[1,2]") as [any];
+    assert(json.arrayPushValue(array, 3), "parsed array is mutable");
+    assert(json.stringifyValue(array) == "[1,2,3]", "parsed array retains its elements");
+    let outer = json.parseValue("[[1]]");
+    let inner = json.arrayGetValue(outer, 0);
+    assert(json.arrayPushValue(inner, 2), "nested array is mutable");
+    assert(json.stringifyValue(outer) == "[[1,2]]", "array lookup preserves nested identity");
+    let numbers: [int] = [5];
+    assert((json.arrayGetValue(numbers, 0) as int) == 5, "typed array lookup preserves the element type");
+    assert(json.isNullValue(json.arrayGetValue(numbers, 2)), "out-of-range array lookup returns null");
+    let parent = json.parseValue("{\"child\":{\"n\":1}}");
+    let child = json.objectGet(parent, "child");
+    assert(json.objectSet(child, "n", 2), "parsed child is mutable");
+    assert(json.getValueAtInt(parent, "child.n") == 1, "parsed child mutation leaves its parent unchanged");
+    assert(json.objectGetInt(child, "n") == 2, "parsed child retains its mutation");
+    return 0;
+}

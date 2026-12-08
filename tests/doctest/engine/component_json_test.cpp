@@ -41,6 +41,120 @@ TEST_CASE("Component JSON object resources retain nested serialization depth") {
     CHECK(resource.nesting_depth() == 2);
 }
 
+TEST_CASE("parsed object fields preserve dynamic values") {
+    std::string error;
+    auto object_node = node(IR_TYPE_STRUCT, {4});
+    object_node.name = "JsonObject";
+    object_node.defining_module = "std.jsonValue";
+    object_node.has_declaration_offset = true;
+    object_node.field_names = {"token"};
+    auto graph = CheckedTypeGraph::admit_owned({node(IR_TYPE_ANY), node(IR_TYPE_DYNAMIC_OBJECT),
+        node(IR_TYPE_NULL), node(IR_TYPE_I1), node(IR_TYPE_I64), node(IR_TYPE_F64),
+        node(IR_TYPE_STRING), node(IR_TYPE_ARRAY, {0}), object_node}, {0, 1, 2, 3, 4, 5, 6, 7, 8}, error);
+    REQUIRE_MESSAGE(graph, error);
+    const auto any_word = *graph->identity(0), integer_word = *graph->identity(4), object_word = *graph->identity(8);
+    const ValueResourceShape binding[]{{8, VJCompilerHostType::JsonObject}};
+    auto layouts = CheckedValueLayouts::build(std::move(*graph), 128, error, binding);
+    REQUIRE_MESSAGE(layouts, error);
+    auto shapes = std::make_shared<const CheckedValueLayouts>(std::move(*layouts));
+    ComponentNativePolicy policy{std::make_shared<int>(0),
+        [](void*, std::uint32_t, const std::shared_ptr<NativeResource>& value, std::string&) {
+            return static_cast<bool>(std::dynamic_pointer_cast<ComponentJsonObjectResource>(value));
+        }};
+    auto heap = std::make_shared<ComponentHeap>(shapes, 128, 1024, policy);
+    auto resource = std::make_shared<ComponentJsonObjectResource>(static_cast<std::uint32_t>(VJCompilerHostType::JsonObject));
+    REQUIRE(resource->set("count", "3"));
+    const auto object = heap->make_resource(object_word, resource, error);
+    REQUIRE_MESSAGE(object, error);
+    const auto first = ComponentJson::read_object_field(heap, any_word, object_word, *object, "count", error);
+    REQUIRE_MESSAGE(first, error);
+    const auto first_value = heap->any_view(any_word - 1, *first, error);
+    REQUIRE_MESSAGE(first_value, error);
+    CHECK(std::bit_cast<std::int64_t>(first_value->words[0]) == 3);
+    const std::uint64_t replacement_words[]{4};
+    const auto replacement = heap->make_any(any_word, integer_word, replacement_words, error);
+    REQUIRE_MESSAGE(replacement, error);
+    REQUIRE_MESSAGE(ComponentJson::write_object_field(heap, any_word, object_word, *object,
+        "count", *replacement, error), error);
+    CHECK(resource->fields()[0].encoded_value == "4");
+    const auto missing = ComponentJson::read_object_field(heap, any_word, object_word, *object, "missing", error);
+    REQUIRE_MESSAGE(missing, error);
+    const auto null_value = heap->any_view(any_word - 1, *missing, error);
+    REQUIRE_MESSAGE(null_value, error);
+    CHECK(shapes->graph().nodes()[null_value->dynamic_type_word - 1].kind == IR_TYPE_NULL);
+}
+
+TEST_CASE("dynamic object spread copies and overrides fields") {
+    std::string error;
+    auto graph = CheckedTypeGraph::admit_owned({node(IR_TYPE_ANY), node(IR_TYPE_DYNAMIC_OBJECT),
+        node(IR_TYPE_NULL), node(IR_TYPE_I1), node(IR_TYPE_I64), node(IR_TYPE_F64),
+        node(IR_TYPE_STRING), node(IR_TYPE_ARRAY, {0})}, {0, 1, 2, 3, 4, 5, 6, 7}, error);
+    REQUIRE_MESSAGE(graph, error);
+    const auto any_word = *graph->identity(0);
+    auto layouts = CheckedValueLayouts::build(std::move(*graph), 128, error);
+    REQUIRE_MESSAGE(layouts, error);
+    auto shapes = std::make_shared<const CheckedValueLayouts>(std::move(*layouts));
+    auto heap = std::make_shared<ComponentHeap>(shapes, 128, 1024);
+    const auto base = ComponentJson::parse_dynamic_snapshot(heap, any_word,
+        "{\"nested\":{\"list\":[null,true,2,2.5,\"x\"]},\"keep\":1}", error);
+    const auto override_value = ComponentJson::parse_dynamic_snapshot(heap, any_word,
+        "{\"nested\":{\"number\":7},\"tail\":1}", error);
+    REQUIRE_MESSAGE(base, error); REQUIRE_MESSAGE(override_value, error);
+    const auto merged = ComponentJson::merge_object_snapshots(heap, any_word, *base, *override_value, error);
+    REQUIRE_MESSAGE(merged, error);
+    const auto boxed = heap->any_view(any_word - 1, *merged, error);
+    REQUIRE_MESSAGE(boxed, error);
+    const VjValue object{VJ_VALUE_HEAP_HANDLE, heap->arena_id(), boxed->words[0]};
+    const auto fields = heap->dynamic_object_fields(object, error);
+    REQUIRE_MESSAGE(fields, error);
+    REQUIRE(fields->size() == 3);
+    CHECK((*fields)[0].name == "nested");
+    CHECK((*fields)[1].name == "keep");
+    CHECK((*fields)[2].name == "tail");
+    const auto nested = heap->any_view(any_word - 1, (*fields)[0].value, error);
+    REQUIRE_MESSAGE(nested, error);
+    const VjValue nested_object{VJ_VALUE_HEAP_HANDLE, heap->arena_id(), nested->words[0]};
+    const auto number = heap->dynamic_object_field(nested_object, "number", error);
+    REQUIRE_MESSAGE(number, error);
+    CHECK_FALSE(heap->dynamic_object_field(nested_object, "list", error));
+    const auto original_box = heap->any_view(any_word - 1, *override_value, error);
+    REQUIRE_MESSAGE(original_box, error);
+    const VjValue original{VJ_VALUE_HEAP_HANDLE, heap->arena_id(), original_box->words[0]};
+    const auto original_nested = heap->dynamic_object_field(original, "nested", error);
+    REQUIRE_MESSAGE(original_nested, error);
+    const auto original_nested_box = heap->any_view(any_word - 1, *original_nested, error);
+    REQUIRE_MESSAGE(original_nested_box, error);
+    const VjValue original_nested_object{VJ_VALUE_HEAP_HANDLE, heap->arena_id(), original_nested_box->words[0]};
+    const auto replacement = heap->dynamic_object_field(original, "tail", error);
+    REQUIRE_MESSAGE(replacement, error);
+    REQUIRE_MESSAGE(heap->set_dynamic_object_field(original_nested_object, "number", *replacement, error), error);
+    const auto retained = heap->any_view(any_word - 1, *number, error);
+    REQUIRE_MESSAGE(retained, error);
+    CHECK(std::bit_cast<std::int64_t>(retained->words[0]) == 7);
+    const auto same = ComponentJson::parse_dynamic_snapshot(heap, any_word,
+        "{\"tail\":1,\"keep\":1.0,\"nested\":{\"number\":7}}", error);
+    REQUIRE_MESSAGE(same, error);
+    bool equal = false;
+    REQUIRE_MESSAGE(ComponentJson::equal_dynamic(heap, any_word, *merged, *same, equal, error), error);
+    CHECK(equal);
+    REQUIRE_MESSAGE(ComponentJson::equal_dynamic(heap, any_word, *merged, *override_value, equal, error), error);
+    CHECK_FALSE(equal);
+    const auto cycle_left = heap->make_dynamic_object(*shapes->graph().identity(1), error);
+    const auto cycle_right = heap->make_dynamic_object(*shapes->graph().identity(1), error);
+    REQUIRE_MESSAGE(cycle_left, error); REQUIRE_MESSAGE(cycle_right, error);
+    const std::array<std::uint64_t, 1> left_words{cycle_left->payload}, right_words{cycle_right->payload};
+    const auto left_box = heap->make_any(any_word, *shapes->graph().identity(1), left_words, error);
+    const auto right_box = heap->make_any(any_word, *shapes->graph().identity(1), right_words, error);
+    REQUIRE_MESSAGE(left_box, error); REQUIRE_MESSAGE(right_box, error);
+    REQUIRE_MESSAGE(heap->set_dynamic_object_field(*cycle_left, "self", *left_box, error), error);
+    REQUIRE_MESSAGE(heap->set_dynamic_object_field(*cycle_right, "self", *right_box, error), error);
+    REQUIRE_MESSAGE(ComponentJson::equal_dynamic(heap, any_word, *left_box, *right_box, equal, error), error);
+    CHECK(equal);
+    REQUIRE_MESSAGE(heap->set_dynamic_object_field(*cycle_right, "extra", *replacement, error), error);
+    REQUIRE_MESSAGE(ComponentJson::equal_dynamic(heap, any_word, *left_box, *right_box, equal, error), error);
+    CHECK_FALSE(equal);
+}
+
 TEST_CASE("Component JSON validates types and preserves encoded values") {
     std::string error;
     auto value = node(IR_TYPE_STRUCT, {5, 4, 1, 3, 2, 8, 7});
@@ -56,7 +170,7 @@ TEST_CASE("Component JSON validates types and preserves encoded values") {
     auto graph = CheckedTypeGraph::admit_owned({value, node(IR_TYPE_VOID), node(IR_TYPE_I1),
         node(IR_TYPE_I64), node(IR_TYPE_F64), node(IR_TYPE_STRING), field,
         node(IR_TYPE_ARRAY, {0}), node(IR_TYPE_ARRAY, {6}), node(IR_TYPE_ARRAY, {5}),
-        dynamic_error, node(IR_TYPE_ANY)}, {0}, error); REQUIRE_UNARY(graph);
+        dynamic_error, node(IR_TYPE_ANY), node(IR_TYPE_DYNAMIC_OBJECT)}, {0, 12}, error); REQUIRE_UNARY(graph);
     const auto value_word = *graph->identity(0), field_word = *graph->identity(6);
     const auto json_field_array_word = *graph->identity(8), dynamic_error_word = *graph->identity(10);
     const auto any_word = *graph->identity(11), string_word = *graph->identity(5);
@@ -77,6 +191,30 @@ TEST_CASE("Component JSON validates types and preserves encoded values") {
     auto token = RegisteredComponentFrame::create(roots, frame, error); REQUIRE_UNARY(token);
     auto codec = ComponentJson::bind(heap, refs, value_word, field_word, error); REQUIRE_UNARY(codec);
     auto dynamic_codec = ComponentJson::bind_dynamic(heap, refs, value_word, field_word, error); REQUIRE_UNARY(dynamic_codec);
+    const auto object_word = *shapes->graph().identity(12);
+    const auto object = heap->make_dynamic_object(object_word, error); REQUIRE_UNARY(object);
+    const auto object_text = heap->make_string(string_word, "value", error); REQUIRE_UNARY(object_text);
+    const std::uint64_t object_text_words[]{object_text->payload};
+    const auto object_field = heap->make_any(any_word, string_word, object_text_words, error); REQUIRE_UNARY(object_field);
+    REQUIRE_UNARY(heap->set_dynamic_object_field(*object, "key", *object_field, error));
+    std::string object_output;
+    const std::uint64_t object_words[]{object->payload};
+    REQUIRE_UNARY(dynamic_codec->stringify_dynamic(object_word - 1, object_words, object_output, error));
+    CHECK(object_output == R"({"key":"value"})");
+    std::vector<std::uint64_t> object_copy;
+    bool clone_supported = false;
+    REQUIRE_UNARY(ComponentJson::clone_dynamic(heap, object_word - 1, object_words, object_copy, clone_supported, error));
+    REQUIRE_UNARY(clone_supported);
+    const VjValue copied_object{VJ_VALUE_HEAP_HANDLE, heap->arena_id(), object_copy[0]};
+    REQUIRE_UNARY(heap->remove_dynamic_object_field(copied_object, "key", error));
+    REQUIRE_UNARY(heap->dynamic_object_field(*object, "key", error));
+    const auto self = heap->make_any(any_word, object_word, object_words, error); REQUIRE_UNARY(self);
+    REQUIRE_UNARY(heap->set_dynamic_object_field(*object, "self", *self, error));
+    bool cyclic = false;
+    CHECK_FALSE(dynamic_codec->stringify_dynamic(object_word - 1, object_words, object_output, error, &cyclic));
+    CHECK(cyclic);
+    REQUIRE_UNARY(ComponentJson::clone_dynamic(heap, object_word - 1, object_words, object_copy, clone_supported, error));
+    CHECK_FALSE(clone_supported);
     REQUIRE_UNARY(!ComponentJson::bind(heap, refs, 0, field_word, error));
     REQUIRE_UNARY(!ComponentJson::bind(heap, refs, value_word, value_word, error));
     const auto message = heap->make_string(string_word, "typed error stack: primary", error); REQUIRE_UNARY(message);

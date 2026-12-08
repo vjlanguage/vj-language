@@ -1,0 +1,11 @@
+import json from "std/json";
+
+func main() -> int {
+    let value = json.parseValue("[true,1,1.5,\"x\",null]");
+    assert(json.arrayLength(value) == 5, "parsed array has its elements");
+    assert(json.arrayPushValue(value, 2), "parsed array is mutable");
+    assert(json.stringifyValue(value) == "[true,1,1.5,\"x\",null,2]", "parsed array retains its values");
+    let nested = json.parseValue("[[1],{\"k\":2}]");
+    assert(json.stringifyValue(nested) == "[[1],{\"k\":2}]", "parsed array preserves nested values");
+    return 0;
+}

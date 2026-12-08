@@ -21,6 +21,7 @@
 #include "vj/integer_runtime.hpp"
 #include "vj/any_runtime.hpp"
 #include "vj/interface_runtime.hpp"
+#include "vj/object_runtime.hpp"
 #include "vj/component_string_contract.hpp"
 #include "vj/language_runtime.hpp"
 #include <bit>
@@ -1850,7 +1851,7 @@ private:
                 layouts_ && layouts_->contains(type))
             return VJ_CPP_SCALAR_NULLABLE_HANDLE;
         if (auto primitive = scalar(type)) return primitive;
-        if (!resolved->nullable && (inner->kind == TypeKind::TYPE_BYTES || inner->kind == TypeKind::TYPE_ANY ||
+        if (!resolved->nullable && (inner->kind == TypeKind::TYPE_BYTES || inner->kind == TypeKind::TYPE_ANY || inner->kind == TypeKind::TYPE_UNKNOWN ||
             inner->kind == TypeKind::TYPE_OBJECT || inner->kind == TypeKind::TYPE_UNION ||
             inner->kind == TypeKind::TYPE_INTERFACE))
             return VJ_CPP_SCALAR_HANDLE;
@@ -2292,6 +2293,10 @@ private:
         auto found = type_identities_->find(type);
         if (found == type_identities_->end())
             found = type_identities_->find(resolve_type(type));
+        if (found == type_identities_->end() && type && resolve_type(type)->kind == TypeKind::TYPE_UNKNOWN)
+            found = std::find_if(type_identities_->begin(), type_identities_->end(), [](const auto& candidate) {
+                return candidate.first && candidate.first->kind == TypeKind::TYPE_ANY;
+            });
         if (found == type_identities_->end()) {
             auto match = type_identities_->end();
             bool ambiguous = false;
@@ -2648,13 +2653,34 @@ private:
         const auto* receiver_type = target_structure ? operand_type(target, 0, target_structure)
             : expression_type(receiver);
         const auto owner = source_type(receiver_type);
+        const bool dynamic_object = owner && (owner->type->kind == TypeKind::TYPE_OBJECT ||
+            owner->type->kind == TypeKind::TYPE_UNKNOWN);
         if (!owner || owner->nullable || !same_checked_type(place->type, receiver_type) ||
-            !layouts_ || !layouts_->contains(receiver_type)) {
+            (!dynamic_object && (!layouts_ || !layouts_->contains(receiver_type)))) {
             fail("direct CFG Place projection lacks a checked aggregate layout"); return std::nullopt;
         }
         std::optional<uint32_t> index;
         const Type* selected = nullptr;
-        if (member) {
+        if (dynamic_object) {
+            selected = expression_type(target);
+            if (member) {
+                const std::string_view name = target_structure ? std::string_view(target_structure->member_name)
+                    : std::string_view(target->as.member.member, target->as.member.member_length);
+                if (!literals_) { fail("direct CFG object Place lacks its literal owner"); return std::nullopt; }
+                const auto id = literals_->append(name, error_);
+                if (!id) return std::nullopt;
+                VjCppScalarCfgInstruction key{};
+                key.opcode = VJ_CPP_OPCODE_STRING_CONSTANT; key.result_type = VJ_CPP_SCALAR_STRING;
+                key.immediate = static_cast<int64_t>(*id); index = emit(key);
+            } else {
+                const auto key = target_structure ? typed_operand(target, 1) : target->as.index.index;
+                if (!key || (scalar(expression_type(key)) != VJ_CPP_SCALAR_STRING &&
+                    scalar(expression_type(key)) != VJ_CPP_SCALAR_INT)) {
+                    fail("direct CFG object Place requires a string or integer key"); return std::nullopt;
+                }
+                index = expression(key, depth + 1);
+            }
+        } else if (member) {
             if (owner->type->kind != TypeKind::TYPE_STRUCT || owner->type->as.structure.enum_declaration) {
                 fail("direct CFG Place field requires a checked record"); return std::nullopt;
             }
@@ -2685,8 +2711,8 @@ private:
         if (!index || !selected || !same_checked_type(selected, expression_type(target))) {
             fail("direct CFG Place projection has a mismatched checked type"); return std::nullopt;
         }
-        place->projections.push_back({layouts_->at(receiver_type), *index,
-            member ? record_runtime_module : array_runtime_module, selected});
+        place->projections.push_back({dynamic_object ? 0u : layouts_->at(receiver_type), *index,
+            dynamic_object ? object_runtime_module : member ? record_runtime_module : array_runtime_module, selected});
         place->type = selected;
         return place;
     }
@@ -2705,7 +2731,23 @@ private:
             const auto& projection = place.projections[index];
             const auto type = value_type(projection.type); if (!type) return std::nullopt;
             const uint32_t arguments[]{values.back(), projection.index};
-            const auto child = publish_checked_root(aggregate_call(projection.module == record_runtime_module
+            std::optional<uint32_t> child;
+            if (projection.module == object_runtime_module) {
+                const auto* parent_type = index ? place.projections[index - 1].type : place.root_type;
+                child = publish_checked_root(aggregate_call(static_cast<uint32_t>(value_scalars_[projection.index] == VJ_CPP_SCALAR_INT
+                    ? ObjectOperation::Index : ObjectOperation::Read), 0,
+                    VJ_CPP_SCALAR_HANDLE, arguments, object_runtime_module), parent_type);
+                const auto selected = source_type(projection.type);
+                if (!child || !selected) return std::nullopt;
+                if (selected->type->kind != TypeKind::TYPE_ANY && selected->type->kind != TypeKind::TYPE_OBJECT &&
+                    selected->type->kind != TypeKind::TYPE_UNKNOWN) {
+                    const auto identity = type_identities_->find(resolve_type(projection.type));
+                    if (identity == type_identities_->end()) { fail("object Place lacks its field identity"); return std::nullopt; }
+                    const uint32_t dynamic[]{*child};
+                    child = publish_checked_root(aggregate_call(static_cast<uint32_t>(AnyOperation::Unbox), identity->second,
+                        *type, dynamic, any_runtime_module), projection.type);
+                }
+            } else child = publish_checked_root(aggregate_call(projection.module == record_runtime_module
                     ? static_cast<uint32_t>(RecordOperation::Read) : static_cast<uint32_t>(ArrayOperation::Read),
                 projection.layout, *type, arguments, projection.module), projection.type);
             if (!child) return std::nullopt;
@@ -2719,11 +2761,28 @@ private:
         }
         for (size_t index = place.projections.size(); index > 0; --index) {
             const auto& projection = place.projections[index - 1];
+            const auto* parent_type = index == 1 ? place.root_type : place.projections[index - 2].type;
+            if (projection.module == object_runtime_module) {
+                const auto selected = source_type(projection.type);
+                if (!selected) return false;
+                if (selected->type->kind != TypeKind::TYPE_ANY && selected->type->kind != TypeKind::TYPE_OBJECT &&
+                    selected->type->kind != TypeKind::TYPE_UNKNOWN) {
+                    const auto identity = type_identities_->find(resolve_type(projection.type));
+                    if (identity == type_identities_->end()) { fail("object Place lacks its field identity"); return false; }
+                    const uint32_t input[]{value};
+                    const auto boxed = publish_checked_root(aggregate_call(static_cast<uint32_t>(AnyOperation::Box),
+                        identity->second, VJ_CPP_SCALAR_HANDLE, input, any_runtime_module), parent_type);
+                    if (!boxed) return false;
+                    value = *boxed;
+                }
+            }
             const uint32_t arguments[]{parents[index - 1], projection.index, value};
-            const auto updated = publish_checked_root(aggregate_call(projection.module == record_runtime_module
+            const auto updated = publish_checked_root(aggregate_call(projection.module == object_runtime_module
+                    ? static_cast<uint32_t>(value_scalars_[projection.index] == VJ_CPP_SCALAR_INT
+                        ? ObjectOperation::IndexWrite : ObjectOperation::Write) : projection.module == record_runtime_module
                     ? static_cast<uint32_t>(RecordOperation::Write) : static_cast<uint32_t>(ArrayOperation::Write),
                 projection.layout, VJ_CPP_SCALAR_HANDLE, arguments, projection.module),
-                index == 1 ? place.root_type : place.projections[index - 2].type);
+                parent_type);
             if (!updated) return false;
             value = *updated;
         }
@@ -2923,7 +2982,12 @@ private:
             const uint32_t arguments[]{value};
             std::optional<uint32_t> converted;
             if (record.kind == ASTCheckedConversionKind::Contextual &&
-                target->type->kind == TypeKind::TYPE_ANY && source->type->kind != TypeKind::TYPE_ANY) {
+                (target->type->kind == TypeKind::TYPE_ANY || target->type->kind == TypeKind::TYPE_UNKNOWN) &&
+                (source->type->kind == TypeKind::TYPE_ANY || source->type->kind == TypeKind::TYPE_UNKNOWN ||
+                 source->type->kind == TypeKind::TYPE_OBJECT)) {
+                converted = value;
+            } else if (record.kind == ASTCheckedConversionKind::Contextual &&
+                (target->type->kind == TypeKind::TYPE_ANY || target->type->kind == TypeKind::TYPE_UNKNOWN)) {
                 if (!type_identities_) return fail("direct CFG Any boxing lacks checked types");
                 const auto identity = type_identities_->find(resolve_type(record.source_type));
                 if (identity == type_identities_->end()) return fail("direct CFG Any boxing lacks a dynamic type identity");
@@ -3178,6 +3242,11 @@ private:
         if (resolved_root && resolved_root->nullable && resolved_root->type &&
             value_type(resolved_root->type) == produced_scalar) root_type = resolved_root->type;
         auto found = type_identities_->find(root_type);
+        if (found == type_identities_->end() && root_type && root_type->kind == TypeKind::TYPE_UNKNOWN) {
+            found = std::find_if(type_identities_->begin(), type_identities_->end(), [](const auto& candidate) {
+                return candidate.first && candidate.first->kind == TypeKind::TYPE_ANY;
+            });
+        }
         if (found == type_identities_->end() && root_type) {
             // A checked expression can retain a structurally identical type
             // object from a contextual or imported semantic owner. Admission
@@ -3267,17 +3336,60 @@ private:
         const auto source_offset = sealed_structure ? sealed_structure->source_offset : expression_offset(node);
         VjCppScalarCfgInstruction instruction{};
         instruction.result_type = *type;
+        const auto read_object = [&](uint32_t object, uint32_t key, const Type* owner,
+                                     ObjectOperation operation = ObjectOperation::Read) -> std::optional<uint32_t> {
+            const uint32_t arguments[]{object, key};
+            const auto dynamic = publish_checked_root(aggregate_call(static_cast<uint32_t>(operation), 0,
+                VJ_CPP_SCALAR_HANDLE, arguments, object_runtime_module), owner);
+            if (!dynamic) return std::nullopt;
+            const auto resolved = source_type(current_input_type);
+            if (!resolved) return fail("direct CFG object field type is unresolved");
+            if (resolved->type->kind == TypeKind::TYPE_ANY || resolved->type->kind == TypeKind::TYPE_OBJECT ||
+                resolved->type->kind == TypeKind::TYPE_UNKNOWN) return dynamic;
+            const auto identity = type_identities_->find(resolve_type(current_input_type));
+            if (identity == type_identities_->end()) return fail("direct CFG object field lacks its checked type");
+            const uint32_t input[]{*dynamic};
+            return publish_checked_root(aggregate_call(static_cast<uint32_t>(AnyOperation::Unbox), identity->second,
+                *type, input, any_runtime_module), current_input_type);
+        };
         using enum ASTExprType;
         using enum vj::lexer::TokenType;
         switch (sealed_structure ? sealed_structure->kind : expression_kind(node)) {
             case EXPR_CAST: {
                 const auto source = operand_type(node, 0, sealed_structure);
                 const auto resolved = source_type(source);
+                if (same_checked_type(source, current_input_type))
+                    return lower_operand(node, 0, depth + 1);
+                if (resolved && !resolved->nullable && resolved->type->kind == TypeKind::TYPE_ARRAY &&
+                    current_input_type->kind == TypeKind::TYPE_ARRAY && type_identities_) {
+                    const auto source_identity = type_identities_->find(resolve_type(source));
+                    const auto target_identity = type_identities_->find(resolve_type(current_input_type));
+                    const auto dynamic_type = std::find_if(type_identities_->begin(), type_identities_->end(),
+                        [](const auto& candidate) { return candidate.first && candidate.first->kind == TypeKind::TYPE_ANY; });
+                    if (source_identity == type_identities_->end() || target_identity == type_identities_->end() ||
+                        dynamic_type == type_identities_->end())
+                        return fail("direct CFG array cast lacks its checked type identities");
+                    const auto value = lower_operand(node, 0, depth + 1);
+                    if (!value) return std::nullopt;
+                    const uint32_t input[]{*value};
+                    const auto boxed = publish_checked_root(aggregate_call(static_cast<uint32_t>(AnyOperation::Box),
+                        source_identity->second, VJ_CPP_SCALAR_HANDLE, input, any_runtime_module), dynamic_type->first);
+                    if (!boxed) return std::nullopt;
+                    const uint32_t dynamic[]{*boxed};
+                    return publish_checked_root(aggregate_call(static_cast<uint32_t>(AnyOperation::Unbox),
+                        target_identity->second, *type, dynamic, any_runtime_module), current_input_type);
+                }
                 if (!resolved || resolved->nullable ||
-                    resolved->type->kind != TypeKind::TYPE_ANY)
+                    (resolved->type->kind != TypeKind::TYPE_ANY && resolved->type->kind != TypeKind::TYPE_UNKNOWN &&
+                     resolved->type->kind != TypeKind::TYPE_OBJECT))
                     return fail("direct CFG cast source representation is not implemented");
                 const auto input = lower_operand(node, 0, depth + 1);
                 if (!input || !type_identities_) return std::nullopt;
+                if (current_input_type->kind == TypeKind::TYPE_OBJECT) {
+                    const uint32_t arguments[]{*input};
+                    return publish_checked_root(aggregate_call(static_cast<uint32_t>(ObjectOperation::Narrow),
+                        0, VJ_CPP_SCALAR_HANDLE, arguments, object_runtime_module), current_input_type);
+                }
                 const auto identity = type_identities_->find(resolve_type(current_input_type));
                 if (identity == type_identities_->end()) return fail("direct CFG Any cast lacks a target identity");
                 const uint32_t arguments[]{*input};
@@ -3287,6 +3399,54 @@ private:
             case EXPR_NULL:
                 return aggregate_call(static_cast<uint32_t>(OptionalOperation::None), 0,
                     VJ_CPP_SCALAR_NULLABLE_HANDLE, {}, optional_runtime_module);
+            case EXPR_OBJECT: {
+                const auto* structure = sealed_structure ? sealed_structure : typed_structure(node);
+                const auto* literal = typed_body_ ? nullptr : &node->as.object_lit;
+                const auto count = structure ? structure->operand_expression_indices.size() : literal->field_count;
+                if (*type != VJ_CPP_SCALAR_HANDLE || !literals_ || !type_identities_ ||
+                    (structure && (structure->field_names.size() != count || structure->field_is_spread.size() != count)))
+                    return fail("direct CFG object lacks its checked fields");
+                auto object = publish_checked_root(aggregate_call(static_cast<uint32_t>(ObjectOperation::Construct), 0,
+                    VJ_CPP_SCALAR_HANDLE, {}, object_runtime_module), current_input_type);
+                if (!object) return std::nullopt;
+                for (std::size_t index = 0; index < count; ++index) {
+                    const auto* field_type = operand_type(node, index, sealed_structure);
+                    const auto field = lower_operand(node, index, depth + 1);
+                    if (!field || !field_type) return std::nullopt;
+                    auto boxed = field;
+                    const auto resolved = source_type(field_type);
+                    if (!resolved) return fail("direct CFG object field has an unresolved type");
+                    if (resolved->type->kind != TypeKind::TYPE_ANY && resolved->type->kind != TypeKind::TYPE_OBJECT) {
+                        const auto identity = type_identities_->find(resolve_type(field_type));
+                        if (identity == type_identities_->end()) return fail("direct CFG object field lacks its checked identity");
+                        const uint32_t args[]{*field};
+                        boxed = publish_checked_root(aggregate_call(static_cast<uint32_t>(AnyOperation::Box), identity->second,
+                            VJ_CPP_SCALAR_HANDLE, args, any_runtime_module), current_input_type);
+                        if (!boxed) return std::nullopt;
+                    }
+                    const bool spread = structure ? structure->field_is_spread[index] : literal->fields[index].is_spread;
+                    if (spread) {
+                        const uint32_t args[]{*object, *boxed};
+                        object = publish_checked_root(aggregate_call(static_cast<uint32_t>(ObjectOperation::Spread), 0,
+                            VJ_CPP_SCALAR_HANDLE, args, object_runtime_module), current_input_type);
+                    } else {
+                        const std::string_view name = structure ? std::string_view(structure->field_names[index])
+                            : std::string_view(literal->fields[index].name, literal->fields[index].name_length);
+                        const auto literal_id = literals_->append(name, error_);
+                        if (!literal_id) return std::nullopt;
+                        VjCppScalarCfgInstruction key{};
+                        key.opcode = VJ_CPP_OPCODE_STRING_CONSTANT; key.result_type = VJ_CPP_SCALAR_STRING;
+                        key.immediate = static_cast<int64_t>(*literal_id);
+                        const auto key_value = emit(key);
+                        if (!key_value) return std::nullopt;
+                        const uint32_t args[]{*object, *key_value, *boxed};
+                        object = publish_checked_root(aggregate_call(static_cast<uint32_t>(ObjectOperation::Write), 0,
+                            VJ_CPP_SCALAR_HANDLE, args, object_runtime_module), current_input_type);
+                    }
+                    if (!object) return std::nullopt;
+                }
+                return object;
+            }
             case EXPR_ARRAY:
             case EXPR_TUPLE: {
                 if (*type != VJ_CPP_SCALAR_HANDLE || current_input_type->kind != TypeKind::TYPE_ARRAY)
@@ -3368,6 +3528,20 @@ private:
                 if (typed_body_ && (!array_operand || !index_operand))
                     return fail("direct CFG array index lacks its sealed operand topology");
                 const auto* owner = operand_type(node, 0, sealed_structure);
+                if (owner && (owner->kind == TypeKind::TYPE_OBJECT || owner->kind == TypeKind::TYPE_UNKNOWN) &&
+                    scalar(operand_type(node, 1, sealed_structure)) == VJ_CPP_SCALAR_INT) {
+                    const auto object = lower_operand(node, 0, depth + 1);
+                    const auto index = lower_operand(node, 1, depth + 1);
+                    if (!object || !index) return std::nullopt;
+                    return read_object(*object, *index, owner, ObjectOperation::Index);
+                }
+                if (owner && (owner->kind == TypeKind::TYPE_OBJECT || owner->kind == TypeKind::TYPE_UNKNOWN) &&
+                    scalar(operand_type(node, 1, sealed_structure)) == VJ_CPP_SCALAR_STRING) {
+                    const auto object = lower_operand(node, 0, depth + 1);
+                    const auto key = lower_operand(node, 1, depth + 1);
+                    if (!object || !key) return std::nullopt;
+                    return read_object(*object, *key, owner);
+                }
                 if (!owner || owner->kind != TypeKind::TYPE_ARRAY || !layouts_ || !layouts_->contains(owner) ||
                     scalar(operand_type(node, 1, sealed_structure)) != VJ_CPP_SCALAR_INT ||
                     !same_checked_type(current_input_type, owner->as.array.element_type))
@@ -3462,6 +3636,17 @@ private:
                         VJ_CPP_SCALAR_INT, arguments, array_runtime_module);
                 }
                 const auto* owner = operand_type(node, 0, sealed_structure);
+                if (owner && (owner->kind == TypeKind::TYPE_OBJECT || owner->kind == TypeKind::TYPE_UNKNOWN) && !member_name.empty() && literals_) {
+                    const auto object = lower_operand(node, 0, depth + 1);
+                    const auto id = literals_->append(member_name, error_);
+                    if (!object || !id) return std::nullopt;
+                    VjCppScalarCfgInstruction key{};
+                    key.opcode = VJ_CPP_OPCODE_STRING_CONSTANT; key.result_type = VJ_CPP_SCALAR_STRING;
+                    key.immediate = static_cast<int64_t>(*id);
+                    const auto key_value = emit(key);
+                    if (!key_value) return std::nullopt;
+                    return read_object(*object, *key_value, owner);
+                }
                 if (!owner || owner->kind != TypeKind::TYPE_STRUCT || owner->as.structure.enum_declaration ||
                     !layouts_ || !layouts_->contains(owner) || member_name.empty())
                     return fail("direct CFG member requires a bound checked record");
@@ -4211,11 +4396,37 @@ private:
                         !target_signature->as.function.param_types)))
                     return fail("direct CFG call lacks a supported checked target and signature");
                 if (builtin_len) {
-                    const auto resolved_argument = source_type(call_operand_type(0));
+                    const auto operand_index = typed_operand_index(node, has_sealed_callee ? 1 : 0);
+                    const auto* operand_structure = operand_index ? typed_structure(*operand_index) : nullptr;
+                    const auto* argument_type = call_operand_type(0);
+                    const CheckedConversionRecord* boxing = nullptr;
+                    if (operand_structure && !operand_structure->conversions.empty()) {
+                        const auto& last = operand_structure->conversions.back();
+                        const auto target = source_type(last.target_type);
+                        if (last.kind == ASTCheckedConversionKind::Contextual && target &&
+                            target->type->kind == TypeKind::TYPE_ANY) {
+                            boxing = &last;
+                            argument_type = last.source_type;
+                        }
+                    }
+                    const auto resolved_argument = source_type(argument_type);
                     if (!resolved_argument || !resolved_argument->type)
                         return fail("direct CFG len builtin lacks its checked operand type");
-                    const auto length_argument = lower_normalized_argument(0, depth + 1);
+                    auto length_argument = lower_normalized_argument(0, depth + 1);
                     if (!length_argument) return std::nullopt;
+                    if (boxing && (resolved_argument->type->kind == TypeKind::TYPE_ARRAY ||
+                                   resolved_argument->type->kind == TypeKind::TYPE_STRING)) {
+                        if (!type_identities_) return fail("direct CFG len lacks checked types");
+                        const auto identity = type_identities_->find(resolve_type(argument_type));
+                        const auto scalar_type = value_type(argument_type);
+                        if (identity == type_identities_->end() || !scalar_type)
+                            return fail("direct CFG len lacks its operand type identity");
+                        const std::array<std::uint32_t, 1> arguments{*length_argument};
+                        length_argument = publish_checked_root(aggregate_call(
+                            static_cast<std::uint32_t>(AnyOperation::Unbox), identity->second,
+                            *scalar_type, arguments, any_runtime_module), argument_type);
+                        if (!length_argument) return std::nullopt;
+                    }
                     if (resolved_argument->type->kind == TypeKind::TYPE_ARRAY) {
                         if (!layouts_ || !layouts_->contains(resolved_argument->type))
                             return fail("direct CFG len array operand lacks its checked layout");
@@ -4239,7 +4450,9 @@ private:
                         tables_.call_arguments.push_back({*length_argument});
                         return emit(length);
                     }
-                    return fail("direct CFG len builtin supports only checked strings and arrays");
+                    return fail(std::string("direct CFG len builtin supports only checked strings and arrays in ") +
+                        (typed_body_ && typed_body_->owner && typed_body_->owner->name
+                            ? typed_body_->owner->name : "<unknown>"));
                 }
                 const auto host_identity = static_cast<VJCompilerHostIdentity>(
                     target ? target->compiler_host_identity : 0);
@@ -4404,7 +4617,7 @@ private:
                         assignment_structure->storage_conversions, nullptr)
                     : convert_checked_value(*input, operand_type(node, 1, sealed_structure),
                         assignment->checked_storage_conversion, nullptr);
-                if (!stored) return fail("direct CFG assignment conversion did not produce a stored value");
+                if (!stored) return std::nullopt;
                 if (place->projections.empty()) {
                     const auto copied = copy_local_value(place->type, *stored);
                     if (!copied || !commit_place(*place, {}, *copied))
@@ -4608,6 +4821,18 @@ private:
                     const auto* right_checked = operand_type(node, 1, sealed_structure);
                     const auto lhs = source_type(left_checked);
                     const auto rhs = source_type(right_checked);
+                    if (lhs && rhs && !lhs->nullable && !rhs->nullable &&
+                        lhs->type->kind == TypeKind::TYPE_OBJECT && rhs->type->kind == TypeKind::TYPE_OBJECT) {
+                        const auto left = lower_left(depth + 1);
+                        const auto right = lower_right(depth + 1);
+                        if (!left || !right) return std::nullopt;
+                        const uint32_t arguments[]{*left, *right};
+                        const auto equal = aggregate_call(static_cast<uint32_t>(ObjectOperation::Equal), 0,
+                            VJ_CPP_SCALAR_BOOL, arguments, object_runtime_module);
+                        if (!equal || binary_operation == ASTTokenKind::EQUAL) return equal;
+                        instruction.opcode = VJ_CPP_OPCODE_NOT_BOOL; instruction.left = *equal;
+                        return emit(instruction);
+                    }
                     if (lhs && rhs && lhs->type->kind == rhs->type->kind && (lhs->nullable || rhs->nullable)) {
                         const auto kind = lhs->type->kind;
                         if (kind == TypeKind::TYPE_STRING || kind == TypeKind::TYPE_INT || kind == TypeKind::TYPE_BOOL) {

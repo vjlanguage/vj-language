@@ -759,16 +759,13 @@ TEST_CASE("native_pipeline_runs_json_any_runtime_flow") {
     build_path(exe_path, sizeof(exe_path), temp_dir, "json_any_runtime.out");
 
     const char* source =
-        "import std.json as json\n"
-        "import io from \"std.io\"\n"
-        "\n"
+        "import json from \"intrinsic.json\";\n"
         "func main() -> int {\n"
-        "    let obj = json.object()\n"
-        "    let ok = json.objectSet(obj, \"name\", \"vj\")\n"
-        "    if !ok {\n"
+        "    let obj = json.createJsonObject()\n"
+        "    if !json.setJsonObject(obj, \"name\", \"vj\") {\n"
         "        return 2\n"
         "    }\n"
-        "    if !json.objectSet(obj, \"user age\", 3.5) {\n"
+        "    if !json.setJsonObject(obj, \"user age\", 3.5) {\n"
         "        return 6\n"
         "    }\n"
         "    if json.objectGetIntPairDefault(obj, \"user\", \"age\", 7) != 3 {\n"
@@ -777,19 +774,42 @@ TEST_CASE("native_pipeline_runs_json_any_runtime_flow") {
         "    if json.objectGetIntPairDefault(obj, \"missing\", \"age\", 7) != 7 {\n"
         "        return 8\n"
         "    }\n"
-        "    let narrowed = json.asObject(obj)\n"
-        "    if !json.objectSet(narrowed, \"age\", 3) {\n"
+        "    let narrowed = json.asObjectValue(obj)\n"
+        "    if !json.setJsonObject(narrowed, \"age\", 3) {\n"
         "        return 4\n"
         "    }\n"
-        "    let empty = json.asObject(17)\n"
+        "    let primitive: any = 17\n"
+        "    let empty = json.asObjectValue(primitive)\n"
         "    if json.objectKeyCount(empty) != 0 {\n"
         "        return 5\n"
         "    }\n"
-        "    let text = json.stringifyValue(obj)\n"
-        "    if json.arraySet(\"[1]\", 2, \"3\") != \"[1,null,3]\" {\n"
+        "    let text = json.stringifyJson(obj)\n"
+        "    if text != \"{\\\"name\\\":\\\"vj\\\",\\\"user age\\\":3.5,\\\"age\\\":3}\" {\n"
         "        return 3\n"
         "    }\n"
-        "    io.write(text)\n"
+        "    if json.arraySetJsonText(\"[1]\", 2, \"3\") != \"[1,null,3]\" {\n"
+        "        return 9\n"
+        "    }\n"
+        "    if json.arrayGetJsonText(\"[1,2]\", 1) != \"2\" {\n"
+        "        return 12\n"
+        "    }\n"
+        "    if json.arrayGetJsonText(\"[1,2]\", 5) != \"\" {\n"
+        "        return 13\n"
+        "    }\n"
+        "    if json.arrayGetJsonText(\"[1,2]\", -1) != \"\" {\n"
+        "        return 14\n"
+        "    }\n"
+        "    if !json.hasJsonPath(\"{\\\"a\\\":[null]}\", \"a[0]\") || json.hasJsonPath(\"{\\\"a\\\":[null]}\", \"a[1]\") {\n"
+        "        return 15\n"
+        "    }\n"
+        "    let stringValue: any = \"abc\"\n"
+        "    if json.dynamicLength(stringValue) != 3 {\n"
+        "        return 10\n"
+        "    }\n"
+        "    let arrayValue: any = [\"a\", \"b\"]\n"
+        "    if json.dynamicLength(arrayValue) != 2 {\n"
+        "        return 11\n"
+        "    }\n"
         "    return 0\n"
         "}\n";
 
@@ -801,8 +821,7 @@ TEST_CASE("native_pipeline_runs_json_any_runtime_flow") {
     size_t output_len = 0;
     char* output = read_command_output(command, &output_len);
     REQUIRE((output != nullptr));
-    REQUIRE((output_len) == (std::strlen("{\"name\":\"vj\",\"age\":3}")));
-    REQUIRE((std::memcmp(output, "{\"name\":\"vj\",\"age\":3}", output_len) == 0));
+    REQUIRE((output_len) == (0));
 
     free(output);
     cleanup_path(exe_path);
@@ -862,6 +881,7 @@ TEST_CASE("native_pipeline_runs_json_node_type_runtime_flow") {
 
     const char* source =
         "import std.json as json\n"
+        "import io from \"std.io\";\n"
         "\n"
         "func main() -> int {\n"
         "    let obj = json.object()\n"
@@ -873,9 +893,9 @@ TEST_CASE("native_pipeline_runs_json_node_type_runtime_flow") {
         "    if !json.arrayPushValue(arr, 1) {\n"
         "        return 3\n"
         "    }\n"
-        "    print(json.nodeType(obj) + \":\")\n"
-        "    print(json.nodeType(arr) + \":\")\n"
-        "    print(json.nodeType(\"x\"))\n"
+        "    io.write(json.nodeType(obj) + \":\")\n"
+        "    io.write(json.nodeType(arr) + \":\")\n"
+        "    io.write(json.nodeType(\"x\"))\n"
         "    return 0\n"
         "}\n";
 

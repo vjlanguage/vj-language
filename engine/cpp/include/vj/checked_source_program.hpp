@@ -208,12 +208,24 @@ public:
             Type initializer_signature{};
             Type integer{};
             Type boolean{};
+            Type dynamic_any{};
+            Type dynamic_array{};
+            Type dynamic_null{};
+            Type dynamic_float{};
+            Type dynamic_string{};
             GeneratedTypes() {
                 initializer_completion.kind = TypeKind::TYPE_VOID;
                 initializer_signature.kind = TypeKind::TYPE_FUNCTION;
                 initializer_signature.as.function.return_type = &initializer_completion;
                 integer.kind = TypeKind::TYPE_INT;
                 boolean.kind = TypeKind::TYPE_BOOL;
+                dynamic_any.kind = TypeKind::TYPE_ANY;
+                dynamic_array.kind = TypeKind::TYPE_ARRAY;
+                dynamic_array.as.array.element_type = &dynamic_any;
+                dynamic_array.as.array.size = -1;
+                dynamic_null.kind = TypeKind::TYPE_NULL;
+                dynamic_float.kind = TypeKind::TYPE_FLOAT;
+                dynamic_string.kind = TypeKind::TYPE_STRING;
             }
             GeneratedTypes(const GeneratedTypes&) = delete;
             GeneratedTypes& operator=(const GeneratedTypes&) = delete;
@@ -2905,11 +2917,21 @@ private:
         std::vector<CheckedExpressionCfg::LambdaIdentities> function_lambdas(instances->functions.size());
         CheckedExpressionCfg::LambdaIdentities global_lambdas;
         std::unordered_map<uint32_t, const Type*> host_signatures;
+        bool needs_dynamic_object = false;
         const auto consume_discovery = [&](const CheckedBodyDiscovery& discovery,
                                             CheckedInstanceTypeView& types,
                                             CheckedExpressionCfg::LambdaIdentities& lambdas,
                                             std::size_t owner, bool global, std::shared_ptr<const CheckedTypedBody> body_owner) {
             signatures.insert(signatures.end(), discovery.roots.begin(), discovery.roots.end());
+            if (body_owner && !needs_dynamic_object) {
+                needs_dynamic_object = std::any_of(body_owner->expression_structures.begin(),
+                    body_owner->expression_structures.end(), [](const auto& expression) {
+                        const auto* type = expression.checked_type
+                            ? type_resolve(const_cast<Type*>(expression.checked_type)) : nullptr;
+                        return expression.kind == ASTExprType::EXPR_OBJECT ||
+                            (type && type->kind == TypeKind::TYPE_OBJECT);
+                    });
+            }
             for (const auto& [identity, signature] : discovery.host_signatures) {
                 const auto [found, inserted] = host_signatures.emplace(identity, signature);
                 if (!inserted && !type_equal(found->second, signature)) {
@@ -2962,6 +2984,28 @@ private:
         // source declarations/expressions do not mention these builtin types.
         signatures.push_back(&lowering_context->generated_types.integer);
         signatures.push_back(&lowering_context->generated_types.boolean);
+        if (needs_dynamic_object) {
+            signatures.push_back(&lowering_context->generated_types.dynamic_any);
+            signatures.push_back(&lowering_context->generated_types.dynamic_array);
+            signatures.push_back(&lowering_context->generated_types.dynamic_null);
+            signatures.push_back(&lowering_context->generated_types.dynamic_float);
+            signatures.push_back(&lowering_context->generated_types.dynamic_string);
+        }
+        for (const auto identity : {VJCompilerHostIdentity::JsonLegacyParseValue,
+                                    VJCompilerHostIdentity::JsonObjectGetValue,
+                                    VJCompilerHostIdentity::JsonArrayGetValue,
+                                    VJCompilerHostIdentity::JsonGetValuePath,
+                                    VJCompilerHostIdentity::JsonArrayCreate}) {
+            if (!host_signatures.contains(static_cast<std::uint32_t>(identity))) continue;
+            signatures.push_back(&lowering_context->generated_types.dynamic_array);
+            signatures.push_back(&lowering_context->generated_types.dynamic_null);
+            signatures.push_back(&lowering_context->generated_types.dynamic_float);
+            signatures.push_back(&lowering_context->generated_types.dynamic_string);
+            for (const auto& nominal : nominals)
+                if (nominal.identity == VJCompilerHostType::JsonObject)
+                    signatures.push_back(nominal.type);
+            break;
+        }
         timing.finish("cpp.lowering.body-type-discovery");
         std::unordered_map<const Type*, uint32_t> type_ids;
         std::vector<SourceNominalOrigin> origins;
@@ -2981,6 +3025,7 @@ private:
         }
         if (sources && !authenticate_source_nominals(*sources, *types, origins, error))
             return std::nullopt;
+        if (needs_dynamic_object && !types->ensure_dynamic_object(error)) return std::nullopt;
         result.owned_.checked_types_ = std::move(*types);
         timing.finish("cpp.lowering.type-capture");
         for (const auto& [identity, signature] : host_signatures) {

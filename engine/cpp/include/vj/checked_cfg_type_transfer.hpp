@@ -12,6 +12,7 @@
 #include "vj/integer_runtime.hpp"
 #include "vj/any_runtime.hpp"
 #include "vj/interface_runtime.hpp"
+#include "vj/object_runtime.hpp"
 #include "vj/startup_trace_event.h"
 #include <algorithm>
 #include <chrono>
@@ -710,6 +711,29 @@ struct CheckedTypeTransferResult {
                     // closure relocation.
                     break;
                 case Opcode::CallHost: {
+                    if (op.host_module_index == object_runtime_module) {
+                        const auto any = optional_roots[6];
+                        const auto operation = static_cast<ObjectOperation>(op.host_function_ordinal);
+                        if (!any || any == ambiguous ||
+                            (operation != ObjectOperation::Equal && !bind(value(f, op.result), any))) {
+                            error = "checked object helper lacks its canonical Any type";
+                            return std::nullopt;
+                        }
+                        if (operation == ObjectOperation::Equal) primitive(value(f, op.result), PrimitiveKind::Boolean);
+                        if (!op.call_arguments.empty() && !bind(value(f, op.call_arguments[0]), any))
+                            return std::nullopt;
+                        if (operation == ObjectOperation::Read || operation == ObjectOperation::Write)
+                            primitive(value(f, op.call_arguments[1]), PrimitiveKind::String);
+                        if (operation == ObjectOperation::Index || operation == ObjectOperation::IndexWrite)
+                            primitive(value(f, op.call_arguments[1]), PrimitiveKind::Integer);
+                        if ((operation == ObjectOperation::Write || operation == ObjectOperation::IndexWrite) &&
+                            !bind(value(f, op.call_arguments[2]), any))
+                            return std::nullopt;
+                        if ((operation == ObjectOperation::Spread || operation == ObjectOperation::Equal) &&
+                            !bind(value(f, op.call_arguments[1]), any))
+                            return std::nullopt;
+                        break;
+                    }
                     if (op.host_module_index == any_runtime_module) {
                         if (op.host_function_ordinal == static_cast<uint32_t>(AnyOperation::Box)) {
                             if (!bind(value(f, op.call_arguments[0]), op.host_result_type_index)) return std::nullopt;

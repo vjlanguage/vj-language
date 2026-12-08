@@ -132,6 +132,9 @@ public:
             const auto index = static_cast<std::uint32_t>(value.payload) - 1;
             if (heap_marked[index]) continue;
             heap_marked[index] = true;
+            for (const auto& field : entry->dynamic_fields) pending.push_back(field.value);
+            if (const auto* object = std::get_if<ComponentHeap::DynamicObject>(&entry->data))
+                for (const auto& field : object->fields) pending.push_back(field.value);
             if (const auto* boxed = std::get_if<ComponentHeap::BoxedAny>(&entry->data)) {
                 if (!walk_component_value(*heap.shapes_, boxed->dynamic_shape, boxed->words,
                     {}, true, heap.scratch_, [&](std::uint32_t child, IRTypeKind kind, std::uint64_t payload) {

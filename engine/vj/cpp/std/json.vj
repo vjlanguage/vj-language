@@ -4,13 +4,16 @@
 
 import arrays from "std.array";
 import string from "std.string";
-import { createJsonObject, setJsonObject, stringifyJson } from "intrinsic.json";
+import intrinsicJson from "intrinsic.json";
 
 /// Parse a JSON string, returning the normalized representation
 /// Returns empty string if invalid JSON
 /// Example: json.parse('{"name":"VJ"}') -> '{"name":"VJ"}'
 export func parse(json: string) -> string {
-    return _json_parse(json)
+    if !intrinsicJson.isValidJson(json) {
+        return "";
+    }
+    return intrinsicJson.stringifyJsonValue(intrinsicJson.parseJsonValue(json));
 }
 
 /// Stringify a JSON/VJ value to compact form (no whitespace).
@@ -18,7 +21,7 @@ export func parse(json: string) -> string {
 /// Example: json.stringify({ x: 1, y: 2 }) -> '{"x":1,"y":2}'
 export func stringify(obj: any) -> string {
     if isStringValue(obj) {
-        return _json_stringify(text(obj))
+        return parse(text(obj))
     }
     return stringifyValue(obj)
 }
@@ -32,7 +35,7 @@ export func pretty(json: string) -> string {
 /// Validate if a string is valid JSON
 /// Example: json.isValid('{"a":1}') -> true
 export func isValid(json: string) -> bool {
-    return _json_is_valid(json)
+    return intrinsicJson.isValidJson(json)
 }
 
 export struct StringField {
@@ -58,7 +61,16 @@ export func getInt(obj: string, path: string) -> int {
 /// Returns the modified JSON string
 /// Example: json.set('{"a":1}', "b", "2") -> '{"a":1,"b":2}'
 export func set(obj: string, key: string, value: string) -> string {
-    return _json_set(obj, key, value)
+    mut root = intrinsicJson.asObjectValue(null);
+    if intrinsicJson.isValidJson(obj) {
+        root = intrinsicJson.asObjectValue(intrinsicJson.parseJsonValue(obj));
+    }
+    if intrinsicJson.isValidJson(value) {
+        intrinsicJson.setJsonObject(root, key, intrinsicJson.parseJsonValue(value));
+    } else {
+        intrinsicJson.setJsonObject(root, key, value);
+    }
+    return intrinsicJson.stringifyJson(root);
 }
 
 /// Check if a key/path exists in a JSON object
@@ -70,7 +82,14 @@ export func has(obj: string, key: string) -> bool {
 /// Get all keys of a JSON object as a JSON array string
 /// Example: json.keys('{"a":1,"b":2}') -> '["a","b"]'
 export func keys(obj: string) -> string {
-    return _json_keys(obj)
+    if !intrinsicJson.isValidJson(obj) {
+        return "[]";
+    }
+    let value = intrinsicJson.parseJsonValue(obj);
+    if nodeType(value) != "object" {
+        return "[]";
+    }
+    return stringifyValue(objectKeys(value));
 }
 
 /// Get all values of a JSON object as a JSON array string
@@ -83,32 +102,60 @@ export func values(obj: string) -> string {
 /// Returns the modified JSON string
 /// Example: json.remove('{"a":1,"b":2}', "a") -> '{"b":2}'
 export func remove(obj: string, key: string) -> string {
-    return _json_remove(obj, key)
+    if !intrinsicJson.isValidJson(obj) {
+        return "{}";
+    }
+    let value = intrinsicJson.parseJsonValue(obj);
+    if nodeType(value) != "object" {
+        return "{}";
+    }
+    let root = intrinsicJson.asObjectValue(value);
+    objectRemove(root, key);
+    return stringifyValue(root);
 }
 
 /// Get the number of items in a JSON array or object
 /// Example: json.length('[1,2,3]') -> 3
 export func length(json: string) -> int {
-    return _json_length(json)
+    if !intrinsicJson.isValidJson(json) {
+        return 0;
+    }
+    let value = intrinsicJson.parseJsonValue(json);
+    let kind = nodeType(value);
+    if kind != "array" && kind != "object" {
+        return 0;
+    }
+    return intrinsicJson.dynamicLength(value);
 }
 
 /// Get the type of a JSON value
 /// Returns: "object", "array", "string", "number", "boolean", "null", or "invalid"
 /// Example: json.typeOf('{"a":1}') -> "object"
 export func typeOf(json: string) -> string {
-    return _json_type(json)
+    if !intrinsicJson.isValidJson(json) {
+        return "invalid";
+    }
+    return nodeType(intrinsicJson.parseJsonValue(json));
 }
 
 /// Merge two JSON objects (second overrides first for duplicate keys)
 /// Example: json.merge('{"a":1}', '{"b":2}') -> '{"a":1,"b":2}'
 export func merge(a: string, b: string) -> string {
-    return _json_merge(a, b)
+    if !intrinsicJson.isValidJson(a) || !intrinsicJson.isValidJson(b) {
+        return "{}";
+    }
+    let left = intrinsicJson.parseJsonValue(a);
+    let right = intrinsicJson.parseJsonValue(b);
+    if nodeType(left) != "object" || nodeType(right) != "object" {
+        return "{}";
+    }
+    return stringifyValue(mergeValue(left, right));
 }
 
 /// Get an item from a JSON array by index
 /// Example: json.arrayGet('[10,20,30]', 1) -> "20"
 export func arrayGet(arr: string, index: int) -> string {
-    return _json_array_get(arr, index)
+    return intrinsicJson.arrayGetJsonText(arr, index)
 }
 
 /// Returns true when a serialized JSON string array contains the given text
@@ -132,14 +179,18 @@ export func stringJsonArrayContains(arr: string, value: string) -> bool {
 /// Returns the modified JSON array string
 /// Example: json.arrayPush('[1,2]', "3") -> '[1,2,3]'
 export func arrayPush(arr: string, value: string) -> string {
-    return _json_array_push(arr, value)
+    mut index = 0;
+    if typeOf(arr) == "array" {
+        index = length(arr);
+    }
+    return intrinsicJson.arraySetJsonText(arr, index, value)
 }
 
 /// Set a value at a JSON array index.
 /// Replaces existing entries, appends at length, and fills gaps with null.
 /// Example: json.arraySet('[1,2]', 4, "9") -> '[1,2,null,null,9]'
 export func arraySet(arr: string, index: int, value: string) -> string {
-    return _json_array_set(arr, index, value)
+    return intrinsicJson.arraySetJsonText(arr, index, value)
 }
 
 /// Parse a JSON string into native VJ values.
@@ -205,7 +256,7 @@ export func stringJsonObjectHasEntries(raw_json: string) -> bool {
 /// Returns true when a serialized JSON array text has at least one element
 /// after normalization.
 export func stringJsonArrayHasEntries(raw_json: string) -> bool {
-    return len(parseArray(raw_json)) > 0;
+    return arrayLength(parseArray(raw_json)) > 0;
 }
 
 /// Parse a JSON string into a native value when valid; otherwise keep the
@@ -248,7 +299,7 @@ export func normalizeJsonText(raw_json: string) -> string {
 /// Narrow any value to an open `object`.
 /// Non-object values become a new empty object.
 export func asObject(value: any) -> object {
-    return _json_as_object(value)
+    return intrinsicJson.asObjectValue(value)
 }
 
 /// Narrow a dynamic array-shaped value to a VJ `[any]` handle.
@@ -284,11 +335,11 @@ func emptyAnyArray() -> [any] {
 /// Invalid JSON, null, and non-object roots return a new empty object.
 export func parseObject(raw_json: string) -> object {
     if isEmptyJsonInput(raw_json) {
-        return _json_object_new_value();
+        return intrinsicJson.asObjectValue(null);
     }
     let parsed = parseValue(raw_json);
     if nodeType(parsed) != "object" {
-        return _json_object_new_value();
+        return intrinsicJson.asObjectValue(null);
     }
     return asObject(parsed);
 }
@@ -301,18 +352,18 @@ export func parseObject(raw_json: string) -> object {
 export func normalizeObject(value: any) -> object {
     let kind = valueType(value);
     if isNullValue(value) {
-        return _json_object_new_value();
+        return intrinsicJson.asObjectValue(null);
     }
     if kind == "json" {
         if nodeType(value) == "object" {
             return asObject(clone(value));
         }
-        return _json_object_new_value();
+        return intrinsicJson.asObjectValue(null);
     }
     if kind == "string" {
         return parseObject(text(value));
     }
-    return _json_object_new_value();
+    return intrinsicJson.asObjectValue(null);
 }
 
 /// Parse a JSON string into a native/VJ array root.
@@ -338,7 +389,7 @@ export func parseObjectArray(raw_json: string) -> [object] {
 /// Unsupported callable values and aggregates containing callables return null;
 /// clone never serializes or reconstructs a closure.
 export func clone(value: any) -> any {
-    return _json_clone_value(value)
+    return intrinsicJson.cloneValue(value);
 }
 
 /// Deep-clone a value and return an open `object` (no call-site `as object`).
@@ -347,7 +398,7 @@ export func clone(value: any) -> any {
 export func cloneObject(value: any) -> object {
     let cloned = clone(value);
     if nodeType(cloned) != "object" {
-        return _json_object_new_value();
+        return intrinsicJson.asObjectValue(null);
     }
     return asObject(cloned);
 }
@@ -363,7 +414,7 @@ export func mergeValue(base: any, override_value: any) -> any {
 export func mergeObject(base: any, override_value: any) -> object {
     let merged = mergeValue(normalizeObject(base), normalizeObject(override_value));
     if nodeType(merged) != "object" {
-        return _json_object_new_value();
+        return intrinsicJson.asObjectValue(null);
     }
     return asObject(merged);
 }
@@ -371,7 +422,7 @@ export func mergeObject(base: any, override_value: any) -> object {
 /// Stringify native VJ values into JSON.
 /// Supports null/bool/number/string, arrays, and native JSON handles.
 export func stringifyValue(value: any) -> string {
-    return stringifyJson(value)
+    return intrinsicJson.stringifyJson(value)
 }
 
 /// Convert a native/JSON value into display text.
@@ -401,7 +452,7 @@ export func canonicalText(value: any) -> string {
 
 /// Create an empty native JSON object handle.
 export func object() -> any {
-    return createJsonObject()
+    return intrinsicJson.createJsonObject()
 }
 
 /// Create an empty native JSON array handle.
@@ -479,7 +530,7 @@ export func isJsonArray(value: any) -> bool {
 
 /// Set an object field on a native JSON object handle.
 export func objectSet(obj: any, key: string, value: any) -> bool {
-    return setJsonObject(obj, key, value)
+    return intrinsicJson.setJsonObject(obj, key, value)
 }
 
 /// Get an object field from a native JSON object handle.
@@ -490,7 +541,7 @@ export func objectGet(obj: any, key: string) -> any {
 /// Get a string field from a native JSON object handle.
 /// Missing fields and non-string values return the empty string.
 export func objectGetString(obj: any, key: string) -> string {
-    return _json_object_get_string(obj, key)
+    return objectGetStringDefault(obj, key, "")
 }
 
 /// Get a string field from a native JSON object handle with a caller-provided
@@ -538,7 +589,7 @@ export func objectGetIntDefault(obj: any, key: string, default_value: int) -> in
 /// Missing fields and non-number values return default_value.
 export func objectGetIntPairDefault(obj: any, first: string, second: string,
                                     defaultValue: int) -> int {
-    return _json_object_get_int_pair_default(obj, first, second, defaultValue);
+    return intrinsicJson.objectGetIntPairDefault(obj, first, second, defaultValue);
 }
 
 func parseDigitsToInt(raw: string) -> int {
@@ -657,7 +708,7 @@ export func readObjectDefault(value: any, key: string, default_value: any) -> an
 /// Missing fields and non-object roots return the empty string.
 /// String fields stay unquoted; other JSON-compatible fields stringify.
 export func readObjectText(value: any, key: string) -> string {
-    return _json_object_get_text(value, key);
+    return readObjectTextDefault(value, key, "");
 }
 
 /// Read an object field as text using ASCII case-insensitive key matching.
@@ -684,7 +735,7 @@ export func objectGetObject(obj: any, key: string) -> object {
 /// Non-object roots, missing fields, and non-object values return a new empty object.
 export func readObjectObject(value: any, key: string) -> object {
     if nodeType(value) != "object" {
-        return _json_object_new_value();
+        return intrinsicJson.asObjectValue(null);
     }
     return objectGetObject(value, key);
 }
@@ -750,7 +801,7 @@ export func objectKeys(obj: any) -> [string] {
 
 /// Count object keys from a native JSON object handle.
 export func objectKeyCount(obj: any) -> int {
-    return _json_object_key_count(obj);
+    return intrinsicJson.objectKeyCount(obj);
 }
 
 /// Read all object fields as a typed `[StringField]` view.
@@ -762,7 +813,7 @@ export func objectStringFields(value: any) -> [StringField] {
         return empty;
     }
 
-    mut keys = objectKeys(value);
+    mut keys: [string] = objectKeys(value);
     mut fields: [StringField] = [];
     mut i = 0;
     while i < len(keys) {
@@ -973,7 +1024,7 @@ export func arrayGetObjectDefault(arr: any, index: int, default_value: object) -
 /// Read an array item from a native JSON array handle.
 /// Missing entries and non-array values return an empty VJ array.
 export func arrayGetArray(arr: any, index: int) -> [any] {
-    return _json_array_get_array(arr, index)
+    return arrayGetArrayDefault(arr, index, []);
 }
 
 /// Read an array item from a native JSON array handle with a caller-provided
@@ -994,7 +1045,10 @@ export func arrayGetArrayDefault(arr: any, index: int, default_value: [any]) -> 
 
 /// Return the element count of a native JSON array handle or VJ array.
 export func arrayLength(arr: any) -> int {
-    return _json_array_length_value(arr)
+    if nodeType(arr) != "array" {
+        return 0;
+    }
+    return intrinsicJson.dynamicLength(arr);
 }
 
 /// Set an item on a native JSON array handle.

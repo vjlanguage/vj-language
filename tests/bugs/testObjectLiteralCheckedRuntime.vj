@@ -1,0 +1,46 @@
+import std.json as json
+
+func main() -> int {
+    let mut value = { name: "vj", count: 2, nested: { count: 3 } }
+    assert((value.name as string) == "vj", "object field retains its string")
+    assert((value["count"] as int) == 2, "object index retains its integer")
+    value.name = "updated"
+    assert((value.name as string) == "updated", "object field assignment updates the value")
+    value.nested.count = 4
+    assert(value.nested.count == 4, "nested object assignment updates the value")
+    value["count"] = 5
+    assert((value["count"] as int) == 5, "object index assignment updates the value")
+    let merged = { ...value, count: 9 }
+    assert((merged["count"] as int) == 9, "spread preserves later field overrides")
+    assert((merged["name"] as string) == "updated", "spread retains source fields")
+    value.nested.count = 6
+    assert(json.stringifyValue(merged) == "{\"name\":\"updated\",\"count\":9,\"nested\":{\"count\":4}}",
+        "spread snapshots nested values")
+    let parsed = json.parseValue("{\"fromJson\":3}")
+    let mut parsedObject = parsed as object
+    assert((parsedObject["fromJson"] as int) == 3, "parsed object supports dynamic index access")
+    parsedObject["fromJson"] = 4
+    assert((parsedObject["fromJson"] as int) == 4, "parsed object supports dynamic index assignment")
+    let parsedSpread = { ...parsed, own: true }
+    assert(json.stringifyValue(parsedSpread) == "{\"fromJson\":4,\"own\":true}",
+        "spread accepts parsed JSON objects")
+    let mut arrayObject = json.parseValue("{\"items\":[1,2]}") as object
+    assert((arrayObject.items[1] as int) == 2, "dynamic object array supports integer indexing")
+    assert(json.isNullValue(arrayObject.items[9]), "missing dynamic array elements return null")
+    arrayObject.items[1] = 8
+    assert((arrayObject.items[1] as int) == 8, "dynamic object array supports index assignment")
+    let parsedItems = arrayObject["items"] as [any]
+    assert((parsedItems[1] as int) == 8, "parsed object retains array elements")
+    let typedItems = arrayObject["items"] as [int]
+    assert(typedItems[1] == 8, "parsed array narrows to its checked element type")
+    let directItems = parsedItems as [int]
+    assert(directItems[0] == 1, "dynamic array narrows directly to a typed array")
+    let nullableItems = json.parseValue("[1,null]") as [int?]
+    assert(nullableItems[0] == 1 && nullableItems[1] == null, "dynamic array narrows nullable elements")
+    assert({ n: 1 } == { n: 1 }, "object equality compares field values")
+    assert({ a: 1, b: 2 } == { b: 2, a: 1 }, "object equality ignores field order")
+    assert({ items: [1, 2] } != { items: [1, 3] }, "object inequality compares nested arrays")
+    assert(json.stringifyValue({ missing: null }) == "{\"missing\":null}",
+        "object literal preserves null fields")
+    return 0
+}

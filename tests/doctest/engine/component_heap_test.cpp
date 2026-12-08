@@ -1,4 +1,5 @@
 #include "vj/component_heap.hpp"
+#include "vj/component_dynamic_cast.hpp"
 #include "vj/value_construction.hpp"
 #include <array>
 #include "doctest/doctest.h"
@@ -20,6 +21,154 @@ struct Capability final : NativeResource {
 struct Collision final : NativeResource {
     std::uint32_t kind() const noexcept override { return static_cast<std::uint32_t>(VJCompilerHostType::DbDatabase); }
 };
+struct JsonCapability final : NativeResource {
+    std::uint32_t kind() const noexcept override { return static_cast<std::uint32_t>(VJCompilerHostType::JsonObject); }
+};
+
+TEST_CASE("dynamic array casts validate and convert elements") {
+    std::string error;
+    auto graph = CheckedTypeGraph::admit_owned({node(IR_TYPE_ANY), node(IR_TYPE_I64), node(IR_TYPE_NULL),
+        node(IR_TYPE_NULLABLE, {1}), node(IR_TYPE_ARRAY, {0}), node(IR_TYPE_ARRAY, {1}),
+        node(IR_TYPE_ARRAY, {3}), node(IR_TYPE_ARRAY, {4}), node(IR_TYPE_ARRAY, {5})},
+        {0, 1, 2, 3, 4, 5, 6, 7, 8}, error);
+    REQUIRE_MESSAGE(graph, error);
+    auto layouts = CheckedValueLayouts::build(std::move(*graph), 64, error);
+    REQUIRE_MESSAGE(layouts, error);
+    auto shapes = std::make_shared<const CheckedValueLayouts>(std::move(*layouts));
+    const auto word = [&](std::uint32_t id) { return *shapes->graph().identity(id); };
+    ComponentHeap heap(shapes, 32, 128);
+    const std::uint64_t one_words[]{1};
+    const auto one = heap.make_any(word(0), word(1), one_words, error);
+    const auto null = heap.make_any(word(0), word(2), {}, error);
+    REQUIRE_MESSAGE(one, error); REQUIRE_MESSAGE(null, error);
+    auto make_array = [&](std::vector<std::uint64_t> values) {
+        const auto count = values.size();
+        return heap.make_array_owned(word(4), count, std::move(values), error);
+    };
+    const auto array = make_array({one->payload, null->payload});
+    REQUIRE_MESSAGE(array, error);
+    const std::uint64_t input[]{array->payload};
+    std::vector<std::uint64_t> output;
+    CHECK_FALSE(cast_dynamic_value(heap, 4, input, 5, output, error));
+    error.clear();
+    REQUIRE_MESSAGE(cast_dynamic_value(heap, 4, input, 6, output, error), error);
+    const auto result = heap.array_view(6, {VJ_VALUE_HEAP_HANDLE, heap.arena_id(), output[0]}, error);
+    REQUIRE_MESSAGE(result, error);
+    const auto first = result->get(0), second = result->get(1);
+    REQUIRE(first); REQUIRE(second);
+    const auto optional = component_optional_layout(*shapes, 3, error);
+    REQUIRE_MESSAGE(optional, error);
+    CHECK((*first)[0] == optional->present);
+    CHECK((*first)[optional->payload_offset] == 1);
+    CHECK((*second)[0] == optional->absent);
+    const auto inner = make_array({one->payload, one->payload});
+    REQUIRE_MESSAGE(inner, error);
+    const auto outer = heap.make_array_owned(word(7), 1, std::vector<std::uint64_t>{inner->payload}, error);
+    REQUIRE_MESSAGE(outer, error);
+    const std::uint64_t nested_input[]{outer->payload};
+    REQUIRE_MESSAGE(cast_dynamic_value(heap, 7, nested_input, 8, output, error), error);
+    const auto nested = heap.array_view(8, {VJ_VALUE_HEAP_HANDLE, heap.arena_id(), output[0]}, error);
+    REQUIRE_MESSAGE(nested, error);
+    const auto nested_element = nested->get(0);
+    REQUIRE(nested_element);
+    const auto integers = heap.array_view(5, {VJ_VALUE_HEAP_HANDLE, heap.arena_id(), (*nested_element)[0]}, error);
+    REQUIRE_MESSAGE(integers, error);
+    CHECK(integers->size() == 2);
+    CHECK((*integers->get(1))[0] == 1);
+}
+
+TEST_CASE("dynamic object fields preserve values and participate in collection") {
+    std::string error;
+    auto graph = CheckedTypeGraph::admit_owned({node(IR_TYPE_ANY), node(IR_TYPE_STRING)}, {0, 1}, error);
+    REQUIRE_MESSAGE(graph, error);
+    const auto object_shape = graph->ensure_dynamic_object(error);
+    REQUIRE_MESSAGE(object_shape, error);
+    CHECK(*object_shape == 2);
+    CHECK(graph->ensure_dynamic_object(error) == object_shape);
+    const auto encoded = CheckedTypeGraphCodec::encode(*graph, {}, error);
+    REQUIRE_MESSAGE(encoded, error);
+    auto decoded = CheckedTypeGraphCodec::decode(*encoded, {}, error);
+    REQUIRE_MESSAGE(decoded, error);
+    CHECK(decoded->nodes()[2].kind == IR_TYPE_DYNAMIC_OBJECT);
+    auto layout = CheckedValueLayouts::build(std::move(*graph), 64, error);
+    REQUIRE_MESSAGE(layout, error);
+    auto shapes = std::make_shared<const CheckedValueLayouts>(std::move(*layout));
+    const auto word = [&](std::uint32_t id) { return *shapes->graph().identity(id); };
+    ComponentHeap heap(shapes, 16, 64);
+    const auto object = heap.make_dynamic_object(word(2), error);
+    const auto text = heap.make_string(word(1), "kept", error);
+    REQUIRE(object); REQUIRE(text);
+    const std::uint64_t text_words[]{text->payload};
+    const auto value = heap.make_any(word(0), word(1), text_words, error);
+    REQUIRE(value);
+    REQUIRE(heap.set_dynamic_object_field(*object, "field", *value, error));
+    REQUIRE(heap.set_dynamic_object_field(*object, "second", *value, error));
+    const auto replacement_text = heap.make_string(word(1), "updated", error);
+    REQUIRE(replacement_text);
+    const std::uint64_t replacement_words[]{replacement_text->payload};
+    const auto replacement = heap.make_any(word(0), word(1), replacement_words, error);
+    REQUIRE(replacement);
+    REQUIRE(heap.set_dynamic_object_field(*object, "field", *replacement, error));
+    const auto fields = heap.dynamic_object_fields(*object, error);
+    REQUIRE(fields);
+    REQUIRE(fields->size() == 2);
+    CHECK((*fields)[0].name == "field");
+    CHECK((*fields)[1].name == "second");
+    const RootSource root{nullptr, &*object, [](const void* context, RootSink sink, void* sink_context, std::string& detail) {
+        return sink(sink_context, std::span(static_cast<const VjValue*>(context), 1), detail);
+    }};
+    REQUIRE(heap.collect(&root, error));
+    const auto field = heap.dynamic_object_field(*object, "field", error);
+    REQUIRE(field);
+    CHECK(field->payload == replacement->payload);
+    CHECK(heap.string(*text, error));
+    REQUIRE(heap.remove_dynamic_object_field(*object, "field", error));
+    REQUIRE(heap.collect(&root, error));
+    CHECK_FALSE(heap.any_view(0, *replacement, error));
+    CHECK_FALSE(heap.string(*replacement_text, error));
+    REQUIRE(heap.remove_dynamic_object_field(*object, "second", error));
+    REQUIRE(heap.collect(&root, error));
+    CHECK_FALSE(heap.any_view(0, *value, error));
+    CHECK_FALSE(heap.string(*text, error));
+}
+
+TEST_CASE("JSON dynamic fields retain and release their values") {
+    std::string error;
+    auto object = node(IR_TYPE_STRUCT, {2});
+    object.name = "JsonObject";
+    object.defining_module = "std.jsonValue";
+    object.has_declaration_offset = true;
+    auto graph = CheckedTypeGraph::admit_owned({node(IR_TYPE_ANY), node(IR_TYPE_STRING),
+        node(IR_TYPE_I64), object}, {0, 1, 3}, error);
+    REQUIRE(graph);
+    const ValueResourceShape binding[]{{3, VJCompilerHostType::JsonObject}};
+    auto layout = CheckedValueLayouts::build(std::move(*graph), 64, error, binding);
+    REQUIRE(layout);
+    auto shapes = std::make_shared<const CheckedValueLayouts>(std::move(*layout));
+    const auto word = [&](std::uint32_t id) { return *shapes->graph().identity(id); };
+    ComponentNativePolicy policy{std::make_shared<int>(0),
+        [](void*, std::uint32_t, const std::shared_ptr<NativeResource>& resource, std::string&) {
+            return static_cast<bool>(std::dynamic_pointer_cast<JsonCapability>(resource));
+        }};
+    ComponentHeap heap(shapes, 16, 64, policy);
+    const auto resource = heap.make_resource(word(3), std::make_shared<JsonCapability>(), error);
+    const auto text = heap.make_string(word(1), "kept", error);
+    REQUIRE(resource); REQUIRE(text);
+    const std::uint64_t text_words[]{text->payload};
+    const auto value = heap.make_any(word(0), word(1), text_words, error);
+    REQUIRE(value);
+    REQUIRE(heap.set_json_dynamic_field(*resource, "field", *value, error));
+    const RootSource root{nullptr, &*resource, [](const void* context, RootSink sink, void* sink_context, std::string& detail) {
+        return sink(sink_context, std::span(static_cast<const VjValue*>(context), 1), detail);
+    }};
+    REQUIRE(heap.collect(&root, error));
+    REQUIRE(heap.json_dynamic_field(*resource, "field", error));
+    CHECK(heap.string(*text, error));
+    REQUIRE(heap.remove_json_dynamic_field(*resource, "field", error));
+    REQUIRE(heap.collect(&root, error));
+    CHECK_FALSE(heap.any_view(0, *value, error));
+    CHECK_FALSE(heap.string(*text, error));
+}
 
 struct RetirementProbe final : NativeResource {
     std::shared_ptr<ComponentFrame> frame;
@@ -252,6 +401,11 @@ TEST_CASE("component heap arrays, roots, generations, and resources") {
         REQUIRE(prefixes.array_words(*first, error)->size() == 2);
         REQUIRE((*prefixes.array_element(*second, 1, error))[1] == 41);
         REQUIRE((*prefixes.array_element(*branch, 1, error))[1] == 42);
+        const auto shared = prefixes.update_shared_array(word(6), *first, 0, right, false, error);
+        REQUIRE(shared);
+        REQUIRE(shared->payload == first->payload);
+        REQUIRE((*prefixes.array_element(*first, 0, error))[1] == 42);
+        REQUIRE((*prefixes.array_element(*second, 0, error))[1] == 41);
         const auto extended_prefix = prefixes.make_array_extend(word(6), *first, *first, error);
         REQUIRE(extended_prefix);
         REQUIRE(prefixes.array_words(*extended_prefix, error)->size() == 4);

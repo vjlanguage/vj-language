@@ -8,6 +8,7 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <unordered_set>
 
 namespace vj::engine::cpp {
 namespace {
@@ -227,18 +228,275 @@ bool ComponentJson::stringify(std::span<const std::uint64_t> value, std::string&
 }
 
 bool ComponentJson::stringify_dynamic(std::uint32_t shape,
-    std::span<const std::uint64_t> value, std::string& output, std::string& error) {
+    std::span<const std::uint64_t> value, std::string& output, std::string& error, bool* cyclic,
+    bool* unsupported) {
     error.clear(); if (!enter(error)) return false; Busy guard(busy_);
     try {
         std::string pending;
-        if (!encode_dynamic(shape, value, pending, 0, error)) return false;
+        std::unordered_set<std::uint64_t> active;
+        bool cycle = false;
+        bool unsupported_value = false;
+        if (cyclic) *cyclic = false;
+        if (unsupported) *unsupported = false;
+        if (!encode_dynamic(shape, value, pending, 0, active, cycle, unsupported_value, error)) {
+            if (cyclic) *cyclic = cycle;
+            if (unsupported) *unsupported = unsupported_value;
+            return false;
+        }
         output.swap(pending); return true;
     } catch (const std::bad_alloc&) { error = "JSON serialization allocation failed"; return false; }
     catch (const std::length_error&) { error = "JSON serialization exceeds the container size limit"; return false; }
 }
 
+std::optional<VjValue> ComponentJson::parse_dynamic_snapshot(const std::shared_ptr<ComponentHeap>& heap,
+    std::uint32_t any_word, std::string_view text, std::string& error) {
+    error.clear();
+    if (!heap || !any_word) { error = "JSON snapshot lacks its heap or Any type"; return {}; }
+    const auto& graph = heap->shapes()->graph();
+    yyjson_read_err parse_error{};
+    auto document = read(text, parse_error);
+    if (!document) { error = "JSON snapshot is invalid"; return {}; }
+    const auto word_for = [&](IRTypeKind kind) -> std::optional<std::uint32_t> {
+        const auto node = std::find_if(graph.nodes().begin(), graph.nodes().end(),
+            [kind](const auto& item) { return item.kind == kind; });
+        return node == graph.nodes().end() ? std::nullopt
+            : graph.identity(static_cast<std::uint32_t>(node - graph.nodes().begin()));
+    };
+    const auto decode = [&](auto&& self, yyjson_val* item, unsigned depth) -> std::optional<VjValue> {
+        if (depth > 512) { error = "JSON snapshot exceeds its nesting limit"; return {}; }
+        std::array<std::uint64_t, 1> words{};
+        std::optional<std::uint32_t> word;
+        if (yyjson_is_obj(item)) {
+            word = word_for(IR_TYPE_DYNAMIC_OBJECT);
+            if (!word) { error = "JSON snapshot lacks its object type"; return {}; }
+            const auto object = heap->make_dynamic_object(*word, error);
+            if (!object) return {};
+            auto iterator = yyjson_obj_iter_with(item);
+            while (auto* key = yyjson_obj_iter_next(&iterator)) {
+                const auto value = self(self, yyjson_obj_iter_get_val(key), depth + 1);
+                if (!value || !heap->set_dynamic_object_field(*object,
+                        std::string_view(yyjson_get_str(key), yyjson_get_len(key)), *value, error)) return {};
+            }
+            words[0] = object->payload;
+        } else if (yyjson_is_arr(item)) {
+            const auto node = std::find_if(graph.nodes().begin(), graph.nodes().end(), [&](const auto& candidate) {
+                return candidate.kind == IR_TYPE_ARRAY && !candidate.array_fixed_length &&
+                    candidate.children.size() == 1 && graph.nodes()[candidate.children[0]].kind == IR_TYPE_ANY;
+            });
+            if (node == graph.nodes().end()) { error = "JSON snapshot lacks its array type"; return {}; }
+            word = graph.identity(static_cast<std::uint32_t>(node - graph.nodes().begin()));
+            std::vector<std::uint64_t> elements;
+            auto iterator = yyjson_arr_iter_with(item);
+            while (auto* child = yyjson_arr_iter_next(&iterator)) {
+                const auto value = self(self, child, depth + 1);
+                if (!value) return {};
+                elements.push_back(value->payload);
+            }
+            const auto count = elements.size();
+            const auto array = heap->make_array_owned(*word, count, std::move(elements), error);
+            if (!array) return {};
+            words[0] = array->payload;
+        } else {
+            const auto kind = yyjson_is_null(item) ? IR_TYPE_NULL : yyjson_is_bool(item) ? IR_TYPE_I1 :
+                yyjson_is_str(item) ? IR_TYPE_STRING : yyjson_is_int(item) &&
+                (!yyjson_is_uint(item) || yyjson_get_uint(item) <= INT64_MAX) ? IR_TYPE_I64 : IR_TYPE_F64;
+            word = word_for(kind);
+            if (!word) { error = "JSON snapshot lacks its scalar type"; return {}; }
+            if (kind == IR_TYPE_STRING) {
+                const auto value = heap->make_string(*word,
+                    std::string_view(yyjson_get_str(item), yyjson_get_len(item)), error);
+                if (!value) return {};
+                words[0] = value->payload;
+            } else if (kind == IR_TYPE_I1) words[0] = yyjson_get_bool(item);
+            else if (kind == IR_TYPE_I64) words[0] = std::bit_cast<std::uint64_t>(yyjson_get_sint(item));
+            else if (kind == IR_TYPE_F64) words[0] = std::bit_cast<std::uint64_t>(yyjson_get_num(item));
+            return heap->make_any(any_word, *word, std::span(words).first(kind == IR_TYPE_NULL ? 0 : 1), error);
+        }
+        return heap->make_any(any_word, *word, words, error);
+    };
+    auto* root = yyjson_doc_get_root(document.get());
+    if (!root) { error = "JSON snapshot has no root"; return {}; }
+    return decode(decode, root, 0);
+}
+
+std::optional<VjValue> ComponentJson::read_object_field(const std::shared_ptr<ComponentHeap>& heap,
+    std::uint32_t any_word, std::uint32_t object_word, VjValue object,
+    std::string_view key, std::string& error) {
+    const auto resource = std::dynamic_pointer_cast<ComponentJsonObjectResource>(
+        heap->resource(object, object_word, error));
+    if (!resource) { if (error.empty()) error = "JSON object field lacks its resource"; return {}; }
+    const auto dynamic = heap->json_dynamic_field(object, key, error);
+    if (!error.empty()) return {};
+    if (dynamic) return dynamic;
+    const auto field = std::find_if(resource->fields().begin(), resource->fields().end(),
+        [key](const auto& item) { return item.key == key; });
+    return parse_dynamic_snapshot(heap, any_word,
+        field == resource->fields().end() ? std::string_view("null") : std::string_view(field->encoded_value), error);
+}
+
+bool ComponentJson::write_object_field(const std::shared_ptr<ComponentHeap>& heap, std::uint32_t any_word,
+    std::uint32_t object_word, VjValue object, std::string_view key, VjValue value, std::string& error) {
+    const auto resource = std::dynamic_pointer_cast<ComponentJsonObjectResource>(
+        heap->resource(object, object_word, error));
+    if (!resource) { if (error.empty()) error = "JSON object field lacks its resource"; return false; }
+    const auto boxed = heap->any_view(any_word - 1, value, error);
+    if (!boxed) return false;
+    ComponentJson codec(heap, {});
+    codec.value_ = UINT32_MAX;
+    std::string encoded;
+    bool cyclic = false, unsupported = false;
+    if (!codec.stringify_dynamic(boxed->dynamic_type_word - 1, boxed->words, encoded, error, &cyclic, &unsupported)) {
+        if (!cyclic && !unsupported) return false;
+        error.clear();
+        if (!heap->set_json_dynamic_field(object, key, value, error)) return false;
+        return resource->set(key, "null");
+    }
+    heap->remove_json_dynamic_field(object, key, error);
+    if (!error.empty()) return false;
+    return resource->set(key, std::move(encoded));
+}
+
+std::optional<VjValue> ComponentJson::merge_object_snapshots(const std::shared_ptr<ComponentHeap>& heap,
+    std::uint32_t any_word, VjValue base, VjValue override_value, std::string& error) {
+    error.clear();
+    if (!heap || !any_word) { error = "JSON merge lacks its heap or Any type"; return {}; }
+    ComponentJson codec(heap, {});
+    codec.value_ = UINT32_MAX;
+    const auto null_value = [&]() -> std::optional<VjValue> {
+        const auto& graph = heap->shapes()->graph();
+        const auto null_node = std::find_if(graph.nodes().begin(), graph.nodes().end(),
+            [](const auto& node) { return node.kind == IR_TYPE_NULL; });
+        if (null_node == graph.nodes().end()) { error = "JSON merge lacks its null type"; return {}; }
+        error.clear();
+        return heap->make_any(any_word, *graph.identity(static_cast<std::uint32_t>(null_node - graph.nodes().begin())), {}, error);
+    };
+    std::array<std::string, 2> encoded;
+    const VjValue inputs[]{base, override_value};
+    for (std::size_t index = 0; index < 2; ++index) {
+        const auto value = heap->any_view(any_word - 1, inputs[index], error);
+        if (!value) return {};
+        bool cyclic = false, unsupported = false;
+        if (!codec.stringify_dynamic(value->dynamic_type_word - 1, value->words, encoded[index], error,
+                &cyclic, &unsupported))
+            return cyclic || unsupported ? null_value() : std::nullopt;
+    }
+    yyjson_read_err left_error{}, right_error{};
+    auto left = read(encoded[0], left_error);
+    auto right = read(encoded[1], right_error);
+    auto* left_root = left ? yyjson_doc_get_root(left.get()) : nullptr;
+    auto* right_root = right ? yyjson_doc_get_root(right.get()) : nullptr;
+    if (!left_root || !right_root || !yyjson_is_obj(left_root) || !yyjson_is_obj(right_root)) {
+        return null_value();
+    }
+    std::unique_ptr<yyjson_mut_doc, decltype(&yyjson_mut_doc_free)> merged(
+        yyjson_doc_mut_copy(left.get(), nullptr), yyjson_mut_doc_free);
+    auto* root = merged ? yyjson_mut_doc_get_root(merged.get()) : nullptr;
+    if (!root) { error = "JSON merge allocation failed"; return {}; }
+    auto iterator = yyjson_obj_iter_with(right_root);
+    while (auto* key = yyjson_obj_iter_next(&iterator)) {
+        auto* key_copy = yyjson_mut_strncpy(merged.get(), yyjson_get_str(key), yyjson_get_len(key));
+        auto* value_copy = yyjson_val_mut_copy(merged.get(), yyjson_obj_iter_get_val(key));
+        if (!key_copy || !value_copy || !yyjson_mut_obj_put(root, key_copy, value_copy)) {
+            error = "JSON merge allocation failed"; return {};
+        }
+    }
+    std::size_t length = 0;
+    std::unique_ptr<char, decltype(&std::free)> text(
+        yyjson_mut_write_opts(merged.get(), YYJSON_WRITE_NOFLAG, nullptr, &length, nullptr), std::free);
+    if (!text) { error = "JSON merge serialization failed"; return {}; }
+    return parse_dynamic_snapshot(heap, any_word, std::string_view(text.get(), length), error);
+}
+
+bool ComponentJson::equal_dynamic(const std::shared_ptr<ComponentHeap>& heap, std::uint32_t any_word,
+    VjValue left, VjValue right, bool& equal, std::string& error) {
+    error.clear(); equal = false;
+    if (!heap || !any_word) { error = "dynamic equality lacks its heap or Any type"; return false; }
+    const auto& graph = heap->shapes()->graph();
+    const auto reference = [&](std::uint64_t payload) { return VjValue{VJ_VALUE_HEAP_HANDLE, heap->arena_id(), payload}; };
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> active;
+    const auto compare = [&](auto&& self, std::uint32_t a, std::span<const std::uint64_t> av,
+                             std::uint32_t b, std::span<const std::uint64_t> bv, bool& result) -> bool {
+        const auto ak = graph.nodes()[a].kind, bk = graph.nodes()[b].kind;
+        if (ak == IR_TYPE_ANY) {
+            const auto value = heap->any_view(a, reference(av[0]), error); if (!value) return false;
+            return self(self, value->dynamic_type_word - 1, value->words, b, bv, result);
+        }
+        if (bk == IR_TYPE_ANY) {
+            const auto value = heap->any_view(b, reference(bv[0]), error); if (!value) return false;
+            return self(self, a, av, value->dynamic_type_word - 1, value->words, result);
+        }
+        if ((ak == IR_TYPE_I64 || ak == IR_TYPE_F64) && (bk == IR_TYPE_I64 || bk == IR_TYPE_F64)) {
+            if (ak == IR_TYPE_I64 && bk == IR_TYPE_I64) result = av[0] == bv[0];
+            else {
+                const auto x = ak == IR_TYPE_I64 ? static_cast<double>(std::bit_cast<std::int64_t>(av[0])) : std::bit_cast<double>(av[0]);
+                const auto y = bk == IR_TYPE_I64 ? static_cast<double>(std::bit_cast<std::int64_t>(bv[0])) : std::bit_cast<double>(bv[0]);
+                result = x == y;
+            }
+            return true;
+        }
+        if (ak != bk) { result = false; return true; }
+        if (ak == IR_TYPE_NULL || ak == IR_TYPE_VOID) { result = true; return true; }
+        if (ak == IR_TYPE_STRING) {
+            const auto x = heap->string(reference(av[0]), error), y = heap->string(reference(bv[0]), error);
+            if (!x || !y) return false; result = *x == *y; return true;
+        }
+        if (ak == IR_TYPE_BYTES) {
+            const auto x = heap->bytes(reference(av[0]), error), y = heap->bytes(reference(bv[0]), error);
+            if (!x || !y) return false; result = std::ranges::equal(*x, *y); return true;
+        }
+        if (ak == IR_TYPE_DYNAMIC_OBJECT || ak == IR_TYPE_ARRAY) {
+            if (av[0] == bv[0]) { result = true; return true; }
+            const auto pair = std::pair{av[0], bv[0]};
+            if (std::find(active.begin(), active.end(), pair) != active.end() ||
+                std::find(active.begin(), active.end(), std::pair{bv[0], av[0]}) != active.end()) {
+                result = true; return true;
+            }
+            active.push_back(pair);
+            struct Pop { std::vector<std::pair<std::uint64_t, std::uint64_t>>& values; ~Pop() { values.pop_back(); } } pop{active};
+            if (ak == IR_TYPE_DYNAMIC_OBJECT) {
+                const auto x = heap->dynamic_object_fields(reference(av[0]), error);
+                const auto y = heap->dynamic_object_fields(reference(bv[0]), error);
+                if (!x || !y) return false;
+                if (x->size() != y->size()) { result = false; return true; }
+                for (const auto& field : *x) {
+                    const auto other = std::find_if(y->begin(), y->end(), [&](const auto& item) { return item.name == field.name; });
+                    if (other == y->end()) { result = false; return true; }
+                    const std::array<std::uint64_t, 1> l{field.value.payload}, r{other->value.payload};
+                    if (!self(self, any_word - 1, l, any_word - 1, r, result)) return false;
+                    if (!result) return true;
+                }
+            } else {
+                const auto x = heap->array_view(a, reference(av[0]), error), y = heap->array_view(b, reference(bv[0]), error);
+                if (!x || !y) return false;
+                if (x->size() != y->size()) { result = false; return true; }
+                for (std::size_t index = 0; index < x->size(); ++index) {
+                    const auto l = x->get(index), r = y->get(index);
+                    if (!l || !r) { error = "dynamic equality array element is missing"; return false; }
+                    if (!self(self, graph.nodes()[a].children[0], *l, graph.nodes()[b].children[0], *r, result)) return false;
+                    if (!result) return true;
+                }
+            }
+            result = true; return true;
+        }
+        if (heap->shapes()->layouts()[a].resource_kind == static_cast<std::uint32_t>(VJCompilerHostType::JsonObject) &&
+            heap->shapes()->layouts()[b].resource_kind == static_cast<std::uint32_t>(VJCompilerHostType::JsonObject)) {
+            ComponentJson codec(heap, {}); codec.value_ = UINT32_MAX;
+            std::string x, y;
+            if (!codec.stringify_dynamic(a, av, x, error) || !codec.stringify_dynamic(b, bv, y, error)) return false;
+            yyjson_read_err xe{}, ye{};
+            auto xd = read(x, xe), yd = read(y, ye);
+            if (!xd || !yd) { error = "dynamic equality JSON decoding failed"; return false; }
+            result = yyjson_equals(yyjson_doc_get_root(xd.get()), yyjson_doc_get_root(yd.get())); return true;
+        }
+        result = graph.equivalent(a, b) && std::ranges::equal(av, bv); return true;
+    };
+    const std::array<std::uint64_t, 1> a{left.payload}, b{right.payload};
+    return compare(compare, any_word - 1, a, any_word - 1, b, equal);
+}
+
 bool ComponentJson::encode_dynamic(std::uint32_t shape, std::span<const std::uint64_t> value,
-    std::string& output, unsigned depth, std::string& error) const {
+    std::string& output, unsigned depth, std::unordered_set<std::uint64_t>& active,
+    bool& cycle, bool& unsupported, std::string& error) const {
     const auto& layouts = *heap_->shapes();
     const auto& graph = layouts.graph();
     if (depth > 512) { error = "dynamic JSON nesting exceeds the serialization depth limit"; return false; }
@@ -250,7 +508,37 @@ bool ComponentJson::encode_dynamic(std::uint32_t shape, std::span<const std::uin
     const auto reference = [&](std::uint64_t payload) {
         return VjValue{VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), payload};
     };
+    if (node.kind == IR_TYPE_DYNAMIC_OBJECT) {
+        if (!active.insert(value[0]).second) {
+            cycle = true; error = "dynamic JSON contains a cycle"; return false;
+        }
+        struct Pop { std::unordered_set<std::uint64_t>& active; std::uint64_t handle;
+            ~Pop() { active.erase(handle); } } pop{active, value[0]};
+        const auto fields = heap_->dynamic_object_fields(reference(value[0]), error);
+        if (!fields) return false;
+        const auto any = std::find_if(graph.nodes().begin(), graph.nodes().end(),
+            [](const auto& candidate) { return candidate.kind == IR_TYPE_ANY; });
+        if (any == graph.nodes().end()) { error = "dynamic object lacks its Any type"; return false; }
+        output.push_back('{');
+        bool first = true;
+        for (const auto& field : *fields) {
+            if (!first) output.push_back(',');
+            first = false;
+            if (!append_json_string(field.name, output)) { error = "dynamic object key contains invalid UTF-8"; return false; }
+            output.push_back(':');
+            const auto boxed = heap_->any_view(static_cast<std::uint32_t>(any - graph.nodes().begin()), field.value, error);
+            if (!boxed || !encode_dynamic(boxed->dynamic_type_word - 1, boxed->words, output,
+                    depth + 1, active, cycle, unsupported, error)) return false;
+        }
+        output.push_back('}');
+        return true;
+    }
     if (layout.resource_kind == static_cast<std::uint32_t>(VJCompilerHostType::JsonObject)) {
+        if (!active.insert(value[0]).second) {
+            cycle = true; error = "dynamic JSON contains a cycle"; return false;
+        }
+        struct Pop { std::unordered_set<std::uint64_t>& active; std::uint64_t handle;
+            ~Pop() { active.erase(handle); } } pop{active, value[0]};
         const auto shape_word = graph.identity(shape);
         if (!shape_word || value.size() != 1) {
             error = "dynamic JSON object resource differs from its checked shape"; return false;
@@ -274,7 +562,16 @@ bool ComponentJson::encode_dynamic(std::uint32_t shape, std::span<const std::uin
                 error = "dynamic JSON object key contains invalid UTF-8"; return false;
             }
             output.push_back(':');
-            output += field.encoded_value;
+            const auto dynamic = heap_->json_dynamic_field(reference(value[0]), field.key, error);
+            if (!error.empty()) return false;
+            if (dynamic) {
+                const auto any_node = std::find_if(graph.nodes().begin(), graph.nodes().end(),
+                    [](const auto& candidate) { return candidate.kind == IR_TYPE_ANY; });
+                if (any_node == graph.nodes().end()) { error = "dynamic JSON field lacks its Any type"; return false; }
+                const auto boxed = heap_->any_view(static_cast<std::uint32_t>(any_node - graph.nodes().begin()), *dynamic, error);
+                if (!boxed || !encode_dynamic(boxed->dynamic_type_word - 1, boxed->words, output,
+                        depth + 1, active, cycle, unsupported, error)) return false;
+            } else output += field.encoded_value;
         }
         output.push_back('}');
         return true;
@@ -313,18 +610,23 @@ bool ComponentJson::encode_dynamic(std::uint32_t shape, std::span<const std::uin
     }
     case IR_TYPE_ARRAY: {
         if (node.children.size() != 1) { error = "dynamic JSON array has no checked element shape"; return false; }
+        if (!active.insert(value[0]).second) {
+            cycle = true; error = "dynamic JSON contains a cycle"; return false;
+        }
+        struct Pop { std::unordered_set<std::uint64_t>& active; std::uint64_t handle;
+            ~Pop() { active.erase(handle); } } pop{active, value[0]};
         const auto array = heap_->array_view(shape, reference(value[0]), error); if (!array) return false;
         output.push_back('[');
         for (std::size_t index = 0; index < array->size(); ++index) {
             if (index) output.push_back(',');
             const auto element = array->get(index);
-            if (!element || !encode_dynamic(node.children[0], *element, output, depth + 1, error)) return false;
+            if (!element || !encode_dynamic(node.children[0], *element, output, depth + 1, active, cycle, unsupported, error)) return false;
         }
         output.push_back(']'); return true;
     }
     case IR_TYPE_ANY: {
         const auto boxed = heap_->any_view(shape, reference(value[0]), error); if (!boxed) return false;
-        return encode_dynamic(boxed->dynamic_type_word - 1, boxed->words, output, depth + 1, error);
+        return encode_dynamic(boxed->dynamic_type_word - 1, boxed->words, output, depth + 1, active, cycle, unsupported, error);
     }
     case IR_TYPE_STRUCT: {
         if (node.is_variant) {
@@ -344,7 +646,7 @@ bool ComponentJson::encode_dynamic(std::uint32_t shape, std::span<const std::uin
                 }
                 const auto payload = value.subspan(offset, child_words);
                 if (name != "Object")
-                    return encode_dynamic(child, payload, output, depth + 1, error);
+                    return encode_dynamic(child, payload, output, depth + 1, active, cycle, unsupported, error);
                 const auto fields = heap_->array_view(child, reference(payload[0]), error);
                 if (!fields) return false;
                 const auto& field_node = graph.nodes()[field_];
@@ -372,7 +674,7 @@ bool ComponentJson::encode_dynamic(std::uint32_t shape, std::span<const std::uin
                     const auto value_shape = field_node.children[value_index];
                     const auto value_words = layouts.layouts()[value_shape].words;
                     if (!encode_dynamic(value_shape, field->subspan(value_offset_, value_words),
-                        output, depth + 1, error)) return false;
+                        output, depth + 1, active, cycle, unsupported, error)) return false;
                 }
                 output.push_back('}'); return true;
             }
@@ -388,7 +690,7 @@ bool ComponentJson::encode_dynamic(std::uint32_t shape, std::span<const std::uin
                     error = "dynamic JSON variant payload is outside its checked layout"; return false;
                 }
                 output += ",\"payload\":";
-                if (!encode_dynamic(child, value.subspan(offset, child_words), output, depth + 1, error)) return false;
+                if (!encode_dynamic(child, value.subspan(offset, child_words), output, depth + 1, active, cycle, unsupported, error)) return false;
             }
             output.push_back('}'); return true;
         }
@@ -407,7 +709,7 @@ bool ComponentJson::encode_dynamic(std::uint32_t shape, std::span<const std::uin
             const auto offset = layout.child_offsets[index];
             const auto child_words = layouts.layouts()[child].words;
             if (offset > value.size() || child_words > value.size() - offset ||
-                !encode_dynamic(child, value.subspan(offset, child_words), output, depth + 1, error)) return false;
+                !encode_dynamic(child, value.subspan(offset, child_words), output, depth + 1, active, cycle, unsupported, error)) return false;
             first = false;
         }
         output.push_back('}'); return true;
@@ -425,9 +727,10 @@ bool ComponentJson::encode_dynamic(std::uint32_t shape, std::span<const std::uin
         if (offset > value.size() || child_words > value.size() - offset) {
             error = "dynamic JSON union payload is outside its checked layout"; return false;
         }
-        return encode_dynamic(child, value.subspan(offset, child_words), output, depth + 1, error);
+        return encode_dynamic(child, value.subspan(offset, child_words), output, depth + 1, active, cycle, unsupported, error);
     }
     default:
+        unsupported = true;
         error = "dynamic JSON does not support this checked VJ value";
         return false;
     }
@@ -485,6 +788,130 @@ bool ComponentJson::encode(std::span<const std::uint64_t> value, std::string& ou
         }
     }
     output.push_back(kind == 5 ? ']' : '}'); return true;
+}
+
+bool ComponentJson::clone_dynamic(const std::shared_ptr<ComponentHeap>& heap,
+    std::uint32_t shape, std::span<const std::uint64_t> value,
+    std::vector<std::uint64_t>& output, bool& supported, std::string& error) {
+    error.clear();
+    if (!heap) { error = "component JSON clone requires its heap"; return false; }
+    supported = true;
+    const auto& graph = heap->shapes()->graph();
+    const auto& layouts = heap->shapes()->layouts();
+    std::unordered_set<std::uint64_t> active;
+    const auto reference = [&](std::uint64_t word) {
+        return VjValue{VJ_VALUE_HEAP_HANDLE, heap->arena_id(), word};
+    };
+    const auto clone = [&](auto&& self, std::uint32_t id, std::span<const std::uint64_t> source,
+                           std::vector<std::uint64_t>& result, unsigned depth) -> bool {
+        if (id >= graph.nodes().size() || source.size() != layouts[id].words || depth > 512) {
+            error = "component JSON clone has an invalid value or nesting depth"; return false;
+        }
+        const auto& node = graph.nodes()[id];
+        const auto& layout = layouts[id];
+        result.assign(source.begin(), source.end());
+        if (node.kind == IR_TYPE_FUNCTION || node.kind == IR_TYPE_TASK) {
+            supported = false; return true;
+        }
+        if (node.kind == IR_TYPE_ANY || node.kind == IR_TYPE_ARRAY ||
+            node.kind == IR_TYPE_DYNAMIC_OBJECT || layout.resource_kind) {
+            const auto handle = source[0];
+            if (!active.insert(handle).second) { supported = false; return true; }
+            struct Pop { std::unordered_set<std::uint64_t>& active; std::uint64_t handle;
+                ~Pop() { active.erase(handle); } } pop{active, handle};
+            if (node.kind == IR_TYPE_ANY) {
+                const auto boxed = heap->any_view(id, reference(handle), error);
+                if (!boxed) return false;
+                std::vector<std::uint64_t> inner;
+                if (!self(self, boxed->dynamic_type_word - 1, boxed->words, inner, depth + 1)) return false;
+                if (!supported) return true;
+                const auto copy = heap->make_any(*graph.identity(id), boxed->dynamic_type_word, inner, error);
+                if (!copy) return false;
+                result[0] = copy->payload; return true;
+            }
+            if (node.kind == IR_TYPE_ARRAY) {
+                const auto array = heap->array_view(id, reference(handle), error);
+                if (!array) return false;
+                std::vector<std::uint64_t> elements;
+                for (std::size_t index = 0; index < array->size(); ++index) {
+                    const auto source_element = array->get(index);
+                    if (!source_element) { error = "component JSON clone array element is missing"; return false; }
+                    std::vector<std::uint64_t> copied;
+                    if (!self(self, node.children[0], *source_element, copied, depth + 1)) return false;
+                    if (!supported) return true;
+                    elements.insert(elements.end(), copied.begin(), copied.end());
+                }
+                const auto copy = heap->make_array_owned(*graph.identity(id), array->size(), std::move(elements), error);
+                if (!copy) return false;
+                result[0] = copy->payload; return true;
+            }
+            if (node.kind == IR_TYPE_DYNAMIC_OBJECT) {
+                const auto fields = heap->dynamic_object_fields(reference(handle), error);
+                if (!fields) return false;
+                const auto any = std::find_if(graph.nodes().begin(), graph.nodes().end(),
+                    [](const auto& candidate) { return candidate.kind == IR_TYPE_ANY; });
+                if (any == graph.nodes().end()) { error = "dynamic object clone lacks its Any type"; return false; }
+                const auto any_shape = static_cast<std::uint32_t>(any - graph.nodes().begin());
+                const auto copy = heap->make_dynamic_object(*graph.identity(id), error);
+                if (!copy) return false;
+                for (const auto& field : *fields) {
+                    const std::array<std::uint64_t, 1> words{field.value.payload};
+                    std::vector<std::uint64_t> copied;
+                    if (!self(self, any_shape, words, copied, depth + 1)) return false;
+                    if (!supported) return true;
+                    if (!heap->set_dynamic_object_field(*copy, field.name, reference(copied[0]), error)) return false;
+                }
+                result[0] = copy->payload; return true;
+            }
+            if (layout.resource_kind != static_cast<std::uint32_t>(VJCompilerHostType::JsonObject)) {
+                supported = false; return true;
+            }
+            const auto object = std::dynamic_pointer_cast<ComponentJsonObjectResource>(
+                heap->resource(reference(handle), *graph.identity(id), error));
+            if (!object) { if (error.empty()) error = "component JSON clone object is invalid"; return false; }
+            auto copy = std::make_shared<ComponentJsonObjectResource>(layout.resource_kind);
+            std::vector<std::pair<std::string, VjValue>> dynamic_fields;
+            for (const auto& field : object->fields()) {
+                const auto dynamic = heap->json_dynamic_field(reference(handle), field.key, error);
+                if (!error.empty()) return false;
+                if (dynamic) {
+                    const auto any_node = std::find_if(graph.nodes().begin(), graph.nodes().end(),
+                        [](const auto& candidate) { return candidate.kind == IR_TYPE_ANY; });
+                    if (any_node == graph.nodes().end()) { error = "component JSON clone field lacks its Any type"; return false; }
+                    const auto any_shape = static_cast<std::uint32_t>(any_node - graph.nodes().begin());
+                    const std::array<std::uint64_t, 1> words{dynamic->payload};
+                    std::vector<std::uint64_t> copied;
+                    if (!self(self, any_shape, words, copied, depth + 1)) return false;
+                    if (!supported) return true;
+                    dynamic_fields.emplace_back(field.key, reference(copied[0]));
+                }
+                copy->set(field.key, field.encoded_value);
+            }
+            const auto owned = heap->make_resource(*graph.identity(id), std::move(copy), error);
+            if (!owned) return false;
+            for (const auto& [name, field] : dynamic_fields)
+                if (!heap->set_json_dynamic_field(*owned, name, field, error)) return false;
+            result[0] = owned->payload; return true;
+        }
+        if (layout.kind == ValueLayoutKind::Record || layout.kind == ValueLayoutKind::Variant) {
+            std::size_t begin = 0, end = node.children.size();
+            if (layout.kind == ValueLayoutKind::Variant) {
+                const auto alternative = component_alternative(node, source[0], error);
+                if (!alternative) return false;
+                if (*alternative == UINT32_MAX) return true;
+                begin = *alternative; end = begin + 1;
+            }
+            for (auto index = begin; index < end; ++index) {
+                const auto child = node.children[index], offset = layout.child_offsets[index];
+                std::vector<std::uint64_t> copied;
+                if (!self(self, child, source.subspan(offset, layouts[child].words), copied, depth + 1)) return false;
+                if (!supported) return true;
+                std::copy(copied.begin(), copied.end(), result.begin() + offset);
+            }
+        }
+        return true;
+    };
+    return clone(clone, shape, value, output, 0);
 }
 
 } // namespace vj::engine::cpp

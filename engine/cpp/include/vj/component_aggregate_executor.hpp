@@ -5,6 +5,8 @@
 #include <stdexcept>
 
 #include "vj/component_heap.hpp"
+#include "vj/component_json.hpp"
+#include "vj/component_dynamic_cast.hpp"
 #include "vj/variant_runtime.hpp"
 #include "vj/optional_runtime.hpp"
 #include "vj/template_float_format.hpp"
@@ -266,7 +268,7 @@ private:
                 error="synchronous aggregate execution requires its exact borrowed frame owner";return false;
             }
         }
-        const bool allocating_kernel=operation.kind()==Kind::ArrayBuild || operation.kind()==Kind::ArrayUpdate || operation.kind()==Kind::ArrayAppend || operation.kind()==Kind::ArrayExtend || operation.kind()==Kind::Literal || operation.kind()==Kind::AnyBox || operation.kind()==Kind::AnyDisplay || operation.kind()==Kind::InterfaceBox;
+        const bool allocating_kernel=operation.kind()==Kind::ArrayBuild || operation.kind()==Kind::ArrayUpdate || operation.kind()==Kind::ArrayAppend || operation.kind()==Kind::ArrayExtend || operation.kind()==Kind::Literal || operation.kind()==Kind::AnyBox || operation.kind()==Kind::AnyDisplay || operation.kind()==Kind::AnyUnbox || operation.kind()==Kind::InterfaceBox || (operation.kind() >= Kind::ObjectConstruct && operation.kind() <= Kind::ObjectSpread) || operation.kind()==Kind::ObjectEqual || operation.kind()==Kind::ObjectIndex || operation.kind()==Kind::ObjectIndexWrite;
         if(!trusted_admitted && ((!operation.nonallocating() && !(allocating && allocating_kernel)) || operation.kind()==Kind::String)){
             error = "borrowed aggregate operation is outside its nonallocating contract (function=" +
                 std::to_string(operation.function()) + ", instruction=" +
@@ -438,6 +440,108 @@ private:
                     operation.frame()->ranges().values[id],*admitted_key,error) : frame.read(id, error));
                 if (!error.empty()) return false;
             }
+            if (kind >= Kind::ObjectConstruct && kind <= Kind::ObjectIndexWrite) {
+                const auto& graph = shapes.graph();
+                const auto reference = [&](std::uint64_t payload) {
+                    return VjValue{VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), payload};
+                };
+                const auto any_word = graph.identity(kind == Kind::ObjectEqual ? operation.aggregate_shape() : result_shape);
+                if (!any_word) { error = "object operation lacks its Any shape"; return false; }
+                if (kind == Kind::ObjectEqual) {
+                    bool equal = false;
+                    if (!ComponentJson::equal_dynamic(heap_, *any_word, reference(arguments[0][0]),
+                            reference(arguments[1][0]), equal, error)) return false;
+                    output = {equal ? 1u : 0u}; return publish(output, error);
+                }
+                if (kind == Kind::ObjectConstruct) {
+                    const auto node = std::find_if(graph.nodes().begin(), graph.nodes().end(),
+                        [](const auto& item) { return item.kind == IR_TYPE_DYNAMIC_OBJECT; });
+                    if (node == graph.nodes().end()) { error = "object constructor lacks its dynamic shape"; return false; }
+                    const auto object_word = graph.identity(static_cast<std::uint32_t>(node - graph.nodes().begin()));
+                    const auto object = object_word ? heap_->make_dynamic_object(*object_word, error) : std::nullopt;
+                    if (!object) return false;
+                    const std::array<std::uint64_t, 1> words{object->payload};
+                    const auto result = heap_->make_any(*any_word, *object_word, words, error);
+                    if (!result) return false;
+                    output = {result->payload};
+                    return publish(output, error);
+                }
+                const auto receiver = heap_->any_view(operation.aggregate_shape(), reference(arguments[0][0]), error);
+                const auto receiver_shape = receiver ? receiver->dynamic_type_word - 1 : UINT32_MAX;
+                if (kind == Kind::ObjectIndex || kind == Kind::ObjectIndexWrite) {
+                    if (!receiver) return false;
+                    const auto position = std::bit_cast<std::int64_t>(arguments[1][0]);
+                    if (graph.nodes()[receiver_shape].kind == IR_TYPE_ARRAY) {
+                        const auto array = heap_->array_view(receiver_shape, reference(receiver->words[0]), error);
+                        if (!array) return false;
+                        if (position >= 0 && static_cast<std::uint64_t>(position) < array->size()) {
+                            if (kind == Kind::ObjectIndexWrite) {
+                                const auto element_shape = graph.nodes()[receiver_shape].children[0];
+                                std::vector<std::uint64_t> replacement;
+                                if (!cast_dynamic_value(*heap_, operation.aggregate_shape(), arguments[2],
+                                        element_shape, replacement, error)) return false;
+                                const auto updated = heap_->make_array_update(receiver->dynamic_type_word,
+                                    reference(receiver->words[0]), static_cast<std::size_t>(position), replacement, false, error);
+                                if (!updated) return false;
+                                const std::array<std::uint64_t, 1> words{updated->payload};
+                                const auto boxed = heap_->make_any(*any_word, receiver->dynamic_type_word, words, error);
+                                if (!boxed) return false;
+                                output = {boxed->payload}; return publish(output, error);
+                            }
+                            const auto element = array->get(static_cast<std::size_t>(position));
+                            if (!element) { error = "dynamic array index is missing"; return false; }
+                            const auto element_shape = graph.nodes()[receiver_shape].children[0];
+                            if (graph.nodes()[element_shape].kind == IR_TYPE_ANY) return publish(*element, error);
+                            const auto boxed = heap_->make_any(*any_word, *graph.identity(element_shape), *element, error);
+                            if (!boxed) return false;
+                            output = {boxed->payload}; return publish(output, error);
+                        }
+                    }
+                    if (kind == Kind::ObjectIndexWrite) return publish(arguments[0], error);
+                    const auto null_type = std::find_if(graph.nodes().begin(), graph.nodes().end(),
+                        [](const auto& item) { return item.kind == IR_TYPE_NULL; });
+                    if (null_type == graph.nodes().end()) { error = "dynamic array index lacks its null shape"; return false; }
+                    const auto null_word = graph.identity(static_cast<std::uint32_t>(null_type - graph.nodes().begin()));
+                    const auto result = null_word ? heap_->make_any(*any_word, *null_word, {}, error) : std::nullopt;
+                    if (!result) return false;
+                    output = {result->payload}; return publish(output, error);
+                }
+                const bool dynamic_object = receiver && graph.nodes()[receiver_shape].kind == IR_TYPE_DYNAMIC_OBJECT;
+                const bool json_object = receiver && shapes.layouts()[receiver_shape].resource_kind ==
+                    static_cast<std::uint32_t>(VJCompilerHostType::JsonObject);
+                if (!receiver || (!dynamic_object && !json_object)) {
+                    if (error.empty()) error = "object operation requires an object receiver";
+                    return false;
+                }
+                if (kind == Kind::ObjectNarrow) return publish(arguments[0], error);
+                const auto object = reference(receiver->words[0]);
+                if (kind == Kind::ObjectRead || kind == Kind::ObjectWrite) {
+                    const auto name = heap_->string(reference(arguments[1][0]), error);
+                    if (!name) return false;
+                    if (kind == Kind::ObjectWrite) {
+                        const auto value = reference(arguments[2][0]);
+                        if (dynamic_object ? !heap_->set_dynamic_object_field(object, *name, value, error)
+                            : !ComponentJson::write_object_field(heap_, *any_word, receiver->dynamic_type_word,
+                                object, *name, value, error)) return false;
+                        return publish(arguments[0], error);
+                    }
+                    const auto field = dynamic_object ? heap_->dynamic_object_field(object, *name, error)
+                        : ComponentJson::read_object_field(heap_, *any_word, receiver->dynamic_type_word, object, *name, error);
+                    if (!error.empty()) return false;
+                    if (field) { output = {field->payload}; return publish(output, error); }
+                    const auto null_type = std::find_if(graph.nodes().begin(), graph.nodes().end(),
+                        [](const auto& item) { return item.kind == IR_TYPE_NULL; });
+                    if (null_type == graph.nodes().end()) { error = "object lookup lacks its null shape"; return false; }
+                    const auto null_word = graph.identity(static_cast<std::uint32_t>(null_type - graph.nodes().begin()));
+                    const auto result = null_word ? heap_->make_any(*any_word, *null_word, {}, error) : std::nullopt;
+                    if (!result) return false;
+                    output = {result->payload}; return publish(output, error);
+                }
+                const auto merged = ComponentJson::merge_object_snapshots(heap_, *any_word,
+                    reference(arguments[0][0]), reference(arguments[1][0]), error);
+                if (!merged) return false;
+                output = {merged->payload}; return publish(output, error);
+            }
             if (kind == Kind::AnyBox) {
                 const auto result_word = shapes.graph().identity(result_shape);
                 const auto dynamic_word = shapes.graph().identity(operation.aggregate_shape());
@@ -465,10 +569,9 @@ private:
                 const auto value = heap_->any_view(operation.aggregate_shape(),
                     {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), arguments[0][0]}, error);
                 if (!value) return false;
-                if (!shapes.graph().equivalent(value->dynamic_type_word - 1, result_shape)) {
-                    error = "Any cast target differs from its dynamic type"; return false;
-                }
-                return publish(value->words, error);
+                if (!cast_dynamic_value(*heap_, value->dynamic_type_word - 1, value->words,
+                        result_shape, output, error)) return false;
+                return publish(output, error);
             }
             if (kind == Kind::InterfaceBox) {
                 const auto interface_word = shapes.graph().identity(result_shape);

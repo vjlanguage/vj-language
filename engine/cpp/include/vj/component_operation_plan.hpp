@@ -6,6 +6,7 @@
 #include "vj/optional_runtime.hpp"
 #include "vj/any_runtime.hpp"
 #include "vj/interface_runtime.hpp"
+#include "vj/object_runtime.hpp"
 #include "vj/language_runtime.hpp"
 #include "vj/component_scalar_cfg_abi.h"
 #include "vj/component_candidate_allocator.hpp"
@@ -94,7 +95,7 @@ public:
         ArrayLength, ArrayAppend, VariantBuild, VariantTag, VariantPayload,
         VariantCopy, VariantIs, OptionalNone, OptionalWrap, OptionalHas,
         OptionalUnwrap, String, ArrayExtend, AnyBox, AnyDisplay, AnyUnbox,
-        InterfaceBox, InterfaceMethod };
+        InterfaceBox, InterfaceMethod, ObjectConstruct, ObjectRead, ObjectWrite, ObjectSpread, ObjectNarrow, ObjectEqual, ObjectIndex, ObjectIndexWrite };
     // The artifact loader has already authenticated the complete operation
     // record and its frame relation. This constructor only binds that
     // immutable record to the execution frame; it is intentionally separate
@@ -158,6 +159,29 @@ private:
     Payload payload_{};
     const ComponentFrameLayout* frame_ = nullptr;
     std::span<const VjCppScalarCfgCallArgument> operands_;
+    static bool validate_object(Kind kind, std::uint32_t module, std::uint32_t result_shape,
+        std::span<const VjCppScalarCfgCallArgument> operands, const ComponentFrameLayout& frame,
+        std::string& error) {
+        const auto& graph = frame.owner()->graph();
+        const auto& ranges = frame.ranges().values;
+        const auto count = kind == Kind::ObjectConstruct ? 0u : kind == Kind::ObjectNarrow ? 1u :
+            (kind == Kind::ObjectWrite || kind == Kind::ObjectIndexWrite) ? 3u : 2u;
+        if (module != object_runtime_module || operands.size() != count ||
+            result_shape >= graph.nodes().size() || graph.nodes()[result_shape].kind !=
+                (kind == Kind::ObjectEqual ? IR_TYPE_I1 : IR_TYPE_ANY)) {
+            error = "object operation has an invalid owner, result, or arity"; return false;
+        }
+        for (std::size_t index = 0; index < operands.size(); ++index) {
+            const auto value = operands[index].value;
+            const auto expected = index == 1 && (kind == Kind::ObjectIndex || kind == Kind::ObjectIndexWrite) ? IR_TYPE_I64 :
+                index == 1 && (kind == Kind::ObjectRead || kind == Kind::ObjectWrite) ? IR_TYPE_STRING : IR_TYPE_ANY;
+            if (value >= ranges.size() || ranges[value].shape >= graph.nodes().size() ||
+                graph.nodes()[ranges[value].shape].kind != expected) {
+                error = "object operation has an incompatible operand"; return false;
+            }
+        }
+        return true;
+    }
     static std::optional<ComponentOperationPlan> resolve(std::uint32_t function,
         std::uint32_t instruction, const VjCppScalarCfgInstruction& op,
         std::span<const VjCppScalarCfgCallArgument> arguments,
@@ -214,6 +238,18 @@ private:
                 case AnyOperation::Display: p.kind_ = Kind::AnyDisplay; break;
                 case AnyOperation::Unbox: p.kind_ = Kind::AnyUnbox; break;
                 default: error = "Any plan has an unsupported admitted operation"; return {};
+                }
+            } else if (op.host_module_index == object_runtime_module) {
+                switch (static_cast<ObjectOperation>(op.host_function_ordinal)) {
+                case ObjectOperation::Construct: p.kind_ = Kind::ObjectConstruct; break;
+                case ObjectOperation::Read: p.kind_ = Kind::ObjectRead; break;
+                case ObjectOperation::Write: p.kind_ = Kind::ObjectWrite; break;
+                case ObjectOperation::Spread: p.kind_ = Kind::ObjectSpread; break;
+                case ObjectOperation::Narrow: p.kind_ = Kind::ObjectNarrow; break;
+                case ObjectOperation::Equal: p.kind_ = Kind::ObjectEqual; break;
+                case ObjectOperation::Index: p.kind_ = Kind::ObjectIndex; break;
+                case ObjectOperation::IndexWrite: p.kind_ = Kind::ObjectIndexWrite; break;
+                default: error = "object plan has an unsupported operation"; return {};
                 }
             } else if (op.host_module_index == interface_runtime_module) {
                 switch (static_cast<InterfaceOperation>(op.host_function_ordinal)) {
@@ -290,12 +326,15 @@ private:
         }
         if(p.kind_!=Kind::Literal && p.kind_!=Kind::String) {
             const bool construct=p.kind_==Kind::RecordBuild || p.kind_==Kind::ArrayBuild ||
-                p.kind_==Kind::VariantBuild || p.kind_==Kind::OptionalNone || p.kind_==Kind::OptionalWrap;
+                p.kind_==Kind::VariantBuild || p.kind_==Kind::OptionalNone || p.kind_==Kind::OptionalWrap ||
+                p.kind_==Kind::ObjectConstruct;
             if(!construct && p.operands_.empty()){
                 error="operation plan lacks its admitted source";return {};
             }
             p.payload_.plan.aggregate_shape=construct?p.result_shape_:ranges[p.operands_[0].value].shape;
         }
+        if (p.kind_ >= Kind::ObjectConstruct && p.kind_ <= Kind::ObjectIndexWrite &&
+            !validate_object(p.kind_, p.module_, p.result_shape_, p.operands_, frame, error)) return {};
         if (p.kind_ == Kind::InterfaceBox || p.kind_ == Kind::InterfaceMethod) {
             if (p.kind_ == Kind::InterfaceMethod)
                 p.payload_.plan.host_function = operation_index;
@@ -361,7 +400,8 @@ public:
             return {};
         }
         const bool constructs_without_operands = kind == Kind::RecordBuild || kind == Kind::ArrayBuild ||
-            kind == Kind::VariantBuild || kind == Kind::OptionalNone || kind == Kind::OptionalWrap;
+            kind == Kind::VariantBuild || kind == Kind::OptionalNone || kind == Kind::OptionalWrap ||
+            kind == Kind::ObjectConstruct;
         if (kind != Kind::Literal && kind != Kind::String && kind != Kind::Boundary &&
             ((!constructs_without_operands && operands.empty()) || std::any_of(operands.begin(), operands.end(),
                 [&](const auto& operand) { return operand.value >= ranges.size(); }))) {
@@ -380,6 +420,8 @@ public:
                 error = "execution image Any operation has incompatible checked shapes"; return {};
             }
         }
+        if (kind >= Kind::ObjectConstruct && kind <= Kind::ObjectIndexWrite &&
+            !validate_object(kind, module, result_shape, operands, frame, error)) return {};
         if (kind == Kind::InterfaceBox || kind == Kind::InterfaceMethod) {
             if (module != interface_runtime_module || operands.empty() || !host_result_type_index ||
                 host_result_type_index > frame.owner()->graph().nodes().size()) {
@@ -421,7 +463,8 @@ public:
         case Kind::Literal:return true;
         case Kind::String:return ComponentStringContract::allocates(string_identity());
         case Kind::ArrayBuild:case Kind::ArrayUpdate:case Kind::ArrayAppend:case Kind::ArrayExtend:
-        case Kind::AnyBox:case Kind::AnyDisplay:case Kind::InterfaceBox:return true;
+        case Kind::AnyBox:case Kind::AnyDisplay:case Kind::AnyUnbox:case Kind::InterfaceBox:
+        case Kind::ObjectConstruct:case Kind::ObjectRead:case Kind::ObjectWrite:case Kind::ObjectSpread:case Kind::ObjectEqual:case Kind::ObjectIndex:case Kind::ObjectIndexWrite:return true;
         default:return false;
         }
     }

@@ -48,6 +48,17 @@ public:
     const auto& fields() const noexcept { return fields_; }
     std::size_t nesting_depth() const noexcept { return nesting_depth_; }
 
+    bool remove(std::string_view key) {
+        const auto found = std::find_if(fields_.begin(), fields_.end(),
+            [key](const auto& field) { return field.key == key; });
+        if (found == fields_.end()) return false;
+        fields_.erase(found);
+        nesting_depth_ = 1;
+        for (const auto& field : fields_)
+            nesting_depth_ = std::max(nesting_depth_, 1 + field.nesting_depth);
+        return true;
+    }
+
     bool set(std::string_view key, std::string value) {
         const auto child_depth = json_nesting_depth(value);
         const auto found = std::find_if(fields_.begin(), fields_.end(),

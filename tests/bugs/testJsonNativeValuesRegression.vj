@@ -3,6 +3,7 @@
 
 import json from "std/json";
 import string from "std/string";
+import arrays from "std/array";
 
 func expectEqualString(label: string, actual: string, expected: string) -> int {
     assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
@@ -44,19 +45,30 @@ func main() -> int {
 
     let parsed = json.parseValue("{\"user\":{\"name\":\"VJ\"},\"items\":[1,2,3]}");
     expectTrue("parseValue returns object handle with keys", json.objectHas(parsed, "user"));
+    expectTrue("parsed null is null", json.isNullValue(json.parseValue("null")));
+    expectTrue("invalid JSON parses to null", json.isNullValue(json.parseValue("{")));
+    expectEqualInt("parsed integer retains its type", json.parseValue("9") as int, 9);
+    expectEqualString("parsed string retains its type", json.parseValue("\"VJ\"") as string, "VJ");
+    expectTrue("parsed boolean retains its type", json.parseValue("true") as bool);
+    let parsedArray: [any] = json.parseValue("[1,2]") as [any];
+    expectTrue("parsed array is mutable", json.arrayPushValue(parsedArray, 3));
+    expectEqualString("parsed array retains its values", json.stringifyValue(parsedArray), "[1,2,3]");
+    let mutableParsed = json.parseValue("{\"name\":\"VJ\"}");
+    expectTrue("parsed object is mutable", json.objectSet(mutableParsed, "version", 2));
+    expectEqualString("parsed object retains its values", json.stringifyValue(mutableParsed), "{\"name\":\"VJ\",\"version\":2}");
 
     let user = json.objectGet(parsed, "user");
     let name = json.objectGet(user, "name");
-    expectEqualString("objectGet unwraps primitive field", name, "VJ");
+    expectEqualString("objectGet unwraps primitive field", name as string, "VJ");
 
     let items = json.objectGet(parsed, "items");
     expectEqualString("array children roundtrip through stringifyValue", json.stringifyValue(items), "[1,2,3]");
 
     let pathName = json.getValueAt(parsed, "user.name");
-    expectEqualString("getValueAt reads nested path", pathName, "VJ");
+    expectEqualString("getValueAt reads nested path", pathName as string, "VJ");
 
     let pathItem = json.getValueAt(parsed, "items[1]");
-    expectEqualInt("getValueAt reads nested array element", pathItem, 2);
+    expectEqualInt("getValueAt reads nested array element", pathItem as int, 2);
 
     let cloneSource = json.object();
     json.objectSet(cloneSource, "brand", "VJ");
@@ -72,6 +84,64 @@ func main() -> int {
         json.stringifyValue(cloneCopy),
         "{\"brand\":\"VJ\",\"theme\":\"light\"}"
     );
+    expectEqualInt("clone preserves primitive type", json.clone(9) as int, 9);
+    let cloneArray = json.clone(arr);
+    expectTrue("clone returns an independently mutable array", json.arrayPushValue(cloneArray, 3));
+    expectEqualString("array clone leaves source unchanged", json.stringifyValue(arr), "[1,2,null,null,\"tail\"]");
+    let ints: [int] = [1, 2];
+    let copiedInts: [int] = json.clone(ints) as [int];
+    expectTrue("clone preserves typed array mutation", json.arrayPushValue(copiedInts, 3));
+    expectEqualInt("typed array clone leaves source unchanged", arrays.len(ints), 2);
+    expectEqualInt("typed array clone contains its mutation", arrays.len(copiedInts), 3);
+    let nestedObject = json.object();
+    json.objectSet(nestedObject, "name", "source");
+    let nested: [any] = [nestedObject];
+    let copiedNested: [any] = json.clone(nested) as [any];
+    json.objectSet(copiedNested[0], "name", "copy");
+    expectEqualString("nested clone leaves source unchanged", json.stringifyValue(nestedObject), "{\"name\":\"source\"}");
+    let callback = (value: int) => value + 1;
+    expectTrue("clone rejects callable values", json.isNullValue(json.clone(callback)));
+    let callbacks: [any] = [callback];
+    expectTrue("clone rejects arrays containing callables", json.isNullValue(json.clone(callbacks)));
+    let mixedValues: [any] = [callback, 7, "ok", true];
+    expectEqualInt("array lookup ignores unrelated callable", json.arrayGetInt(mixedValues, 1), 7);
+    expectEqualString("array string lookup ignores unrelated callable", json.arrayGetString(mixedValues, 2), "ok");
+    expectTrue("array bool lookup ignores unrelated callable", json.arrayGetBool(mixedValues, 3));
+    expectEqualInt("typed integer array lookup", json.arrayGetInt(ints, 0), 1);
+    expectEqualInt("out-of-range integer lookup defaults to zero", json.arrayGetInt(mixedValues, 20), 0);
+    let callbackFromArray = json.arrayGetValue(mixedValues, 0);
+    expectEqualInt("array returns original callable", (callbackFromArray as func(int) -> int)(2), 3);
+    let dynamicObject = json.object();
+    expectTrue("object accepts a callable field", json.objectSet(dynamicObject, "callback", callback));
+    expectTrue("object retains a callable field", json.objectHas(dynamicObject, "callback"));
+    let recoveredCallback = json.objectGet(dynamicObject, "callback");
+    expectEqualInt("callable field retains its behavior", (recoveredCallback as func(int) -> int)(2), 3);
+    let pathCallback = json.getValueAt(dynamicObject, "callback");
+    expectEqualInt("path lookup retains a callable", (pathCallback as func(int) -> int)(2), 3);
+    expectTrue("clone rejects objects containing callables", json.isNullValue(json.clone(dynamicObject)));
+    expectEqualString("callable object is not JSON serializable", json.stringifyValue(dynamicObject), "");
+    expectTrue("object accepts a string alongside a callable", json.objectSet(dynamicObject, "label", "ok"));
+    expectEqualString("string field remains readable", json.objectGetString(dynamicObject, "label"), "ok");
+    expectTrue("object accepts an ordinary field alongside a callable", json.objectSet(dynamicObject, "n", 1));
+    expectEqualInt("ordinary field remains readable", json.objectGetInt(dynamicObject, "n"), 1);
+    expectEqualInt("path lookup ignores unrelated callable field", json.getValueAtInt(dynamicObject, "n"), 1);
+    expectTrue("ordinary value replaces a callable", json.objectSet(dynamicObject, "callback", 7));
+    expectEqualString("replacement clears dynamic field", json.stringifyValue(dynamicObject), "{\"callback\":7,\"label\":\"ok\",\"n\":1}");
+    expectTrue("object removes a replaced field", json.objectRemove(dynamicObject, "callback"));
+    let changingArray = json.array();
+    expectTrue("dynamic array can contain itself", json.arrayPushValue(changingArray, changingArray));
+    let changingObject = json.object();
+    expectTrue("object retains cyclic dynamic field", json.objectSet(changingObject, "items", changingArray));
+    expectTrue("cycle can be replaced", json.arraySetValue(changingArray, 0, 4));
+    expectEqualInt("path lookup follows dynamic array", json.getValueAtInt(changingObject, "items[0]"), 4);
+    let changingCopy = json.clone(changingObject);
+    expectEqualString("clone preserves a field after its cycle is removed", json.stringifyValue(changingCopy), "{\"items\":[4]}");
+    let cycle = json.array();
+    expectTrue("array can contain itself", json.arrayPushValue(cycle, cycle));
+    expectTrue("clone rejects cyclic arrays", json.isNullValue(json.clone(cycle)));
+    expectEqualString("cyclic array cannot be serialized", json.stringifyValue(cycle), "");
+    let shared: [any] = [ints, ints];
+    expectEqualString("shared arrays are not cycles", json.stringifyValue(shared), "[[1,2],[1,2]]");
 
     let mergeBase = json.object();
     json.objectSet(mergeBase, "brand", "VJ");

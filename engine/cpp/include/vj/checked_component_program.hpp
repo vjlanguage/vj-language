@@ -2088,7 +2088,7 @@ private:
                         image->operations[index][instruction], allocation_memory};
                     auto& encoded = normalized_operation;
                     if (encoded.function != index || encoded.instruction != instruction ||
-                        encoded.kind > static_cast<std::uint8_t>(ComponentOperationPlan::Kind::InterfaceMethod)) {
+                        encoded.kind > static_cast<std::uint8_t>(ComponentOperationPlan::Kind::ObjectIndexWrite)) {
                         error = "execution image operation identity or kind is invalid";
                         return false;
                     }
@@ -2096,6 +2096,27 @@ private:
                     if (encoded.result < ranges.size()) encoded.result_shape = ranges[encoded.result].shape;
                     const auto kind = static_cast<ComponentOperationPlan::Kind>(encoded.kind);
                     const auto& body_instruction = body.instructions[instruction];
+                    if (kind >= ComponentOperationPlan::Kind::ObjectConstruct &&
+                        kind <= ComponentOperationPlan::Kind::ObjectIndexWrite) {
+                        const auto ordinal = static_cast<std::uint32_t>(kind) -
+                            static_cast<std::uint32_t>(ComponentOperationPlan::Kind::ObjectConstruct) + 1;
+                        if (body_instruction.opcode != VJ_CPP_OPCODE_CALL_HOST ||
+                            body_instruction.host_module_index != object_runtime_module ||
+                            body_instruction.host_function_ordinal != ordinal ||
+                            body_instruction.result != encoded.result ||
+                            body_instruction.call_argument_count != encoded.operands.size() ||
+                            body_instruction.first_call_argument > body.call_arguments.size() ||
+                            encoded.operands.size() > body.call_arguments.size() - body_instruction.first_call_argument) {
+                            error = "execution image object operation differs from its admitted instruction";
+                            return false;
+                        }
+                        for (std::size_t argument = 0; argument < encoded.operands.size(); ++argument)
+                            if (body.call_arguments[body_instruction.first_call_argument + argument].value !=
+                                encoded.operands[argument].value) {
+                                error = "execution image object operand differs from its admitted instruction";
+                                return false;
+                            }
+                    }
                     if (kind == ComponentOperationPlan::Kind::AnyBox ||
                         kind == ComponentOperationPlan::Kind::AnyDisplay || kind == ComponentOperationPlan::Kind::AnyUnbox) {
                         const auto expected = kind == ComponentOperationPlan::Kind::AnyBox

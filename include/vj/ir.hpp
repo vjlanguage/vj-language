@@ -214,6 +214,7 @@ enum IRTypeKind {
     IR_TYPE_UNION,      // checked alternatives before machine representation
     IR_TYPE_TASK,       // opaque task with a checked completion result edge
     IR_TYPE_BYTES,      // immutable owner-checked binary buffer
+    IR_TYPE_DYNAMIC_OBJECT, // managed open object with dynamically typed fields
 };
 
 struct IRTypeArrayData {

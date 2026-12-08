@@ -3,6 +3,7 @@
 #include "vj/component_heap.hpp"
 #include "vj/value_construction.hpp"
 #include <array>
+#include <unordered_set>
 
 struct yyjson_val;
 
@@ -23,7 +24,8 @@ class ComponentJson final {
     bool decode(yyjson_val* input, std::span<std::uint64_t> output, unsigned depth, std::string& error);
     bool encode(std::span<const std::uint64_t> value, std::string& output, unsigned depth, std::string& error) const;
     bool encode_dynamic(std::uint32_t shape, std::span<const std::uint64_t> value,
-        std::string& output, unsigned depth, std::string& error) const;
+        std::string& output, unsigned depth, std::unordered_set<std::uint64_t>& active,
+        bool& cycle, bool& unsupported, std::string& error) const;
 public:
     enum class BoundedParseResult : unsigned { Completed, InsufficientCapacity, Failed };
     ComponentJson(const ComponentJson&) = delete;
@@ -39,7 +41,22 @@ public:
     BoundedParseResult parse_bounded(std::string_view text, ValueConstruction& output, std::string& error);
     bool stringify(std::span<const std::uint64_t> value, std::string& output, std::string& error);
     bool stringify_dynamic(std::uint32_t shape, std::span<const std::uint64_t> value,
-        std::string& output, std::string& error);
+        std::string& output, std::string& error, bool* cyclic = nullptr,
+        bool* unsupported = nullptr);
+    static bool clone_dynamic(const std::shared_ptr<ComponentHeap>& heap,
+        std::uint32_t shape, std::span<const std::uint64_t> value,
+        std::vector<std::uint64_t>& output, bool& supported, std::string& error);
+    static std::optional<VjValue> parse_dynamic_snapshot(const std::shared_ptr<ComponentHeap>& heap,
+        std::uint32_t any_word, std::string_view text, std::string& error);
+    static std::optional<VjValue> read_object_field(const std::shared_ptr<ComponentHeap>& heap,
+        std::uint32_t any_word, std::uint32_t object_word, VjValue object,
+        std::string_view key, std::string& error);
+    static bool write_object_field(const std::shared_ptr<ComponentHeap>& heap, std::uint32_t any_word,
+        std::uint32_t object_word, VjValue object, std::string_view key, VjValue value, std::string& error);
+    static std::optional<VjValue> merge_object_snapshots(const std::shared_ptr<ComponentHeap>& heap,
+        std::uint32_t any_word, VjValue base, VjValue override_value, std::string& error);
+    static bool equal_dynamic(const std::shared_ptr<ComponentHeap>& heap, std::uint32_t any_word,
+        VjValue left, VjValue right, bool& equal, std::string& error);
     static bool is_valid(std::string_view text, bool& output, std::string& error);
     std::uint32_t value_word() const noexcept { return value_ + 1; }
 };
