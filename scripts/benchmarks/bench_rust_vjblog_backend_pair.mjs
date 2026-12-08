@@ -81,7 +81,7 @@ function buildSpec(name, feature) {
   const targetDirectory = `engine/target/solutions/rust/${targetTriple}-rust-${rustVersion}-release-${name}`;
   const args = [
     "scripts/lib/maintenance/with_vj_build_lock.py", "--", "env", "CARGO_INCREMENTAL=0",
-    `CARGO_TARGET_DIR=${targetDirectory}`, "cargo", "build", "--manifest-path",
+    `CARGO_TARGET_DIR=${targetDirectory}`, "cargo", "--config", "engine/rust/.cargo/config.toml", "build", "--manifest-path",
     "engine/rust/Cargo.toml", "--target", targetTriple, "--release", "--bin", "vj",
     "--no-default-features", "--features", feature,
   ];

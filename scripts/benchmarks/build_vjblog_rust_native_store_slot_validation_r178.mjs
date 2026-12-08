@@ -72,7 +72,7 @@ async function main() {
     assert.equal(hash(source), metadata.sourceSha256, `${role} source snapshot identity`);
   }
   const binaryPath = join(repository, "engine/target", target, "release/vj");
-  const buildArgs = ["build", "--manifest-path", "engine/rust/Cargo.toml", "--target", target,
+  const buildArgs = ["--config", "engine/rust/.cargo/config.toml", "build", "--manifest-path", "engine/rust/Cargo.toml", "--target", target,
     "--release", "--no-default-features", "--features", "solution-native-baseline", "--bin", "vj"];
   const benchmarkSource = await readFile(benchmarkPath, "utf8");
   const hashPattern = /sha256: "[0-9a-f]{64}"/g;
