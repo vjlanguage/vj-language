@@ -2464,10 +2464,26 @@ mod tests {
         for source in [
             include_str!("../../vj/rust/std/http.vj"),
             include_str!("../../vj/rust/std/httpTypes.vj"),
+            include_str!("../../vj/cpp/std/http.vj"),
         ] {
             if let Err(errors) = parse_module(source) {
                 panic!("current HTTP standard-library source did not parse: {errors:?}");
             }
+        }
+    }
+
+    #[test]
+    fn parses_vjblog_api_source() {
+        crate::isolate_test!(
+            parses_vjblog_api_source,
+            __isolated_body_parses_vjblog_api_source
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_parses_vjblog_api_source() {
+        if let Err(errors) = parse_module(include_str!("../../../vjblog/api.vj")) {
+            panic!("VJBlog API source did not parse: {errors:?}");
         }
     }
 
