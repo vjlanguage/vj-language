@@ -72,6 +72,7 @@ public:
                 type == VJCompilerHostType::Int ? node.kind == IR_TYPE_I64 :
                 type == VJCompilerHostType::Float ? node.kind == IR_TYPE_F64 :
                 type == VJCompilerHostType::Bool ? node.kind == IR_TYPE_I1 :
+                type == VJCompilerHostType::Any ? node.kind == IR_TYPE_ANY :
                 type == VJCompilerHostType::StringArray && node.kind == IR_TYPE_ARRAY &&
                     node.children.size() == 1 && graph.nodes()[node.children[0]].kind == IR_TYPE_STRING;
         };
@@ -126,7 +127,7 @@ public:
         }
         const auto category=[&](std::uint32_t shape,VJCompilerHostType type){const auto& node=graph.nodes()[shape];
             return type==VJCompilerHostType::String?node.kind==IR_TYPE_STRING:type==VJCompilerHostType::Int?node.kind==IR_TYPE_I64:type==VJCompilerHostType::Float?node.kind==IR_TYPE_F64:
-                type==VJCompilerHostType::Bool?node.kind==IR_TYPE_I1:type==VJCompilerHostType::StringArray && node.kind==IR_TYPE_ARRAY && node.children.size()==1 && graph.nodes()[node.children[0]].kind==IR_TYPE_STRING;
+                type==VJCompilerHostType::Bool?node.kind==IR_TYPE_I1:type==VJCompilerHostType::Any?node.kind==IR_TYPE_ANY:type==VJCompilerHostType::StringArray && node.kind==IR_TYPE_ARRAY && node.children.size()==1 && graph.nodes()[node.children[0]].kind==IR_TYPE_STRING;
         };
         if(graph.identity(plan.result_shape()) != facts.result ||
             !validate_result(shapes,plan.string_identity(),facts.result,error)){
@@ -235,6 +236,8 @@ private:
             (identity==I::StringHostIndexOfFrom?2:arguments.size());
         for(std::size_t i=0;i<count;++i){views[i]=heap.string_info({VJ_VALUE_HEAP_HANDLE,heap.arena_id(),arguments[i][0]},error);if(!views[i])return false;}
         const auto text=views[0]->text();
+        if (identity == I::StringHostNormalize)
+            return publish(unicode_normalize(text, views[1]->text()));
         switch(identity){
         case I::StringHostByteLength:case I::StringHostScalarLength:{
             const auto n=identity==I::StringHostByteLength?text.size():views[0]->scalars();

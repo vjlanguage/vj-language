@@ -225,9 +225,12 @@ public:
         const CheckedComponentProgram::Capture* next(bool shared,std::string& error){
             if(owner_.thread_!=current_thread_id()){error="capture writer requires its owner thread";return nullptr;}
             const auto roots=owner_.roots_.lock();
-            if(!owner_.busy_ || !roots || !roots->idle() || failed_ || cursor_>=plan_.captures.size() || plan_.captures[cursor_].shared!=shared){
-                reject(error,"capture writer has no matching next capture in its active owner scope");return nullptr;
+            if(!owner_.busy_ || !roots){reject(error,"capture writer has no active environment owner scope");return nullptr;}
+            if(!roots->idle()){reject(error,"capture writer requires its idle root domain");return nullptr;}
+            if(failed_ || cursor_>=plan_.captures.size()){
+                reject(error,"capture writer has no remaining capture in its admitted site");return nullptr;
             }
+            if(plan_.captures[cursor_].shared!=shared){reject(error,"capture writer mode differs from its admitted capture");return nullptr;}
             return &plan_.captures[cursor_];
         }
         bool copied(const CheckedComponentProgram::Capture& spec,std::span<const std::uint64_t> words,std::string& error){

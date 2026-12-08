@@ -1388,8 +1388,9 @@ static void register_builtin_function(SemanticAnalyzer* analyzer, const char* na
             // The VM handles the actual arity checking
             bool const is_variadic = (arity < 0);
             size_t const param_count = is_variadic ? 0 : (size_t)arity;
-            Type* func_type =
-                type_function(analyzer->type_ctx, nullptr, param_count, return_type, is_variadic);
+            std::vector<Type*> param_types(param_count, type_any(analyzer->type_ctx));
+            Type* func_type = type_function(analyzer->type_ctx, param_types.data(), param_count,
+                                            return_type, is_variadic);
             symbol_set_type(sym, func_type);
         }
         symbol_mark_initialized(sym);
@@ -1467,8 +1468,12 @@ static void register_builtin_contract_function(SemanticAnalyzer* analyzer,
     }
 
     SourceLocation const loc = source_location_create("<builtin>", 0, 0, 0);
-    Symbol* sym = symbol_table_define(analyzer->symbol_table, spec->name, SYMBOL_FUNCTION,
-                                      SYMBOL_FLAG_BUILTIN | SYMBOL_FLAG_EXPORTED, loc);
+    Symbol* sym = symbol_table_lookup(analyzer->symbol_table, spec->name);
+    if (sym && (sym->kind != SYMBOL_FUNCTION || !(sym->flags & SYMBOL_FLAG_BUILTIN))) return;
+    if (!sym) {
+        sym = symbol_table_define(analyzer->symbol_table, spec->name, SYMBOL_FUNCTION,
+                                  SYMBOL_FLAG_BUILTIN | SYMBOL_FLAG_EXPORTED, loc);
+    }
     if (!sym) {
         return;
     }
@@ -1601,6 +1606,7 @@ public:
             switch (node->kind) {
             case VJCompilerHostTypeKind::String: result = type_string(analyzer->type_ctx); break;
             case VJCompilerHostTypeKind::Any: result = type_any(analyzer->type_ctx); break;
+            case VJCompilerHostTypeKind::Object: result = type_object(analyzer->type_ctx); break;
             case VJCompilerHostTypeKind::Bool: result = type_bool(analyzer->type_ctx); break;
             case VJCompilerHostTypeKind::Void: result = type_void(analyzer->type_ctx); break;
             case VJCompilerHostTypeKind::Int: result = type_int(analyzer->type_ctx); break;
@@ -1927,9 +1933,24 @@ bool semantic_register_builtins(SemanticAnalyzer* analyzer) { // NOLINT(readabil
     register_builtin_function(analyzer, "_math_random_int", int_type, 2);
 
     // String functions (std.string - _string_ prefixed for module calls)
-    register_builtin_function(analyzer, "_string_len", int_type, 1);
-    register_builtin_function(analyzer, "_string_str", string_type, 1);
-    register_builtin_function(analyzer, "_string_str_float", string_type, 1);
+    Type* string_length_params[] = {string_type};
+    register_builtin_function_typed(analyzer, "_string_len", int_type, string_length_params, 1);
+    if (Symbol* string_length = symbol_table_lookup(analyzer->symbol_table, "_string_len")) {
+        string_length->compiler_host_identity = static_cast<uint32_t>(
+            VJCompilerHostIdentity::StringHostScalarLength);
+    }
+    Type* integer_string_params[] = {int_type};
+    register_builtin_function_typed(analyzer, "_string_str", string_type, integer_string_params, 1);
+    if (Symbol* integer_string = symbol_table_lookup(analyzer->symbol_table, "_string_str")) {
+        integer_string->compiler_host_identity = static_cast<uint32_t>(
+            VJCompilerHostIdentity::StringIntegerToString);
+    }
+    Type* float_string_params[] = {float_type};
+    register_builtin_function_typed(analyzer, "_string_str_float", string_type, float_string_params, 1);
+    if (Symbol* float_string = symbol_table_lookup(analyzer->symbol_table, "_string_str_float")) {
+        float_string->compiler_host_identity = static_cast<uint32_t>(
+            VJCompilerHostIdentity::StringFloatToString);
+    }
     register_builtin_function(analyzer, "_string_concat", string_type, 2);
     register_builtin_function(analyzer, "_string_substring", string_type, 3);
     register_builtin_function(analyzer, "_string_index_of", int_type, 2);
@@ -1945,6 +1966,33 @@ bool semantic_register_builtins(SemanticAnalyzer* analyzer) { // NOLINT(readabil
     for (size_t i = 0; i < vj_string_builtin_contract_count; ++i) {
         const VJBuiltinContractSpec* spec = &vj_string_builtin_contracts[i];
         register_builtin_contract_function(analyzer, spec);
+    }
+    Type* string_parts_param[] = {type_array(analyzer->type_ctx, string_type, -1)};
+    if (Symbol* string_concat_parts = symbol_table_lookup(analyzer->symbol_table,
+            "_string_concat_parts")) {
+        Type* signature = type_function(analyzer->type_ctx, string_parts_param, 1,
+                                        string_type, false);
+        symbol_set_type(string_concat_parts, signature);
+    }
+    const std::pair<const char*, VJCompilerHostIdentity> checked_string_hosts[] = {
+        {"_string_concat", VJCompilerHostIdentity::StringHostConcat},
+        {"_string_callable_name", VJCompilerHostIdentity::StringCallableName},
+        {"_string_concat_parts", VJCompilerHostIdentity::StringHostConcatParts},
+        {"_string_normalize", VJCompilerHostIdentity::StringHostNormalize},
+        {"_string_substring", VJCompilerHostIdentity::StringHostSliceScalars},
+        {"_string_index_of", VJCompilerHostIdentity::StringHostIndexOf},
+        {"_string_replace", VJCompilerHostIdentity::StringHostReplace},
+        {"_string_to_upper", VJCompilerHostIdentity::StringHostToUpper},
+        {"_string_to_lower", VJCompilerHostIdentity::StringHostToLower},
+        {"_string_trim", VJCompilerHostIdentity::StringHostTrim},
+        {"_string_split", VJCompilerHostIdentity::StringHostSplit},
+        {"_string_starts_with", VJCompilerHostIdentity::StringHostStartsWith},
+        {"_string_ends_with", VJCompilerHostIdentity::StringHostEndsWith},
+        {"_string_contains", VJCompilerHostIdentity::StringHostContains},
+    };
+    for (const auto& [name, identity] : checked_string_hosts) {
+        if (Symbol* symbol = symbol_table_lookup(analyzer->symbol_table, name))
+            symbol->compiler_host_identity = static_cast<uint32_t>(identity);
     }
 
     // Array functions (std.array - _array_ prefixed for module calls)
@@ -2046,6 +2094,15 @@ bool semantic_register_builtins(SemanticAnalyzer* analyzer) { // NOLINT(readabil
     for (size_t i = 0; i < vj_json_builtin_contract_count; ++i) {
         const VJBuiltinContractSpec* spec = &vj_json_builtin_contracts[i];
         register_builtin_contract_function(analyzer, spec);
+        if (!spec->name) continue;
+        for (const auto& host : vj_compiler_host_contracts()) {
+            if (host.module != vj_json_host_module ||
+                (strcmp(host.name, spec->name) != 0 &&
+                 (!host.source_alias || strcmp(host.source_alias, spec->name) != 0))) continue;
+            if (Symbol* symbol = symbol_table_lookup(analyzer->symbol_table, spec->name))
+                symbol->compiler_host_identity = static_cast<std::uint32_t>(host.identity);
+            break;
+        }
     }
 
     // Regex functions (std.re)

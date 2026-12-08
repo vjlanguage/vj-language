@@ -3,6 +3,8 @@
 #endif
 
 #include "vj/component_json.hpp"
+#include "vj/component_json_object.hpp"
+#include "vj/compiler_host_contract.hpp"
 #include "vj/json_value_host.hpp"
 #include "doctest/doctest.h"
 #include <cstdlib>
@@ -21,6 +23,22 @@ void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
 
 static CheckedTypeNode node(IRTypeKind kind, std::vector<std::uint32_t> children = {}) {
     CheckedTypeNode result; result.kind = kind; result.children.assign(children.begin(), children.end()); return result;
+}
+
+TEST_CASE("Component JSON object resources retain nested serialization depth") {
+    ComponentJsonObjectResource resource(static_cast<std::uint32_t>(VJCompilerHostType::JsonObject));
+    CHECK(resource.nesting_depth() == 1);
+    REQUIRE(resource.set("child", "{}"));
+    CHECK(resource.nesting_depth() == 2);
+
+    std::string nested(510, '[');
+    nested += '0';
+    nested.append(510, ']');
+    REQUIRE(resource.set("deep", std::move(nested)));
+    CHECK(resource.nesting_depth() == 511);
+
+    REQUIRE(resource.set("deep", "0"));
+    CHECK(resource.nesting_depth() == 2);
 }
 
 TEST_CASE("Component JSON validates types and preserves encoded values") {

@@ -6,7 +6,6 @@
 #include "vj/checked_declaration_identity.hpp"
 #include "vj/checked_source_owner.hpp"
 #include "require.hpp"
-#include <iostream>
 #include <memory>
 #include <utility>
 
@@ -111,11 +110,12 @@ inline void checked_body_images_are_bounded_and_source_free() {
         ++rejected;
     }
     auto wire_reject = [&](std::vector<std::uint8_t> wire) {
-        VJ_TEST_REQUIRE(!decode(wire, universe, schema, error) && !error.empty()); ++rejected;
+        auto invalid = decode(wire, universe, schema, error);
+        VJ_TEST_REQUIRE(!invalid && !error.empty()); ++rejected;
     };
     auto suffix = *bytes; suffix.push_back(0); wire_reject(std::move(suffix));
     auto magic = *bytes; magic[0] ^= 1; wire_reject(std::move(magic));
-    auto version = *bytes; version[8] = 5; wire_reject(std::move(version));
+    auto version = *bytes; version[8] = 7; wire_reject(std::move(version));
     auto foreign = universe; foreign.identity[31] = 1;
     VJ_TEST_REQUIRE(!decode(*bytes, foreign, schema, error)); ++rejected;
     foreign = universe; ++foreign.types;

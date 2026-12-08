@@ -108,6 +108,18 @@ struct Reader {
     }
 };
 
+template<class T, std::size_t... I>
+inline void field_record_prefix(Reader& reader, T& value, std::index_sequence<I...>) {
+    auto members = value.fields();
+    (reader.field(std::get<I>(members)), ...);
+}
+template<class T>
+inline void field_record_without_last(Reader& reader, T& value) {
+    constexpr std::size_t member_count = std::tuple_size_v<decltype(value.fields())>;
+    static_assert(member_count > 0);
+    field_record_prefix(reader, value, std::make_index_sequence<member_count - 1>{});
+}
+
 template<class T, class F> void references(T& value, F&& visit) {
     using U = std::remove_cvref_t<T>;
     if constexpr (requires { U::reference_kind; }) visit(value);
@@ -196,6 +208,12 @@ inline bool validate(const Image& image, const Schema& schema, std::string& erro
             return fail("body image call operand shape");
         if (e.kind == schema.call_kind && !e.instantiation.published)
             return fail("body image unpublished call instantiation");
+        if (e.kind == static_cast<std::uint32_t>(ASTExprType::EXPR_DESTRUCT_ASSIGN)) {
+            if (e.assignment_pattern.empty() || e.assignment_pattern.value >= np)
+                return fail("body image destructuring assignment pattern reference");
+        } else if (!e.assignment_pattern.empty()) {
+            return fail("body image unexpected assignment pattern reference");
+        }
         for (auto argument : e.instantiation.arguments)
             if (argument.empty()) return fail("body image absent type argument");
         std::vector<TypeRef> receiver_parameters;
@@ -333,7 +351,7 @@ inline std::optional<std::vector<std::uint8_t>> encode(const Image& image, const
     if (!validate(image, schema, error)) return std::nullopt;
     detail::Writer writer;
     for (auto c : detail::magic) writer.byte(c);
-    writer.field(std::uint32_t{5}); writer.field(image);
+    writer.field(std::uint32_t{6}); writer.field(image);
     if (!writer.good) { error = "body image wire size limit"; return std::nullopt; }
     return std::move(writer.bytes);
 }
@@ -349,7 +367,7 @@ inline std::optional<Image> read_image(Reader& reader, const Universe& expected,
     }
     std::uint32_t version = 0; reader.field(version);
     Image image; reader.field(image.universe);
-    if (!reader.good || version < 1 || version > 5 || image.universe != expected) {
+    if (!reader.good || version < 1 || version > 6 || image.universe != expected) {
         error = "body image version or authenticated universe mismatch"; return std::nullopt;
     }
     reader.field(image.entry);
@@ -399,6 +417,22 @@ inline std::optional<Image> read_image(Reader& reader, const Universe& expected,
         reader.field(image.cleanup_regions); reader.field(image.expression_order); reader.field(image.discovery_roots);
         reader.field(image.discovery_bindings); reader.field(image.hosts); reader.field(image.callable_uses);
         reader.field(image.lambdas);
+    } else if (version == 5) {
+        std::uint32_t count = 0; reader.field(count);
+        if (!reader.good || count > max_items - reader.elements ||
+            count > reader.bytes.size() - reader.position ||
+            !reader.charge(count, sizeof(Expression))) {
+            error = "body image malformed expression rows or resource limit";
+            return std::nullopt;
+        }
+        reader.elements += count;
+        image.expressions.resize(count);
+        for (auto& expression : image.expressions)
+            detail::field_record_without_last(reader, expression);
+        reader.field(image.statements); reader.field(image.patterns); reader.field(image.cleanup_regions);
+        reader.field(image.expression_order); reader.field(image.discovery_roots);
+        reader.field(image.discovery_bindings); reader.field(image.hosts);
+        reader.field(image.callable_uses); reader.field(image.lambdas); reader.field(image.try_regions);
     } else {
         std::apply([&](auto& universe, auto& entry, auto&... members) {
             (void)universe; (void)entry; (reader.field(members), ...);
@@ -412,7 +446,7 @@ inline std::optional<Image> read_image(Reader& reader, const Universe& expected,
 }
 inline void write_image(Writer& writer, const Image& image) {
     for (auto c : magic) writer.byte(c);
-    writer.field(std::uint32_t{5}); writer.field(image);
+    writer.field(std::uint32_t{6}); writer.field(image);
 }
 } // namespace detail
 

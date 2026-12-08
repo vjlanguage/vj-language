@@ -15,5 +15,10 @@ export struct JsonField {
     value: JsonValue
 }
 
+/// Opaque component-owned object used by the dynamic JSON API.
+export struct JsonObject {
+    token: int
+}
+
 /// Optional JSON value used by framework APIs that distinguish null payloads.
 export type JsonValueOrNull = JsonValue?

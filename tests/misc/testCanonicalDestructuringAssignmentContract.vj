@@ -7,11 +7,15 @@ func main() -> int {
     mut first = 0;
     mut second = 0;
     (first, second) = (7, 9);
+    assert(first == 7, "tuple assignment writes the first target")
+    assert(second == 9, "tuple assignment writes the second target")
 
     let point = Point { x: 11, y: 13 };
+    assert(point.x == 11, "record construction preserves the first field")
+    assert(point.y == 13, "record construction preserves the second field")
     { x: first, y: second } = point;
 
-    assert(first == 11 && second == 13,
-           "canonical destructuring assignment preserves bound fields")
+    assert(first == 11, "canonical destructuring assignment preserves the first bound field")
+    assert(second == 13, "canonical destructuring assignment preserves the second bound field")
     return 0;
 }

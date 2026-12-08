@@ -84,12 +84,14 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func formatUtc(unixSeconds: int, format: string) -> string { return _vjDatetimeFormatUtc(unixSeconds, format); }\n"
         "export func parseUtc(value: string, format: string) -> int? { return _vjDatetimeParseUtc(value, format); }\n";
     static constexpr char json_source[] =
-        "import { JsonValue } from \"std.jsonValue\";\n"
+        "import { JsonValue, JsonObject } from \"std.jsonValue\";\n"
         "export func isValidJson(text: string) -> bool { return _vjJsonIsValid(text); }\n"
         "export func parseJson(text: string) -> any { return _vjJsonParse(text); }\n"
         "export func stringifyJson(value: any) -> string { return _vjJsonStringify(value); }\n"
         "export func parseJsonValue(text: string) -> JsonValue { return _vjJsonParseValue(text); }\n"
-        "export func stringifyJsonValue(value: JsonValue) -> string { return _vjJsonStringifyValue(value); }\n";
+        "export func stringifyJsonValue(value: JsonValue) -> string { return _vjJsonStringifyValue(value); }\n"
+        "export func createJsonObject() -> JsonObject { return _vjJsonObjectCreate(); }\n"
+        "export func setJsonObject(value: any, key: string, child: any) -> bool { return _vjJsonObjectSet(value, key, child); }\n";
     static constexpr char clock_source[] =
         "export func unixSeconds() -> int { return _vjClockUnixSeconds(); }\n"
         "export func unixMilliseconds() -> int { return _vjClockUnixMilliseconds(); }\n"
@@ -272,6 +274,8 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"stringifyJson", VJCompilerHostIdentity::JsonStringify},
         {"parseJsonValue", VJCompilerHostIdentity::JsonParseValue},
         {"stringifyJsonValue", VJCompilerHostIdentity::JsonStringifyValue},
+        {"createJsonObject", VJCompilerHostIdentity::JsonObjectCreate},
+        {"setJsonObject", VJCompilerHostIdentity::JsonObjectSet},
     };
     static constexpr VJIntrinsicFunction clock_functions[] = {
         {"unixSeconds", VJCompilerHostIdentity::ClockUnixSeconds},

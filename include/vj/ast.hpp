@@ -649,6 +649,7 @@ struct ASTLambdaExpr {
  */
 struct ASTComptimeExpr {
     ASTExpr* expr;          // For comptime expr
+    ASTExpr* materialized;  // Evaluated expression used by checked lowering
     ASTStmt* block;         // For comptime { ... }
     bool is_block;          // true if block, false if expr
 };

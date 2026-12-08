@@ -28,7 +28,7 @@ namespace vj::engine::cpp {
     case VJCompilerHostTypeKind::Nullable: return ScalarType::NullableHandle;
     case VJCompilerHostTypeKind::Bytes: case VJCompilerHostTypeKind::Array:
     case VJCompilerHostTypeKind::Nominal: case VJCompilerHostTypeKind::Enum: return ScalarType::Handle;
-    case VJCompilerHostTypeKind::Any: return ScalarType::Handle;
+    case VJCompilerHostTypeKind::Any: case VJCompilerHostTypeKind::Object: return ScalarType::Handle;
     }
     return std::nullopt;
 }

@@ -102,6 +102,10 @@ TEST_CASE_FIXTURE(IRBuilderTestFixture, "accumulation_analysis_recognizes_source
     do { INFO("create source loader"); REQUIRE(static_cast<bool>(fixture.loader)); } while (false);;
     const std::string path = cwd + "/tests/misc/testStringConcatChainCost.vj";
     auto* entry = module_loader_load(fixture.loader, path.c_str(), nullptr);
+    if (!entry || !entry->ast || !entry->semantic_symbol_table) {
+        fprintf(stderr, "Header-chain source load failed: %s\n",
+                module_loader_get_error(fixture.loader));
+    }
     do { INFO("load real header-chain source"); REQUIRE(static_cast<bool>(entry && entry->ast && entry->semantic_symbol_table)); } while (false);;
     fixture.builder = ir_builder_create("source-accumulation-analysis");
     do { INFO("create source IR builder"); REQUIRE(static_cast<bool>(fixture.builder)); } while (false);;

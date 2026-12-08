@@ -83,7 +83,8 @@ VJ_BODY_RECORD(Entry, VJ_BODY_ENTRY)
     X(bool, borrowable_access_chain) X(bool, borrowable_access_chain_complete) \
     X(std::int64_t, integer_value) X(std::uint64_t, float_bits) X(bool, bool_value) \
     X(std::string, string_value) X(std::string, member_name) X(bool, has_literal_value) \
-    X(std::vector<std::string>, template_parts) X(std::vector<bool>, template_part_is_expression) X(bool, template_is_backtick)
+    X(std::vector<std::string>, template_parts) X(std::vector<bool>, template_part_is_expression) X(bool, template_is_backtick) \
+    X(PatternRef, assignment_pattern)
 VJ_BODY_RECORD(Expression, VJ_BODY_EXPRESSION)
 
 #define VJ_BODY_STATEMENT(X) \

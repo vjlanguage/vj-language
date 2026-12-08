@@ -1,6 +1,7 @@
 #ifndef VJ_CHECKED_VARIANT_PAYLOADS_HPP
 #define VJ_CHECKED_VARIANT_PAYLOADS_HPP
 #include "vj/checked_expression_cfg.hpp"
+#include "vj/checked_source_type.hpp"
 #include "vj/checked_type_graph.hpp"
 #include <cstdint>
 namespace vj::engine::cpp {
@@ -39,6 +40,27 @@ std::optional<CheckedExpressionCfg::VariantPayloads> checked_variant_payloads(
                 }
                 auto& payload = payloads[index];
                 payload.fields.assign(signature->as.function.param_types, signature->as.function.param_types + count);
+                for (const auto* field_type : payload.fields) {
+                    if (!field_type) {
+                        error = "direct source enum payload has a missing checked field type";
+                        return std::nullopt;
+                    }
+                    const auto field_address = reinterpret_cast<std::uintptr_t>(field_type);
+                    if (field_address < alignof(Type) || field_address % alignof(Type) != 0) {
+                        error = "direct source enum payload has an invalid checked field type";
+                        return std::nullopt;
+                    }
+                    // Single-field variants do not need a synthetic record node,
+                    // but nested enum payloads still need their own checked
+                    // variant/layout entry for recursive pattern projection.
+                    const auto field = resolve_checked_source_type(field_type);
+                    if (field && field->type && field->type->kind == TypeKind::TYPE_STRUCT &&
+                        field->type->as.structure.enum_declaration && !type_ids.contains(field_type) &&
+                        !type_ids.contains(field->type)) {
+                        error = "direct source enum payload type is outside the captured checked graph";
+                        return std::nullopt;
+                    }
+                }
                 if (alternative.is_struct_variant || count > 1) {
                     const auto child = checked.children[index];
                     const auto layout = layout_for(child);

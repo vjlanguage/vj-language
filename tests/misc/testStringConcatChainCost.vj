@@ -1,4 +1,4 @@
-import string from "std.string";
+import strings from "std.string";
 import env from "std.env";
 
 // Mirrors the four append operations used by response header serialization.
@@ -6,14 +6,13 @@ import env from "std.env";
 func renderHeaderChain(count: int, key: string, value: string) -> string {
     mut result = "";
     for i in 0..count {
-        result = string.concat(result, key);
-        result = string.concat(result, ": ");
-        result = string.concat(result, value);
-        result = string.concat(result, "\r\n");
+        result = strings.concat(result, key);
+        result = strings.concat(result, ": ");
+        result = strings.concat(result, value);
+        result = strings.concat(result, "\r\n");
     }
     return result;
 }
-
 func main() -> int {
     let size = env.get("VJ_CONCAT_CHAIN_HEADERS");
     mut count = 4;
@@ -29,12 +28,10 @@ func main() -> int {
     for i in 0..rounds {
         last = renderHeaderChain(count, "x-test", "value");
     }
-    assert(string.len(last) == count * 15, "exact serialized size");
+    assert(strings.len(last) == count * 15, "exact serialized size");
     for i in 0..count {
-        assert(string.substring(last, i * 15, (i + 1) * 15) == "x-test: value\r\n",
+        assert(strings.substring(last, i * 15, (i + 1) * 15) == "x-test: value\r\n",
                "every header line preserves bytes and separators");
     }
     return 0;
 }
-
-main();

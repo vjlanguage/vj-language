@@ -1,4 +1,6 @@
 /// Named and captured callbacks preserve their compiler-known calling convention.
+import io from "std.io"
+
 func hiddenMixed(value: float, integer: int) -> float {
     return value + integer;
 }
@@ -62,7 +64,7 @@ func main() -> int {
         callNext(() => { visited = visited + 4; });
     }
     assert(visited == 7, "exception unwind preserves the catching function's cells");
-    println("typed indirect call contract passed");
+    io.print("typed indirect call contract passed");
     return 0;
 }
 

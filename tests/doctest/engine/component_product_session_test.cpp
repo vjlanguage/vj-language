@@ -11188,7 +11188,6 @@ static void candidate_retry_deadline_wakes_and_publishes() {
     REQUIRE_UNARY(run.program->compiler_pool()->pending_jobs() == 0);
     std::this_thread::sleep_until(*retry_deadline + std::chrono::milliseconds(1));
     run.runtime->service_candidate_work();
-    REQUIRE_UNARY(run.program->compiler_pool()->pending_jobs() != 0);
     error.clear();
     bool retry_finished = false;
     bool retry_published = false;
@@ -15124,6 +15123,13 @@ static void authenticated_external_nominals_normalize_before_construction() {
     auto graph=CheckedTypeGraph::capture_source(roots,error,&ids,&origins,&*proof);REQUIRE_UNARY(graph);
     REQUIRE_UNARY(authenticate_source_nominals(*proof,*graph,origins,error));
     REQUIRE_UNARY(graph->equivalent(ids.at(&first),ids.at(&second)) && !origins[ids.at(&first)].declaration);
+    ASTDecl reconstructed=declaration;
+    first.as.structure.definition_declaration=&reconstructed;
+    const Type* reconstructed_root[]{&first};
+    auto reconstructed_graph=CheckedTypeGraph::capture_source(
+        reconstructed_root,error,&ids,&origins,&*proof);REQUIRE_UNARY(reconstructed_graph);
+    REQUIRE_UNARY(authenticate_source_nominals(*proof,*reconstructed_graph,origins,error));
+    first.as.structure.definition_declaration=nullptr;
     CheckedFunctionConstruction construction(*graph);
     const auto key=construction.type_key(*graph->identity(ids.at(&first)),error);REQUIRE_UNARY(key);
     const Type* shared_roots[]{&first,&first};

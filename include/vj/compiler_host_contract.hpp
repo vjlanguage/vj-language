@@ -60,10 +60,10 @@ enum class VJCompilerHostType : std::uint32_t { String = 1, Bool = 2, Void = 3, 
     RegExp = 46, RegExpMatch = 47, NullableRegExpMatch = 48, RegExpCapture = 49,
     RegExpCaptureArray = 50, RegExpCompilation = 51, IntArray = 52, NullableIntArray = 53, Inflation = 54,
     HttpResponseHandle = 55, HttpLiveHandler = 56, HttpHeaderArray = 57,
-    HttpTransferResult = 58, TaskHttpTransferResult = 59 };
+    HttpTransferResult = 58, TaskHttpTransferResult = 59, JsonObject = 60, AnyArray = 61, Object = 62 };
 // IDs are stable host ABI identities; compound shapes are edges rather than
 // independent rules in the semantic checker and execution binder.
-enum class VJCompilerHostTypeKind { String, Bool, Void, Int, Bytes, Array, Nullable, Nominal, Task, Function, Enum, Any, Float };
+enum class VJCompilerHostTypeKind { String, Bool, Void, Int, Bytes, Array, Nullable, Nominal, Task, Function, Enum, Any, Float, Object };
 struct VJCompilerHostTypeNode {
     VJCompilerHostTypeKind kind;
     VJCompilerHostType child{}; // Constructor inner type or Function result.
@@ -135,6 +135,9 @@ inline constexpr VJCompilerHostTypeNode vj_compiler_host_type_nodes[]{
     {VJCompilerHostTypeKind::Array, VJCompilerHostType::HttpHeader},
     {VJCompilerHostTypeKind::Nominal, {}, {}, "std.httpTypes", "TransferResult"},
     {VJCompilerHostTypeKind::Task, VJCompilerHostType::HttpTransferResult},
+    {VJCompilerHostTypeKind::Nominal, {}, {}, "std.jsonValue", "JsonObject", true},
+    {VJCompilerHostTypeKind::Array, VJCompilerHostType::Any},
+    {VJCompilerHostTypeKind::Object},
 };
 inline constexpr const VJCompilerHostTypeNode* vj_compiler_host_type_node(
     VJCompilerHostType identity) {
@@ -154,7 +157,7 @@ inline constexpr bool vj_compiler_host_type_graph_valid(
         const auto index = id - 1;
         const auto* node = &nodes[index];
         if (node->kind < VJCompilerHostTypeKind::String ||
-            node->kind > VJCompilerHostTypeKind::Float) return false;
+            node->kind > VJCompilerHostTypeKind::Object) return false;
         if (node->native_resource && node->kind != VJCompilerHostTypeKind::Nominal) return false;
         if (state[index] == 1) return false;
         if (state[index] == 2) return true;
@@ -236,6 +239,7 @@ struct VJCompilerHostContract {
     VJCompilerHostPublication publication;
     std::uint32_t arity = static_cast<std::uint32_t>(parameters.size());
     std::initializer_list<VJCompilerHostType> required_nominals{};
+    const char* source_alias = nullptr;
 };
 inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
     using I = VJCompilerHostIdentity;
@@ -273,6 +277,8 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
         {I::StringHostConcatParts, "_vjStringConcatParts", vj_string_host_module, T::String, {T::StringArray}, P::SourceIntrinsic},
         {I::StringHostIndexOfFrom, "_vjStringIndexOfFrom", vj_string_host_module, T::Int, {T::String, T::String, T::Int}, P::SourceIntrinsic},
         {I::StringHostAllAsciiIn, "_vjStringAllAsciiIn", vj_string_host_module, T::Bool, {T::String, T::String}, P::SourceIntrinsic},
+        {I::StringCallableName, "_vjStringCallableName", vj_string_host_module, T::String, {T::Any}, P::SourceIntrinsic},
+        {I::StringHostNormalize, "_vjStringNormalize", vj_string_host_module, T::String, {T::String, T::String}, P::SourceIntrinsic},
         {I::UrlParseQueryPairs, "_vjUrlParseQueryPairs", vj_url_host_module, T::StringPairArray, {T::String}, P::SourceIntrinsic},
         {I::UrlDecodePathSegment, "_vjUrlDecodePathSegment", vj_url_host_module, T::NullableString, {T::String}, P::SourceIntrinsic},
         {I::BytesFromString, "_vjBytesFromString", vj_bytes_host_module, T::Bytes, {T::String}, P::SourceIntrinsic},
@@ -396,11 +402,33 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
         {I::ClockUnixMilliseconds, "_vjClockUnixMilliseconds", vj_clock_host_module, T::Int, {}, P::SourceIntrinsic},
         {I::ClockMonotonicMilliseconds, "_vjClockMonotonicMilliseconds", vj_clock_host_module, T::Int, {}, P::SourceIntrinsic},
         {I::ClockSleep, "_vjClockSleep", vj_clock_host_module, T::VoidTask, {T::Int}, P::SourceIntrinsic},
-        {I::JsonIsValid, "_vjJsonIsValid", vj_json_host_module, T::Bool, {T::String}, P::SourceIntrinsic},
+        {I::JsonIsValid, "_vjJsonIsValid", vj_json_host_module, T::Bool, {T::String},
+            P::SourceIntrinsic, 1, {}, "_json_is_valid"},
         {I::JsonParse, "_vjJsonParse", vj_json_host_module, T::Any, {T::String}, P::SourceIntrinsic},
         {I::JsonStringify, "_vjJsonStringify", vj_json_host_module, T::String, {T::Any}, P::SourceIntrinsic},
         {I::JsonParseValue, "_vjJsonParseValue", vj_json_host_module, T::JsonValue, {T::String}, P::SourceIntrinsic, 1, {T::JsonField}},
         {I::JsonStringifyValue, "_vjJsonStringifyValue", vj_json_host_module, T::String, {T::JsonValue}, P::SourceIntrinsic, 1, {T::JsonField}},
+        {I::JsonObjectCreate, "_vjJsonObjectCreate", vj_json_host_module, T::JsonObject, {}, P::SourceIntrinsic},
+        {I::JsonObjectSet, "_vjJsonObjectSet", vj_json_host_module, T::Bool, {T::Any, T::String, T::Any}, P::SourceIntrinsic},
+        {I::JsonArrayGetInt, "_json_array_get_int", vj_json_host_module, T::Int, {T::Any, T::Int}, P::SourceIntrinsic},
+        {I::JsonLegacyParseValue, "_json_parse_value", vj_json_host_module, T::Any, {T::String}, P::SourceIntrinsic},
+        {I::JsonLegacyMergeValue, "_json_merge_value", vj_json_host_module, T::Any, {T::Any, T::Any}, P::SourceIntrinsic},
+        {I::JsonObjectKeys, "_json_object_keys_value", vj_json_host_module, T::StringArray, {T::Any}, P::SourceIntrinsic},
+        {I::JsonObjectKeyCount, "_json_object_key_count", vj_json_host_module, T::Int, {T::Any}, P::SourceIntrinsic},
+        {I::JsonLegacyGet, "_json_get", vj_json_host_module, T::String, {T::String, T::String}, P::SourceIntrinsic},
+        {I::JsonArrayGetValue, "_json_array_get_value", vj_json_host_module, T::Any, {T::Any, T::Int}, P::SourceIntrinsic},
+        {I::JsonGetArrayPath, "_json_get_array_path", vj_json_host_module, T::AnyArray, {T::Any, T::String}, P::SourceIntrinsic},
+        {I::JsonObjectGetTextInsensitive, "_json_object_get_text_insensitive", vj_json_host_module, T::String, {T::Any, T::String}, P::SourceIntrinsic},
+        {I::JsonObjectGetArray, "_json_object_get_array", vj_json_host_module, T::AnyArray, {T::Any, T::String}, P::SourceIntrinsic},
+        {I::JsonGetBoolPath, "_json_get_bool_path", vj_json_host_module, T::Bool, {T::Any, T::String}, P::SourceIntrinsic},
+        {I::JsonLegacyGetInt, "_json_get_int", vj_json_host_module, T::Int, {T::String, T::String}, P::SourceIntrinsic},
+        {I::JsonNodeType, "_json_node_type", vj_json_host_module, T::String, {T::Any}, P::SourceIntrinsic},
+        {I::JsonLegacyValues, "_json_values", vj_json_host_module, T::String, {T::String}, P::SourceIntrinsic},
+        {I::JsonObjectGetStringDefault, "_json_object_get_string_default", vj_json_host_module, T::String, {T::Any, T::String, T::String}, P::SourceIntrinsic},
+        {I::JsonLegacyArraySet, "_json_array_set", vj_json_host_module, T::String, {T::String, T::Int, T::String}, P::SourceIntrinsic},
+        {I::JsonAsObject, "_json_as_object", vj_json_host_module, T::Object, {T::Any}, P::SourceIntrinsic},
+        {I::JsonObjectGetIntPairDefault, "_json_object_get_int_pair_default", vj_json_host_module,
+            T::Int, {T::Any, T::String, T::String, T::Int}, P::SourceIntrinsic},
         {I::DatetimeFormatUtc, "_vjDatetimeFormatUtc", vj_datetime_host_module, T::String, {T::Int, T::String}, P::SourceIntrinsic},
         {I::DatetimeParseUtc, "_vjDatetimeParseUtc", vj_datetime_host_module, T::NullableInt, {T::String, T::String}, P::SourceIntrinsic},
         {I::MarkdownRenderHtml, "_vjMarkdownRenderHtml", vj_markdown_host_module, T::String, {T::String}, P::SourceIntrinsic},

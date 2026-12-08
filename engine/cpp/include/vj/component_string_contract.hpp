@@ -13,7 +13,8 @@ public:
         case I::StringHostTrim:case I::StringHostToLower:case I::StringHostToUpper:case I::StringHostContains:
         case I::StringHostStartsWith:case I::StringHostEndsWith:case I::StringHostIndexOf:case I::StringHostReplace:
         case I::StringHostSplit:case I::StringHostIntegerToString:case I::StringHostConcatParts:
-        case I::StringHostIndexOfFrom:case I::StringHostAllAsciiIn:return true;
+        case I::StringHostIndexOfFrom:case I::StringHostAllAsciiIn:case I::StringCallableName:
+        case I::StringHostNormalize:return true;
         default:return false;
         }
     }
@@ -22,6 +23,7 @@ public:
         switch(id){
         case I::StringConcat:case I::StringIntegerToString:case I::StringFloatToString:case I::StringHostSliceScalars:case I::StringHostConcat:case I::StringHostTrim:
         case I::StringHostToLower:case I::StringHostToUpper:case I::StringHostReplace:case I::StringHostSplit:
+        case I::StringHostNormalize:case I::StringCallableName:
         case I::StringHostIntegerToString:case I::StringHostConcatParts:return true;
         default:return false;
         }

@@ -24,6 +24,7 @@ template<class NominalMap>
         case VJCompilerHostTypeKind::Float: return node.kind == IR_TYPE_F64;
         case VJCompilerHostTypeKind::Bytes: return node.kind == IR_TYPE_BYTES;
         case VJCompilerHostTypeKind::Any: return node.kind == IR_TYPE_ANY;
+        case VJCompilerHostTypeKind::Object: return node.kind == IR_TYPE_ANY;
         case VJCompilerHostTypeKind::Nominal: case VJCompilerHostTypeKind::Enum: {
             const auto found = nominal_anchors.find(static_cast<std::uint32_t>(identity));
             if (found != nominal_anchors.end() && graph.equivalent(index, found->second)) return true;

@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include <cstdint>
 #include <limits>
+#include <cstdlib>
 namespace vj::engine::cpp {
 namespace {
 bool space(std::int32_t value) {
@@ -30,6 +31,22 @@ std::string unicode_simple_case(std::string_view text, bool upper) {
         if (length <= 0) throw std::invalid_argument("C++ Unicode case mapping produced an invalid scalar");
         result.append(reinterpret_cast<const char*>(encoded), static_cast<std::size_t>(length));
     }
+    return result;
+}
+std::string unicode_normalize(std::string_view text, std::string_view form) {
+    auto options = static_cast<utf8proc_option_t>(UTF8PROC_STABLE | UTF8PROC_COMPOSE);
+    if (form == "NFD") options = static_cast<utf8proc_option_t>(UTF8PROC_STABLE | UTF8PROC_DECOMPOSE);
+    else if (form == "NFKC") options = static_cast<utf8proc_option_t>(UTF8PROC_STABLE | UTF8PROC_COMPOSE | UTF8PROC_COMPAT);
+    else if (form == "NFKD") options = static_cast<utf8proc_option_t>(UTF8PROC_STABLE | UTF8PROC_DECOMPOSE | UTF8PROC_COMPAT);
+    utf8proc_uint8_t* mapped = nullptr;
+    const auto length = utf8proc_map(reinterpret_cast<const utf8proc_uint8_t*>(text.data()),
+        static_cast<utf8proc_ssize_t>(text.size()), &mapped, options);
+    if (length < 0 || !mapped) {
+        std::free(mapped);
+        throw std::invalid_argument("C++ Unicode normalization requires valid UTF-8");
+    }
+    std::string result(reinterpret_cast<const char*>(mapped), static_cast<std::size_t>(length));
+    std::free(mapped);
     return result;
 }
 std::string_view unicode_trim_space(std::string_view text) {

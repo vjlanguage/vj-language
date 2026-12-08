@@ -20,6 +20,7 @@ inline bool vj_ir_matches_host_type(const IRModule& module, const IRType* type,
         if (!actual || !node) return false;
         switch (node->kind) {
         case VJCompilerHostTypeKind::Any: return actual->kind == IR_TYPE_ANY;
+        case VJCompilerHostTypeKind::Object: return actual->kind == IR_TYPE_ANY;
         case VJCompilerHostTypeKind::String: return actual->kind == IR_TYPE_STRING;
         case VJCompilerHostTypeKind::Bool: return actual->kind == IR_TYPE_I1;
         case VJCompilerHostTypeKind::Void: return actual->kind == IR_TYPE_VOID;

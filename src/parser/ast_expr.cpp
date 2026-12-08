@@ -186,6 +186,7 @@ ASTExpr* ast_lambda_expr_impl(Arena* arena, ASTParam* params, size_t param_count
 ASTExpr* ast_comptime_expr_impl(Arena* arena, ASTExpr* value, ASTStmt* block, bool is_block, ParserTokenLocation loc) {
     MAKE_EXPR(EXPR_COMPTIME);
     expr->as.comptime.expr = value;
+    expr->as.comptime.materialized = nullptr;
     expr->as.comptime.block = block;
     expr->as.comptime.is_block = is_block;
     return expr;

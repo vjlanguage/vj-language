@@ -284,6 +284,7 @@ inline std::shared_ptr<const CheckedTypedBody> materialize_checked_package_body(
         s.has_literal_value = e.has_literal_value;
         s.template_parts = e.template_parts; s.template_part_is_expression = e.template_part_is_expression;
         s.template_is_backtick = e.template_is_backtick;
+        s.assignment_pattern_index = e.assignment_pattern.value;
         body->expression_structure_indices.push_back(static_cast<std::uint32_t>(body->expression_structures.size()));
         body->expression_structures.push_back(std::move(s));
     }

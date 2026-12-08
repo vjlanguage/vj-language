@@ -726,6 +726,7 @@ ASTExpr* ast_clone_expr_impl(Arena* arena, const ASTExpr* expr, ASTCloneFlags fl
 
         case EXPR_COMPTIME:
             clone->as.comptime.expr = ast_clone_expr_impl(arena, expr->as.comptime.expr, flags);
+            clone->as.comptime.materialized = nullptr;
             clone->as.comptime.block = ast_clone_stmt_impl(arena, expr->as.comptime.block, flags);
             clone->as.comptime.is_block = expr->as.comptime.is_block;
             break;

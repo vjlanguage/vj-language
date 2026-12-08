@@ -116,6 +116,9 @@ public:
                 !definitions_.contains(definition->declaration) ||
                 definitions_.at(definition->declaration) != definition)
                 return fail("public execution root lacks its exact checked definition");
+            // Compiler builtins have no source body to publish. Their checked
+            // host contract is resolved at each call site instead.
+            if (definition->flags & SYMBOL_FLAG_BUILTIN) continue;
             // Templates remain checked authority, not invented concrete bodies.
             // A concrete use still goes through ordinary instance admission.
             std::vector<const Type*> parameters;
@@ -705,7 +708,7 @@ private:
             if (!call_target)
                 call_target = constrained_method_target(caller, *body, structure, definition);
             if (!call_target || call_target->kind != SYMBOL_FUNCTION ||
-                call_target->compiler_host_identity) continue;
+                call_target->compiler_host_identity || (call_target->flags & SYMBOL_FLAG_BUILTIN)) continue;
             if (!structure.call_signature)
                 return fail("execution instance call lacks a checked signature");
             ++checked_call_count_;
@@ -735,7 +738,8 @@ private:
             }
         }
         const auto retain_use = [&](std::uint32_t use, const Symbol* target) {
-            if (!target || target->kind != SYMBOL_FUNCTION || target->compiler_host_identity) return true;
+            if (!target || target->kind != SYMBOL_FUNCTION || target->compiler_host_identity ||
+                (target->flags & SYMBOL_FLAG_BUILTIN)) return true;
             return retain(caller, *body, use, *target, nullptr);
         };
         return discovery.scan_body(*body, error(), caller, retain_use) && !caller.failed();

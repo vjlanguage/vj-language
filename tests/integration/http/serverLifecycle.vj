@@ -112,7 +112,11 @@ async func main() -> int {
         while !fs.exists(env.get("HTTP_LIFECYCLE_BIND_RELEASE")) {
             await clock.sleep(10)
         }
-        let port = match json.parseValue(env.get("HTTP_LIFECYCLE_BLOCKED_PORT")) { JsonValue::Integer(value) => value, _ => 0 }
+        let mut port = 0
+        match json.parseValue(env.get("HTTP_LIFECYCLE_BLOCKED_PORT")) {
+            JsonValue::Integer(value) => { port = value },
+            _ => {},
+        }
         let second = await http.listen(ServerConfig { host: "127.0.0.1", port: port, maxRequestBodyBytes: 1024 },
             (request: Request) => dispatch(database, servers, "B", request))
         reportAddress("unexpected", second)

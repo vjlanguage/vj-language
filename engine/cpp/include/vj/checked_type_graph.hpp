@@ -382,7 +382,17 @@ public:
             };
             const auto edges = [&](Type* const* types, size_t count) {
                 if (count > UINT32_MAX || (count && !types)) {
-                    error = "source type graph has an invalid child table"; return false;
+                    error = "source type graph has an invalid child table (kind=" +
+                        std::to_string(static_cast<unsigned>(source->kind)) + ", children=" +
+                        std::to_string(count) + ", table=" + (types ? "present" : "missing");
+                    if (source->kind == TypeKind::TYPE_FUNCTION) {
+                        error += ", parameters=";
+                        error += std::to_string(source->as.function.param_count);
+                        error += ", variadic=";
+                        error += source->as.function.is_variadic ? "true" : "false";
+                    }
+                    error += ")";
+                    return false;
                 }
                 for (size_t index = 0; index < count; ++index)
                     if (!edge(types[index], node.children)) return false;
@@ -550,6 +560,7 @@ public:
                                 error = "source enum alternative has no name"; return std::nullopt;
                             }
                             const Type* payload = &unit_payload;
+                            std::vector<const Type*> checked_payload_fields;
                             if (alternative.has_data || alternative.tuple_type_count || alternative.field_count) {
                                 if (!record.checked_enum_constructors ||
                                     record.checked_enum_constructor_count != enumeration.variant_count) {
@@ -579,6 +590,8 @@ public:
                                     error = "source enum payload signature disagrees with checked declaration";
                                     return std::nullopt;
                                 }
+                                checked_payload_fields.assign(signature->as.function.param_types,
+                                    signature->as.function.param_types + count);
                                 if (count == 1 && !alternative.is_struct_variant) {
                                     payload = signature->as.function.param_types[0];
                                 } else {
@@ -617,6 +630,13 @@ public:
                                     continue;
                                 }
                             }
+                            // A single payload remains the enum child, while a
+                            // multi-field payload is represented by a synthetic
+                            // record. Publish each field as a source root as
+                            // well, so nested generic enum instances receive
+                            // their own variant metadata and layouts.
+                            for (const auto* field_type : checked_payload_fields)
+                                if (!intern(field_type)) return std::nullopt;
                             if (!edge(payload, node.children)) return std::nullopt;
                             node.variant_tags.push_back(static_cast<int64_t>(index));
                             node.field_names.emplace_back(alternative.name, alternative.name_length);

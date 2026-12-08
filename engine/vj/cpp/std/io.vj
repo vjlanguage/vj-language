@@ -1,0 +1,11 @@
+import { writeStdout } from "intrinsic.io"
+
+/// Write text to standard output without adding a newline.
+export func write(text: string) -> void {
+    writeStdout(text)
+}
+
+/// Write text to standard output followed by a newline.
+export func print(text: string) -> void {
+    writeStdout(text + "\n")
+}

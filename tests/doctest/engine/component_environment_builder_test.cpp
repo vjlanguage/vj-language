@@ -26,7 +26,7 @@ struct Domain{
     }
 };
 TEST_CASE("component environment closure builder and GC") {
-    auto p=test::component_environment_program();std::string error;error.reserve(1024);REQUIRE(p->ensure_function_plan(0,error));auto d=std::make_shared<Domain>();d->heap=std::make_shared<ComponentHeap>(p->shapes(),32,4096);
+    auto p=test::component_environment_program();std::string error;error.reserve(1024);REQUIRE(p->ensure_function_plan(0,error));REQUIRE(p->ensure_call_sites(0,error));auto d=std::make_shared<Domain>();d->heap=std::make_shared<ComponentHeap>(p->shapes(),32,4096);
     auto tasks=ComponentTaskStore::create(p->shapes(),32,error);REQUIRE(tasks);
     auto refs=std::make_shared<const ComponentReferenceOwner>(ComponentReferenceOwner{d->heap->arena_id(),tasks->arena_id(),d,Domain::validate});auto roots=std::make_shared<ConstructionRoots>(refs);
     d->env=ComponentEnvironmentStore::create(p,32,error);REQUIRE((d->env&&d->env->bind(refs,roots,error)&&d->heap->bind_references(refs,error)&&tasks->bind_references(refs,error)));
@@ -43,6 +43,7 @@ TEST_CASE("component environment closure builder and GC") {
     },error));
     REQUIRE(foreign_job.pop(*foreign_frame,error));
     std::optional<VjValue> copied;
+    INFO(error);
     REQUIRE(job.with_canonical_value(*frame,2,[&](const auto& value){copied=env.build_closure(2,[&](auto& writer,auto& detail){return writer.copy(value,detail);},error);return bool(copied);},error));
     auto shared=env.build_closure(0,[&](auto& writer,auto& detail){return writer.share(*cell,detail);},error);REQUIRE(shared);
     REQUIRE(!env.build_closure(2,[](auto&,auto&){return true;},error));

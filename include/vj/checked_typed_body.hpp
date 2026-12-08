@@ -59,6 +59,17 @@ struct CheckedTypedBody final {
         ASTPatternKind kind = ASTPatternKind::PATTERN_WILDCARD;
         const Type* type = nullptr;
         const Symbol* binding = nullptr;
+        const ASTExpr* literal_expression = nullptr;
+        const ASTExpr* range_start_expression = nullptr;
+        const ASTExpr* range_end_expression = nullptr;
+        const ASTExpr* guard_condition_expression = nullptr;
+        std::uint32_t literal_expression_index = UINT32_MAX;
+        std::uint32_t range_start_expression_index = UINT32_MAX;
+        std::uint32_t range_end_expression_index = UINT32_MAX;
+        std::uint32_t guard_condition_expression_index = UINT32_MAX;
+        bool range_inclusive = false;
+        std::vector<const ASTPattern*> alternatives;
+        std::vector<std::uint32_t> alternative_pattern_indices;
         // Variant identity and payload topology are copied at seal time. The
         // source pointer is provenance only; typed lowering must not reread
         // ASTPattern's mutable union.
@@ -309,13 +320,20 @@ struct CheckedTypedBody final {
                 sealed.kind = topology.pattern_kind;
                 sealed.type = fact.checked_type;
                 sealed.binding = fact.binding;
+                sealed.literal_expression = topology.pattern_literal_expression;
+                sealed.range_start_expression = topology.pattern_range_start;
+                sealed.range_end_expression = topology.pattern_range_end;
+                sealed.guard_condition_expression = topology.pattern_guard_condition;
+                sealed.range_inclusive = topology.pattern_range_inclusive;
+                sealed.alternatives = topology.pattern_alternatives;
                 if (topology.pattern_kind == ASTPatternKind::PATTERN_VARIANT) {
                     sealed.variant = topology.pattern_variant;
                     sealed.variant_is_type_pattern = topology.pattern_variant_is_type_pattern;
                     sealed.variant_inner = topology.pattern_variant_inner;
                     sealed.variant_inner_kind = topology.pattern_variant_inner_kind;
                 }
-                if (topology.pattern_kind == ASTPatternKind::PATTERN_TUPLE) {
+                if (topology.pattern_kind == ASTPatternKind::PATTERN_ARRAY ||
+                    topology.pattern_kind == ASTPatternKind::PATTERN_TUPLE) {
                     sealed.variant_inner_has_rest = topology.pattern_variant_inner_has_rest;
                     sealed.variant_elements = topology.pattern_variant_elements;
                 } else if (topology.pattern_kind == ASTPatternKind::PATTERN_STRUCT) {
@@ -369,6 +387,16 @@ struct CheckedTypedBody final {
                 }
         }
         for (auto& pattern : result->patterns) {
+            pattern.alternative_pattern_indices.reserve(pattern.alternatives.size());
+            for (const auto* alternative : pattern.alternatives) {
+                if (!alternative || !pattern_index.contains(alternative) ||
+                    pattern_index.at(alternative) > UINT32_MAX) {
+                    error = "typed body seal found an OR-pattern alternative outside the checked product";
+                    return {};
+                }
+                pattern.alternative_pattern_indices.push_back(
+                    static_cast<std::uint32_t>(pattern_index.at(alternative)));
+            }
             if (pattern.variant_inner) {
                 pattern.variant_inner_index = static_cast<std::uint32_t>(pattern_index.at(pattern.variant_inner));
             }
@@ -395,6 +423,22 @@ struct CheckedTypedBody final {
             return found == summary.expression_structure_index.end() ? UINT32_MAX
                 : result->expression_order_indices[found->second.structure];
         };
+        for (auto& pattern : result->patterns) {
+            const auto publish_expression = [&](const ASTExpr* expression, std::uint32_t& destination) {
+                if (!expression) return true;
+                const auto id = expression_id(expression);
+                if (id == UINT32_MAX) return false;
+                destination = id;
+                return true;
+            };
+            if (!publish_expression(pattern.literal_expression, pattern.literal_expression_index) ||
+                !publish_expression(pattern.range_start_expression, pattern.range_start_expression_index) ||
+                !publish_expression(pattern.range_end_expression, pattern.range_end_expression_index) ||
+                !publish_expression(pattern.guard_condition_expression, pattern.guard_condition_expression_index)) {
+                error = "typed body seal found pattern expression outside the checked expression product";
+                return {};
+            }
+        }
         const auto topology_finalize_started = std::chrono::steady_clock::now();
         result->expression_structure_indices.assign(result->expressions.size(), UINT32_MAX);
         for (std::size_t structure_index = 0;
@@ -484,10 +528,11 @@ struct CheckedTypedBody final {
                 error = "typed body seal found an incomplete array spread product";
                 return {};
             }
-            if (structure.kind == ASTExprType::EXPR_STRUCT &&
+            if ((structure.kind == ASTExprType::EXPR_STRUCT ||
+                 structure.kind == ASTExprType::EXPR_OBJECT) &&
                 (structure.field_names.size() != structure.operands.size() ||
                  structure.field_is_spread.size() != structure.operands.size())) {
-                error = "typed body seal found an incomplete record shape product";
+                error = "typed body seal found incomplete object field topology";
                 return {};
             }
             if (structure.kind == ASTExprType::EXPR_MATCH && structure.match_arms.empty()) {
@@ -606,6 +651,16 @@ struct CheckedTypedBody final {
                         arm.body_index = body_found->second;
                     } else arm.body_index = UINT32_MAX;
                 }
+            }
+            structure.assignment_pattern_index = UINT32_MAX;
+            if (structure.kind == ASTExprType::EXPR_DESTRUCT_ASSIGN) {
+                const auto pattern = pattern_index.find(structure.assignment_pattern);
+                if (!structure.assignment_pattern || pattern == pattern_index.end() ||
+                    pattern->second > UINT32_MAX) {
+                    error = "typed body seal found a destructuring assignment without a sealed pattern";
+                    return {};
+                }
+                structure.assignment_pattern_index = static_cast<std::uint32_t>(pattern->second);
             }
         }
         for (auto& structure : result->statement_structures) {

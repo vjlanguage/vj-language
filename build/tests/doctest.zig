@@ -52,7 +52,9 @@ pub fn addModuleWithEnvironment(
     focused_run.setEnvironmentVariable("VJ_STDLIB_PATH", b.pathFromRoot("engine/vj/cpp/std"));
     focused_run.setEnvironmentVariable("VJ_DISABLE_INSTALLED_PACKAGES", "1");
     if (b.args) |args| focused_run.addArgs(args);
-    b.step(name, description).dependOn(&focused_run.step);
+    focused_run.step.dependOn(b.getInstallStep());
+    const focused_step = b.step(name, description);
+    focused_step.dependOn(&focused_run.step);
 
     const full_run = b.addRunArtifact(exe);
     full_run.setEnvironmentVariable(key, value);
@@ -60,6 +62,7 @@ pub fn addModuleWithEnvironment(
     full_run.setEnvironmentVariable("VJ_GA_TEST_SOURCE_ROOT", b.pathFromRoot("."));
     full_run.setEnvironmentVariable("VJ_STDLIB_PATH", b.pathFromRoot("engine/vj/cpp/std"));
     full_run.setEnvironmentVariable("VJ_DISABLE_INSTALLED_PACKAGES", "1");
+    full_run.step.dependOn(b.getInstallStep());
     all.dependOn(&full_run.step);
     return &full_run.step;
 }

@@ -43,8 +43,9 @@ inline bool authenticate_source_nominals(const vj::semantic::CheckedCompilationG
             continue;
         }
         const auto* owner = sources.declaration_owner(origin.declaration);
-        bool external_owner = false;
-        if (!owner && origin.declaration) {
+        bool external_owner = !owner && sources.has_external_nominal_declaration(
+            node.defining_module, node.name, node.declaration_offset);
+        if (!owner && origin.declaration && !external_owner) {
             error = "nominal type refers to a declaration outside the admitted source graph: ";
             error.append(node.name.data(), node.name.size());
             error += " in ";

@@ -25,10 +25,13 @@ const char* ast_expr_type_name_impl(ASTExprType type) {
         case EXPR_CALL: return "CALL";
         case EXPR_INDEX: return "INDEX";
         case EXPR_MEMBER: return "MEMBER";
+        case EXPR_SCOPE_ACCESS: return "SCOPE_ACCESS";
         case EXPR_ARRAY: return "ARRAY";
         case EXPR_TUPLE: return "TUPLE";
         case EXPR_STRUCT: return "STRUCT";
+        case EXPR_OBJECT: return "OBJECT";
         case EXPR_ASSIGNMENT: return "ASSIGNMENT";
+        case EXPR_DESTRUCT_ASSIGN: return "DESTRUCT_ASSIGN";
         case EXPR_LAMBDA: return "LAMBDA";
         case EXPR_COMPTIME: return "COMPTIME";
         case EXPR_MACRO_CALL: return "MACRO_CALL";

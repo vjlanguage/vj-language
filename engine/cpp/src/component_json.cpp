@@ -1,4 +1,5 @@
 #include "vj/component_json.hpp"
+#include "vj/component_json_object.hpp"
 #include "vj/checked_host_nominal_shapes.hpp"
 #include "vj/component_value_walk.hpp"
 #include "vj/json_number.hpp"
@@ -249,6 +250,35 @@ bool ComponentJson::encode_dynamic(std::uint32_t shape, std::span<const std::uin
     const auto reference = [&](std::uint64_t payload) {
         return VjValue{VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), payload};
     };
+    if (layout.resource_kind == static_cast<std::uint32_t>(VJCompilerHostType::JsonObject)) {
+        const auto shape_word = graph.identity(shape);
+        if (!shape_word || value.size() != 1) {
+            error = "dynamic JSON object resource differs from its checked shape"; return false;
+        }
+        const auto resource = std::dynamic_pointer_cast<ComponentJsonObjectResource>(
+            heap_->resource(reference(value[0]), *shape_word, error));
+        if (!resource) {
+            if (error.empty()) error = "dynamic JSON object resource has an invalid owner";
+            return false;
+        }
+        if (resource->nesting_depth() > 512 - depth) {
+            error = "dynamic JSON nesting exceeds the serialization depth limit";
+            return false;
+        }
+        output.push_back('{');
+        bool first = true;
+        for (const auto& field : resource->fields()) {
+            if (!first) output.push_back(',');
+            first = false;
+            if (!append_json_string(field.key, output)) {
+                error = "dynamic JSON object key contains invalid UTF-8"; return false;
+            }
+            output.push_back(':');
+            output += field.encoded_value;
+        }
+        output.push_back('}');
+        return true;
+    }
     switch (node.kind) {
     case IR_TYPE_NULL:
         output += "null"; return true;

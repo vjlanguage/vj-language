@@ -4,6 +4,7 @@
 
 import arrays from "std.array";
 import string from "std.string";
+import { createJsonObject, setJsonObject, stringifyJson } from "intrinsic.json";
 
 /// Parse a JSON string, returning the normalized representation
 /// Returns empty string if invalid JSON
@@ -283,11 +284,11 @@ func emptyAnyArray() -> [any] {
 /// Invalid JSON, null, and non-object roots return a new empty object.
 export func parseObject(raw_json: string) -> object {
     if isEmptyJsonInput(raw_json) {
-        return object();
+        return _json_object_new_value();
     }
     let parsed = parseValue(raw_json);
     if nodeType(parsed) != "object" {
-        return object();
+        return _json_object_new_value();
     }
     return asObject(parsed);
 }
@@ -300,18 +301,18 @@ export func parseObject(raw_json: string) -> object {
 export func normalizeObject(value: any) -> object {
     let kind = valueType(value);
     if isNullValue(value) {
-        return object();
+        return _json_object_new_value();
     }
     if kind == "json" {
         if nodeType(value) == "object" {
             return asObject(clone(value));
         }
-        return object();
+        return _json_object_new_value();
     }
     if kind == "string" {
         return parseObject(text(value));
     }
-    return object();
+    return _json_object_new_value();
 }
 
 /// Parse a JSON string into a native/VJ array root.
@@ -346,7 +347,7 @@ export func clone(value: any) -> any {
 export func cloneObject(value: any) -> object {
     let cloned = clone(value);
     if nodeType(cloned) != "object" {
-        return object();
+        return _json_object_new_value();
     }
     return asObject(cloned);
 }
@@ -362,7 +363,7 @@ export func mergeValue(base: any, override_value: any) -> any {
 export func mergeObject(base: any, override_value: any) -> object {
     let merged = mergeValue(normalizeObject(base), normalizeObject(override_value));
     if nodeType(merged) != "object" {
-        return object();
+        return _json_object_new_value();
     }
     return asObject(merged);
 }
@@ -370,7 +371,7 @@ export func mergeObject(base: any, override_value: any) -> object {
 /// Stringify native VJ values into JSON.
 /// Supports null/bool/number/string, arrays, and native JSON handles.
 export func stringifyValue(value: any) -> string {
-    return _json_stringify_value(value)
+    return stringifyJson(value)
 }
 
 /// Convert a native/JSON value into display text.
@@ -399,8 +400,8 @@ export func canonicalText(value: any) -> string {
 }
 
 /// Create an empty native JSON object handle.
-export func object() -> object {
-    return _json_object_new_value()
+export func object() -> any {
+    return createJsonObject()
 }
 
 /// Create an empty native JSON array handle.
@@ -478,7 +479,7 @@ export func isJsonArray(value: any) -> bool {
 
 /// Set an object field on a native JSON object handle.
 export func objectSet(obj: any, key: string, value: any) -> bool {
-    return _json_object_set_value(obj, key, value)
+    return setJsonObject(obj, key, value)
 }
 
 /// Get an object field from a native JSON object handle.
@@ -683,7 +684,7 @@ export func objectGetObject(obj: any, key: string) -> object {
 /// Non-object roots, missing fields, and non-object values return a new empty object.
 export func readObjectObject(value: any, key: string) -> object {
     if nodeType(value) != "object" {
-        return object();
+        return _json_object_new_value();
     }
     return objectGetObject(value, key);
 }

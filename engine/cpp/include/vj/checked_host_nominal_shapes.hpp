@@ -94,7 +94,7 @@ template<class NominalMap>
         case T::HttpResponse: valid = record(node, {{"status", T::Int}, {"headers", T::HttpHeader, true}, {"body", T::String}, {"filePath", T::String}, {"removeFileAfterOpen", T::Bool}, {"bodyBytes", T::Bytes, false, true}}); break;
         case T::FsMetadata: valid = record(node, {{"isFile", T::Bool}, {"isDirectory", T::Bool}, {"length", T::Int}, {"modifiedUnixSeconds", T::NullableInt}, {"modifiedUnixMilliseconds", T::NullableInt}}); break;
         case T::HttpTransferResult: valid = record(node, {{"status", T::Int}, {"httpStatus", T::Int}, {"error", T::String}, {"headersSent", T::Bool}}); break;
-        case T::HttpResponseHandle: case T::HttpServerHandle: case T::DbDatabase: case T::DbTransaction: case T::CryptoSigningKey: case T::CryptoVerificationKey:
+        case T::HttpResponseHandle: case T::HttpServerHandle: case T::DbDatabase: case T::DbTransaction: case T::CryptoSigningKey: case T::CryptoVerificationKey: case T::JsonObject:
             valid = record(node, {{"token", T::Int}}); break;
         case T::HttpRouteIndex: valid = record(node, {{"routeCount", T::Int}}); break;
         case T::RegExp: valid = record(node, {{"token", T::Int}}); break;

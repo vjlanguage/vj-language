@@ -116,6 +116,10 @@ struct CheckedExpressionStructure final {
     ASTTokenKind operation = static_cast<ASTTokenKind>(-1);
     ASTMemberOperation member_operation = ASTMemberOperation::None;
     const Symbol* binding = nullptr;
+    // Destructuring assignment consumes a separately sealed pattern graph.
+    // This source pointer is used only while sealing to resolve its stable ID.
+    const ASTPattern* assignment_pattern = nullptr;
+    std::uint32_t assignment_pattern_index = UINT32_MAX;
     const ASTDecl* reference_declaration = nullptr;
     const Type* reference_signature = nullptr;
     std::uint32_t reference_identity = UINT32_MAX;
@@ -197,6 +201,12 @@ struct CheckedExpressionStructure final {
 // Capture pattern topology during semantic checking, before lowering seals it.
 struct CheckedPatternFact final {
     ASTPatternKind pattern_kind = ASTPatternKind::PATTERN_WILDCARD;
+    const ASTExpr* pattern_literal_expression = nullptr;
+    const ASTExpr* pattern_range_start = nullptr;
+    const ASTExpr* pattern_range_end = nullptr;
+    bool pattern_range_inclusive = false;
+    const ASTExpr* pattern_guard_condition = nullptr;
+    std::vector<const ASTPattern*> pattern_alternatives;
     const Symbol* pattern_variant = nullptr;
     bool pattern_variant_is_type_pattern = false;
     const ASTPattern* pattern_variant_inner = nullptr;
