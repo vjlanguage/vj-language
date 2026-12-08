@@ -14,3 +14,8 @@ export struct JsonField {
     key: string,
     value: JsonValue
 }
+
+/// Opaque component-owned object used by the dynamic JSON API.
+export struct JsonObject {
+    token: int
+}

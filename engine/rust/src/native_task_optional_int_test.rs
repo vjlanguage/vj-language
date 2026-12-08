@@ -51,7 +51,7 @@ async func main() -> int {
     }
 
     fn stdlib(&self) -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../vj/std")
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../vj/rust/std")
     }
 }
 

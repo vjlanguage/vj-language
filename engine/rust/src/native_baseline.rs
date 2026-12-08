@@ -20489,7 +20489,7 @@ fn native_type_contains_unresolved_variable(
                 .any(|parameter| native_type_contains_unresolved_variable(types, *parameter))
                 || native_type_contains_unresolved_variable(types, *result)
         }
-        Ok(TypeKind::Builtin(_)) => false,
+        Ok(TypeKind::Builtin(_) | TypeKind::Interface(_)) => false,
     }
 }
 
@@ -22152,6 +22152,9 @@ fn preflight_native_instruction_support(
         | CfgInstructionKind::ArrayReplace { .. }
         | CfgInstructionKind::StructReplace { .. }
         | CfgInstructionKind::ArrayLength(_) => None,
+        CfgInstructionKind::InterfaceCall { .. } => {
+            Some("native baseline does not lower interface calls")
+        }
     };
     if let Some(message) = unsupported {
         return Err(NativeCompileError::new(
@@ -25236,13 +25239,13 @@ mod tests {
                 let caller = TypedCfgFunction {
                     module,
                     declaration: Some(DeclarationId {
-                    method_name: None,
-                    method: None,
-                    implementation_target: None,
-                    implementation_interface: None,
                         module,
                         item_index: 3,
                     }),
+                    method: None,
+                    implementation_target: None,
+                    implementation_interface: None,
+                    method_name: None,
                     closure_code: None,
                     asynchronous: true,
                     parameters: vec![crate::typed_hir::TypedParameter {
@@ -25744,13 +25747,13 @@ mod tests {
         let function = TypedCfgFunction {
             module: module_id,
             declaration: Some(DeclarationId {
-            method_name: None,
-            method: None,
-            implementation_target: None,
-            implementation_interface: None,
                 module: module_id,
                 item_index: 0,
             }),
+            method: None,
+            implementation_target: None,
+            implementation_interface: None,
+            method_name: None,
             closure_code: None,
             asynchronous: true,
             parameters: Vec::new(),

@@ -1391,7 +1391,7 @@ impl Lowerer<'_> {
                 } else if let ExprKind::Member { receiver, name, optional: false, scoped: false } = &callee.kind
                     && let Some(TypeKind::Nominal { declaration, .. }) = self.body.expression_types.get(&receiver.span)
                         .and_then(|ty| self.types.get(*ty).ok())
-                    && self.names.method_references.contains_key(&name.span)
+                    && self.body.method_references.contains_key(&name.span)
                 {
                     TypedExprKind::InterfaceCall {
                         interface: None,

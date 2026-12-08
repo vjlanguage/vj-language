@@ -36,6 +36,8 @@ pub struct ModuleBodyAnalysis {
     pub module: ModuleId,
     /// Inferred types for expressions, keyed by source span.
     pub expression_types: HashMap<crate::syntax::Span, TypeId>,
+    /// Nominal method calls resolved across the complete source graph.
+    pub method_references: HashMap<crate::syntax::Span, crate::semantic::MethodDeclarationId>,
     /// Source types for values that need the checked scalar-to-optional wrapper.
     pub optional_int_injections: HashMap<crate::syntax::Span, TypeId>,
     /// Canonical types for lexical bindings in this module.
@@ -291,6 +293,7 @@ pub fn analyze_bodies(
             prelude_functions,
             host_functions,
             type_roots: &lowered_type_roots[module.id.index()],
+            lowered_type_roots,
             types: &mut *types,
             diagnostics: &mut diagnostics,
             locals: HashMap::new(),
@@ -298,6 +301,7 @@ pub fn analyze_bodies(
             initialized_locals: HashSet::new(),
             maybe_initialized_locals: HashSet::new(),
             expression_types: HashMap::new(),
+            method_references: HashMap::new(),
             optional_int_injections: HashMap::new(),
             local_constants: HashMap::new(),
             evaluated_local_constants: HashMap::new(),
@@ -403,6 +407,7 @@ pub fn analyze_bodies(
         }
         let evaluated_constants = std::mem::take(&mut checker.evaluated_local_constants);
         let checked_expression_types = std::mem::take(&mut checker.expression_types);
+        let checked_method_references = std::mem::take(&mut checker.method_references);
         let checked_optional_int_injections = std::mem::take(&mut checker.optional_int_injections);
         let checked_local_types = std::mem::take(&mut checker.all_local_types);
         let checked_local_mutability = std::mem::take(&mut checker.all_local_mutability);
@@ -439,6 +444,7 @@ pub fn analyze_bodies(
         expression_types.push(ModuleBodyAnalysis {
             module: module.id,
             expression_types: checked_expression_types,
+            method_references: checked_method_references,
             optional_int_injections: checked_optional_int_injections,
             local_types: checked_local_types,
             local_mutability: checked_local_mutability,
@@ -474,6 +480,7 @@ struct FunctionBodyChecker<'a> {
     prelude_functions: &'a HashMap<crate::semantic::PreludeBindingId, TypeId>,
     host_functions: &'a HashMap<crate::module_graph::HostFunctionId, TypeId>,
     type_roots: &'a HashMap<crate::syntax::Span, TypeId>,
+    lowered_type_roots: &'a [HashMap<crate::syntax::Span, TypeId>],
     types: &'a mut TypeStore,
     diagnostics: &'a mut Vec<SemanticDiagnostic>,
     locals: HashMap<LocalBindingId, TypeId>,
@@ -481,6 +488,7 @@ struct FunctionBodyChecker<'a> {
     initialized_locals: HashSet<LocalBindingId>,
     maybe_initialized_locals: HashSet<LocalBindingId>,
     expression_types: HashMap<crate::syntax::Span, TypeId>,
+    method_references: HashMap<crate::syntax::Span, crate::semantic::MethodDeclarationId>,
     optional_int_injections: HashMap<crate::syntax::Span, TypeId>,
     local_constants: HashMap<LocalBindingId, crate::constant_analysis::ConstantValue>,
     evaluated_local_constants: HashMap<LocalBindingId, crate::constant_analysis::ConstantValue>,
@@ -2468,22 +2476,27 @@ impl FunctionBodyChecker<'_> {
                 && let Ok(TypeKind::Nominal { declaration: concrete, .. }) = self.types.get(receiver_type).cloned()
             {
                 let method_name = self.graph.module(self.module)?.syntax.name_text(*name).to_owned();
-                let method = self.graph.module(self.module)?.syntax.items.iter().enumerate().find_map(|(impl_item_index, item)| {
-                    let ItemKind::Impl(implementation) = &item.kind else { return None; };
-                    let target = self.type_roots.get(&implementation.target_type.span).copied()?;
-                    if !matches!(self.types.get(target), Ok(TypeKind::Nominal { declaration, .. }) if *declaration == concrete) {
-                        return None;
-                    }
-                    implementation.methods.iter().enumerate().find_map(|(method_index, function)| {
-                        (self.graph.module(self.module)?.syntax.name_text(function.name) == method_name).then_some(
-                            (crate::semantic::MethodDeclarationId { module: self.module, impl_item_index, method_index }, function)
-                        )
+                let method = self.graph.modules().iter().find_map(|module| {
+                    let type_roots = self.lowered_type_roots.get(module.id.index())?;
+                    module.syntax.items.iter().enumerate().find_map(|(impl_item_index, item)| {
+                        let ItemKind::Impl(implementation) = &item.kind else { return None; };
+                        let target = type_roots.get(&implementation.target_type.span).copied()?;
+                        if !matches!(self.types.get(target), Ok(TypeKind::Nominal { declaration, .. }) if *declaration == concrete) {
+                            return None;
+                        }
+                        implementation.methods.iter().enumerate().find_map(|(method_index, function)| {
+                            (module.syntax.name_text(function.name) == method_name).then_some((
+                                crate::semantic::MethodDeclarationId { module: module.id, impl_item_index, method_index },
+                                function,
+                                module.id,
+                            ))
+                        })
                     })
                 });
-                if let Some((method, function)) = method
+                if let Some((method, function, method_module)) = method
                     && let Some(signature) = self.signatures.get_method(method).cloned()
                 {
-                    let receiver_parameter = usize::from(function.parameters.first().is_some_and(|parameter| self.graph.module(self.module).is_some_and(|module| module.syntax.name_text(parameter.name) == "self")));
+                    let receiver_parameter = usize::from(function.parameters.first().is_some_and(|parameter| self.graph.module(method_module).is_some_and(|module| module.syntax.name_text(parameter.name) == "self")));
                     let parameters = &signature.parameters[receiver_parameter..];
                     if parameters.len() != arguments.len() {
                         self.mismatch(expression.span.start, "method argument count does not match its signature");
@@ -2494,6 +2507,7 @@ impl FunctionBodyChecker<'_> {
                     }
                     let function_type = self.types.intern(TypeKind::Function { parameters: parameters.iter().map(|parameter| parameter.ty).collect(), result: signature.result }).ok()?;
                     self.expression_types.insert(callee.span, function_type);
+                    self.method_references.insert(name.span, method);
                     return Some(signature.result);
                 }
             }

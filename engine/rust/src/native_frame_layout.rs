@@ -238,6 +238,7 @@ impl NativeFrameLayoutRegistry {
                 NativeFrameValueShape::Record(type_id)
             }
             TypeKind::Builtin(_)
+            | TypeKind::Interface(_)
             | TypeKind::Variable(_)
             | TypeKind::Nominal { .. }
             | TypeKind::Optional(_)

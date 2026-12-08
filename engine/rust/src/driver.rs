@@ -1028,7 +1028,7 @@ mod tests {
     impl VjBlogTestStdlib {
         fn new() -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
-            let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vj/std");
+            let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vj/rust/std");
             let path = std::env::temp_dir().join(format!(
                 "vj-taxonomy-stdlib-{}-{}",
                 std::process::id(),
@@ -1641,7 +1641,7 @@ mod tests {
     fn run_interpreter_and_native_workspace_entry(
         entry_source: &Path,
     ) -> (RuntimeValue, RuntimeValue) {
-        let stdlib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vj/std");
+        let stdlib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vj/rust/std");
         let resolver = PackageResolver::load(entry_source, stdlib, vjblog_workspace_host_modules())
             .expect("workspace package graph resolves");
         let session = CompilationSession::load(entry_source, &VjSourceParser, &resolver)
@@ -2389,7 +2389,7 @@ mod tests {
     #[allow(dead_code)]
     fn __isolated_body_native_global_array_element_place_matches_interpreter_across_invocations() {
         let source = include_str!(
-            "../../docs/plan/evidence/runtime-backend-validation/rust-global-array-place-arm64-20261126-r1/input.vj"
+            "../../../docs/plan/evidence/runtime-backend-validation/rust-global-array-place-arm64-20261126-r1/input.vj"
         );
         let package = TempPackage::new(source);
         let resolver =
@@ -2463,7 +2463,7 @@ mod tests {
     #[allow(dead_code)]
     fn __isolated_body_native_mutable_global_string_matches_interpreter_across_invocations() {
         let source = include_str!(
-            "../../docs/plan/evidence/runtime-backend-validation/rust-global-string-storage-arm64-20261126-r1/input.vj"
+            "../../../docs/plan/evidence/runtime-backend-validation/rust-global-string-storage-arm64-20261126-r1/input.vj"
         );
         let package = TempPackage::new(source);
         let resolver =
@@ -2618,7 +2618,7 @@ mod tests {
         }
 
         let source = include_str!(
-            "../../docs/plan/evidence/runtime-backend-validation/rust-global-bytes-storage-arm64-20261126-r1/input.vj"
+            "../../../docs/plan/evidence/runtime-backend-validation/rust-global-bytes-storage-arm64-20261126-r1/input.vj"
         );
         let package = TempPackage::new(source);
         fs::write(
@@ -2698,7 +2698,7 @@ mod tests {
     fn __isolated_body_native_mutable_global_optional_string_matches_interpreter_across_invocations()
      {
         let source = include_str!(
-            "../../docs/plan/evidence/runtime-backend-validation/rust-global-optional-string-arm64-20261126-r1/input.vj"
+            "../../../docs/plan/evidence/runtime-backend-validation/rust-global-optional-string-arm64-20261126-r1/input.vj"
         );
         let package = TempPackage::new(source);
         let resolver =
@@ -3140,7 +3140,7 @@ async func main() -> int {
 }
 "#,
         );
-        let stdlib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vj/std");
+        let stdlib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vj/rust/std");
         let modules = vjblog_workspace_host_modules();
         let mut interpreter_host = crate::host::ProcessHost::default();
         let mut native_host = crate::host::ProcessHost::default();
@@ -3212,7 +3212,7 @@ async func main() -> int {
 }
 "#,
         );
-        let stdlib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vj/std");
+        let stdlib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vj/rust/std");
         let modules = vjblog_workspace_host_modules();
         let mut interpreter_host = crate::host::ProcessHost::default();
         let mut native_host = crate::host::ProcessHost::default();
@@ -3271,7 +3271,7 @@ async func main() -> int {
 }
 "#,
         );
-        let stdlib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vj/std");
+        let stdlib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vj/rust/std");
         let modules = vjblog_workspace_host_modules();
         let mut interpreter_host = crate::host::ProcessHost::default();
         let mut native_host = crate::host::ProcessHost::default();
@@ -5319,7 +5319,7 @@ async func main() -> int {
     #[allow(dead_code)]
     fn __isolated_body_native_generic_enum_variant_infers_type_from_array_payload_like_cpp() {
         let package = TempPackage::new(include_str!(
-            "../../tests/misc/testGenericEnumArrayPayloadInferenceContract.vj"
+            "../../../tests/misc/testGenericEnumArrayPayloadInferenceContract.vj"
         ));
         let (interpreted, native) = run_interpreter_and_native_entry(&package);
         assert_eq!(interpreted, RuntimeValue::Integer(0));
@@ -12912,7 +12912,7 @@ async func main() {{
 }}
 "#
         ));
-        let stdlib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vj/std");
+        let stdlib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vj/rust/std");
         let resolver = PackageResolver::load(package.entry(), stdlib, crate::host::modules())
             .expect("HTTP package resolves");
         let session = CompilationSession::load(&package.entry(), &VjSourceParser, &resolver)
@@ -13283,7 +13283,7 @@ async func main() -> int {
         .unwrap();
         fs::write(
             package.stdlib().join("httpTypes.vj"),
-            include_str!("../vj/std/httpTypes.vj"),
+            include_str!("../../vj/rust/std/httpTypes.vj"),
         )
         .unwrap();
         let resolver =
@@ -13688,15 +13688,15 @@ async func responseMain() -> int {
         );
         let stdlib_root = package.stdlib();
         for (name, contents) in [
-            ("httpTypes.vj", include_str!("../vj/std/httpTypes.vj")),
+            ("httpTypes.vj", include_str!("../../vj/rust/std/httpTypes.vj")),
             (
                 "httpRouterTypes.vj",
-                include_str!("../vj/std/httpRouterTypes.vj"),
+                include_str!("../../vj/rust/std/httpRouterTypes.vj"),
             ),
-            ("httpRouter.vj", include_str!("../vj/std/httpRouter.vj")),
-            ("http.vj", include_str!("../vj/std/http.vj")),
-            ("string.vj", include_str!("../vj/std/string.vj")),
-            ("url.vj", include_str!("../vj/std/url.vj")),
+            ("httpRouter.vj", include_str!("../../vj/rust/std/httpRouter.vj")),
+            ("http.vj", include_str!("../../vj/rust/std/http.vj")),
+            ("string.vj", include_str!("../../vj/rust/std/string.vj")),
+            ("url.vj", include_str!("../../vj/rust/std/url.vj")),
         ] {
             fs::write(stdlib_root.join(name), contents).unwrap();
         }
@@ -14034,7 +14034,7 @@ async func main() -> int {
         native_host.request_path = "/api/posts".to_owned();
         let (interpreted, native) = run_interpreter_and_native_workspace_entry_with_hosts(
             &source.entry(),
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../vj/std"),
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../vj/rust/std"),
             modules,
             &mut interpreter_host,
             &mut native_host,
@@ -14100,7 +14100,7 @@ async func main() -> int {
         let modules = crate::host::modules();
         let resolver = PackageResolver::load(
             package.entry(),
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../vj/std"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../vj/rust/std"),
             modules,
         )
         .expect("database startup module graph resolves");
@@ -14183,7 +14183,7 @@ async func main() -> int {
         fs::write(source.entry(), source_text).unwrap();
         let resolver = PackageResolver::load(
             source.entry(),
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../vj/std"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../vj/rust/std"),
             crate::host::modules(),
         )
         .expect("full VJBlog ProcessHost module graph resolves");
@@ -14535,15 +14535,15 @@ async func main() -> int {
         );
         let stdlib_root = package.stdlib();
         for (name, contents) in [
-            ("httpTypes.vj", include_str!("../vj/std/httpTypes.vj")),
+            ("httpTypes.vj", include_str!("../../vj/rust/std/httpTypes.vj")),
             (
                 "httpRouterTypes.vj",
-                include_str!("../vj/std/httpRouterTypes.vj"),
+                include_str!("../../vj/rust/std/httpRouterTypes.vj"),
             ),
-            ("httpRouter.vj", include_str!("../vj/std/httpRouter.vj")),
-            ("http.vj", include_str!("../vj/std/http.vj")),
-            ("string.vj", include_str!("../vj/std/string.vj")),
-            ("url.vj", include_str!("../vj/std/url.vj")),
+            ("httpRouter.vj", include_str!("../../vj/rust/std/httpRouter.vj")),
+            ("http.vj", include_str!("../../vj/rust/std/http.vj")),
+            ("string.vj", include_str!("../../vj/rust/std/string.vj")),
+            ("url.vj", include_str!("../../vj/rust/std/url.vj")),
         ] {
             fs::write(stdlib_root.join(name), contents).unwrap();
         }
@@ -15030,15 +15030,15 @@ async func main() -> int {
         );
         let stdlib_root = package.stdlib();
         for (name, contents) in [
-            ("httpTypes.vj", include_str!("../vj/std/httpTypes.vj")),
+            ("httpTypes.vj", include_str!("../../vj/rust/std/httpTypes.vj")),
             (
                 "httpRouterTypes.vj",
-                include_str!("../vj/std/httpRouterTypes.vj"),
+                include_str!("../../vj/rust/std/httpRouterTypes.vj"),
             ),
-            ("httpRouter.vj", include_str!("../vj/std/httpRouter.vj")),
-            ("http.vj", include_str!("../vj/std/http.vj")),
-            ("string.vj", include_str!("../vj/std/string.vj")),
-            ("url.vj", include_str!("../vj/std/url.vj")),
+            ("httpRouter.vj", include_str!("../../vj/rust/std/httpRouter.vj")),
+            ("http.vj", include_str!("../../vj/rust/std/http.vj")),
+            ("string.vj", include_str!("../../vj/rust/std/string.vj")),
+            ("url.vj", include_str!("../../vj/rust/std/url.vj")),
         ] {
             fs::write(stdlib_root.join(name), contents).unwrap();
         }
@@ -15346,7 +15346,7 @@ async func main() -> int {
             owner_rejects_dispatch_after_retirement,
         ) = run_interpreter_and_native_workspace_entry_with_hosts_and_native_task_count(
             &source.entry(),
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../vj/std"),
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../vj/rust/std"),
             modules,
             &mut interpreter_host,
             &mut native_host,
