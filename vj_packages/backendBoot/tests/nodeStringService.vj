@@ -1,0 +1,11 @@
+import { Value, getProperty, toString } from "std.nodeTypes"
+
+export async func stringify(value: Value) -> string {
+    return toString(value)
+}
+
+export async func stringifyProperty(value: Value, key: Value) -> string {
+    return toString(getProperty(value, key))
+}
+
+func main() -> int { return 0 }

@@ -1,0 +1,9 @@
+import { Value, callFunction } from "std.nodeTypes"
+
+async func invokeFunction(callback: Value, args: Value) -> Value {
+    return callFunction(callback, args)
+}
+
+func main() -> int {
+    return 0
+}

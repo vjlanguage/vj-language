@@ -1,0 +1,9 @@
+import { Value, getProperty } from "std.nodeTypes"
+
+async func readProperty(receiver: Value, key: Value) -> Value {
+    return getProperty(receiver, key)
+}
+
+func main() -> int {
+    return 0
+}

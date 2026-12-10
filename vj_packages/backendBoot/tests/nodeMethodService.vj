@@ -1,0 +1,9 @@
+import { Value, callMethod } from "std.nodeTypes"
+
+async func invokeMethod(receiver: Value, key: Value, args: Value) -> Value {
+    return callMethod(receiver, key, args)
+}
+
+func main() -> int {
+    return 0
+}

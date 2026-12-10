@@ -1,0 +1,53 @@
+import { Value, getProperty, callMethod, callFunction } from "std.nodeTypes"
+
+async func readProperty(receiver: Value, key: Value) -> Value {
+    return getProperty(receiver, key)
+}
+
+async func invokeMethod(receiver: Value, key: Value, args: Value) -> Value {
+    return callMethod(receiver, key, args)
+}
+
+export async func invokeRequestMethod(request: Value, response: Value, next: Value,
+    key: Value, args: Value) -> Value {
+    let _ = response
+    let _ = next
+    return callMethod(request, key, args)
+}
+
+export async func forwardRequestError(request: Value, response: Value, next: Value,
+    args: Value) -> Value {
+    let _ = request
+    let _ = response
+    return callFunction(next, args)
+}
+
+export func throwRequestError(request: Value, response: Value, next: Value,
+    error: Value) -> Value {
+    let _ = request
+    let _ = response
+    let _ = next
+    throw error
+}
+
+export func syncVoid() -> void {}
+
+export func syncBoolean() -> bool {
+    return true
+}
+
+export func syncInteger() -> int {
+    return 42
+}
+
+export func syncFloat() -> float {
+    return 3.5
+}
+
+export func syncString() -> string {
+    return "node-host-sync-string"
+}
+
+func main() -> int {
+    return 0
+}

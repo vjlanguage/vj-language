@@ -1,0 +1,43 @@
+import { Value, getProperty, callMethod } from "std.nodeTypes"
+
+mut storedRequest: Value? = null
+
+export async func requestIdentity(request: Value, response: Value, next: Value) -> Value {
+    let _ = response
+    let _ = next
+    return request
+}
+
+export async func responseIdentity(request: Value, response: Value, next: Value) -> Value {
+    let _ = request
+    let _ = next
+    return response
+}
+
+export async func storeRequest(request: Value, response: Value, next: Value) -> Value {
+    let _ = response
+    let _ = next
+    storedRequest = request
+    return request
+}
+
+export async func readStoredRequest(request: Value, response: Value, next: Value, fallback: Value) -> Value {
+    let _ = request
+    let _ = response
+    let _ = next
+    return storedRequest ?? fallback
+}
+
+export async func handleNodeRequest(request: Value, response: Value, next: Value,
+    methodKey: Value, setEncodingKey: Value, requestEncodingArguments: Value,
+    sendKey: Value, bodyArguments: Value) -> Value {
+    let method = getProperty(request, methodKey)
+    let _ = method
+    let _ = next
+    let _ = callMethod(request, setEncodingKey, requestEncodingArguments)
+    return callMethod(response, sendKey, bodyArguments)
+}
+
+func main() -> int {
+    return 0
+}
