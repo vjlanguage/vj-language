@@ -75,7 +75,8 @@ bool type_is_comparable_impl(const Type* type);
 bool type_is_equatable_impl(const Type* type);
 bool type_is_logical_impl(const Type* type);
 Type* type_binary_result_impl(TypeChecker* checker, ASTTokenKind op, const Type* left,
-                              const Type* right);
+                              const Type* right, const Symbol** operator_target = nullptr,
+                              const Type** operator_signature = nullptr);
 Type* type_unary_result_impl(TypeChecker* checker, ASTTokenKind op, const Type* operand);
 void type_checker_enter_function_impl(TypeChecker* checker, Type* return_type, const char* name);
 void type_checker_exit_function_impl(TypeChecker* checker);

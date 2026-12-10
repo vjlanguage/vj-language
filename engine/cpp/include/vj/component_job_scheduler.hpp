@@ -11,6 +11,7 @@ namespace vj::engine::cpp {
 class ComponentJobScheduler final {
     friend class ComponentJobRuntime;
 public:
+    enum class QueueClass : std::uint8_t { HostJob, PromiseMicrotask, NextTick, CurrentStack };
     class Id final {
         friend class ComponentJobScheduler;
         std::uint32_t owner_=0;std::size_t slot_=0;std::uint64_t generation_=0;
@@ -24,6 +25,12 @@ public:
         std::optional<ComponentJobFrames::Boundary> boundary;
         ComponentTaskStore::FailureKind failure=ComponentTaskStore::FailureKind::None;
         bool finished=false;
+        std::shared_ptr<ComponentOwnedValue> uncaught_exception;
+        bool uncaught_exception_handler_failure=false;
+        bool external_effect_parked=false;
+        std::uint64_t external_effect_ticket=0;
+        bool synchronous_root_failure=false;
+        bool fire_and_forget_callback=false;
     };
     using EffectHandler = std::function<bool(Id,const ComponentJobFrames::Boundary&,std::string&,bool&,bool&)>;
     // A scheduler-owned root is the public admission result for an external
@@ -46,7 +53,7 @@ public:
         bool asynchronous=false;
     };
 private:
-    enum class Phase { Free, Reserved, Ready, Running, Waiting, Retired };
+    enum class Phase { Free, Reserved, Ready, Running, Waiting, ParkedEffect, Retired };
     // Request jobs and their native admission facts have one checked-program
     // owner. A future generation must never inherit another owner's pool.
     struct GenerationJobs final {
@@ -76,6 +83,14 @@ private:
     };
     struct Slot {
         std::uint64_t generation=1;Phase phase=Phase::Free;
+        QueueClass queue_class=QueueClass::HostJob;
+        bool fire_and_forget_callback=false;
+        bool uncaught_exception_handler_root=false;
+        bool external_completion_await=false;
+        std::uint64_t external_effect_ticket=0;
+        std::uint64_t highest_external_effect_ticket=0;
+        std::uint32_t external_effect_function=UINT32_MAX;
+        std::uint32_t external_effect_instruction=UINT32_MAX;
         std::unique_ptr<ComponentJobFrames::AsyncPreparation> preparation;
         std::unique_ptr<ComponentJobFrames> job;
         std::shared_ptr<GenerationJobs> job_generation;
@@ -101,6 +116,8 @@ private:
         std::optional<ComponentCostProfile::RequestTierLedger::Identity> request_identity;
     };
     struct State {
+        struct ReadyLane { std::size_t first=SIZE_MAX,last=SIZE_MAX,count=0; };
+        enum class Checkpoint : std::uint8_t { HostJobs, NextTicks, Microtasks };
         ArenaIdentity identity;
         const std::thread::id thread=std::this_thread::get_id();
         std::shared_ptr<const CheckedComponentProgram> program;
@@ -122,7 +139,8 @@ private:
         // A deque keeps those addresses stable while lazy growth appends a new
         // slot, unlike vector reallocation.
         std::deque<Slot> slots;std::vector<std::size_t> free;
-        std::size_t first=SIZE_MAX,last=SIZE_MAX,count=0,slot_limit,word_limit,segment_words;
+        std::array<ReadyLane,4> ready_lanes{};Checkpoint checkpoint=Checkpoint::HostJobs;
+        std::size_t count=0,slot_limit,word_limit,segment_words;
         bool busy=false,collecting=false,enumerating=false,stopped=false;
         State(std::shared_ptr<const CheckedComponentProgram> p,std::shared_ptr<const ComponentReferenceOwner> r,
             std::shared_ptr<ConstructionRoots> roots_owner,std::shared_ptr<ComponentTaskStore> tasks_owner,
@@ -141,9 +159,13 @@ private:
         bool enter(std::string& error,bool allow_busy=false)const{
             if(thread!=std::this_thread::get_id() || (!allow_busy && busy) || collecting || enumerating || stopped){error="job scheduler requires its idle execution thread";return false;}return true;
         }
+        static constexpr std::size_t lane_index(QueueClass queue) noexcept {
+            return static_cast<std::size_t>(queue);
+        }
         void enqueue(std::size_t index)noexcept{
             auto& slot=slots[index];
             if(slot.phase!=Phase::Ready || slot.queued || count>=slots.size())std::terminate();
+            auto& lane=ready_lanes[lane_index(slot.queue_class)];
             if(slot.await_suspended_at_valid){
                 if(cost_profile && cost_profile->enabled() && slot.request_identity){
                     const auto elapsed=std::chrono::steady_clock::now()-slot.await_suspended_at;
@@ -158,12 +180,13 @@ private:
                 slot.ready_queue_depth_at_enqueue=count+1;
                 slot.ready_queued_at_valid=true;
             }
-            slot.older=last;slot.newer=SIZE_MAX;
-            if(last==SIZE_MAX)first=index;else slots[last].newer=index;
-            last=index;slot.queued=true;++count;
+            slot.older=lane.last;slot.newer=SIZE_MAX;
+            if(lane.last==SIZE_MAX)lane.first=index;else slots[lane.last].newer=index;
+            lane.last=index;slot.queued=true;++lane.count;++count;
         }
         void unlink(std::size_t index,bool dequeued)noexcept{
             auto& slot=slots[index];if(!slot.queued || slot.phase!=Phase::Ready || !count)std::terminate();
+            auto& lane=ready_lanes[lane_index(slot.queue_class)];
             if(slot.ready_queued_at_valid){
                 const auto unlinked_at=std::chrono::steady_clock::now();
                 const auto elapsed=unlinked_at-slot.ready_queued_at;
@@ -184,9 +207,34 @@ private:
                 slot.ready_queued_at_valid=false;
                 slot.ready_queue_depth_at_enqueue=0;
             }
-            if(slot.older==SIZE_MAX)first=slot.newer;else slots[slot.older].newer=slot.newer;
-            if(slot.newer==SIZE_MAX)last=slot.older;else slots[slot.newer].older=slot.older;
-            slot.older=slot.newer=SIZE_MAX;slot.queued=false;--count;
+            if(slot.older==SIZE_MAX)lane.first=slot.newer;else slots[slot.older].newer=slot.newer;
+            if(slot.newer==SIZE_MAX)lane.last=slot.older;else slots[slot.newer].older=slot.older;
+            slot.older=slot.newer=SIZE_MAX;slot.queued=false;--lane.count;--count;
+        }
+        std::size_t next_ready() noexcept {
+            const auto& current_stack=ready_lanes[lane_index(QueueClass::CurrentStack)];
+            const auto& ticks=ready_lanes[lane_index(QueueClass::NextTick)];
+            const auto& microtasks=ready_lanes[lane_index(QueueClass::PromiseMicrotask)];
+            const auto& hosts=ready_lanes[lane_index(QueueClass::HostJob)];
+            if(current_stack.count)return current_stack.first;
+            for(;;){
+                switch(checkpoint){
+                    case Checkpoint::HostJobs:
+                        if(ticks.count){checkpoint=Checkpoint::NextTicks;return ticks.first;}
+                        if(microtasks.count){checkpoint=Checkpoint::Microtasks;return microtasks.first;}
+                        return hosts.first;
+                    case Checkpoint::NextTicks:
+                        if(ticks.count)return ticks.first;
+                        if(microtasks.count){checkpoint=Checkpoint::Microtasks;return microtasks.first;}
+                        checkpoint=Checkpoint::HostJobs;
+                        break;
+                    case Checkpoint::Microtasks:
+                        if(microtasks.count)return microtasks.first;
+                        if(ticks.count){checkpoint=Checkpoint::NextTicks;return ticks.first;}
+                        checkpoint=Checkpoint::HostJobs;
+                        break;
+                }
+            }
         }
         bool has_request_jobs(const ComponentCostProfile::RequestTierLedger::Identity& request) const noexcept {
             return std::any_of(slots.begin(), slots.end(), [&](const auto& slot) {
@@ -220,6 +268,13 @@ private:
             slot.job.reset();
             slot.job_generation.reset();
             slot.root.reset();slot.scope.reset();slot.request_identity.reset();
+            slot.queue_class=QueueClass::HostJob;
+            slot.fire_and_forget_callback=false;slot.uncaught_exception_handler_root=false;
+            slot.external_completion_await=false;
+            slot.external_effect_ticket=0;
+            slot.highest_external_effect_ticket=0;
+            slot.external_effect_function=UINT32_MAX;
+            slot.external_effect_instruction=UINT32_MAX;
             if(request && cost_profile){
                 auto& ledger=cost_profile->request_tier_ledger();
                 if(ledger.retirement_pending(*request) && !has_request_jobs(*request))
@@ -397,9 +452,9 @@ private:
         }
         return true;
     }
-    std::optional<Id> reserve_slot(std::string& error){
+    std::optional<Id> reserve_slot(std::string& error,ComponentTaskStore::Scope scope={}){
         if(state_->free.empty() && state_->slots.size()>=state_->slot_limit){error="scheduler execution capacity exhausted";return {};}
-        auto scope=state_->tasks->execution_scope(error);if(!scope)return {};
+        if(!scope)scope=state_->tasks->execution_scope(error);if(!scope)return {};
         std::size_t index;
         if(state_->free.empty()){
             if(state_->slots.size()>=state_->slot_limit){error="scheduler execution capacity exhausted";return {};}
@@ -437,7 +492,12 @@ private:
         bool asynchronous,
         std::string& error,
         std::shared_ptr<const ComponentEnvironmentStore::PreparedClosure> prepared_closure = {},
-        std::shared_ptr<GenerationJobs> admitted_generation = {}){
+        std::shared_ptr<GenerationJobs> admitted_generation = {},
+        QueueClass queue_class=QueueClass::HostJob,
+        bool detached_scope=false,
+        bool completion_task=false,
+        bool uncaught_exception_handler_root=false,
+        bool fire_and_forget_callback=false){
         // Pin one checked generation for the entire admission transaction.
         auto generation=admitted_generation ? std::move(admitted_generation) : state_->job_generation;
         std::optional<ComponentJobFrames::CandidateRootAdmission> candidate_admission;
@@ -484,7 +544,12 @@ private:
         if(arguments.size()!=logical_parameters){
             error="root submission argument count differs from its admitted signature";return {};
         }
-        const auto id=reserve_slot(error);if(!id)return {};
+        ComponentTaskStore::Scope callback_scope;
+        if(detached_scope){
+            callback_scope=state_->tasks->detached_execution_scope(error);
+            if(!callback_scope)return {};
+        }
+        const auto id=reserve_slot(error,std::move(callback_scope));if(!id)return {};
         auto& slot=state_->slots[id->slot_];
         ComponentTaskStore::ScopeLease scope(*state_->tasks,slot.scope);
         bool retained=false;
@@ -529,14 +594,34 @@ private:
                 }
             }
             VjValue task{};std::shared_ptr<std::vector<std::uint64_t>> synchronous_result;
-            if(asynchronous){
-                const auto task_shape=program->shapes()->graph().identity(layout.target->result_shape());
-                if(!task_shape){error="root submission target has no canonical Task shape";throw std::runtime_error(error);}
+            if(asynchronous || completion_task){
+                const auto& graph=program->shapes()->graph();
+                std::optional<std::uint32_t> task_shape;
+                if(asynchronous){
+                    task_shape=graph.identity(layout.target->result_shape());
+                }else{
+                    const auto completion=graph.identity(layout.target->result_shape());
+                    if(completion){
+                        for(std::uint32_t node=0;node<graph.nodes().size();++node){
+                            const auto& candidate=graph.nodes()[node];
+                            if(candidate.kind!=IR_TYPE_TASK || candidate.children.size()!=1 ||
+                                graph.identity(candidate.children[0])!=completion)continue;
+                            const auto identity=graph.identity(node);
+                            if(!identity)continue;
+                            if(task_shape && *task_shape!=*identity){
+                                error="synchronous completion Task shape is ambiguous";throw std::runtime_error(error);
+                            }
+                            task_shape=identity;
+                        }
+                    }
+                }
+                if(!task_shape){error="root submission target has no canonical completion Task shape";throw std::runtime_error(error);}
                 auto publication=state_->tasks->pending(*task_shape,error);
                 if(!publication)throw std::runtime_error(error);
                 struct PublicationGuard{ComponentTaskStore::Publication* publication;~PublicationGuard(){if(publication && publication->resolver){std::string detail;if(!publication->resolver->cancel(detail))std::terminate();}}} publication_guard{&*publication};
                 task=publication->task;
-                if(!job->bind_producer(*root,std::move(*publication),state_->roots,error))throw std::runtime_error(error);
+                if(!job->bind_producer(*root,std::move(*publication),state_->roots,error,
+                    completion_task,completion_task?*task_shape-1:UINT32_MAX))throw std::runtime_error(error);
                 publication_guard.publication=nullptr;
             }else{
                 const auto result_shape=program->shapes()->graph().identity(layout.target->result_shape());
@@ -544,7 +629,12 @@ private:
                 synchronous_result=std::make_shared<std::vector<std::uint64_t>>();
                 slot.synchronous_result=synchronous_result;slot.synchronous_shape=*result_shape;
             }
-            slot.root=*root;slot.job_generation=generation;slot.job=std::move(job);slot.phase=Phase::Ready;state_->enqueue(id->slot_);
+            slot.root=*root;slot.job_generation=generation;slot.job=std::move(job);
+            slot.queue_class=queue_class;
+            slot.fire_and_forget_callback=fire_and_forget_callback ||
+                (queue_class==QueueClass::NextTick && !completion_task);
+            slot.uncaught_exception_handler_root=uncaught_exception_handler_root;
+            slot.phase=Phase::Ready;state_->enqueue(id->slot_);
             retained=true;
             return RootSubmission{*id,task,std::move(synchronous_result),slot.scope};
         }catch(const std::exception& exception){
@@ -598,7 +688,7 @@ private:
             const auto& admitted=cursor.program->indirect_sites()[function.site_indices[cursor.instruction]];
             if(admitted.site.get()!=prepared->site_.get()){error="prepared indirect async site differs";return {};}
             const auto* at=parent.range(*record.layout,admitted.function_value,error);if(!at)return {};
-            bool same=false;parent.storage_.with_words(prepared->caller_.memory_,[&](auto words){
+            bool same=false;prepared->caller_.storage_->with_words(prepared->caller_.memory_,[&](auto words){
                 const auto* flags=reinterpret_cast<const unsigned char*>(words.data()+2*record.layout->storage().component_words);
                 same=parent.inline_value(*record.layout,words,admitted.function_value,error) && flags[admitted.function_value] &&
                     parent.shapes_->layouts()[at->shape].words==1 && words[at->offset]==prepared->callable_payload_;
@@ -649,13 +739,14 @@ private:
         // Queue membership is embedded in the reserved execution slot.
         if(state_->count>=state_->slots.size())std::terminate();
         ComponentJobFrames::Busy parent_guard(parent.busy_),child_guard(child.busy_);
-        if(receiver)parent.storage_.with_words(prepared->caller_.memory_,[&](auto words){
+        if(receiver)prepared->caller_.storage_->with_words(prepared->caller_.memory_,[&](auto words){
             words[receiver->offset]=prepared->task_.payload;
             auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*record.layout->storage().component_words);
             flags[*prepared->site_->receiver_]=1;
         });
         ++cursor.instruction;cursor.pending.reset();++record.sequence;
-        slot.root.emplace(prepared->root_);slot.job=std::move(prepared->child_);slot.preparation.reset();slot.phase=Phase::Ready;
+        slot.root.emplace(prepared->root_);slot.job=std::move(prepared->child_);slot.preparation.reset();
+        slot.queue_class=QueueClass::PromiseMicrotask;slot.phase=Phase::Ready;
         state_->enqueue(id.slot_);
         return id;
     }
@@ -726,7 +817,8 @@ public:
         ComponentInlineHost* inline_host_owner=nullptr,
         ComponentCostProfile* cost_profile_owner=nullptr,
         bool coalesce_ready_await=false,
-        bool coalesce_async_children=false):coalesce_ready_await_(coalesce_ready_await),coalesce_async_children_(coalesce_async_children){
+        bool coalesce_async_children=false):
+        coalesce_ready_await_(coalesce_ready_await),coalesce_async_children_(coalesce_async_children){
         if(!program || !references || !roots || !tasks || !limit || !word_limit || !segment_words ||
             !roots->belongs_to(*references) || !tasks->belongs_to(*program->shapes(),*references) ||
             (module_owner && !module_owner->belongs_to(*program,*references)) ||
@@ -783,12 +875,13 @@ public:
         error.clear();if(!state_->enter(error))return {};Busy guard(state_->busy);
         return submit_root_impl(function,arguments,std::move(tiers),std::move(operations),{},false,error);
     }
-    std::optional<CallablePlan> prepare_callable(VjValue callable,std::uint32_t signature,std::string& error,bool in_turn=false){
+    std::optional<CallablePlan> prepare_callable(VjValue callable,std::uint32_t signature,std::string& error,
+        bool in_turn=false,std::shared_ptr<GenerationJobs> admitted_generation={}){
         error.clear();if(!state_->enter(error,in_turn))return {};
         std::optional<Busy> guard;if(!in_turn)guard.emplace(state_->busy);
-        const auto generation=current_generation();
-        if(!signature || state_->program->shapes()->graph().identity(signature-1)!=std::optional(signature) ||
-            !state_->references->validate(state_->references->context.get(),*state_->program->shapes(),signature-1,callable,error)){
+        const auto generation=admitted_generation ? std::move(admitted_generation) : current_generation();
+        if(!signature || generation->program->shapes()->graph().identity(signature-1)!=std::optional(signature) ||
+            !state_->references->validate(state_->references->context.get(),*generation->program->shapes(),signature-1,callable,error)){
             if(error.empty())error="root callable has a foreign or noncanonical function shape";return {};
         }
         if(callable.tag!=VJ_VALUE_FUNCTION_ID || callable.auxiliary!=state_->references->value_arena){
@@ -798,13 +891,13 @@ public:
         if(ComponentEnvironmentStore::is_closure(callable.payload)){
             if(!state_->environments){error="root closure requires its environment owner";return {};}
             if(!state_->environments->borrow_closure(callable,[&](const auto& admitted,const auto&,auto& detail){
-                if(!signature || !state_->program->shapes()->graph().structurally_equivalent(admitted.signature-1,signature-1)){detail="root closure signature differs from its admitted handler signature";return false;}
+                if(!signature || !generation->program->shapes()->graph().structurally_equivalent(admitted.signature-1,signature-1)){detail="root closure signature differs from its admitted handler signature";return false;}
                 plan.function=admitted.target;plan.closure=callable;return true;
             },error))return {};
             plan.prepared_closure = state_->environments->prepare_closure(callable,error);
             if (!plan.prepared_closure) return {};
         }else{
-            if(callable.payload>=state_->program->functions().size()){
+            if(callable.payload>=generation->program->functions().size()){
                 error="root callable function id is outside its admitted program";return {};
             }
             plan.function=static_cast<std::uint32_t>(callable.payload);
@@ -820,7 +913,9 @@ public:
         std::span<const std::span<const std::uint64_t>> arguments,
         std::string& error,
         std::shared_ptr<const ComponentExecutionTiers> tiers={},
-        std::shared_ptr<ComponentJobOperations> operations={}){
+        std::shared_ptr<ComponentJobOperations> operations={},
+        bool uncaught_exception_handler_root=false,
+        QueueClass queue_class=QueueClass::HostJob){
         error.clear();if(!state_->enter(error))return {};Busy guard(state_->busy);
         const auto generation=current_generation();
         const auto target_plan=generation->program->function_plan(plan.function,error);
@@ -829,7 +924,9 @@ public:
             target_plan->target->asynchronous()!=plan.asynchronous){
             error="root callable plan is stale or differs from its admitted target";return {};
         }
-        return submit_root_impl(plan.function,arguments,std::move(tiers),std::move(operations),plan.closure,plan.asynchronous,error,plan.prepared_closure,generation);
+        return submit_root_impl(plan.function,arguments,std::move(tiers),std::move(operations),plan.closure,
+            plan.asynchronous,error,plan.prepared_closure,generation,queue_class,false,false,
+            uncaught_exception_handler_root);
     }
     std::optional<RootSubmission> submit_callable(
         const CallablePlan& plan,
@@ -919,12 +1016,47 @@ public:
     }
     std::optional<Id> pop(std::string& error){
         error.clear();if(!state_->enter(error))return {};Busy guard(state_->busy);if(!state_->count)return {};
-        const auto index=state_->first;const auto id=Id(state_->identity.id(),index,state_->slots[index].generation);
+        const auto index=state_->next_ready();if(index==SIZE_MAX)return {};
+        const auto id=Id(state_->identity.id(),index,state_->slots[index].generation);
         state_->unlink(index,true);state_->slots[index].phase=Phase::Running;return id;
+    }
+    bool has_current_stack_ready() const noexcept {
+        return state_->ready_lanes[State::lane_index(QueueClass::CurrentStack)].count != 0;
+    }
+    bool has_parked_effects() const noexcept {
+        return std::any_of(state_->slots.begin(), state_->slots.end(), [](const auto& slot) {
+            return slot.phase == Phase::ParkedEffect;
+        });
+    }
+    bool parked_effect_matches(Id id,std::uint64_t ticket) const noexcept {
+        return ticket && id.owner_==state_->identity.id() && id.slot_<state_->slots.size() &&
+            state_->slots[id.slot_].generation==id.generation_ &&
+            state_->slots[id.slot_].phase==Phase::ParkedEffect &&
+            state_->slots[id.slot_].external_effect_ticket==ticket;
     }
     bool yield_to_host(Id id,std::string& error){
         error.clear();if(!state_->enter(error) || !valid(id,Phase::Running,error))return false;
-        Busy guard(state_->busy);auto& slot=state_->slots[id.slot_];slot.phase=Phase::Ready;state_->enqueue(id.slot_);return true;
+        Busy guard(state_->busy);auto& slot=state_->slots[id.slot_];
+        slot.phase=Phase::Ready;state_->enqueue(id.slot_);return true;
+    }
+    bool park_effect_in_turn(Id id,const ComponentJobFrames::Boundary& boundary,
+        std::uint64_t ticket,std::string& error){
+        error.clear();
+        if(!state_->enter(error,true) || !valid(id,Phase::Running,error))return false;
+        auto& slot=state_->slots[id.slot_];
+        if(!ticket || boundary.action!=ComponentJobFrames::Action::Effect || !slot.job ||
+            slot.job->frames_.empty() || !slot.job->frames_.back().execution ||
+            slot.job->frames_.back().execution->function!=boundary.function ||
+            slot.job->frames_.back().execution->instruction!=boundary.instruction ||
+            slot.external_effect_ticket || ticket<=slot.highest_external_effect_ticket){
+            error="external effect park requires the exact active effect and a fresh increasing ticket";return false;
+        }
+        slot.external_effect_ticket=ticket;
+        slot.highest_external_effect_ticket=ticket;
+        slot.external_effect_function=boundary.function;
+        slot.external_effect_instruction=boundary.instruction;
+        slot.phase=Phase::ParkedEffect;
+        return true;
     }
     std::optional<std::size_t> pump_notifications(std::string& error){
         error.clear();if(!state_->enter(error))return {};Busy guard(state_->busy);std::size_t admitted=0;
@@ -933,6 +1065,9 @@ public:
             if(route.domain!=state_->identity.id() || route.slot>=state_->slots.size())continue;
             auto& slot=state_->slots[route.slot];
             if(slot.generation!=route.generation || slot.phase!=Phase::Waiting || slot.wait.get()!=token.get())continue;
+            slot.queue_class=slot.external_completion_await
+                ? QueueClass::CurrentStack : QueueClass::PromiseMicrotask;
+            slot.external_completion_await=false;
             slot.phase=Phase::Ready;state_->enqueue(route.slot);++admitted;
         }
         return admitted;
@@ -1249,10 +1384,19 @@ private:
                         continue;
                     }
                     error = cursor.failure->diagnostic;
+                    const bool synchronous_root_failure = static_cast<bool>(slot.synchronous_result) &&
+                        static_cast<bool>(cursor.failure->value);
+                    auto uncaught_exception = (slot.fire_and_forget_callback || slot.synchronous_result)
+                        ? cursor.failure->value : std::shared_ptr<ComponentOwnedValue>{};
+                    const bool handler_failure=slot.uncaught_exception_handler_root;
+                    const bool fire_and_forget_callback=slot.fire_and_forget_callback;
                     frame.phase = ComponentJobFrames::Phase::Failed;
                     auto kind = settle_failure(id.slot_, cursor.failure->kind, error);
                     if (!kind) return {};
-                    return Step{{},*kind};
+                    Step step{{},*kind,false,std::move(uncaught_exception),handler_failure};
+                    step.synchronous_root_failure=synchronous_root_failure;
+                    step.fire_and_forget_callback=fire_and_forget_callback;
+                    return step;
                 }
                 if(boundary->action==ComponentJobFrames::Action::IndirectCall){
                     bool admitted=false;
@@ -1646,6 +1790,11 @@ private:
                         return Step{{},*kind};
                     }
                     if(settled)return Step{{},ComponentTaskStore::FailureKind::None};
+                    if(slot.phase==Phase::ParkedEffect){
+                        boundary->steps=consumed;
+                        return Step{boundary,ComponentTaskStore::FailureKind::None,false,{},false,true,
+                            slot.external_effect_ticket};
+                    }
                     continue;
                 }
                 if(boundary->action==ComponentJobFrames::Action::Await){
@@ -1663,6 +1812,8 @@ private:
                         if(!failed(slot))return {};
                         auto kind=settle_failure(id.slot_,ComponentTaskStore::FailureKind::Execution,error);if(!kind)return {};return Step{{},*kind};
                     }
+                    slot.queue_class=QueueClass::PromiseMicrotask;
+                    slot.external_completion_await=boundary->external_completion_await;
                     slot.wait=std::move(token);slot.phase=Phase::Waiting;
                     slot.await_suspended_at_valid=state_->cost_profile && state_->cost_profile->enabled() &&
                         slot.request_identity.has_value();
@@ -1678,11 +1829,44 @@ private:
                         boundary->action=ComponentJobFrames::Action::Continue;
                     }
                 }else if(boundary->action==ComponentJobFrames::Action::Yield){
+                    // A scheduler quantum is an implementation detail. Keep
+                    // this synchronous activation ahead of nextTick and host
+                    // jobs until it reaches a real suspension or returns.
+                    slot.queue_class=QueueClass::CurrentStack;
                     slot.phase=Phase::Ready;state_->enqueue(id.slot_);
+                }else if(boundary->action==ComponentJobFrames::Action::NextTick ||
+                         boundary->action==ComponentJobFrames::Action::ExternalCallback){
+                    const bool external_callback=boundary->action==ComponentJobFrames::Action::ExternalCallback;
+                    const auto fail_enqueue=[&]() -> std::optional<Step> {
+                        if(error.empty())error="event-loop callback admission failed";
+                        slot.job->frames_[current.slot_].phase=ComponentJobFrames::Phase::Failed;
+                        auto kind=settle_failure(id.slot_,ComponentTaskStore::FailureKind::Execution,error);
+                        if(!kind)return {};
+                        return Step{{},*kind};
+                    };
+                    if(!boundary->next_tick_callback || !boundary->next_tick_signature ||
+                       !boundary->result)
+                        return fail_enqueue();
+                    auto plan=prepare_callable(*boundary->next_tick_callback,
+                        boundary->next_tick_signature,error,true,slot.job_generation);
+                    if(!plan || plan->asynchronous)return fail_enqueue();
+                    const std::span<const std::span<const std::uint64_t>> no_arguments{};
+                    auto callback=submit_root_impl(plan->function,no_arguments,
+                        slot.job->tiers_owner_,slot.job->operations_owner_,plan->closure,
+                        false,error,plan->prepared_closure,slot.job_generation,
+                        external_callback?QueueClass::CurrentStack:QueueClass::NextTick,
+                        false,boundary->next_tick_wait,false,external_callback);
+                    if(!callback)return fail_enqueue();
+                    if(boundary->next_tick_wait &&
+                       (!callback->task.payload ||
+                        !slot.job->complete_next_tick(current,callback->task,error)))
+                        return fail_enqueue();
+                    continue;
                 }
                 boundary->steps=consumed;
                 return Step{boundary,ComponentTaskStore::FailureKind::None};
             }
+            slot.queue_class=QueueClass::CurrentStack;
             slot.phase=Phase::Ready;state_->enqueue(id.slot_);
             return Step{ComponentJobFrames::Boundary{ComponentJobFrames::Action::Yield,slot.job->frames_.back().execution->instruction,{},consumed,slot.job->frames_.back().execution->function},ComponentTaskStore::FailureKind::None};
         }catch(const ComponentCandidateMemory::LimitExceeded& failure){
@@ -1784,6 +1968,20 @@ public:
         }
         return execution.plan;
     }
+    template<class Inspect>
+    bool inspect_effect_in_turn(Id id,const ComponentJobFrames::Boundary& boundary,
+        Inspect&& inspect,std::string& error){
+        error.clear();
+        if(!state_->enter(error,true) || !valid(id,Phase::Running,error))return false;
+        auto& slot=state_->slots[id.slot_];
+        if(!slot.job || slot.job->frames_.empty() || !slot.job->frames_.back().execution ||
+            slot.job->frames_.back().execution->function!=boundary.function ||
+            slot.job->frames_.back().execution->instruction!=boundary.instruction ||
+            boundary.action!=ComponentJobFrames::Action::Effect){
+            error="effect inspection requires the exact running scheduler boundary";return false;
+        }
+        return slot.job->inspect_effect(active(slot),std::forward<Inspect>(inspect),error);
+    }
     // Complete the exact typed host/effect boundary owned by a running slot.
     // The callback receives the admitted instruction, immutable source body,
     // and a non-retainable value access. It cannot manufacture a legacy
@@ -1826,6 +2024,78 @@ public:
     bool complete_effect_in_turn(Id id,Complete&& complete,std::string& error,
         ComponentTaskStore::FailureKind* settled_failure=nullptr){
         return complete_effect(id,std::forward<Complete>(complete),error,settled_failure,true);
+    }
+    template<class Complete>
+    bool resume_parked_effect(Id id,std::uint64_t ticket,Complete&& complete,std::string& error,
+        ComponentTaskStore::FailureKind* settled_failure=nullptr){
+        error.clear();
+        if(settled_failure)*settled_failure=ComponentTaskStore::FailureKind::None;
+        if(!state_->enter(error) || !valid(id,Phase::ParkedEffect,error))return false;
+        auto& slot=state_->slots[id.slot_];
+        if(!ticket || slot.external_effect_ticket!=ticket || !slot.job || slot.job->frames_.empty() ||
+            !slot.job->frames_.back().execution ||
+            slot.job->frames_.back().execution->function!=slot.external_effect_function ||
+            slot.job->frames_.back().execution->instruction!=slot.external_effect_instruction){
+            error="external effect resume requires its live ticket and exact parked continuation";return false;
+        }
+        slot.phase=Phase::Running;
+        bool completed=false;
+        try{
+            completed=complete_effect(id,std::forward<Complete>(complete),error,settled_failure);
+        }catch(...){
+            if(slot.phase==Phase::Running)slot.phase=Phase::ParkedEffect;
+            throw;
+        }
+        if(!completed){
+            if(slot.phase==Phase::Running)slot.phase=Phase::ParkedEffect;
+            else{
+                slot.external_effect_ticket=0;
+                slot.external_effect_function=UINT32_MAX;
+                slot.external_effect_instruction=UINT32_MAX;
+            }
+            return false;
+        }
+        slot.external_effect_ticket=0;
+        slot.external_effect_function=UINT32_MAX;
+        slot.external_effect_instruction=UINT32_MAX;
+        slot.phase=Phase::Ready;
+        state_->enqueue(id.slot_);
+        return true;
+    }
+    bool resume_parked_effect_with_failure(Id id,std::uint64_t ticket,
+        ComponentTaskStore::Failure failure,std::string& error){
+        error.clear();
+        if(!state_->enter(error) || !valid(id,Phase::ParkedEffect,error))return false;
+        auto& slot=state_->slots[id.slot_];
+        if(!ticket || slot.external_effect_ticket!=ticket || !slot.job || slot.job->frames_.empty() ||
+            !slot.job->frames_.back().execution ||
+            slot.job->frames_.back().execution->function!=slot.external_effect_function ||
+            slot.job->frames_.back().execution->instruction!=slot.external_effect_instruction){
+            error="external effect failure requires its live ticket and exact parked continuation";return false;
+        }
+        slot.phase=Phase::Running;
+        bool completed=false;
+        try{
+            completed=slot.job->complete_effect_with_failure(active(slot),std::move(failure),error);
+        }catch(...){
+            if(slot.phase==Phase::Running)slot.phase=Phase::ParkedEffect;
+            throw;
+        }
+        if(!completed){
+            if(slot.phase==Phase::Running)slot.phase=Phase::ParkedEffect;
+            else{
+                slot.external_effect_ticket=0;
+                slot.external_effect_function=UINT32_MAX;
+                slot.external_effect_instruction=UINT32_MAX;
+            }
+            return false;
+        }
+        slot.external_effect_ticket=0;
+        slot.external_effect_function=UINT32_MAX;
+        slot.external_effect_instruction=UINT32_MAX;
+        slot.phase=Phase::Ready;
+        state_->enqueue(id.slot_);
+        return true;
     }
     // Built-in effect completions are scheduler-owned operations as well.  The
     // product coordinator must not reach through active() and call frame
@@ -1996,7 +2266,8 @@ public:
         error.clear();if(!state_->enter(error))return false;
         if(id.owner_!=state_->identity.id() || id.slot_>=state_->slots.size() ||
             state_->slots[id.slot_].generation!=id.generation_ ||
-            (state_->slots[id.slot_].phase!=Phase::Ready && state_->slots[id.slot_].phase!=Phase::Running && state_->slots[id.slot_].phase!=Phase::Waiting)){
+            (state_->slots[id.slot_].phase!=Phase::Ready && state_->slots[id.slot_].phase!=Phase::Running &&
+             state_->slots[id.slot_].phase!=Phase::Waiting && state_->slots[id.slot_].phase!=Phase::ParkedEffect)){
             error="scheduler cancellation requires its ready, running or waiting job";return false;
         }
         Busy guard(state_->busy);

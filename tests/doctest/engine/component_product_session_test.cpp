@@ -5,6 +5,7 @@
 #include "../../../engine/cpp/src/native_code_status.hpp"
 #include <asmjit/a64.h>
 #include "vj/component_product_session.hpp"
+#include "vj/cpp_product_runner.h"
 #include "vj/optional_runtime.hpp"
 #include "vj/value_store.hpp"
 #include "vj/component_native_operations.hpp"
@@ -7430,6 +7431,94 @@ static std::shared_ptr<const CheckedComponentProgram> native_parameter_call_prog
     auto source=CheckedSourceProgram::publish_tables(std::move(tables),error);if(!source)std::cerr<<error<<'\n';REQUIRE_UNARY(source);
     auto program=CheckedComponentProgram::freeze(source,4096,error);REQUIRE_UNARY(program);return program;
 }
+static std::shared_ptr<const CheckedComponentProgram> native_closure_result_argument_program() {
+    std::string error;
+    auto graph = CheckedTypeGraph::admit_owned({
+        fixture::node(IR_TYPE_I64),
+        fixture::node(IR_TYPE_FUNCTION, {0, 0}),
+        fixture::node(IR_TYPE_FUNCTION, {1}),
+        fixture::node(IR_TYPE_FUNCTION, {0, 1, 0})}, {2, 3}, error);
+    REQUIRE_UNARY(graph);
+
+    CheckedProgramTables tables;
+    tables.checked_types_ = *graph;
+    tables.function_signatures_ = {
+        *graph->identity(2), *graph->identity(1), *graph->identity(3)};
+    tables.function_results_ = {
+        *graph->identity(1), *graph->identity(0), *graph->identity(0)};
+    tables.function_names_ = {"makeAdder", "addCaptured", "invoke"};
+    tables.functions_.resize(3);
+    tables.captures_ = {{.source_local_slot=0, .target_local_slot=0,
+        .scalar_type=VJ_CPP_SCALAR_INT, .mode=VJ_CPP_CAPTURE_VALUE}};
+    tables.capture_types_ = {*graph->identity(0)};
+
+    auto& factory = tables.functions_[0];
+    factory.descriptor.value_count = 2;
+    factory.descriptor.local_count = 1;
+    factory.descriptor.result_type = VJ_CPP_SCALAR_FUNCTION;
+    factory.value_type_roots = {*graph->identity(0), *graph->identity(1)};
+    factory.local_type_roots = {*graph->identity(0)};
+    factory.instructions = {
+        {.opcode=VJ_CPP_OPCODE_INT_CONSTANT, .result=0,
+            .result_type=VJ_CPP_SCALAR_INT, .immediate=35},
+        {.opcode=VJ_CPP_OPCODE_STORE_LOCAL, .result=UINT32_MAX,
+            .result_type=VJ_CPP_SCALAR_INT, .left=0, .local_slot=0},
+        {.opcode=VJ_CPP_OPCODE_MAKE_CLOSURE, .result=1,
+            .result_type=VJ_CPP_SCALAR_FUNCTION, .target_function=1, .reserved2=1}};
+    factory.blocks = {{.instruction_count=3,
+        .terminator={.kind=VJ_CPP_TERMINATOR_RETURN, .value=1,
+            .result_type=VJ_CPP_SCALAR_FUNCTION}}};
+
+    auto& closure = tables.functions_[1];
+    closure.descriptor.value_count = 3;
+    closure.descriptor.local_count = 2;
+    closure.descriptor.result_type = VJ_CPP_SCALAR_INT;
+    closure.parameters = {{0, VJ_CPP_SCALAR_INT, 1}};
+    closure.value_type_roots = {
+        *graph->identity(0), *graph->identity(0), *graph->identity(0)};
+    closure.local_type_roots = {*graph->identity(0), *graph->identity(0)};
+    closure.instructions = {
+        {.opcode=VJ_CPP_OPCODE_LOAD_LOCAL, .result=1,
+            .result_type=VJ_CPP_SCALAR_INT, .local_slot=0},
+        {.opcode=VJ_CPP_OPCODE_LOAD_LOCAL, .result=2,
+            .result_type=VJ_CPP_SCALAR_INT, .local_slot=1},
+        {.opcode=VJ_CPP_OPCODE_ADD_INT, .result=3,
+            .result_type=VJ_CPP_SCALAR_INT, .left=1, .right=2}};
+    closure.descriptor.value_count = 4;
+    closure.value_type_roots.push_back(*graph->identity(0));
+    closure.blocks = {{.instruction_count=3,
+        .terminator={.kind=VJ_CPP_TERMINATOR_RETURN, .value=3,
+            .result_type=VJ_CPP_SCALAR_INT}}};
+
+    auto& invoke = tables.functions_[2];
+    invoke.descriptor.value_count = 5;
+    invoke.descriptor.local_count = 2;
+    invoke.descriptor.result_type = VJ_CPP_SCALAR_INT;
+    invoke.parameters = {{0, VJ_CPP_SCALAR_FUNCTION, 0}, {1, VJ_CPP_SCALAR_INT, 1}};
+    invoke.value_type_roots = {
+        *graph->identity(1), *graph->identity(0), *graph->identity(1),
+        *graph->identity(0), *graph->identity(0)};
+    invoke.local_type_roots = {*graph->identity(1), *graph->identity(0)};
+    invoke.instructions = {
+        {.opcode=VJ_CPP_OPCODE_LOAD_LOCAL, .result=2,
+            .result_type=VJ_CPP_SCALAR_FUNCTION, .local_slot=0},
+        {.opcode=VJ_CPP_OPCODE_LOAD_LOCAL, .result=3,
+            .result_type=VJ_CPP_SCALAR_INT, .local_slot=1},
+        {.opcode=VJ_CPP_OPCODE_CALL_INDIRECT, .result=4,
+            .result_type=VJ_CPP_SCALAR_INT, .left=2,
+            .call_argument_count=1}};
+    invoke.call_arguments = {{3}};
+    invoke.blocks = {{.instruction_count=3,
+        .terminator={.kind=VJ_CPP_TERMINATOR_RETURN, .value=4,
+            .result_type=VJ_CPP_SCALAR_INT}}};
+
+    auto source = CheckedSourceProgram::publish_tables(std::move(tables), error);
+    if (!source) std::cerr << "closure result argument fixture: " << error << '\n';
+    REQUIRE_UNARY(source);
+    auto program = CheckedComponentProgram::freeze(source, 4096, error);
+    REQUIRE_UNARY(program);
+    return program;
+}
 static std::shared_ptr<const CheckedComponentProgram> native_borrowed_string_call_program(){
     std::string error;
     auto graph=CheckedTypeGraph::admit_owned({fixture::node(IR_TYPE_STRING),fixture::node(IR_TYPE_I64),
@@ -8013,6 +8102,120 @@ static void lowercase_ascii_reuses_heap_string_without_reserving_an_entry() {
     REQUIRE_UNARY(changed_result != changed->payload &&
         heap->string({VJ_VALUE_HEAP_HANDLE, heap->arena_id(), changed_result}, error) == "Content-TYPE");
     std::cout << "ASCII lowercase string reuses its checked heap handle; uppercase conversion remains allocating\n";
+}
+static void product_session_accepts_rooted_parameters(){
+    std::string error;
+    auto program=native_parameter_call_program();
+    auto session=ComponentProductSession::create(program,32,4096,error);REQUIRE_UNARY(session);
+    auto entry=session->execute(error);REQUIRE_UNARY(entry && scalar(*entry)==42);
+    auto argument=ValueConstruction::create(program->shapes(),session->runtime()->roots(),
+        *program->shapes()->graph().identity(0),error);REQUIRE_UNARY(argument);
+    const std::array<std::uint64_t,1> value{9};
+    REQUIRE_UNARY(argument->write({},value,error));
+    const std::array<ValueConstruction*,1> arguments{argument.get()};
+    auto result=session->submit(1,arguments,error);REQUIRE_UNARY(result && scalar(*result)==54);
+    result=session->submit(1,arguments,error);REQUIRE_UNARY(result && scalar(*result)==54);
+    REQUIRE_UNARY(!session->submit(1,std::span<ValueConstruction* const>{},error));
+    REQUIRE_UNARY(error=="product submission argument count differs from its admitted signature");
+    auto other=ComponentProductSession::create(program,32,4096,error);REQUIRE_UNARY(other);
+    auto foreign=ValueConstruction::create(program->shapes(),other->runtime()->roots(),
+        *program->shapes()->graph().identity(0),error);REQUIRE_UNARY(foreign && foreign->write({},value,error));
+    const std::array<ValueConstruction*,1> foreign_arguments{foreign.get()};
+    REQUIRE_UNARY(!session->submit(1,foreign_arguments,error));
+    REQUIRE_UNARY(error=="product submission argument has a foreign owner or shape");
+    result=session->submit(1,arguments,error);REQUIRE_UNARY(result && scalar(*result)==54);
+    REQUIRE_UNARY(other->close(error));
+    REQUIRE_UNARY(session->close(error));
+}
+static void product_runner_api_submits_owned_arguments(){
+    std::string error;
+    auto program=native_parameter_call_program();
+    char buffer[512]{};
+    auto session=vj_cpp_product_session_create_component(program,"native-parameter-call.vj",
+        buffer,sizeof(buffer));
+    REQUIRE_UNARY(session && buffer[0]=='\0');
+    auto entry=vj_cpp_product_session_execute(session.get(),buffer,sizeof(buffer));
+    REQUIRE_UNARY(entry && buffer[0]=='\0');
+    auto* entry_value=vj_cpp_product_result_value(entry.get(),buffer,sizeof(buffer));
+    REQUIRE_UNARY(entry_value && buffer[0]=='\0' && scalar(*entry_value)==42);
+
+    const std::array<std::uint64_t,1> words{9};
+    auto argument=vj_cpp_product_argument_create(session.get(),
+        *program->shapes()->graph().identity(0),words,buffer,sizeof(buffer));
+    REQUIRE_UNARY(argument && buffer[0]=='\0');
+    auto* current_thread_value=vj_cpp_product_argument_value(argument.get());
+    REQUIRE_UNARY(current_thread_value);
+    std::atomic<ValueConstruction*> foreign_thread_value{nullptr};
+    std::thread foreign_reader([&]{foreign_thread_value.store(
+        vj_cpp_product_argument_value(argument.get()),std::memory_order_release);});
+    foreign_reader.join();
+    REQUIRE_UNARY(foreign_thread_value.load(std::memory_order_acquire)==nullptr);
+
+    const std::array<ValueConstruction*,1> values{current_thread_value};
+    auto result=vj_cpp_product_session_submit_values(session.get(),1,values,buffer,sizeof(buffer));
+    REQUIRE_UNARY(result && buffer[0]=='\0');
+    auto* result_value=vj_cpp_product_result_value(result.get(),buffer,sizeof(buffer));
+    REQUIRE_UNARY(result_value && buffer[0]=='\0' && scalar(*result_value)==54);
+    REQUIRE_UNARY(vj_cpp_product_session_close(session.get(),buffer,sizeof(buffer))==0 && buffer[0]=='\0');
+    std::cout << "public product runner retains and submits typed arguments on the owner thread\n";
+}
+static void product_runner_reuses_same_session_results_as_arguments(){
+    auto program=native_parameter_call_program();char buffer[512]{};
+    auto session=vj_cpp_product_session_create_component(program,"native-parameter-call.vj",buffer,sizeof(buffer));
+    REQUIRE_UNARY(session && buffer[0]=='\0');
+    auto entry=vj_cpp_product_session_execute(session.get(),buffer,sizeof(buffer));
+    REQUIRE_UNARY(entry && buffer[0]=='\0');
+    auto argument=vj_cpp_product_result_argument_create(session.get(),entry.get(),buffer,sizeof(buffer));
+    REQUIRE_UNARY(argument && buffer[0]=='\0');
+    auto* value=vj_cpp_product_argument_value(argument.get());REQUIRE_UNARY(value);
+    const std::array<ValueConstruction*,1> values{value};
+    auto result=vj_cpp_product_session_submit_values(session.get(),1,values,buffer,sizeof(buffer));
+    REQUIRE_UNARY(result && buffer[0]=='\0');
+    auto* result_value=vj_cpp_product_result_value(result.get(),buffer,sizeof(buffer));
+    REQUIRE_UNARY(result_value && buffer[0]=='\0' && scalar(*result_value)==252);
+
+    auto other=vj_cpp_product_session_create_component(program,"native-parameter-call.vj",buffer,sizeof(buffer));
+    REQUIRE_UNARY(other && buffer[0]=='\0');
+    auto other_entry=vj_cpp_product_session_execute(other.get(),buffer,sizeof(buffer));
+    REQUIRE_UNARY(other_entry && buffer[0]=='\0');
+    auto rejected=vj_cpp_product_result_argument_create(session.get(),other_entry.get(),buffer,sizeof(buffer));
+    REQUIRE_UNARY(!rejected && std::string_view(buffer)==
+        "product result argument requires a retained value from the same session");
+    REQUIRE_UNARY(vj_cpp_product_session_close(other.get(),buffer,sizeof(buffer))==0 && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_close(session.get(),buffer,sizeof(buffer))==0 && buffer[0]=='\0');
+    std::cout << "same-session product results can be rooted as later call arguments; foreign-session results are rejected\n";
+}
+static void product_runner_roots_closure_results_as_later_arguments() {
+    std::string error;
+    const auto program = native_closure_result_argument_program();
+    auto session = ComponentProductSession::create(program, 32, 4096, error);
+    REQUIRE_UNARY(session);
+
+    auto factory_result = session->execute(error);
+    REQUIRE_UNARY(factory_result && factory_result->type() &&
+        factory_result->type()->kind == IR_TYPE_FUNCTION);
+    const auto closure_words = factory_result->words(error);
+    REQUIRE_UNARY(closure_words.size() == 1 && error.empty());
+    auto closure_argument = session->argument_from_result(*factory_result, error);
+    REQUIRE_UNARY(closure_argument && error.empty());
+    factory_result.reset();
+
+    const std::array<std::uint64_t, 1> input_words{7};
+    auto input = ValueConstruction::create(program->shapes(), session->runtime()->roots(),
+        *program->shapes()->graph().identity(0), error);
+    REQUIRE_UNARY(input && input->write({}, input_words, error));
+    {
+        ComponentJobScheduler::CollectionLease lease(session->runtime()->scheduler());
+        auto roots = session->runtime()->scheduler().root_source();
+        REQUIRE_UNARY(session->runtime()->heap()->collect(&roots, error));
+    }
+
+    const std::array<ValueConstruction*, 2> arguments{closure_argument.get(), input.get()};
+    auto invoked = session->submit(2, arguments, error);
+    if (!invoked) std::cerr << "closure result argument invocation failed: " << error << '\n';
+    REQUIRE_UNARY(invoked && scalar(*invoked) == 42);
+    REQUIRE_UNARY(session->close(error));
+    std::cout << "same-session closure result remains callable after its result root is dropped and the heap is collected\n";
 }
 static void native_call_plans_are_lazy_and_generation_owned(){
     std::string error;auto program=native_parameter_call_program();
@@ -10269,9 +10472,10 @@ static void precise_reference_roots_reclaim_predecessor_arrays(){
     fail_after=-1;REQUIRE_UNARY(failed && !program->root_liveness_materialized(1));
     REQUIRE_UNARY(program->root_liveness(1,error));
 }
-static void reference_phi_swaps_survive_quiescent_collection(){
+static void reference_phi_swaps_survive_quiescent_collection(bool parameters_only=false){
     std::string error;
     for(bool artifact:{false,true})for(bool promoted:{false,true}){
+        if(parameters_only && (artifact || promoted)) continue;
         auto graph=CheckedTypeGraph::admit_owned({fixture::node(IR_TYPE_STRING),fixture::node(IR_TYPE_VOID),
             fixture::node(IR_TYPE_FUNCTION,{1}),fixture::node(IR_TYPE_FUNCTION,{0,0,0}),
             fixture::node(IR_TYPE_I1),fixture::node(IR_TYPE_I64)},{0,1,2,3,4,5},error);REQUIRE_UNARY(graph);
@@ -10296,7 +10500,7 @@ static void reference_phi_swaps_survive_quiescent_collection(){
             {.id=1,.first_instruction=2,.instruction_count=8,.terminator={.kind=VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH,.value=9,.first_block=1,.second_block=2}},
             {.id=2,.first_instruction=10,.terminator={.kind=VJ_CPP_TERMINATOR_RETURN,.value=2,.result_type=VJ_CPP_SCALAR_STRING}}};
 #if defined(__aarch64__)
-        if (!artifact && !promoted) {
+        if (!parameters_only && !artifact && !promoted) {
             CheckedPackageId package{}; package.digest[0]=0x76;
             auto metadata=std::make_shared<CheckedLinkedProgramMetadata>();
             REQUIRE_UNARY(metadata->add_package(package,error));
@@ -10359,6 +10563,18 @@ static void reference_phi_swaps_survive_quiescent_collection(){
             auto decoded=CheckedProgramArtifact::decode(*encoded,producer,{},error);REQUIRE_UNARY(decoded && decoded->component);
             program=decoded->component;
         }
+        if (parameters_only)
+        {
+            auto session=ComponentProductSession::create(program,8,4096,error);REQUIRE_UNARY(session);
+            auto entry_result=session->execute(error);REQUIRE_UNARY(entry_result);
+            auto managed=session->runtime()->heap()->make_string(*program->shapes()->graph().identity(0),"same",error);REQUIRE_UNARY(managed);
+            auto value=ValueConstruction::create(program->shapes(),session->runtime()->roots(),*program->shapes()->graph().identity(0),error);REQUIRE_UNARY(value);
+            const std::array<std::uint64_t,1> words{managed->payload};REQUIRE_UNARY(value->write({},words,error));
+            const std::array<ValueConstruction*,2> repeated{value.get(),value.get()};
+            auto result=session->submit(1,repeated,error);REQUIRE_UNARY(result && result->string(error)=="same");
+            REQUIRE_UNARY(session->close(error));
+        }
+        if (parameters_only) return;
         auto runtime=ComponentJobRuntime::create(program,2,4096,error,{},stdout,{},nullptr,nullptr,false
 #if defined(__x86_64__) || defined(_M_X64)
             ,std::make_shared<const ComponentNativeImage>(std::move(*native_image))
@@ -12252,7 +12468,7 @@ static void http_bodyless_response_reuses_connection() {
                 headers.append(buffer, static_cast<std::size_t>(count));
             }
             REQUIRE_UNARY(headers.starts_with("HTTP/1.1 " + std::to_string(status)) && headers.ends_with("\r\n\r\n"));
-            REQUIRE_UNARY((headers.find("Content-Length: 7\r\n") != std::string::npos) == (status != 204));
+            REQUIRE_UNARY((headers.find("Content-Length: 7\r\n") != std::string::npos) == (status == 200));
             send("GET /stop HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
             std::string response;
             for (;;) {
@@ -16704,6 +16920,14 @@ TEST_CASE("checked_callable_entries_ignore_declaration_payloads") {
     checked_callable_entries_ignore_declaration_payloads();
 }
 
+TEST_CASE("checked_external_completion_await_lane_is_lowered") {
+    checked_external_completion_await_lane_is_lowered();
+}
+
+TEST_CASE("checked_backendboot_render_callback_await_lanes") {
+    checked_backendboot_render_callback_await_lanes();
+}
+
 TEST_CASE("sealed_declaration_construction_precedes_lowering") {
     sealed_declaration_construction_precedes_lowering();
 }
@@ -17166,6 +17390,35 @@ static std::shared_ptr<const CheckedComponentProgram> compile_http_worker_fixtur
     auto program = CheckedComponentProgram::freeze(checked, 4096, error);
     REQUIRE_UNARY(program);
     return program;
+}
+
+TEST_CASE("component_product_session_prepares_live_http_after_embedded_initialization") {
+    const auto path = vj::test::module_source_path("tests/fixtures/cppEmbeddedLiveHandler.vj").string();
+    const std::string source = R"vj(
+        import { LiveHandler, Request, ResponseHandle } from "std.http"
+        async func handle(request: Request, response: ResponseHandle) -> void { return; }
+        func makeHandler() -> LiveHandler { return handle; }
+        func main() -> int { let handler = makeHandler(); return 0; }
+    )vj";
+    const auto program = compile_http_worker_fixture(source, path);
+    char error[512]{};
+    auto session = vj_cpp_product_session_create_component(program, path.c_str(), error, sizeof(error));
+    REQUIRE_UNARY(session && error[0] == '\0');
+    REQUIRE_UNARY(vj_cpp_product_session_prepare_embedded(session.get(), error, sizeof(error)) && error[0] == '\0');
+    const auto& names = program->source()->function_names();
+    const auto factory = std::find_if(names.begin(), names.end(), [](const auto& name) {
+        return name == "makeHandler" || name.ends_with("::makeHandler");
+    });
+    REQUIRE_UNARY(factory != names.end());
+    auto handler = vj_cpp_product_session_submit(session.get(),
+        static_cast<unsigned>(factory - names.begin()), error, sizeof(error));
+    REQUIRE_UNARY(handler && error[0] == '\0');
+    REQUIRE_UNARY(vj_cpp_product_session_prepare_embedded_http(session.get(), handler.get(), error, sizeof(error)) && error[0] == '\0');
+    const auto turn = vj_cpp_product_session_pump_async(session.get(), 64, error, sizeof(error));
+    REQUIRE_EQ(turn, 0);
+    REQUIRE_UNARY(error[0] == '\0');
+    REQUIRE_EQ(vj_cpp_product_session_close(session.get(), error, sizeof(error)), 0);
+    REQUIRE_UNARY(error[0] == '\0');
 }
 
 TEST_CASE("vjblog_application_routes_admit_local_array_appends") {
@@ -17943,11 +18196,66 @@ TEST_CASE("host_deferred_wake_drains_sources_once") {
     host_deferred_wake_drains_sources_once();
 }
 
-enum class AsyncResultCall { Direct, Indirect, Forwarded };
+enum class AsyncResultCall { Direct, Indirect, Forwarded, Rejected, NodeValue, NodeValueRejected,
+    ExternalTask, ExternalTaskRejected, HostEffect, NodePropertyEffect };
 
 static std::shared_ptr<const CheckedComponentProgram> direct_async_result_program(
     std::string& error, AsyncResultCall call = AsyncResultCall::Direct) {
-    auto compiler = vj::semantic::CheckedSourceOwner::check(call == AsyncResultCall::Forwarded
+    struct StandardLibraryPath {
+        std::optional<std::string> previous;
+        bool active=false;
+        explicit StandardLibraryPath(bool enabled) {
+            if (!enabled) return;
+            active=true;
+            if (const char* old = std::getenv("VJ_STDLIB_PATH")) previous = old;
+            const auto directory = vj::test::module_source_path(
+                "engine/vj/rust/std/io.vj").parent_path();
+            REQUIRE_UNARY(::setenv("VJ_STDLIB_PATH", directory.c_str(), 1) == 0);
+        }
+        ~StandardLibraryPath() {
+            if (!active) return;
+            if (previous) (void)::setenv("VJ_STDLIB_PATH", previous->c_str(), 1);
+            else (void)::unsetenv("VJ_STDLIB_PATH");
+        }
+    } standard_library(call == AsyncResultCall::HostEffect ||
+        call == AsyncResultCall::NodeValue || call == AsyncResultCall::NodeValueRejected ||
+        call == AsyncResultCall::ExternalTask || call == AsyncResultCall::ExternalTaskRejected ||
+        call == AsyncResultCall::NodePropertyEffect);
+    auto compiler = vj::semantic::CheckedSourceOwner::check(
+        call == AsyncResultCall::NodePropertyEffect
+        ? "import { Value, getProperty } from \"std.nodeTypes\" "
+          "async func fetchProperty(value: Value, key: Value) -> Value { "
+          "return getProperty(value, key); } "
+          "func main() -> int { "
+          "let handler: func(Value, Value) -> Task<Value> = fetchProperty; return 0; }"
+        : call == AsyncResultCall::HostEffect
+        ? "import { onUncaughtException } from \"std.process\" "
+          "import { Value } from \"std.nodeTypes\" "
+          "func handleUncaught(error: any, origin: string) -> void { return; } "
+          "func echoValue(value: Value) -> Value { return value; } "
+          "async func fetchValue() -> int { "
+          "let registered = onUncaughtException(handleUncaught); "
+          "if (registered) { return 1700000000; } return 0; } "
+          "async func main() -> int { "
+          "let echo: func(Value) -> Value = echoValue; "
+          "return await fetchValue(); }"
+        : call == AsyncResultCall::ExternalTask || call == AsyncResultCall::ExternalTaskRejected
+        ? "import { Value } from \"std.nodeTypes\" "
+          "async func waitValue(pending: Task<Value>) -> Value { return await pending; } "
+          "func main() -> int { let handler: func(Task<Value>) -> Task<Value> = waitValue; return 0; }"
+        : call == AsyncResultCall::NodeValueRejected
+        ? "import { Value } from \"std.nodeTypes\" "
+          "async func failValue(value: Value) -> Value { throw value; } "
+          "func main() -> int { let handler: func(Value) -> Task<Value> = failValue; return 0; }"
+        : call == AsyncResultCall::NodeValue
+        ? "import { Value } from \"std.nodeTypes\" "
+          "async func echoValue(value: Value) -> Value { return value; } "
+          "func main() -> int { let handler: func(Value) -> Task<Value> = echoValue; return 0; }"
+        : call == AsyncResultCall::Rejected
+        ? "async func fetchValue(value: int) -> int { throw \"runner rejection\"; } "
+          "async func main() -> int { try { let ignored = await fetchValue(1); } "
+          "catch (error) { return 0; } return 1; }"
+        : call == AsyncResultCall::Forwarded
         ? "async func fetchValue(value: int) -> int { return value; } "
           "async func main() -> int { let captured = 41; "
           "let fetch: func() -> Task<int> = () => fetchValue(captured); "
@@ -17959,6 +18267,7 @@ static std::shared_ptr<const CheckedComponentProgram> direct_async_result_progra
         : "async func fetchValue() -> int { return 41; } "
           "async func main() -> int { let value = await fetchValue(); return value + 1; }",
         vj::test::module_source_path("tests/directAsyncResult.vj").string(), error);
+    INFO(error);
     REQUIRE_UNARY(compiler);
     const auto* entry = symbol_table_lookup(compiler->graph().nodes()[0].analyzer->symbol_table, "main");
     REQUIRE_UNARY(entry);
@@ -17970,6 +18279,774 @@ static std::shared_ptr<const CheckedComponentProgram> direct_async_result_progra
     auto program = CheckedComponentProgram::freeze(source, 4096, error);
     REQUIRE_UNARY(program);
     return program;
+}
+
+TEST_CASE("component_job_pump_projects_parked_effect_turns") {
+    REQUIRE_UNARY(ComponentJobPump::parked_effect_turn()==ComponentJobPump::Turn::Yielded);
+    REQUIRE_UNARY(ComponentJobPump::idle_turn(true)==ComponentJobPump::Turn::Yielded);
+    REQUIRE_UNARY(ComponentJobPump::idle_turn(false)==ComponentJobPump::Turn::Complete);
+}
+
+TEST_CASE("component_product_session_parks_and_resumes_a_host_effect") {
+    std::string error;
+    const auto program=direct_async_result_program(error,AsyncResultCall::HostEffect);
+    auto session=ComponentProductSession::create(program,16,8192,error);REQUIRE_UNARY(session);
+    REQUIRE_UNARY(session->prepare_embedded(error) && error.empty());
+    const auto& names=program->source()->function_names();
+    const auto function=std::find(names.begin(),names.end(),"fetchValue");
+    REQUIRE_UNARY(function!=names.end());
+    auto task=session->begin_async(static_cast<unsigned>(function-names.begin()),{},error);
+    REQUIRE_UNARY(task && error.empty() && task->task_state(error)==ComponentTaskStore::State::Pending);
+
+    ComponentJobScheduler::Id parked_id;
+    std::uint64_t parked_ticket=0;
+    std::uint32_t result_slot=UINT32_MAX;
+    unsigned intercepted=0;
+    ComponentJobPump::ExternalEffect external_effect=
+        [&](auto id,const auto&,const auto& instruction,const auto&,auto&,auto& ticket,std::string& detail){
+            if(instruction.opcode!=VJ_CPP_OPCODE_CALL_HOST ||
+                instruction.host_module_index!=vj_process_host_module ||
+                instruction.host_function_ordinal!=static_cast<unsigned>(VJCompilerHostIdentity::ProcessOnUncaughtException))
+                return true;
+            REQUIRE_UNARY(ticket==0);
+            ticket=73;
+            parked_id=id;
+            parked_ticket=ticket;
+            result_slot=instruction.result;
+            ++intercepted;
+            detail.clear();
+            return true;
+        };
+    const auto parked=session->pump_async(16,error,std::move(external_effect));
+    INFO("external effect intercepts=" << intercepted);
+    INFO("pump returned a turn=" << parked.has_value());
+    INFO("pump returned Yielded=" << (parked && *parked==ComponentJobPump::Turn::Yielded));
+    INFO("pump error=" << error);
+    REQUIRE_UNARY(parked && *parked==ComponentJobPump::Turn::Yielded && error.empty());
+    REQUIRE_UNARY(intercepted==1 && parked_ticket==73 && result_slot!=UINT32_MAX);
+    REQUIRE_UNARY(session->runtime()->scheduler().has_parked_effects());
+    REQUIRE_UNARY(task->task_state(error)==ComponentTaskStore::State::Pending && error.empty());
+
+    constexpr std::uint64_t host_value=1;
+    const bool resumed=session->runtime()->scheduler().resume_parked_effect(parked_id,parked_ticket,
+        [&](const auto& instruction,const auto&,auto& access,std::string& detail){
+            if(instruction.result!=result_slot){detail="resumed effect destination changed";return false;}
+            return access.publish(instruction.result,std::span<const std::uint64_t>(&host_value,1),detail);
+        },error);
+    REQUIRE_UNARY(resumed && error.empty());
+    REQUIRE_UNARY(!session->runtime()->scheduler().has_parked_effects());
+    for(unsigned turn=0;turn<32 && task->task_state(error)==ComponentTaskStore::State::Pending;++turn)
+        REQUIRE_UNARY(session->pump_async(16,error).has_value() && error.empty());
+    REQUIRE_UNARY(task->task_state(error)==ComponentTaskStore::State::Fulfilled && error.empty());
+    auto result=task->settled_task_result(error);
+    REQUIRE_UNARY(result && error.empty() && scalar(*result)==1700000000);
+}
+
+struct PublicExternalEffectProbe final {
+    std::uint64_t ticket=0;
+    unsigned intercepted=0;
+    unsigned callback_count=0;
+    VjCppProductExternalEffectInfo observed{};
+};
+
+static VjCppProductExternalEffectDecision public_external_effect_probe(
+    const VjCppProductExternalEffectInfo* info,VjCppProductArgument* const* arguments,
+    void* context,char* error_buffer,std::size_t error_buffer_size){
+    auto& probe=*static_cast<PublicExternalEffectProbe*>(context);
+    if(info->host_module_index!=vj_process_host_module ||
+        info->host_function_ordinal!=static_cast<unsigned>(VJCompilerHostIdentity::ProcessOnUncaughtException))
+        return VJ_CPP_PRODUCT_EXTERNAL_EFFECT_DEFAULT;
+    if(!info->ticket || info->argument_count!=1 || !arguments || !arguments[0]){
+        constexpr std::string_view message="public external effect descriptor is incomplete";
+        const auto count=std::min(error_buffer_size-std::size_t(error_buffer_size!=0),message.size());
+        if(count)std::copy_n(message.data(),count,error_buffer);
+        if(error_buffer_size)error_buffer[count]='\0';
+        return VJ_CPP_PRODUCT_EXTERNAL_EFFECT_REJECT;
+    }
+    probe.ticket=info->ticket;
+    ++probe.intercepted;
+    probe.observed=*info;
+    return VJ_CPP_PRODUCT_EXTERNAL_EFFECT_PARK;
+}
+
+static VjCppProductExternalEffectDecision public_node_property_effect_probe(
+    const VjCppProductExternalEffectInfo* info,VjCppProductArgument* const* arguments,
+    void* context,char* error_buffer,std::size_t error_buffer_size){
+    auto& probe=*static_cast<PublicExternalEffectProbe*>(context);
+    ++probe.callback_count;
+    probe.observed=*info;
+    if(info->host_module_index!=vj_node_types_host_module ||
+        info->host_function_ordinal!=static_cast<unsigned>(VJCompilerHostIdentity::NodeValueGetProperty))
+        return VJ_CPP_PRODUCT_EXTERNAL_EFFECT_DEFAULT;
+    if(!info->ticket || info->argument_count!=2 || !info->result_type_word ||
+        !arguments || !arguments[0] || !arguments[1] || probe.ticket){
+        constexpr std::string_view message="public NodeValue property effect descriptor is incomplete";
+        const auto count=std::min(error_buffer_size-std::size_t(error_buffer_size!=0),message.size());
+        if(count)std::copy_n(message.data(),count,error_buffer);
+        if(error_buffer_size)error_buffer[count]='\0';
+        return VJ_CPP_PRODUCT_EXTERNAL_EFFECT_REJECT;
+    }
+    probe.ticket=info->ticket;
+    ++probe.intercepted;
+    return VJ_CPP_PRODUCT_EXTERNAL_EFFECT_PARK;
+}
+
+static VjCppProductExternalEffectDecision public_external_effect_throwing_probe(
+    const VjCppProductExternalEffectInfo* info,VjCppProductArgument* const*,void* context,char*,std::size_t){
+    *static_cast<std::uint64_t*>(context)=info->ticket;
+    throw std::runtime_error("injected public external-effect callback failure");
+}
+
+TEST_CASE("public_product_runner_parks_and_resumes_a_host_effect") {
+    std::string error;
+    const auto program=direct_async_result_program(error,AsyncResultCall::HostEffect);
+    const auto& names=program->source()->function_names();
+    const auto function=std::find(names.begin(),names.end(),"fetchValue");
+    REQUIRE_UNARY(function!=names.end());
+    const auto function_index=static_cast<unsigned>(function-names.begin());
+    char buffer[512]{};
+    auto session=vj_cpp_product_session_create_component(program,"public-external-effect.vj",buffer,sizeof(buffer));
+    REQUIRE_UNARY(session && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_prepare_embedded(session.get(),buffer,sizeof(buffer)) && buffer[0]=='\0');
+    auto task=vj_cpp_product_session_begin_async_values(session.get(),function_index,{},buffer,sizeof(buffer));
+    REQUIRE_UNARY(task && buffer[0]=='\0');
+    PublicExternalEffectProbe probe;
+    const auto turn=vj_cpp_product_session_pump_async_with_external_effect(session.get(),16,
+        public_external_effect_probe,&probe,buffer,sizeof(buffer));
+    REQUIRE_UNARY(turn==1 && buffer[0]=='\0');
+    REQUIRE_UNARY(probe.intercepted==1 && probe.ticket!=0);
+
+    VjCppProductExternalEffectInfo info{};
+    REQUIRE_UNARY(vj_cpp_product_session_external_effect_info(session.get(),probe.ticket,&info,
+        buffer,sizeof(buffer)) && buffer[0]=='\0');
+    INFO("observed function=" << probe.observed.function_index << " submitted function=" << function_index);
+    INFO("observed instruction=" << probe.observed.instruction_index << " argument count=" << probe.observed.argument_count);
+    INFO("observed result type=" << probe.observed.result_type_word);
+    REQUIRE_UNARY(info.ticket==probe.observed.ticket && info.function_index==probe.observed.function_index &&
+        info.instruction_index==probe.observed.instruction_index &&
+        info.host_module_index==probe.observed.host_module_index &&
+        info.host_function_ordinal==probe.observed.host_function_ordinal);
+    REQUIRE_UNARY(info.argument_count==1 && info.result_type_word!=0);
+    const auto* argument=vj_cpp_product_session_external_effect_argument(session.get(),info.ticket,0,
+        buffer,sizeof(buffer));
+    REQUIRE_UNARY(argument && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_argument_type_word(argument)!=0);
+    REQUIRE_UNARY(program->shapes()->graph().nodes()[vj_cpp_product_argument_type_word(argument)-1].kind==IR_TYPE_FUNCTION);
+
+    REQUIRE_UNARY(program->shapes()->graph().nodes()[info.result_type_word-1].kind==IR_TYPE_I1);
+    const std::array<std::uint64_t,1> accepted{1};
+    auto result=vj_cpp_product_argument_create(session.get(),info.result_type_word,accepted,buffer,sizeof(buffer));
+    REQUIRE_UNARY(result && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_resume_external_effect(session.get(),info.ticket,
+        vj_cpp_product_argument_value(result.get()),buffer,sizeof(buffer)) && buffer[0]=='\0');
+    REQUIRE_UNARY(!vj_cpp_product_session_external_effect_info(session.get(),info.ticket,&info,
+        buffer,sizeof(buffer)) && std::string_view(buffer)=="external effect ticket is not pending");
+
+    int state=VJ_CPP_PRODUCT_TASK_PENDING;
+    for(unsigned pump=0;pump<32 && state==VJ_CPP_PRODUCT_TASK_PENDING;++pump){
+        REQUIRE_UNARY(vj_cpp_product_session_pump_async(session.get(),16,buffer,sizeof(buffer))>=0 && buffer[0]=='\0');
+        REQUIRE_UNARY(vj_cpp_product_result_task_state(task.get(),&state,buffer,sizeof(buffer)) && buffer[0]=='\0');
+    }
+    REQUIRE_UNARY(state==VJ_CPP_PRODUCT_TASK_FULFILLED);
+    auto settled=vj_cpp_product_result_settled_task_result(task.get(),buffer,sizeof(buffer));
+    const auto* value=vj_cpp_product_result_value(settled.get(),buffer,sizeof(buffer));
+    REQUIRE_UNARY(value && scalar(*value)==1700000000 && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_close(session.get(),buffer,sizeof(buffer))==0 && buffer[0]=='\0');
+}
+
+
+TEST_CASE("public_product_runner_rejects_a_throwing_external_effect_handler") {
+    std::string error;
+    const auto program=direct_async_result_program(error,AsyncResultCall::HostEffect);
+    const auto& names=program->source()->function_names();
+    const auto function=std::find(names.begin(),names.end(),"fetchValue");
+    REQUIRE_UNARY(function!=names.end());
+    char buffer[512]{},diagnostic[128]{};
+    auto session=vj_cpp_product_session_create_component(program,"public-external-effect-throw.vj",buffer,sizeof(buffer));
+    REQUIRE_UNARY(session && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_prepare_embedded(session.get(),buffer,sizeof(buffer)) && buffer[0]=='\0');
+    auto task=vj_cpp_product_session_begin_async_values(session.get(),
+        static_cast<unsigned>(function-names.begin()),{},buffer,sizeof(buffer));
+    REQUIRE_UNARY(task && buffer[0]=='\0');
+    std::uint64_t thrown_ticket=0;
+    const auto turn=vj_cpp_product_session_pump_async_with_external_effect(session.get(),16,
+        public_external_effect_throwing_probe,&thrown_ticket,buffer,sizeof(buffer));
+    REQUIRE_UNARY(turn==0 && buffer[0]=='\0');
+    VjCppProductExternalEffectInfo stale{};
+    REQUIRE_UNARY(thrown_ticket!=0 && !vj_cpp_product_session_external_effect_info(session.get(),
+        thrown_ticket,&stale,buffer,sizeof(buffer)) &&
+        std::string_view(buffer)=="external effect ticket is not pending");
+    int state=VJ_CPP_PRODUCT_TASK_PENDING;
+    REQUIRE_UNARY(vj_cpp_product_result_task_state(task.get(),&state,buffer,sizeof(buffer)) &&
+        state==VJ_CPP_PRODUCT_TASK_REJECTED && buffer[0]=='\0');
+    int kind=-1;std::size_t required=0;
+    REQUIRE_UNARY(vj_cpp_product_result_task_rejection(task.get(),&kind,diagnostic,sizeof(diagnostic),
+        &required,buffer,sizeof(buffer)) && kind==VJ_CPP_PRODUCT_TASK_FAILURE_EXECUTION &&
+        std::string_view(diagnostic)=="injected public external-effect callback failure" && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_close(session.get(),buffer,sizeof(buffer))==0 && buffer[0]=='\0');
+}
+
+TEST_CASE("component_product_session_rejects_an_unhandled_host_effect") {
+    std::string error;
+    const auto program=direct_async_result_program(error,AsyncResultCall::HostEffect);
+    auto session=ComponentProductSession::create(program,16,8192,error);REQUIRE_UNARY(session);
+    REQUIRE_UNARY(session->prepare_embedded(error) && error.empty());
+    const auto& names=program->source()->function_names();
+    const auto function=std::find(names.begin(),names.end(),"fetchValue");
+    REQUIRE_UNARY(function!=names.end());
+    auto task=session->begin_async(static_cast<unsigned>(function-names.begin()),{},error);
+    REQUIRE_UNARY(task && error.empty() && task->task_state(error)==ComponentTaskStore::State::Pending);
+
+    const auto turn=session->pump_async(16,error,
+        [](auto,const auto&,const auto&,const auto&,auto&,auto&,std::string& detail){
+            detail.clear();
+            return false;
+        });
+    INFO("pump returned a turn=" << turn.has_value());
+    INFO("pump completed=" << (turn && *turn==ComponentJobPump::Turn::Complete));
+    INFO("pump diagnostic=" << error);
+    REQUIRE_UNARY(turn && *turn==ComponentJobPump::Turn::Complete);
+    const auto rejection=task->task_rejection(error);
+    REQUIRE_UNARY(rejection && error.empty());
+    CHECK(rejection->kind==ComponentTaskStore::FailureKind::Execution);
+    CHECK(rejection->diagnostic=="external effect inspection was rejected");
+}
+
+static void embedded_product_session_submits_async_arguments_without_blocking() {
+    std::string error;
+    const auto program=direct_async_result_program(error,AsyncResultCall::Forwarded);
+    auto session=ComponentProductSession::create(program,16,8192,error);REQUIRE_UNARY(session);
+    const auto& names=program->source()->function_names();
+    const auto function=std::find(names.begin(),names.end(),"fetchValue");
+    REQUIRE_UNARY(function!=names.end());
+    const auto function_index=static_cast<unsigned>(function-names.begin());
+    const auto plan=program->function_plan(function_index,error);REQUIRE_UNARY(plan && plan->target);
+    const auto signature=plan->target->signature();
+    REQUIRE_UNARY(signature && signature<=program->shapes()->graph().nodes().size());
+    const auto& signature_node=program->shapes()->graph().nodes()[signature-1];
+    REQUIRE_UNARY(signature_node.children.size()==2);
+    const auto int_shape=program->shapes()->graph().identity(signature_node.children[1]);
+    REQUIRE_UNARY(int_shape);
+    auto argument=ValueConstruction::create(program->shapes(),session->runtime()->roots(),*int_shape,error);
+    REQUIRE_UNARY(argument);
+    const std::array<std::uint64_t,1> input{73};
+    REQUIRE_UNARY(argument->write({},input,error));
+    const std::array<ValueConstruction*,1> arguments{argument.get()};
+    REQUIRE_UNARY(!session->begin_async(function_index,arguments,error));
+    REQUIRE_UNARY(error=="asynchronous product submission requires an embedded ready session");
+    REQUIRE_UNARY(session->prepare_embedded(error));
+    auto task=session->begin_async(function_index,arguments,error);
+    REQUIRE_UNARY(task && error.empty() && task->type()->kind==IR_TYPE_TASK);
+    REQUIRE_UNARY(task->task_state(error)==ComponentTaskStore::State::Pending && error.empty());
+    REQUIRE_UNARY(!task->settled_task_result(error) && error=="product Task is still pending");
+    error.clear();
+    for(unsigned turn=0;turn<64 && task->task_state(error)==ComponentTaskStore::State::Pending;++turn)
+        REQUIRE_UNARY(session->pump_async(1,error).has_value() && error.empty());
+    REQUIRE_UNARY(task->task_state(error)==ComponentTaskStore::State::Fulfilled && error.empty());
+    auto value=task->settled_task_result(error);
+    REQUIRE_UNARY(value && error.empty() && value->type()->kind==IR_TYPE_I64 && scalar(*value)==73);
+    const auto task_shape=program->shapes()->graph().identity(plan->target->result_shape());
+    REQUIRE_UNARY(task_shape);
+    auto rejected_publication=session->runtime()->tasks()->pending(*task_shape,error);
+    REQUIRE_UNARY(rejected_publication);
+    REQUIRE_UNARY(rejected_publication->resolver->reject("fixture rejection",error));
+    const std::array<std::uint64_t,1> rejected_word{rejected_publication->task.payload};
+    auto rejected=ComponentProductResult::admit_job(session->runtime(),*task_shape,rejected_word,error);
+    REQUIRE_UNARY(rejected && rejected->task_state(error)==ComponentTaskStore::State::Rejected);
+    const auto rejection=rejected->task_rejection(error);
+    REQUIRE_UNARY(rejection && rejection->kind==ComponentTaskStore::FailureKind::Execution &&
+        rejection->diagnostic=="fixture rejection" && error.empty());
+    REQUIRE_UNARY(session->close(error));
+}
+
+static void public_product_runner_pumps_rooted_async_arguments() {
+    std::string error;
+    const auto program=direct_async_result_program(error,AsyncResultCall::Forwarded);
+    const auto& names=program->source()->function_names();
+    const auto function=std::find(names.begin(),names.end(),"fetchValue");
+    REQUIRE_UNARY(function!=names.end());
+    const auto function_index=static_cast<unsigned>(function-names.begin());
+    char buffer[512]{};
+    auto session=vj_cpp_product_session_create_component(program,"async-embed.vj",buffer,sizeof(buffer));
+    REQUIRE_UNARY(session && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_prepare_embedded(session.get(),buffer,sizeof(buffer)) && buffer[0]=='\0');
+    const auto plan=program->function_plan(function_index,error);REQUIRE_UNARY(plan && plan->target);
+    const auto signature=plan->target->signature();
+    REQUIRE_UNARY(signature && signature<=program->shapes()->graph().nodes().size());
+    const auto& children=program->shapes()->graph().nodes()[signature-1].children;
+    REQUIRE_UNARY(children.size()==2);
+    const auto argument_type=program->shapes()->graph().identity(children[1]);
+    REQUIRE_UNARY(argument_type);
+    const std::array<std::uint64_t,1> words{91};
+    auto argument=vj_cpp_product_argument_create(session.get(),*argument_type,words,buffer,sizeof(buffer));
+    REQUIRE_UNARY(argument && buffer[0]=='\0');
+    auto* value=vj_cpp_product_argument_value(argument.get());REQUIRE_UNARY(value);
+    const std::array<ValueConstruction*,1> arguments{value};
+    auto task=vj_cpp_product_session_begin_async_values(session.get(),function_index,arguments,buffer,sizeof(buffer));
+    REQUIRE_UNARY(task && buffer[0]=='\0');
+    int state=-1;
+    REQUIRE_UNARY(vj_cpp_product_result_task_state(task.get(),&state,buffer,sizeof(buffer)) &&
+        state==VJ_CPP_PRODUCT_TASK_PENDING && buffer[0]=='\0');
+    for(unsigned turn=0;turn<64 && state==VJ_CPP_PRODUCT_TASK_PENDING;++turn){
+        REQUIRE_UNARY(vj_cpp_product_session_pump_async(session.get(),1,buffer,sizeof(buffer))>=0 && buffer[0]=='\0');
+        REQUIRE_UNARY(vj_cpp_product_result_task_state(task.get(),&state,buffer,sizeof(buffer)) && buffer[0]=='\0');
+    }
+    REQUIRE_UNARY(state==VJ_CPP_PRODUCT_TASK_FULFILLED);
+    auto settled=vj_cpp_product_result_settled_task_result(task.get(),buffer,sizeof(buffer));
+    const auto* settled_value=vj_cpp_product_result_value(settled.get(),buffer,sizeof(buffer));
+    REQUIRE_UNARY(settled_value && scalar(*settled_value)==91 && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_close(session.get(),buffer,sizeof(buffer))==0 && buffer[0]=='\0');
+}
+
+static void public_product_runner_reads_async_rejection() {
+    std::string error;
+    const auto program=direct_async_result_program(error,AsyncResultCall::Rejected);
+    const auto& names=program->source()->function_names();
+    const auto function=std::find(names.begin(),names.end(),"fetchValue");
+    REQUIRE_UNARY(function!=names.end());
+    const auto function_index=static_cast<unsigned>(function-names.begin());
+    char buffer[512]{},diagnostic[128]{};
+    auto session=vj_cpp_product_session_create_component(program,"async-reject.vj",buffer,sizeof(buffer));
+    REQUIRE_UNARY(session && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_prepare_embedded(session.get(),buffer,sizeof(buffer)) && buffer[0]=='\0');
+    const auto plan=program->function_plan(function_index,error);REQUIRE_UNARY(plan && plan->target);
+    const auto signature=plan->target->signature();
+    REQUIRE_UNARY(signature && signature<=program->shapes()->graph().nodes().size());
+    const auto& children=program->shapes()->graph().nodes()[signature-1].children;
+    REQUIRE_UNARY(children.size()==2);
+    const auto argument_type=program->shapes()->graph().identity(children[1]);
+    REQUIRE_UNARY(argument_type);
+    const std::array<std::uint64_t,1> words{1};
+    auto argument=vj_cpp_product_argument_create(session.get(),*argument_type,words,buffer,sizeof(buffer));
+    REQUIRE_UNARY(argument && buffer[0]=='\0');
+    auto* value=vj_cpp_product_argument_value(argument.get());REQUIRE_UNARY(value);
+    const std::array<ValueConstruction*,1> arguments{value};
+    auto task=vj_cpp_product_session_begin_async_values(session.get(),function_index,arguments,buffer,sizeof(buffer));
+    REQUIRE_UNARY(task && buffer[0]=='\0');
+    int state=VJ_CPP_PRODUCT_TASK_PENDING;
+    for(unsigned turn=0;turn<64 && state==VJ_CPP_PRODUCT_TASK_PENDING;++turn){
+        REQUIRE_UNARY(vj_cpp_product_session_pump_async(session.get(),1,buffer,sizeof(buffer))>=0 && buffer[0]=='\0');
+        REQUIRE_UNARY(vj_cpp_product_result_task_state(task.get(),&state,buffer,sizeof(buffer)) && buffer[0]=='\0');
+    }
+    REQUIRE_UNARY(state==VJ_CPP_PRODUCT_TASK_REJECTED);
+    int kind=-1;std::size_t required=0;char short_diagnostic[1]{};
+    REQUIRE_UNARY(!vj_cpp_product_result_task_rejection(task.get(),&kind,short_diagnostic,sizeof(short_diagnostic),
+        &required,buffer,sizeof(buffer)) && required==std::string_view("runner rejection").size()+1 &&
+        std::string_view(buffer)=="C++ Task rejection diagnostic buffer is too small");
+    REQUIRE_UNARY(vj_cpp_product_result_task_rejection(task.get(),&kind,diagnostic,sizeof(diagnostic),&required,
+        buffer,sizeof(buffer)) && kind==VJ_CPP_PRODUCT_TASK_FAILURE_EXECUTION &&
+        required==std::string_view("runner rejection").size()+1 &&
+        std::string_view(diagnostic)=="runner rejection" && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_close(session.get(),buffer,sizeof(buffer))==0 && buffer[0]=='\0');
+}
+
+class TestNodeValueResource final : public vj::engine::cpp::NativeResource {
+public:
+    std::uint32_t kind() const noexcept override {
+        return static_cast<std::uint32_t>(VJCompilerHostType::NodeValue);
+    }
+};
+
+TEST_CASE("public_product_runner_parks_and_resumes_node_property_lookup") {
+    std::string error;
+    const auto program=direct_async_result_program(error,AsyncResultCall::NodePropertyEffect);
+    const auto& names=program->source()->function_names();
+    const auto function=std::find(names.begin(),names.end(),"fetchProperty");
+    REQUIRE_UNARY(function!=names.end());
+    const auto function_index=static_cast<unsigned>(function-names.begin());
+    char buffer[512]{};
+    auto session=vj_cpp_product_session_create_component(program,"public-node-property.vj",
+        buffer,sizeof(buffer));
+    REQUIRE_UNARY(session && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_prepare_embedded(session.get(),buffer,sizeof(buffer)) && buffer[0]=='\0');
+
+    auto original_receiver=std::make_shared<TestNodeValueResource>();
+    auto original_key=std::make_shared<TestNodeValueResource>();
+    auto receiver=vj_cpp_product_node_value_argument_create(session.get(),original_receiver,buffer,sizeof(buffer));
+    auto key=vj_cpp_product_node_value_argument_create(session.get(),original_key,buffer,sizeof(buffer));
+    REQUIRE_UNARY(receiver && key && buffer[0]=='\0');
+    std::array<vj::engine::cpp::ValueConstruction*,2> arguments{
+        vj_cpp_product_argument_value(receiver.get()),vj_cpp_product_argument_value(key.get())};
+    auto task=vj_cpp_product_session_begin_async_values(session.get(),function_index,arguments,
+        buffer,sizeof(buffer));
+    REQUIRE_UNARY(task && buffer[0]=='\0');
+
+    PublicExternalEffectProbe probe;
+    int state=VJ_CPP_PRODUCT_TASK_PENDING;
+    int turn=0;
+    for(unsigned quantum=0;quantum<32 && !probe.ticket && state==VJ_CPP_PRODUCT_TASK_PENDING;++quantum){
+        turn=vj_cpp_product_session_pump_async_with_external_effect(session.get(),1,
+            public_node_property_effect_probe,&probe,buffer,sizeof(buffer));
+        REQUIRE_UNARY(turn>=0 && buffer[0]=='\0');
+        REQUIRE_UNARY(vj_cpp_product_result_task_state(task.get(),&state,buffer,sizeof(buffer)) && buffer[0]=='\0');
+    }
+    INFO("effect callback count=" << probe.callback_count << " module=" << probe.observed.host_module_index <<
+        " ordinal=" << probe.observed.host_function_ordinal << " ticket=" << probe.observed.ticket <<
+        " task state=" << state << " final turn=" << turn);
+    REQUIRE_UNARY(probe.intercepted==1 && probe.ticket!=0);
+    REQUIRE_UNARY(probe.observed.host_module_index==vj_node_types_host_module &&
+        probe.observed.host_function_ordinal==static_cast<unsigned>(VJCompilerHostIdentity::NodeValueGetProperty) &&
+        probe.observed.argument_count==2);
+
+    for(std::size_t index=0;index<arguments.size();++index){
+        const auto* argument=vj_cpp_product_session_external_effect_argument(session.get(),probe.ticket,
+            static_cast<unsigned>(index),buffer,sizeof(buffer));
+        auto resource=vj_cpp_product_argument_node_value_resource(argument,buffer,sizeof(buffer));
+        REQUIRE_UNARY(resource && resource.get()==(index==0?original_receiver.get():original_key.get()) &&
+            buffer[0]=='\0');
+    }
+
+    auto original_result=std::make_shared<TestNodeValueResource>();
+    auto result=vj_cpp_product_node_value_argument_create(session.get(),original_result,buffer,sizeof(buffer));
+    REQUIRE_UNARY(result && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_resume_external_effect(session.get(),probe.ticket,
+        vj_cpp_product_argument_value(result.get()),buffer,sizeof(buffer)) && buffer[0]=='\0');
+    VjCppProductExternalEffectInfo stale{};
+    REQUIRE_UNARY(!vj_cpp_product_session_external_effect_info(session.get(),probe.ticket,&stale,
+        buffer,sizeof(buffer)) && std::string_view(buffer)=="external effect ticket is not pending");
+
+    for(unsigned turn=0;turn<32 && state==VJ_CPP_PRODUCT_TASK_PENDING;++turn){
+        REQUIRE_UNARY(vj_cpp_product_session_pump_async(session.get(),16,buffer,sizeof(buffer))>=0 && buffer[0]=='\0');
+        REQUIRE_UNARY(vj_cpp_product_result_task_state(task.get(),&state,buffer,sizeof(buffer)) && buffer[0]=='\0');
+    }
+    REQUIRE_UNARY(state==VJ_CPP_PRODUCT_TASK_FULFILLED);
+    auto settled=vj_cpp_product_result_settled_task_result(task.get(),buffer,sizeof(buffer));
+    auto returned=vj_cpp_product_result_node_value_resource(settled.get(),buffer,sizeof(buffer));
+    REQUIRE_UNARY(returned && returned.get()==original_result.get() && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_close(session.get(),buffer,sizeof(buffer))==0 && buffer[0]=='\0');
+}
+
+TEST_CASE("public_product_runner_propagates_external_node_value_rejection") {
+    std::string error;
+    const auto program=direct_async_result_program(error,AsyncResultCall::HostEffect);
+    const auto& names=program->source()->function_names();
+    const auto function=std::find(names.begin(),names.end(),"fetchValue");
+    REQUIRE_UNARY(function!=names.end());
+    const auto function_index=static_cast<unsigned>(function-names.begin());
+    char buffer[512]{};
+    auto session=vj_cpp_product_session_create_component(program,"public-external-effect-node-error.vj",
+        buffer,sizeof(buffer));
+    REQUIRE_UNARY(session && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_prepare_embedded(session.get(),buffer,sizeof(buffer)) && buffer[0]=='\0');
+    auto task=vj_cpp_product_session_begin_async_values(session.get(),function_index,{},buffer,sizeof(buffer));
+    REQUIRE_UNARY(task && buffer[0]=='\0');
+    PublicExternalEffectProbe probe;
+    REQUIRE_UNARY(vj_cpp_product_session_pump_async_with_external_effect(session.get(),16,
+        public_external_effect_probe,&probe,buffer,sizeof(buffer))==1 && buffer[0]=='\0');
+    REQUIRE_UNARY(probe.intercepted==1 && probe.ticket!=0);
+
+    auto original=std::make_shared<TestNodeValueResource>();
+    auto thrown=vj_cpp_product_node_value_argument_create(session.get(),original,buffer,sizeof(buffer));
+    INFO("NodeValue argument creation: " << buffer);
+    REQUIRE_UNARY(thrown && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_reject_external_effect_node_value(session.get(),probe.ticket,
+        vj_cpp_product_argument_value(thrown.get()),buffer,sizeof(buffer)) && buffer[0]=='\0');
+    VjCppProductExternalEffectInfo info{};
+    REQUIRE_UNARY(!vj_cpp_product_session_external_effect_info(session.get(),probe.ticket,&info,
+        buffer,sizeof(buffer)) && std::string_view(buffer)=="external effect ticket is not pending");
+
+    int state=VJ_CPP_PRODUCT_TASK_PENDING;
+    for(unsigned turn=0;turn<32 && state==VJ_CPP_PRODUCT_TASK_PENDING;++turn){
+        REQUIRE_UNARY(vj_cpp_product_session_pump_async(session.get(),16,buffer,sizeof(buffer))>=0 && buffer[0]=='\0');
+        REQUIRE_UNARY(vj_cpp_product_result_task_state(task.get(),&state,buffer,sizeof(buffer)) && buffer[0]=='\0');
+    }
+    REQUIRE_UNARY(state==VJ_CPP_PRODUCT_TASK_REJECTED);
+    auto rejected=vj_cpp_product_result_task_rejection_node_value_resource(task.get(),buffer,sizeof(buffer));
+    REQUIRE_UNARY(rejected && rejected.get()==original.get() && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_close(session.get(),buffer,sizeof(buffer))==0 && buffer[0]=='\0');
+}
+
+static void public_product_runner_round_trips_node_value_resource() {
+    std::string error;
+    const auto program=direct_async_result_program(error,AsyncResultCall::NodeValue);
+    const auto& names=program->source()->function_names();
+    const auto function=std::find(names.begin(),names.end(),"echoValue");
+    REQUIRE_UNARY(function!=names.end());
+    const auto function_index=static_cast<unsigned>(function-names.begin());
+    char buffer[512]{};
+    auto session=vj_cpp_product_session_create_component(program,"async-node-value.vj",buffer,sizeof(buffer));
+    REQUIRE_UNARY(session && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_prepare_embedded(session.get(),buffer,sizeof(buffer)) && buffer[0]=='\0');
+    auto original=std::make_shared<TestNodeValueResource>();
+    auto argument=vj_cpp_product_node_value_argument_create(session.get(),original,buffer,sizeof(buffer));
+    REQUIRE_UNARY(argument && buffer[0]=='\0');
+    auto* value=vj_cpp_product_argument_value(argument.get());REQUIRE_UNARY(value);
+    const std::array<ValueConstruction*,1> arguments{value};
+    auto task=vj_cpp_product_session_begin_async_values(session.get(),function_index,arguments,buffer,sizeof(buffer));
+    REQUIRE_UNARY(task && buffer[0]=='\0');
+    int state=VJ_CPP_PRODUCT_TASK_PENDING;
+    for(unsigned turn=0;turn<64 && state==VJ_CPP_PRODUCT_TASK_PENDING;++turn){
+        REQUIRE_UNARY(vj_cpp_product_session_pump_async(session.get(),1,buffer,sizeof(buffer))>=0 && buffer[0]=='\0');
+        REQUIRE_UNARY(vj_cpp_product_result_task_state(task.get(),&state,buffer,sizeof(buffer)) && buffer[0]=='\0');
+    }
+    REQUIRE_UNARY(state==VJ_CPP_PRODUCT_TASK_FULFILLED);
+    auto settled=vj_cpp_product_result_settled_task_result(task.get(),buffer,sizeof(buffer));
+    REQUIRE_UNARY(settled && buffer[0]=='\0');
+    auto returned=vj_cpp_product_result_node_value_resource(settled.get(),buffer,sizeof(buffer));
+    REQUIRE_UNARY(returned && returned.get()==original.get() && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_close(session.get(),buffer,sizeof(buffer))==0 && buffer[0]=='\0');
+}
+
+static void public_product_runner_returns_rejected_node_value_resource() {
+    std::string error;
+    const auto program=direct_async_result_program(error,AsyncResultCall::NodeValueRejected);
+    const auto& names=program->source()->function_names();
+    const auto function=std::find(names.begin(),names.end(),"failValue");
+    REQUIRE_UNARY(function!=names.end());
+    const auto function_index=static_cast<unsigned>(function-names.begin());
+    char buffer[512]{};
+    auto session=vj_cpp_product_session_create_component(program,"async-node-value-rejection.vj",buffer,sizeof(buffer));
+    REQUIRE_UNARY(session && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_prepare_embedded(session.get(),buffer,sizeof(buffer)) && buffer[0]=='\0');
+    auto original=std::make_shared<TestNodeValueResource>();
+    auto argument=vj_cpp_product_node_value_argument_create(session.get(),original,buffer,sizeof(buffer));
+    REQUIRE_UNARY(argument && buffer[0]=='\0');
+    auto* value=vj_cpp_product_argument_value(argument.get());REQUIRE_UNARY(value);
+    const std::array<ValueConstruction*,1> arguments{value};
+    auto task=vj_cpp_product_session_begin_async_values(session.get(),function_index,arguments,buffer,sizeof(buffer));
+    REQUIRE_UNARY(task && buffer[0]=='\0');
+    int state=VJ_CPP_PRODUCT_TASK_PENDING;
+    for(unsigned turn=0;turn<64 && state==VJ_CPP_PRODUCT_TASK_PENDING;++turn){
+        REQUIRE_UNARY(vj_cpp_product_session_pump_async(session.get(),1,buffer,sizeof(buffer))>=0 && buffer[0]=='\0');
+        REQUIRE_UNARY(vj_cpp_product_result_task_state(task.get(),&state,buffer,sizeof(buffer)) && buffer[0]=='\0');
+    }
+    REQUIRE_UNARY(state==VJ_CPP_PRODUCT_TASK_REJECTED);
+    auto returned=vj_cpp_product_result_task_rejection_node_value_resource(task.get(),buffer,sizeof(buffer));
+    REQUIRE_UNARY(returned && returned.get()==original.get() && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_close(session.get(),buffer,sizeof(buffer))==0 && buffer[0]=='\0');
+}
+
+static unsigned external_task_parameter_type(const std::shared_ptr<const CheckedComponentProgram>& program,
+    unsigned function_index, std::string& error) {
+    const auto plan=program->function_plan(function_index,error);
+    REQUIRE_UNARY(plan && plan->target);
+    const auto signature=plan->target->signature();
+    REQUIRE_UNARY(signature && signature<=program->shapes()->graph().nodes().size());
+    const auto& children=program->shapes()->graph().nodes()[signature-1].children;
+    REQUIRE_UNARY(children.size()==2);
+    const auto task_type=program->shapes()->graph().identity(children[1]);
+    REQUIRE_UNARY(task_type && program->shapes()->graph().nodes()[*task_type-1].kind==IR_TYPE_TASK);
+    return *task_type;
+}
+
+static void public_product_runner_resumes_external_node_value_task() {
+    std::string error;
+    const auto program=direct_async_result_program(error,AsyncResultCall::ExternalTask);
+    const auto& names=program->source()->function_names();
+    const auto function=std::find(names.begin(),names.end(),"waitValue");
+    REQUIRE_UNARY(function!=names.end());
+    const auto function_index=static_cast<unsigned>(function-names.begin());
+    char buffer[512]{};
+    auto session=vj_cpp_product_session_create_component(program,"external-task.vj",buffer,sizeof(buffer));
+    REQUIRE_UNARY(session && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_prepare_embedded(session.get(),buffer,sizeof(buffer)) && buffer[0]=='\0');
+    const auto task_type=external_task_parameter_type(program,function_index,error);
+    auto external=vj_cpp_product_session_create_external_task(session.get(),task_type,buffer,sizeof(buffer));
+    REQUIRE_UNARY(external && buffer[0]=='\0');
+    auto* task_value=vj_cpp_product_external_task_value(external.get());REQUIRE_UNARY(task_value);
+    const std::array<ValueConstruction*,1> arguments{task_value};
+    auto result=vj_cpp_product_session_begin_async_values(session.get(),function_index,arguments,buffer,sizeof(buffer));
+    REQUIRE_UNARY(result && buffer[0]=='\0');
+    int state=VJ_CPP_PRODUCT_TASK_PENDING;
+    for(unsigned turn=0;turn<64 && state==VJ_CPP_PRODUCT_TASK_PENDING;++turn){
+        REQUIRE_UNARY(vj_cpp_product_session_pump_async(session.get(),1,buffer,sizeof(buffer))>=0 && buffer[0]=='\0');
+        REQUIRE_UNARY(vj_cpp_product_result_task_state(result.get(),&state,buffer,sizeof(buffer)) && buffer[0]=='\0');
+    }
+    REQUIRE_UNARY(state==VJ_CPP_PRODUCT_TASK_PENDING);
+    const auto& graph=program->shapes()->graph();
+    const auto int_type=std::find_if(graph.nodes().begin(),graph.nodes().end(),[](const auto& node){return node.kind==IR_TYPE_I64;});
+    REQUIRE_UNARY(int_type!=graph.nodes().end());
+    const auto int_word=static_cast<std::uint32_t>(int_type-graph.nodes().begin()+1);
+    const std::array<std::uint64_t,1> number{7};
+    auto wrong=vj_cpp_product_argument_create(session.get(),int_word,number,buffer,sizeof(buffer));
+    REQUIRE_UNARY(wrong && buffer[0]=='\0');
+    REQUIRE_UNARY(!vj_cpp_product_external_task_fulfill(external.get(),vj_cpp_product_argument_value(wrong.get()),
+        buffer,sizeof(buffer)));
+    auto original=std::make_shared<TestNodeValueResource>();
+    auto value=vj_cpp_product_node_value_argument_create(session.get(),original,buffer,sizeof(buffer));
+    REQUIRE_UNARY(value && buffer[0]=='\0');
+    const bool fulfilled=vj_cpp_product_external_task_fulfill(external.get(),
+        vj_cpp_product_argument_value(value.get()),buffer,sizeof(buffer));
+    INFO("external Task fulfillment diagnostic: " << buffer);
+    REQUIRE_UNARY(fulfilled && buffer[0]=='\0');
+    REQUIRE_UNARY(!vj_cpp_product_external_task_fulfill(external.get(),vj_cpp_product_argument_value(value.get()),
+        buffer,sizeof(buffer)) && std::string_view(buffer)==
+        "external Task fulfillment requires its live unsettled owner and value");
+    for(unsigned turn=0;turn<64 && state==VJ_CPP_PRODUCT_TASK_PENDING;++turn){
+        REQUIRE_UNARY(vj_cpp_product_session_pump_async(session.get(),1,buffer,sizeof(buffer))>=0 && buffer[0]=='\0');
+        REQUIRE_UNARY(vj_cpp_product_result_task_state(result.get(),&state,buffer,sizeof(buffer)) && buffer[0]=='\0');
+    }
+    REQUIRE_UNARY(state==VJ_CPP_PRODUCT_TASK_FULFILLED);
+    auto settled=vj_cpp_product_result_settled_task_result(result.get(),buffer,sizeof(buffer));
+    auto returned=vj_cpp_product_result_node_value_resource(settled.get(),buffer,sizeof(buffer));
+    REQUIRE_UNARY(returned && returned.get()==original.get() && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_close(session.get(),buffer,sizeof(buffer))==0 && buffer[0]=='\0');
+}
+
+static void public_product_runner_preserves_external_node_value_rejection() {
+    std::string error;
+    const auto program=direct_async_result_program(error,AsyncResultCall::ExternalTaskRejected);
+    const auto& names=program->source()->function_names();
+    const auto function=std::find(names.begin(),names.end(),"waitValue");
+    REQUIRE_UNARY(function!=names.end());
+    const auto function_index=static_cast<unsigned>(function-names.begin());
+    char buffer[512]{};
+    auto session=vj_cpp_product_session_create_component(program,"external-task-rejection.vj",buffer,sizeof(buffer));
+    REQUIRE_UNARY(session && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_prepare_embedded(session.get(),buffer,sizeof(buffer)) && buffer[0]=='\0');
+    const auto task_type=external_task_parameter_type(program,function_index,error);
+    auto external=vj_cpp_product_session_create_external_task(session.get(),task_type,buffer,sizeof(buffer));
+    REQUIRE_UNARY(external && buffer[0]=='\0');
+    const std::array<ValueConstruction*,1> arguments{vj_cpp_product_external_task_value(external.get())};
+    auto result=vj_cpp_product_session_begin_async_values(session.get(),function_index,arguments,buffer,sizeof(buffer));
+    REQUIRE_UNARY(result && buffer[0]=='\0');
+    int state=VJ_CPP_PRODUCT_TASK_PENDING;
+    for(unsigned turn=0;turn<64 && state==VJ_CPP_PRODUCT_TASK_PENDING;++turn){
+        REQUIRE_UNARY(vj_cpp_product_session_pump_async(session.get(),1,buffer,sizeof(buffer))>=0 && buffer[0]=='\0');
+        REQUIRE_UNARY(vj_cpp_product_result_task_state(result.get(),&state,buffer,sizeof(buffer)) && buffer[0]=='\0');
+    }
+    REQUIRE_UNARY(state==VJ_CPP_PRODUCT_TASK_PENDING);
+    auto original=std::make_shared<TestNodeValueResource>();
+    auto value=vj_cpp_product_node_value_argument_create(session.get(),original,buffer,sizeof(buffer));
+    REQUIRE_UNARY(value && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_external_task_reject_value(external.get(),vj_cpp_product_argument_value(value.get()),
+        buffer,sizeof(buffer)) && buffer[0]=='\0');
+    REQUIRE_UNARY(!vj_cpp_product_external_task_reject_value(external.get(),vj_cpp_product_argument_value(value.get()),
+        buffer,sizeof(buffer)) && std::string_view(buffer)==
+        "external Task rejection requires its live unsettled owner and value");
+    for(unsigned turn=0;turn<64 && state==VJ_CPP_PRODUCT_TASK_PENDING;++turn){
+        REQUIRE_UNARY(vj_cpp_product_session_pump_async(session.get(),1,buffer,sizeof(buffer))>=0 && buffer[0]=='\0');
+        REQUIRE_UNARY(vj_cpp_product_result_task_state(result.get(),&state,buffer,sizeof(buffer)) && buffer[0]=='\0');
+    }
+    REQUIRE_UNARY(state==VJ_CPP_PRODUCT_TASK_REJECTED);
+    auto returned=vj_cpp_product_result_task_rejection_node_value_resource(result.get(),buffer,sizeof(buffer));
+    REQUIRE_UNARY(returned && returned.get()==original.get() && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_close(session.get(),buffer,sizeof(buffer))==0 && buffer[0]=='\0');
+}
+
+static void public_product_runner_rejects_external_task_use_after_close() {
+    std::string error;
+    const auto program=direct_async_result_program(error,AsyncResultCall::ExternalTask);
+    const auto& names=program->source()->function_names();
+    const auto function=std::find(names.begin(),names.end(),"waitValue");
+    REQUIRE_UNARY(function!=names.end());
+    const auto function_index=static_cast<unsigned>(function-names.begin());
+    char buffer[512]{};
+    auto session=vj_cpp_product_session_create_component(program,"external-task-close.vj",buffer,sizeof(buffer));
+    REQUIRE_UNARY(session && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_prepare_embedded(session.get(),buffer,sizeof(buffer)) && buffer[0]=='\0');
+    const auto task_type=external_task_parameter_type(program,function_index,error);
+    auto external=vj_cpp_product_session_create_external_task(session.get(),task_type,buffer,sizeof(buffer));
+    REQUIRE_UNARY(external && buffer[0]=='\0');
+    auto original=std::make_shared<TestNodeValueResource>();
+    auto value=vj_cpp_product_node_value_argument_create(session.get(),original,buffer,sizeof(buffer));
+    REQUIRE_UNARY(value && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_close(session.get(),buffer,sizeof(buffer))==0 && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_close(session.get(),buffer,sizeof(buffer))==0 && buffer[0]=='\0');
+    REQUIRE_UNARY(!vj_cpp_product_session_create_external_task(session.get(),task_type,buffer,sizeof(buffer)));
+    REQUIRE_UNARY(vj_cpp_product_external_task_value(external.get())==nullptr);
+    REQUIRE_UNARY(!vj_cpp_product_external_task_fulfill(external.get(),vj_cpp_product_argument_value(value.get()),
+        buffer,sizeof(buffer)) && std::string_view(buffer)=="external Task owner session is closed");
+    REQUIRE_UNARY(!vj_cpp_product_external_task_reject_value(external.get(),vj_cpp_product_argument_value(value.get()),
+        buffer,sizeof(buffer)) && std::string_view(buffer)=="external Task owner session is closed");
+
+    auto destroyed_session=vj_cpp_product_session_create_component(program,"external-task-destruction.vj",buffer,sizeof(buffer));
+    REQUIRE_UNARY(destroyed_session && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_prepare_embedded(destroyed_session.get(),buffer,sizeof(buffer)) && buffer[0]=='\0');
+    auto destroyed_external=vj_cpp_product_session_create_external_task(
+        destroyed_session.get(),task_type,buffer,sizeof(buffer));
+    REQUIRE_UNARY(destroyed_external && buffer[0]=='\0');
+    auto destroyed_value=vj_cpp_product_node_value_argument_create(destroyed_session.get(),original,buffer,sizeof(buffer));
+    REQUIRE_UNARY(destroyed_value && buffer[0]=='\0');
+    destroyed_session.reset();
+    REQUIRE_UNARY(vj_cpp_product_external_task_value(destroyed_external.get())==nullptr);
+    REQUIRE_UNARY(!vj_cpp_product_external_task_fulfill(destroyed_external.get(),
+        vj_cpp_product_argument_value(destroyed_value.get()),buffer,sizeof(buffer)) &&
+        std::string_view(buffer)=="external Task owner session is closed");
+    REQUIRE_UNARY(!vj_cpp_product_external_task_reject_value(destroyed_external.get(),
+        vj_cpp_product_argument_value(destroyed_value.get()),buffer,sizeof(buffer)) &&
+        std::string_view(buffer)=="external Task owner session is closed");
+}
+
+static void product_task_rejection_roots_node_value_through_collection() {
+    std::string error;
+    const auto program=direct_async_result_program(error,AsyncResultCall::NodeValueRejected);
+    const auto& names=program->source()->function_names();
+    const auto function=std::find(names.begin(),names.end(),"failValue");
+    REQUIRE_UNARY(function!=names.end());
+    const auto function_index=static_cast<unsigned>(function-names.begin());
+    auto session=ComponentProductSession::create(program,16,8192,error);
+    REQUIRE_UNARY(session && error.empty());
+    REQUIRE_UNARY(session->prepare_embedded(error) && error.empty());
+    const auto plan=program->function_plan(function_index,error);
+    REQUIRE_UNARY(plan && plan->target && error.empty());
+    const auto signature=plan->target->signature();
+    REQUIRE_UNARY(signature && signature<=program->shapes()->graph().nodes().size());
+    const auto& signature_node=program->shapes()->graph().nodes()[signature-1];
+    REQUIRE_UNARY(signature_node.children.size()==2);
+    const auto argument_type=program->shapes()->graph().identity(signature_node.children[1]);
+    REQUIRE_UNARY(argument_type);
+    auto original=std::make_shared<TestNodeValueResource>();
+    auto resource=session->runtime()->heap()->make_resource(*argument_type,original,error);
+    REQUIRE_UNARY(resource && error.empty());
+    auto argument=ValueConstruction::create(program->shapes(),session->runtime()->roots(),*argument_type,error);
+    REQUIRE_UNARY(argument && error.empty());
+    const std::array<std::uint64_t,1> words{resource->payload};
+    REQUIRE_UNARY(argument->write({},words,error) && error.empty());
+    const std::array<ValueConstruction*,1> arguments{argument.get()};
+    auto task=session->begin_async(function_index,arguments,error);
+    REQUIRE_UNARY(task && error.empty());
+    argument.reset();
+    int state=VJ_CPP_PRODUCT_TASK_PENDING;
+    for(unsigned turn=0;turn<64 && state==VJ_CPP_PRODUCT_TASK_PENDING;++turn){
+        REQUIRE_UNARY(session->pump_async(1,error).has_value() && error.empty());
+        const auto task_state=task->task_state(error);
+        REQUIRE_UNARY(task_state && error.empty());
+        state=*task_state==ComponentTaskStore::State::Pending?VJ_CPP_PRODUCT_TASK_PENDING:
+            *task_state==ComponentTaskStore::State::Rejected?VJ_CPP_PRODUCT_TASK_REJECTED:
+            *task_state==ComponentTaskStore::State::Fulfilled?VJ_CPP_PRODUCT_TASK_FULFILLED:
+            VJ_CPP_PRODUCT_TASK_CANCELLED;
+    }
+    REQUIRE_UNARY(state==VJ_CPP_PRODUCT_TASK_REJECTED);
+    ComponentJobPump collector(*session->runtime());
+    REQUIRE_UNARY(collector.collect_now(error) && error.empty());
+    auto returned=task->task_rejection_node_value_resource(error);
+    REQUIRE_UNARY(returned && returned.get()==original.get() && error.empty());
+    REQUIRE_UNARY(session->close(error) && error.empty());
+}
+
+TEST_CASE("embedded_product_session_submits_async_arguments_without_blocking") {
+    embedded_product_session_submits_async_arguments_without_blocking();
+}
+
+TEST_CASE("public_product_runner_pumps_rooted_async_arguments") {
+    public_product_runner_pumps_rooted_async_arguments();
+}
+
+TEST_CASE("public_product_runner_reads_async_rejection") {
+    public_product_runner_reads_async_rejection();
+}
+
+TEST_CASE("public_product_runner_round_trips_node_value_resource") {
+    public_product_runner_round_trips_node_value_resource();
+}
+
+TEST_CASE("public_product_runner_returns_rejected_node_value_resource") {
+    public_product_runner_returns_rejected_node_value_resource();
+}
+
+static void public_product_runner_external_node_value_task_lifecycle() {
+    public_product_runner_resumes_external_node_value_task();
+    public_product_runner_preserves_external_node_value_rejection();
+    public_product_runner_rejects_external_task_use_after_close();
+}
+
+TEST_CASE("public_product_runner_external_node_value_task_lifecycle") {
+    public_product_runner_external_node_value_task_lifecycle();
+}
+
+TEST_CASE("product_task_rejection_roots_node_value_through_collection") {
+    product_task_rejection_roots_node_value_through_collection();
 }
 
 TEST_CASE("cpp_direct_async_result_skips_task_publication") {
@@ -18126,6 +19203,76 @@ TEST_CASE("http_async_handler_optimized_eligibility_is_explicit") {
     http_async_handler_optimized_eligibility_is_explicit();
 }
 
+TEST_CASE("component_json_value_type_runs_without_json_nominal_anchors") {
+    std::string error;
+    auto graph = CheckedTypeGraph::admit_owned({fixture::node(IR_TYPE_STRING),
+        fixture::node(IR_TYPE_ANY), fixture::node(IR_TYPE_FUNCTION, {0}),
+        fixture::node(IR_TYPE_FUNCTION, {0, 1})}, {2, 3}, error);
+    REQUIRE_UNARY(graph);
+
+    CheckedProgramTables tables;
+    tables.checked_types_ = *graph;
+    tables.host_signatures_ = {{static_cast<unsigned>(VJCompilerHostIdentity::JsonValueType), 3}};
+    tables.function_signatures_ = {*graph->identity(2), *graph->identity(3)};
+    tables.function_results_ = {*graph->identity(0), *graph->identity(0)};
+    tables.function_names_ = {"main", "classifyValue"};
+    tables.functions_.resize(2);
+    REQUIRE_UNARY(tables.literals_.append("component-json-value", error) == 0);
+
+    auto& main = tables.functions_[0];
+    main.descriptor.value_count = 4;
+    main.descriptor.result_type = VJ_CPP_SCALAR_STRING;
+    main.value_type_roots = {*graph->identity(0), *graph->identity(1),
+        *graph->identity(3), *graph->identity(0)};
+    main.instructions = {{.opcode=VJ_CPP_OPCODE_STRING_CONSTANT, .result=0,
+            .result_type=VJ_CPP_SCALAR_STRING},
+        {.opcode=VJ_CPP_OPCODE_CALL_HOST, .result=1, .result_type=VJ_CPP_SCALAR_HANDLE,
+            .host_module_index=any_runtime_module,
+            .host_function_ordinal=static_cast<unsigned>(AnyOperation::Box),
+            .host_result_type_index=*graph->identity(0), .first_call_argument=0,
+            .call_argument_count=1},
+        {.opcode=VJ_CPP_OPCODE_FUNCTION_ID, .result=2, .result_type=VJ_CPP_SCALAR_FUNCTION,
+            .immediate=1, .target_function=1},
+        {.opcode=VJ_CPP_OPCODE_CALL_DIRECT, .result=3, .result_type=VJ_CPP_SCALAR_STRING,
+            .left=2, .target_function=1, .first_call_argument=1, .call_argument_count=1}};
+    main.call_arguments = {{0}, {1}};
+    main.blocks = {{.instruction_count=4, .terminator={.kind=VJ_CPP_TERMINATOR_RETURN,
+        .value=3, .result_type=VJ_CPP_SCALAR_STRING}}};
+
+    auto& classify = tables.functions_[1];
+    classify.descriptor.value_count = 3;
+    classify.descriptor.local_count = 1;
+    classify.descriptor.result_type = VJ_CPP_SCALAR_STRING;
+    classify.parameters = {{0, VJ_CPP_SCALAR_HANDLE, 0}};
+    classify.value_type_roots = {*graph->identity(1), *graph->identity(1), *graph->identity(0)};
+    classify.local_type_roots = {*graph->identity(1)};
+    classify.instructions = {{.opcode=VJ_CPP_OPCODE_LOAD_LOCAL, .result=1,
+            .result_type=VJ_CPP_SCALAR_HANDLE, .local_slot=0},
+        {.opcode=VJ_CPP_OPCODE_CALL_HOST, .result=2, .result_type=VJ_CPP_SCALAR_STRING,
+            .host_module_index=vj_json_host_module,
+            .host_function_ordinal=static_cast<unsigned>(VJCompilerHostIdentity::JsonValueType),
+            .host_result_type_index=static_cast<unsigned>(VJCompilerHostType::String),
+            .first_call_argument=0, .call_argument_count=1}};
+    classify.call_arguments = {{1}};
+    classify.blocks = {{.instruction_count=2, .terminator={.kind=VJ_CPP_TERMINATOR_RETURN,
+        .value=2, .result_type=VJ_CPP_SCALAR_STRING}}};
+
+    auto source = CheckedSourceProgram::publish_tables(std::move(tables), error);
+    if (!source) std::cerr << "JsonValueType component source: " << error << '\n';
+    REQUIRE_UNARY(source);
+    auto program = CheckedComponentProgram::freeze(source, 4096, error);
+    if (!program) std::cerr << "JsonValueType component freeze: " << error << '\n';
+    REQUIRE_UNARY(program);
+    auto session = ComponentProductSession::create(program, 32, 4096, error);
+    if (!session) std::cerr << "JsonValueType component session: " << error << '\n';
+    REQUIRE_UNARY(session);
+    auto result = session->execute(error);
+    if (!result) std::cerr << "JsonValueType component execution: " << error << '\n';
+    REQUIRE_UNARY(result);
+    CHECK((result->string(error) == "string"));
+    REQUIRE_UNARY(session->close(error));
+}
+
 TEST_CASE("product-tier-and-session-lifecycle") {
     run_product_lifecycle_module();
 }
@@ -18136,3 +19283,10 @@ int main(int argc, char** argv) {
         return http_checked_feedback_product_child();
     return vj::test::run_doctest_modules(argc, argv, "component product");
 }
+
+TEST_CASE("product_session_accepts_rooted_parameters") { product_session_accepts_rooted_parameters(); }
+TEST_CASE("product_runner_api_submits_owned_arguments") { product_runner_api_submits_owned_arguments(); }
+TEST_CASE("product_runner_reuses_same_session_results_as_arguments") { product_runner_reuses_same_session_results_as_arguments(); }
+TEST_CASE("product_runner_roots_closure_results_as_later_arguments") { product_runner_roots_closure_results_as_later_arguments(); }
+
+TEST_CASE("product_session_repeated_managed_parameter") { reference_phi_swaps_survive_quiescent_collection(true); }

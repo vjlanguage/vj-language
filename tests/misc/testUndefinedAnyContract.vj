@@ -1,0 +1,47 @@
+import io from "std.io"
+import jsonRuntime from "intrinsic.json"
+
+func dynamicType(value: any) -> string {
+    return jsonRuntime.valueType(value)
+}
+
+func forward<T>(value: T) -> T {
+    return value
+}
+
+func main() -> int {
+    let missing: any = undefined
+    let explicitNull: any = null
+    let optional: string? = undefined
+    if dynamicType(missing) != "undefined" { return 1; }
+    if dynamicType(explicitNull) != "null" { return 2; }
+    if dynamicType(undefined) != "undefined" { return 3; }
+    if missing != null || undefined != null { return 4; }
+    if (optional ?? "fallback") != "fallback" { return 5; }
+    if jsonRuntime.stringifyJson(missing) != "null" { return 6; }
+    if jsonRuntime.stringifyJson({ missing: undefined, explicitNull: null }) !=
+        "{\"missing\":null,\"explicitNull\":null}" { return 7; }
+    mut assigned: any = "initial"
+    assigned = undefined
+    if dynamicType(assigned) != "undefined" { return 8; }
+    assigned = null
+    if dynamicType(assigned) != "null" { return 9; }
+    assigned = (undefined)
+    if dynamicType(assigned) != "undefined" { return 10; }
+    let inferredUndefined = undefined
+    let inferredNull = null
+    let throughLocal: any = inferredUndefined
+    if dynamicType(throughLocal) != "undefined" { return 11; }
+    if dynamicType(forward(inferredUndefined)) != "undefined" { return 12; }
+    if dynamicType(forward(inferredNull)) != "null" { return 13; }
+    mut inferredMutable = undefined
+    inferredMutable = null
+    if dynamicType(inferredMutable) != "null" { return 14; }
+    inferredMutable = undefined
+    if dynamicType(inferredMutable) != "undefined" { return 15; }
+    if inferredUndefined != null || inferredNull != inferredUndefined { return 16; }
+    if (inferredUndefined ?? "fallback") != "fallback" { return 17; }
+    if jsonRuntime.stringifyJson(throughLocal) != "null" { return 18; }
+    io.print("UNDEFINED_ANY_CONTRACT_PASS")
+    return 0
+}

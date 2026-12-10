@@ -1,0 +1,27 @@
+import { Value } from "std.nodeTypesTypes"
+export { Value } from "std.nodeTypesTypes"
+import { getProperty as getPropertyHost, callMethod as callMethodHost, callFunction as callFunctionHost, toString as toStringHost } from "intrinsic.nodeTypes"
+
+/// Read a property using JavaScript property lookup, including inherited
+/// properties and accessors. This operation requires a Node embedding host.
+export func getProperty(value: Value, key: Value) -> Value {
+    return getPropertyHost(value, key)
+}
+
+/// Call a JavaScript method with its original receiver and argument array.
+/// The operation requires a Node embedding host and returns a Node-backed value.
+export func callMethod(receiver: Value, key: Value, args: Value) -> Value {
+    return callMethodHost(receiver, key, args)
+}
+
+/// Calls a Node-backed function without a receiver and passes the supplied
+/// Node-backed argument array. The embedding host owns invocation semantics.
+export func callFunction(callback: Value, args: Value) -> Value {
+    return callFunctionHost(callback, args)
+}
+
+/// Convert the wrapped JavaScript value using JavaScript String(value) semantics.
+/// This operation requires a Node embedding host.
+export func toString(value: Value) -> string {
+    return toStringHost(value)
+}

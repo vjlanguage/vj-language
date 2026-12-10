@@ -86,6 +86,8 @@ bool walk_component_value(const CheckedValueLayouts& owner, std::uint32_t shape,
                 if (!visit_reference(id, node.kind, words[base])) return false;
             } else if (node.kind == IR_TYPE_I1 && words[base] > 1) {
                 error = "component Bool payload is invalid"; return false;
+            } else if (node.kind == IR_TYPE_NULL && words[base] > component_undefined_words[0]) {
+                error = "component nullish payload is invalid"; return false;
             }
             --depth;
         } else if (layout.kind == ValueLayoutKind::Record) {

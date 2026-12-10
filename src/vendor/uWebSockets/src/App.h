@@ -147,6 +147,12 @@ public:
         return std::move(static_cast<BuilderPatternReturnType &&>(*this));
     }
 
+    BuilderPatternReturnType &&onDataActivity(MoveOnlyFunction<void(HttpResponse<SSL> *)> &&handler) {
+        httpContext->onDataActivity(std::move(handler));
+
+        return std::move(static_cast<BuilderPatternReturnType &&>(*this));
+    }
+
     /* Publishes a message to all websocket contexts - conceptually as if publishing to the one single
      * TopicTree of this app (technically there are many TopicTrees, however the concept is that one
      * app has one conceptual Topic tree) */

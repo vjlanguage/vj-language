@@ -1,6 +1,7 @@
 #pragma once
 #include "vj/http_response_body.hpp"
 #include "vj/http_request_body_limit.hpp"
+#include "vj/http_keep_alive_timeout.hpp"
 #include "vj/http_listen_host.hpp"
 #include "vj/checked_component_program.hpp"
 #include "vj/component_heap.hpp"
@@ -25,11 +26,11 @@ class ComponentHttpValues final {
     std::shared_ptr<ComponentHeap> heap_;
     std::shared_ptr<const ComponentReferenceOwner> references_;
     std::shared_ptr<ConstructionRoots> roots_;
-    Record<16> request_;
+    Record<17> request_;
     Record<2> header_;
     Record<5> part_;
     Record<6> response_;
-    Record<3> config_;
+    Record<5> config_;
     Record<4> transfer_;
     unsigned headers_=0,parts_=0;
     struct RequestTextEntry {
@@ -302,11 +303,11 @@ public:
             error="HTTP values require exact admitted program and heap owners";return {};}
         // Source publication owns nominal provenance and complete field schemas.
         auto owner=std::unique_ptr<ComponentHttpValues>(new ComponentHttpValues(std::move(program),std::move(heap),std::move(references),std::move(roots)));
-        if(!owner->select(VJCompilerHostType::HttpRequest,std::array<std::string_view,16>{"method","path","query","headers","body","bodyBytes","multipartParts","multipartError","remoteAddress","isSecure","url","rawHeaders","rawTrailers","httpVersion","httpVersionMajor","httpVersionMinor"},owner->request_,error) ||
+        if(!owner->select(VJCompilerHostType::HttpRequest,std::array<std::string_view,17>{"method","path","query","headers","body","bodyBytes","multipartParts","multipartError","remoteAddress","isSecure","url","rawHeaders","rawTrailers","httpVersion","httpVersionMajor","httpVersionMinor","bodyStreamToken"},owner->request_,error) ||
             !owner->select(VJCompilerHostType::HttpHeader,std::array<std::string_view,2>{"name","value"},owner->header_,error) ||
             !owner->select(VJCompilerHostType::HttpMultipartPart,std::array<std::string_view,5>{"fieldName","fileName","contentType","text","bytes"},owner->part_,error) ||
             !owner->select(VJCompilerHostType::HttpResponse,std::array<std::string_view,6>{"status","headers","body","filePath","removeFileAfterOpen","bodyBytes"},owner->response_,error) ||
-            !owner->select(VJCompilerHostType::HttpServerConfig,std::array<std::string_view,3>{"host","port","maxRequestBodyBytes"},owner->config_,error))return {};
+            !owner->select(VJCompilerHostType::HttpServerConfig,std::array<std::string_view,5>{"host","port","maxRequestBodyBytes","keepAliveTimeout","keepAliveTimeoutBuffer"},owner->config_,error))return {};
         if(!owner->freeze_optional(owner->request_,7,IR_TYPE_STRING,error))return {};
         for(unsigned field:{1u,2u,3u})if(!owner->freeze_optional(owner->part_,field,IR_TYPE_STRING,error))return {};
         if(!owner->freeze_optional(owner->response_,5,IR_TYPE_BYTES,error))return {};
@@ -315,7 +316,8 @@ public:
         owner->roots_->attach(owner->request_constants_roots_);
         return owner;
     }
-    std::unique_ptr<ComponentOwnedValue> make_request(HttpRequestValueInput&& input,std::string& error){
+    std::unique_ptr<ComponentOwnedValue> make_request(HttpRequestValueInput&& input,
+        std::uint64_t body_stream_token,std::string& error){
         if(!enter(error))return {};
         if(!roots_->belongs_to(*references_)){
             error="HTTP request requires its idle construction roots";return {};
@@ -357,6 +359,7 @@ public:
             request[request_.offsets[12]]=raw_trailers->payload;
             request[request_.offsets[14]]=std::bit_cast<std::uint64_t>(static_cast<std::int64_t>(input.http_version_major));
             request[request_.offsets[15]]=std::bit_cast<std::uint64_t>(static_cast<std::int64_t>(input.http_version_minor));
+            request[request_.offsets[16]]=body_stream_token;
             if(!request_text(request_,0,std::move(input.method),methods_,request,error) || !request_text(request_,1,std::move(input.path),paths_,request,error) || !request_field(2,std::move(input.query),empty_request_fields_[0],request,error,&ComponentHeap::make_string_owned) ||
                 !request_field(4,std::move(input.body_text),empty_request_fields_[1],request,error,&ComponentHeap::make_string_owned) ||
                 !request_field(5,std::span<const std::uint8_t>(input.body_bytes),empty_request_fields_[2],request,error,&ComponentHeap::make_bytes) ||
@@ -369,7 +372,23 @@ public:
             return value;
         }catch(const std::bad_alloc&){error="HTTP request component allocation failed";return {};}
     }
-    struct ListenConfig {std::string host;unsigned port;std::size_t body_limit;};
+    unsigned request_body_bytes_word() const { return word(request_.children[5]); }
+    bool write_request_body_bytes(ValueConstruction& value,std::span<const std::uint8_t> input,
+        std::string& error) {
+        if(!enter(error))return false;
+        Busy guard(busy_);
+        const auto bytes_value=heap_->make_bytes(request_body_bytes_word(),input,error);
+        if(!bytes_value)return false;
+        const std::array<std::uint64_t,1> payload{bytes_value->payload};
+        return value.write({},payload,error);
+    }
+    std::optional<VjValue> make_request_trailers(
+        const std::vector<std::pair<std::string, std::string>>& input, std::string& error) {
+        if(!enter(error))return {};
+        Busy guard(busy_);
+        return make_raw_trailers(input,error);
+    }
+    struct ListenConfig {std::string host;unsigned port;std::size_t body_limit;HttpKeepAliveTimeouts keep_alive;};
     std::optional<ListenConfig> read_config(ValueConstruction& input,std::string& error){
         if(!enter(error) || !owns(input,config_.node,error))return {};Busy guard(busy_);
         try{
@@ -379,7 +398,11 @@ public:
                 if(bytes<=0 || std::uint64_t(bytes)>SIZE_MAX || !valid_http_request_body_limit(static_cast<std::size_t>(bytes))){detail="HTTP maxRequestBodyBytes must be in the range 1..67108864";return false;}
                 if(!is_valid_http_listen_host(*host)){detail="HTTP host must be non-empty and contain no NUL bytes";return false;}
                 if(port<0 || port>65535){detail="HTTP listen port is invalid";return false;}
-                result=ListenConfig{std::string(*host),static_cast<unsigned>(port),static_cast<std::size_t>(bytes)};return true;
+                const auto timeout_ms=std::bit_cast<std::int64_t>(words[config_.offsets[3]]);
+                const auto buffer_ms=std::bit_cast<std::int64_t>(words[config_.offsets[4]]);
+                if(!valid_http_keep_alive_timeouts(timeout_ms,buffer_ms)){detail="HTTP keepAliveTimeout and keepAliveTimeoutBuffer must not be negative";return false;}
+                result=ListenConfig{std::string(*host),static_cast<unsigned>(port),static_cast<std::size_t>(bytes),
+                    {static_cast<std::uint64_t>(timeout_ms),static_cast<std::uint64_t>(buffer_ms)}};return true;
             },error))return {};
             return result;
         }catch(const std::bad_alloc&){error="HTTP listen configuration copy failed";return {};}

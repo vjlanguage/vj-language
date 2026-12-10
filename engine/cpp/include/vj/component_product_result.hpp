@@ -15,6 +15,7 @@ class ComponentProductResult final {
     mutable std::vector<std::uint64_t> job_traversal_;
     ConstructionRoots::Node job_registration_;
     unsigned type_word_=0;
+    bool failed_=false;
     std::thread::id thread_=std::this_thread::get_id();
     explicit ComponentProductResult(unsigned type_word):type_word_(type_word){}
     static bool enumerate_job(const void* context,RootSink sink,void* sink_context,std::string& error){
@@ -88,12 +89,26 @@ public:
         catch(const std::exception& exception){error=exception.what();return {};}catch(...){error="job result root registration failed";return {};}
         return owner;
     }
+    static std::optional<ComponentProductResult> admit_failure(
+        std::shared_ptr<ComponentJobRuntime> runtime,
+        const std::shared_ptr<ComponentOwnedValue>& failure,std::string& error){
+        error.clear();
+        if(!runtime || !failure){error="product failure requires its retained language value";return {};}
+        const auto type_word=failure->type_word();
+        std::vector<std::uint64_t> words;
+        if(!failure->borrow([&](std::span<const std::uint64_t> value,std::string&){
+            words.assign(value.begin(),value.end());return true;
+        },error))return {};
+        auto result=admit_job(std::move(runtime),type_word,words,error);
+        if(result)result->failed_=true;
+        return result;
+    }
     ComponentProductResult(const ComponentProductResult&)=delete;
     ComponentProductResult& operator=(const ComponentProductResult&)=delete;
     ComponentProductResult(ComponentProductResult&& other) noexcept
         :job_runtime_(std::move(other.job_runtime_)),job_roots_(other.job_roots_),
          job_words_(std::move(other.job_words_)),job_traversal_(std::move(other.job_traversal_)),
-         type_word_(std::exchange(other.type_word_,0)),thread_(other.thread_){
+         type_word_(std::exchange(other.type_word_,0)),failed_(std::exchange(other.failed_,false)),thread_(other.thread_){
         if(other.job_registration_.attached){
             other.job_roots_->detach(other.job_registration_);
             job_registration_.source={nullptr,this,enumerate_job};
@@ -105,7 +120,7 @@ public:
             detach_job_root();
             job_runtime_=std::move(other.job_runtime_);job_roots_=other.job_roots_;
             job_words_=std::move(other.job_words_);job_traversal_=std::move(other.job_traversal_);
-            type_word_=std::exchange(other.type_word_,0);thread_=other.thread_;
+            type_word_=std::exchange(other.type_word_,0);failed_=std::exchange(other.failed_,false);thread_=other.thread_;
             if(other.job_registration_.attached){
                 other.job_roots_->detach(other.job_registration_);
                 job_registration_.source={nullptr,this,enumerate_job};
@@ -123,6 +138,7 @@ public:
     }
 
     unsigned type_word() const noexcept{return job_runtime_?type_word_:0;}
+    bool failed() const noexcept{return failed_;}
     const CheckedTypeNode* type() const noexcept {
         const auto* shapes=shapes_owner();
         if(!shapes || !type_word_ || type_word_>shapes->graph().nodes().size())return nullptr;
@@ -139,6 +155,89 @@ public:
         if(type()->kind==IR_TYPE_VOID)return {};
         if(job_words_.size()!=layouts()->layouts()[type_word_-1].words){error="product result words do not match its checked shape";return {};}
         return job_words_;
+    }
+    std::shared_ptr<NativeResource> node_value_resource(std::string& error) const {
+        const auto value=words(error);
+        if(!error.empty())return {};
+        if(!job_runtime_ || !type_word_ ||
+            layouts()->layouts()[type_word_-1].resource_kind!=static_cast<std::uint32_t>(VJCompilerHostType::NodeValue) ||
+            value.size()!=1){
+            error="product result is not a std.nodeTypes.Value";return {};
+        }
+        return job_runtime_->heap()->resource(
+            {VJ_VALUE_HEAP_HANDLE,job_runtime_->heap()->arena_id(),value[0]},type_word_,error);
+    }
+    std::optional<ComponentTaskStore::State> task_state(std::string& error) const {
+        const auto value=words(error);
+        if(!error.empty())return {};
+        if(!job_runtime_ || type()->kind!=IR_TYPE_TASK || value.size()!=1){
+            error="product result is not a retained Task handle";return {};
+        }
+        return job_runtime_->tasks()->state(
+            {VJ_VALUE_TASK_HANDLE,job_runtime_->references()->task_arena,value[0]},error);
+    }
+    std::optional<ComponentProductResult> settled_task_result(std::string& error) const {
+        const auto state=task_state(error);
+        if(!state)return {};
+        if(*state!=ComponentTaskStore::State::Fulfilled){
+            error=*state==ComponentTaskStore::State::Pending
+                ? "product Task is still pending" : "product Task did not fulfill";
+            return {};
+        }
+        const auto& node=type()->children;
+        if(node.size()!=1){error="product Task has no canonical completion shape";return {};}
+        const auto completion=layouts()->graph().identity(node[0]);
+        if(!completion){error="product Task completion shape is not canonical";return {};}
+        const auto value=words(error);
+        if(!error.empty())return {};
+        std::vector<std::uint64_t> result_words;
+        const VjValue task{VJ_VALUE_TASK_HANDLE,job_runtime_->references()->task_arena,value[0]};
+        if(!job_runtime_->tasks()->borrow_result(task,[&](auto words,std::string&){
+            result_words.assign(words.begin(),words.end());return true;
+        },error))return {};
+        return admit_job(job_runtime_,*completion,result_words,error);
+    }
+    std::optional<ComponentTaskStore::Failure> task_rejection(std::string& error) const {
+        const auto state=task_state(error);
+        if(!state)return {};
+        if(*state!=ComponentTaskStore::State::Rejected){
+            error=*state==ComponentTaskStore::State::Pending
+                ? "product Task is still pending" : "product Task did not reject";
+            return {};
+        }
+        const auto value=words(error);
+        if(!error.empty())return {};
+        return job_runtime_->tasks()->rejection(
+            {VJ_VALUE_TASK_HANDLE,job_runtime_->references()->task_arena,value[0]},error);
+    }
+    std::shared_ptr<NativeResource> task_rejection_node_value_resource(std::string& error) const {
+        const auto failure=task_rejection(error);
+        if(!failure || !error.empty())return {};
+        if(!job_runtime_ || !failure->value){
+            error="product Task rejection does not retain a std.nodeTypes.Value";
+            return {};
+        }
+        const auto type_word=failure->value->type_word();
+        const auto& shapes=*job_runtime_->heap()->shapes();
+        if(!type_word || type_word>shapes.layouts().size() ||
+            shapes.layouts()[type_word-1].resource_kind!=static_cast<std::uint32_t>(VJCompilerHostType::NodeValue) ||
+            shapes.layouts()[type_word-1].words!=1){
+            error="product Task rejection value is not a std.nodeTypes.Value";
+            return {};
+        }
+        std::shared_ptr<NativeResource> resource;
+        const bool borrowed=failure->value->borrow([&](std::span<const std::uint64_t> words,
+            std::string& detail){
+            if(words.size()!=1){
+                detail="product Task rejection NodeValue has an invalid checked representation";
+                return false;
+            }
+            resource=job_runtime_->heap()->resource(
+                {VJ_VALUE_HEAP_HANDLE,job_runtime_->heap()->arena_id(),words[0]},type_word,detail);
+            return static_cast<bool>(resource);
+        },error);
+        if(!borrowed || !resource)return {};
+        return resource;
     }
     std::optional<View> view(std::span<const Segment> path,std::string& error) const {
         const auto root=words(error);if(!error.empty())return {};

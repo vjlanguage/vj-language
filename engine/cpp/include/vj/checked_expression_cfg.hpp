@@ -34,6 +34,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <unordered_set>
@@ -69,6 +70,7 @@ public:
     using FunctionIdentities = std::unordered_map<const Symbol*, uint32_t>;
     using FunctionInstances = std::unordered_map<const Symbol*, std::vector<uint32_t>>;
     using InstanceSignatures = std::unordered_map<uint32_t, const Type*>;
+    using ExternalCompletionDeclarations = std::unordered_set<const ASTDecl*>;
     using TypeIdentities = std::unordered_map<const Type*, uint32_t>;
     using HostTypes = std::unordered_map<uint32_t, const Type*>;
     using GlobalIdentities = std::unordered_map<const Symbol*, uint32_t>;
@@ -91,7 +93,8 @@ public:
         std::vector<uint32_t, CaptureTypeAllocator>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr,
         const std::shared_ptr<ComponentCandidateMemory>& memory = {},
         const FunctionInstances* function_instances = nullptr,
-        const InstanceSignatures* instance_signatures = nullptr) {
+        const InstanceSignatures* instance_signatures = nullptr,
+        const ExternalCompletionDeclarations* external_completion_declarations = nullptr) {
         const auto& entry = body.function_entry;
         if (!entry.published || !body.owner || body.initializer_owner || entry.owner != body.owner) {
             error = "direct CFG function lacks its sealed callable entry"; return std::nullopt;
@@ -100,7 +103,8 @@ public:
             entry.is_async, entry.is_variadic, entry.is_activity};
         return lower_callable(callable, signature, error, functions, literals, layouts, {},
             lambdas, capture_table, globals, host_types, type_identities, variant_payloads,
-            capture_types, instance_types, &body, memory, function_instances, instance_signatures);
+            capture_types, instance_types, &body, memory, function_instances, instance_signatures,
+            external_completion_declarations);
     }
 
 private:
@@ -124,12 +128,14 @@ private:
         const CheckedTypedBody* typed_body = nullptr,
         const std::shared_ptr<ComponentCandidateMemory>& memory = {},
         const FunctionInstances* function_instances = nullptr,
-        const InstanceSignatures* instance_signatures = nullptr) {
+        const InstanceSignatures* instance_signatures = nullptr,
+        const ExternalCompletionDeclarations* external_completion_declarations = nullptr) {
         error.clear();
         const bool expression_root = function.expression_root != UINT32_MAX;
         if (!typed_body || signature.kind != TypeKind::TYPE_FUNCTION ||
-            function.is_variadic || function.is_activity ||
-            signature.as.function.type_param_count || signature.as.function.is_variadic ||
+            function.is_activity || signature.as.function.type_param_count ||
+            function.is_variadic != signature.as.function.is_variadic ||
+            (function.is_variadic && signature.as.function.param_count == 0) ||
             signature.as.function.param_count != function.formals.size() ||
             function.formals.size() > UINT32_MAX ||
             (!function.formals.empty() && !signature.as.function.param_types) ||
@@ -148,6 +154,7 @@ private:
         producer.functions_ = functions;
         producer.function_instances_ = function_instances;
         producer.instance_signatures_ = instance_signatures;
+        producer.external_completion_declarations_ = external_completion_declarations;
         producer.globals_ = globals; producer.host_types_ = host_types; producer.type_identities_ = type_identities;
         producer.lambdas_ = lambdas; producer.capture_table_ = capture_table; producer.capture_types_ = capture_types;
         producer.literals_ = literals;
@@ -344,7 +351,8 @@ public:
         std::vector<uint32_t, CaptureTypeAllocator>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr,
         const std::shared_ptr<ComponentCandidateMemory>& memory = {},
         const FunctionInstances* function_instances = nullptr,
-        const InstanceSignatures* instance_signatures = nullptr) {
+        const InstanceSignatures* instance_signatures = nullptr,
+        const ExternalCompletionDeclarations* external_completion_declarations = nullptr) {
         if (structure_index >= body.expression_structures.size()) {
             error = "direct CFG lambda lacks its sealed structure identity"; return std::nullopt;
         }
@@ -361,7 +369,7 @@ public:
         return lower_callable(callable, *signature, error, functions, literals, layouts,
             lambda.captures, lambdas, capture_table, globals, host_types, type_identities,
             variant_payloads, capture_types, instance_types, &body, memory,
-            function_instances, instance_signatures);
+            function_instances, instance_signatures, external_completion_declarations);
     }
 
 private:
@@ -830,11 +838,20 @@ private:
                 const auto root = tables_.value_type_roots[instruction.left];
                 if (root) tables_.local_type_roots[instruction.local_slot] = root;
             }
-            for (const auto& instruction : tables_.instructions) {
+            for (std::size_t instruction_index = 0; instruction_index < tables_.instructions.size(); ++instruction_index) {
+                const auto& instruction = tables_.instructions[instruction_index];
                 if (instruction.result != UINT32_MAX && instruction.result < tables_.value_type_roots.size() &&
                     instruction.result_type != VJ_CPP_SCALAR_VOID && !tables_.value_type_roots[instruction.result]) {
                     error_ = "direct CFG result root missing after scalar derivation (result=" +
                         std::to_string(instruction.result) + ", type=" + std::to_string(instruction.result_type) +
+                        ", opcode=" + std::to_string(instruction.opcode) +
+                        ", instruction=" + std::to_string(instruction_index) +
+                        ", host_module=" + std::to_string(instruction.host_module_index) +
+                        ", host_ordinal=" + std::to_string(instruction.host_function_ordinal) +
+                        ", immediate=" + std::to_string(instruction.immediate) +
+                        ", layout=" + std::to_string(instruction.local_slot) +
+                        ", arguments=" + std::to_string(instruction.call_argument_count) +
+                        ", source_type=" + (value_source_types_.contains(instruction.result) ? "yes" : "no") +
                         ", identities=" + std::to_string(type_identities_->size()) + ")";
                     return std::nullopt;
                 }
@@ -2325,7 +2342,21 @@ private:
         if (!identity) return fail("direct CFG generated value lacks an owned type root");
         if (*value >= tables_.value_type_roots.size()) tables_.value_type_roots.resize(*value + 1);
         auto& root = tables_.value_type_roots[*value];
-        if (root && root != identity) return fail("direct CFG generated aggregate has a conflicting canonical type anchor");
+        if (root && root != identity) {
+            const auto describe_identity = [this](std::uint32_t candidate) {
+                char name[256]{};
+                for (const auto& [type, owned] : *type_identities_) {
+                    if (owned != candidate) continue;
+                    type_to_string(resolve_type(type), name, sizeof(name));
+                    break;
+                }
+                return std::string(name[0] ? name : "<unknown>");
+            };
+            return fail(std::string("direct CFG generated aggregate has a conflicting canonical type anchor") +
+                " (result=" + std::to_string(*value) + ", existing=" + std::to_string(root) +
+                ":" + describe_identity(root) + ", requested=" + std::to_string(identity) +
+                ":" + describe_identity(identity) + ")");
+        }
         root = identity;
         return value;
     }
@@ -2577,8 +2608,8 @@ private:
             if (!record) return std::nullopt;
             arguments.push_back(*record);
         } else arguments.insert(arguments.end(), payload.begin(), payload.end());
-        return aggregate_call(static_cast<uint32_t>(VariantOperation::Construct), layouts_->at(result_type),
-            VJ_CPP_SCALAR_HANDLE, arguments, variant_runtime_module);
+        return publish_checked_root(aggregate_call(static_cast<uint32_t>(VariantOperation::Construct),
+            layouts_->at(result_type), VJ_CPP_SCALAR_HANDLE, arguments, variant_runtime_module), result_type);
     }
     // A borrowed receiver may only be consumed by the next checked access.
     // Index evaluation cannot call user code, mutate values, or suspend.
@@ -2906,7 +2937,19 @@ private:
     }
     const Symbol* call_target_for(ExpressionUse node) const {
         if (const auto* fact = typed_expression(node); fact && fact->call_target) return fact->call_target;
+        if (const auto* structure = typed_structure(node); structure && structure->call_target)
+            return structure->call_target;
         return !typed_body_ && node && node->type == ASTExprType::EXPR_CALL ? node->as.call.checked_target : nullptr;
+    }
+    bool is_event_loop_external_completion(const Symbol* target) const noexcept {
+        if (!target || target->kind != SYMBOL_FUNCTION || !target->name ||
+            std::strcmp(target->name, "externalCompletion") != 0) return false;
+        if (target->declaration && external_completion_declarations_ &&
+            external_completion_declarations_->contains(target->declaration)) return true;
+        if (!target->module_path) return false;
+        const std::string_view owner(target->module_path);
+        return owner == "std.eventLoop" || owner.ends_with("/std/eventLoop.vj") ||
+            owner.ends_with("\\std\\eventLoop.vj");
     }
     const Type* call_signature_for(ExpressionUse node) const {
         if (const auto* fact = typed_expression(node); fact && fact->call_signature)
@@ -3123,7 +3166,7 @@ private:
                 }
             } else return fail("direct CFG checked conversion representation is not implemented");
             if (!converted) return std::nullopt;
-            if (*converted != value && !publish_checked_root(value, record.source_type))
+            if (*converted != value && !publish_checked_root(*converted, record.target_type))
                 return std::nullopt;
             value = *converted;
             input = record.target_type;
@@ -3396,9 +3439,31 @@ private:
                 return publish_checked_root(aggregate_call(static_cast<uint32_t>(AnyOperation::Unbox),
                     identity->second, *type, arguments, any_runtime_module), current_input_type);
             }
-            case EXPR_NULL:
-                return aggregate_call(static_cast<uint32_t>(OptionalOperation::None), 0,
-                    VJ_CPP_SCALAR_NULLABLE_HANDLE, {}, optional_runtime_module);
+            case EXPR_NULL: {
+                const bool undefined = sealed_structure ? sealed_structure->null_literal_is_undefined :
+                    node->as.null_literal_is_undefined;
+                const auto operation = undefined ? OptionalOperation::Undefined : OptionalOperation::None;
+                const bool has_checked_conversion = sealed_structure
+                    ? !sealed_structure->conversions.empty()
+                    : node->checked_conversion != nullptr;
+                const auto* checked_result_type = has_checked_conversion
+                    ? expression_type(node) : current_input_type;
+                const auto resolved_input = source_type(current_input_type);
+                const auto resolved_result = source_type(checked_result_type);
+                const auto is_dynamic_any = [](const auto& checked) {
+                    return checked && !checked->nullable && checked->type &&
+                        (checked->type->kind == TypeKind::TYPE_ANY || checked->type->kind == TypeKind::TYPE_UNKNOWN);
+                };
+                const bool dynamic_any_source = is_dynamic_any(resolved_input);
+                const bool dynamic_any_result = is_dynamic_any(resolved_result);
+                const bool box_into_any = has_checked_conversion && dynamic_any_result && !dynamic_any_source;
+                const bool dynamic_any_value = dynamic_any_source && dynamic_any_result;
+                const auto* root_type = box_into_any ? current_input_type : checked_result_type;
+                const auto value = aggregate_call(static_cast<uint32_t>(operation), dynamic_any_value ? 6 : 0,
+                    dynamic_any_value ? VJ_CPP_SCALAR_HANDLE : VJ_CPP_SCALAR_NULLABLE_HANDLE,
+                    {}, optional_runtime_module);
+                return publish_checked_root(value, root_type);
+            }
             case EXPR_OBJECT: {
                 const auto* structure = sealed_structure ? sealed_structure : typed_structure(node);
                 const auto* literal = typed_body_ ? nullptr : &node->as.object_lit;
@@ -3566,8 +3631,15 @@ private:
                 if (field_count != record.field_count ||
                     (!structure && literal->field_count && (!literal->fields || !record.fields)) ||
                     (typed_body_ && (!structure || structure->field_names.size() != field_count ||
-                        structure->field_is_spread.size() != field_count)))
-                    return fail("direct CFG record requires complete fields");
+                        structure->field_is_spread.size() != field_count))) {
+                    const auto name = current_input_type->as.structure.name
+                        ? std::string_view(current_input_type->as.structure.name,
+                            current_input_type->as.structure.name_length)
+                        : std::string_view("<anonymous>");
+                    return fail(std::string("direct CFG record requires complete fields (type=") +
+                        std::string(name) + ", supplied=" + std::to_string(field_count) +
+                        ", declared=" + std::to_string(record.field_count) + ")");
+                }
                 std::pmr::vector<uint32_t> arguments(record.field_count, UINT32_MAX, resource_for(memory_));
                 for (size_t source = 0; source < field_count; ++source) {
                     const bool spread = structure ? structure->field_is_spread[source] : literal->fields[source].is_spread;
@@ -3668,8 +3740,9 @@ private:
                 const auto index_value = emit(index);
                 if (!index_value) return std::nullopt;
                 const uint32_t arguments[]{*object, *index_value};
-                return aggregate_call(static_cast<uint32_t>(borrowed_receiver
-                    ? RecordOperation::BorrowRead : RecordOperation::Read), layouts_->at(owner), *type, arguments);
+                return publish_checked_root(aggregate_call(static_cast<uint32_t>(borrowed_receiver
+                    ? RecordOperation::BorrowRead : RecordOperation::Read), layouts_->at(owner), *type, arguments),
+                    current_input_type);
             }
             case EXPR_INTEGER:
                 if (*type != VJ_CPP_SCALAR_INT) return fail("direct CFG integer type mismatch");
@@ -3894,13 +3967,13 @@ private:
                         return fail("direct CFG global read has a mismatched checked type");
                     instruction.opcode = VJ_CPP_OPCODE_LOAD_GLOBAL;
                     instruction.local_slot = globals_->at(binding);
-                    return emit(instruction);
+                    return publish_checked_root(emit(instruction), current_input_type);
                 }
                 const auto local = locals_.find(binding);
                 if (binding && local != locals_.end() && value_type(binding->type) == type) {
                     instruction.opcode = VJ_CPP_OPCODE_LOAD_LOCAL;
                     instruction.local_slot = local->second;
-                    return emit(instruction);
+                    return publish_checked_root(emit(instruction), current_input_type);
                 }
                 if (binding && binding->kind == SYMBOL_FUNCTION && *type == VJ_CPP_SCALAR_FUNCTION)
                     return function_value(binding, current_input_type, node);
@@ -4011,6 +4084,9 @@ private:
                 const auto argument_operand = [this, call, node, call_argument_count,
                                                has_sealed_callee, sealed_structure](size_t index) {
                     auto operand = operand_source(node, index + (has_sealed_callee ? 1 : 0), sealed_structure);
+                    if (!operand && !typed_body_ && call->checked_arguments &&
+                        index < call->checked_argument_count)
+                        operand = call->checked_arguments[index];
                     if (!operand && !typed_body_ && index < call_argument_count && call->arguments)
                         operand = call->arguments[index];
                     return operand;
@@ -4120,6 +4196,67 @@ private:
                         return fail("direct CFG call lacks a sealed normalized argument identity");
                     const auto expression_index = call_structure->checked_argument_expression_indices[index];
                     return sealed_expression(expression_index, child_depth);
+                };
+                const auto pack_variadic_tail = [this, &normalized_argument, &call_operand_type,
+                    &lower_normalized_argument, depth](size_t first, size_t count,
+                    const Type* rest_type) -> std::optional<uint32_t> {
+                    const auto rest = source_type(rest_type);
+                    if (!rest || rest->nullable || !rest->type ||
+                        rest->type->kind != TypeKind::TYPE_ANY || !layouts_ || !type_identities_)
+                        return fail("direct CFG variadic rest parameter requires its checked Any contract");
+                    const Type* array_type = nullptr;
+                    std::uint32_t array_layout = 0;
+                    for (const auto& [candidate, layout] : *layouts_) {
+                        const auto resolved = source_type(candidate);
+                        if (!resolved || resolved->nullable || !resolved->type ||
+                            resolved->type->kind != TypeKind::TYPE_ARRAY ||
+                            resolved->type->as.array.size >= 0 ||
+                            !same_checked_type(resolved->type->as.array.element_type, rest_type))
+                            continue;
+                        if (array_type && !same_checked_type(array_type, candidate))
+                            return fail("direct CFG variadic rest has ambiguous checked array layouts");
+                        array_type = candidate;
+                        array_layout = layout;
+                    }
+                    if (!array_type)
+                        return fail("direct CFG variadic rest lacks its checked Array<Any> layout");
+                    const auto array_identity = type_identities_->find(resolve_type(array_type));
+                    if (array_identity == type_identities_->end())
+                        return fail("direct CFG variadic rest lacks its Array<Any> type identity");
+
+                    std::pmr::vector<std::uint32_t> elements(resource_for(memory_));
+                    elements.reserve(count - first);
+                    for (size_t index = first; index < count; ++index) {
+                        if (!normalized_argument(index) || !call_operand_type(index))
+                            return fail("direct CFG variadic tail lacks a checked operand");
+                        const auto value = lower_normalized_argument(index, depth + 1);
+                        if (!value) return std::nullopt;
+                        const auto actual = source_type(call_operand_type(index));
+                        if (!actual || !actual->type)
+                            return fail("direct CFG variadic tail has no checked source type");
+                        if (actual->type->kind == TypeKind::TYPE_ANY) {
+                            elements.push_back(*value);
+                            continue;
+                        }
+                        const auto dynamic_identity = type_identities_->find(
+                            resolve_type(call_operand_type(index)));
+                        if (dynamic_identity == type_identities_->end())
+                            return fail("direct CFG variadic tail lacks its dynamic type identity");
+                        const std::array<std::uint32_t, 1> input{*value};
+                        const auto boxed = publish_checked_root(aggregate_call(
+                            static_cast<std::uint32_t>(AnyOperation::Box), dynamic_identity->second,
+                            VJ_CPP_SCALAR_HANDLE, input, any_runtime_module), rest_type);
+                        if (!boxed) return std::nullopt;
+                        elements.push_back(*boxed);
+                    }
+                    const auto array_value = publish_checked_root(aggregate_call(
+                        static_cast<std::uint32_t>(ArrayOperation::Construct), array_layout,
+                        VJ_CPP_SCALAR_HANDLE, elements, array_runtime_module), array_type);
+                    if (!array_value) return std::nullopt;
+                    const std::array<std::uint32_t, 1> array_argument{*array_value};
+                    return publish_checked_root(aggregate_call(
+                        static_cast<std::uint32_t>(AnyOperation::Box), array_identity->second,
+                        VJ_CPP_SCALAR_HANDLE, array_argument, any_runtime_module), rest_type);
                 };
                 ExpressionUse interface_receiver_expression = nullptr;
                 const Type* interface_receiver_type = nullptr;
@@ -4246,22 +4383,99 @@ private:
                 if ((call_checked_argument_count && !call_structure && !call->checked_arguments) ||
                     call_receiver_parameter_count > 1 ||
                     call_argument_count > SIZE_MAX - call_receiver_parameter_count ||
-                    call_checked_argument_count != call_argument_count + call_receiver_parameter_count)
-                    return fail("direct CFG call lacks normalized checked operands");
-                // The compiler-owned Task close intrinsic is a checked CFG
+                    call_checked_argument_count < call_argument_count + call_receiver_parameter_count)
+                    return fail(std::string("direct CFG call lacks normalized checked operands") +
+                        " (raw=" + std::to_string(call_argument_count) +
+                        ", checked=" + std::to_string(call_checked_argument_count) +
+                        ", receiver=" + std::to_string(call_receiver_parameter_count) +
+                        ", structure=" + (call_structure ? "1" : "0") +
+                        ", offset=" + std::to_string(expression_offset(node)) + ")");
+                // Compiler-owned Task state intrinsics are checked CFG
                 // operation, not an ordinary generic function instance.  Its
                 // wrapper is generic only so the concrete Task<T> completion
                 // shape remains in the checked type graph; retaining a
                 // callable instance here would fabricate a program identity
-                // for an operation that has no source body.  Lower the
-                // authenticated intrinsic directly after validating the
+                // for an operation that has no source body. The type checker
+                // enforces the private builtin's std.task owner. Lower the
+                // checked intrinsic directly after validating the
                 // complete checked signature and operand shape.
                 const bool is_task_close_intrinsic = target &&
                     target->kind == SYMBOL_FUNCTION &&
                     (target->flags & SYMBOL_FLAG_COMPILER_PRIVATE) &&
-                    target->name && std::strcmp(target->name, "_task_close") == 0 &&
-                    target->module_path && std::strcmp(target->module_path, "std.task") == 0;
-                if (is_task_close_intrinsic) {
+                    target->name && std::strcmp(target->name, "_task_close") == 0;
+                const bool is_task_ready_intrinsic = target &&
+                    target->kind == SYMBOL_FUNCTION &&
+                    (target->flags & SYMBOL_FLAG_COMPILER_PRIVATE) &&
+                    target->name && std::strcmp(target->name, "_task_is_ready") == 0;
+                const bool is_event_loop_next_tick_intrinsic = target &&
+                    target->kind == SYMBOL_FUNCTION &&
+                    (target->flags & SYMBOL_FLAG_COMPILER_PRIVATE) &&
+                    target->name && std::strcmp(target->name, "_event_loop_next_tick_enqueue") == 0;
+                const bool is_event_loop_next_tick_await_intrinsic = target &&
+                    target->kind == SYMBOL_FUNCTION &&
+                    (target->flags & SYMBOL_FLAG_COMPILER_PRIVATE) &&
+                    target->name && std::strcmp(target->name, "_event_loop_next_tick_await") == 0;
+                const bool is_event_loop_external_callback_intrinsic = target &&
+                    target->kind == SYMBOL_FUNCTION &&
+                    (target->flags & SYMBOL_FLAG_COMPILER_PRIVATE) &&
+                    target->name && std::strcmp(target->name, "_event_loop_external_callback_enqueue") == 0;
+                const bool is_event_loop_external_completion_intrinsic =
+                    is_event_loop_external_completion(target);
+                if (is_event_loop_external_completion_intrinsic) {
+                    if (!call_structure || call_type_arg_count || call_receiver_parameter_count ||
+                        call_has_workflow_input || call_argument_count != 1 ||
+                        call_checked_argument_count != 1 || !signature ||
+                        signature->kind != TypeKind::TYPE_FUNCTION ||
+                        signature->as.function.param_count != 1 || !signature->as.function.param_types ||
+                        signature->as.function.is_variadic ||
+                        *type != VJ_CPP_SCALAR_TASK ||
+                        value_type(signature->as.function.return_type) !=
+                            std::optional<std::uint32_t>(VJ_CPP_SCALAR_TASK) ||
+                        value_type(signature->as.function.param_types[0]) !=
+                            std::optional<std::uint32_t>(VJ_CPP_SCALAR_TASK) ||
+                        !same_checked_type(signature->as.function.return_type, current_input_type) ||
+                        !same_checked_type(signature->as.function.param_types[0], current_input_type) ||
+                        !same_checked_type(call_operand_type(0), signature->as.function.param_types[0]))
+                        return fail("direct CFG externalCompletion lacks its checked Task<T> identity contract");
+                    return lower_normalized_argument(0, depth + 1);
+                }
+                if (is_event_loop_next_tick_intrinsic || is_event_loop_next_tick_await_intrinsic ||
+                    is_event_loop_external_callback_intrinsic) {
+                    if (!call_structure || call_type_arg_count || call_receiver_parameter_count ||
+                        call_has_workflow_input || call_argument_count != 1 || call_checked_argument_count != 1 || !signature ||
+                        signature->kind != TypeKind::TYPE_FUNCTION ||
+                        signature->as.function.param_count != 1 || !signature->as.function.param_types ||
+                        signature->as.function.is_variadic || signature->as.function.type_param_count ||
+                        *type != (is_event_loop_next_tick_await_intrinsic
+                            ? VJ_CPP_SCALAR_TASK : VJ_CPP_SCALAR_BOOL) ||
+                        !same_checked_type(signature->as.function.return_type, current_input_type) ||
+                        value_type(signature->as.function.param_types[0]) !=
+                            std::optional<std::uint32_t>(VJ_CPP_SCALAR_FUNCTION) ||
+                        !same_checked_type(call_operand_type(0), signature->as.function.param_types[0]))
+                        return fail("direct CFG nextTick enqueue lacks its checked callback contract");
+                    const auto* callback_signature = signature->as.function.param_types[0];
+                    if (!callback_signature || callback_signature->kind != TypeKind::TYPE_FUNCTION ||
+                        callback_signature->as.function.param_count || callback_signature->as.function.param_types ||
+                        callback_signature->as.function.is_variadic || callback_signature->as.function.type_param_count ||
+                        value_type(callback_signature->as.function.return_type) !=
+                            std::optional<std::uint32_t>(VJ_CPP_SCALAR_VOID))
+                        return fail("direct CFG nextTick callback must be a zero-argument void function");
+                    const auto callback = lower_normalized_argument(0, depth + 1);
+                    if (!callback) return std::nullopt;
+                    instruction.opcode = is_event_loop_next_tick_await_intrinsic
+                        ? VJ_CPP_OPCODE_EVENT_LOOP_NEXT_TICK_AWAIT
+                        : (is_event_loop_external_callback_intrinsic
+                            ? VJ_CPP_OPCODE_EVENT_LOOP_EXTERNAL_CALLBACK
+                            : VJ_CPP_OPCODE_EVENT_LOOP_NEXT_TICK);
+                    instruction.result_type = is_event_loop_next_tick_await_intrinsic
+                        ? VJ_CPP_SCALAR_TASK : VJ_CPP_SCALAR_BOOL;
+                    instruction.left = *callback;
+                    instruction.right = 0;
+                    instruction.immediate = 0;
+                    instruction.first_call_argument = instruction.call_argument_count = 0;
+                    return emit(instruction);
+                }
+                if (is_task_close_intrinsic || is_task_ready_intrinsic) {
                     if (!call_structure || call_type_arg_count || call_receiver_parameter_count ||
                         call_has_workflow_input || call_argument_count != 1 ||
                         call_checked_argument_count != 1 || !signature ||
@@ -4275,10 +4489,13 @@ private:
                         value_type(signature->as.function.param_types[0]) !=
                             std::optional<std::uint32_t>(VJ_CPP_SCALAR_TASK) ||
                         !same_checked_type(call_operand_type(0), signature->as.function.param_types[0]))
-                        return fail("direct CFG Task close lacks its checked Task<T> contract");
+                        return fail(is_task_close_intrinsic
+                            ? "direct CFG Task close lacks its checked Task<T> contract"
+                            : "direct CFG Task readiness lacks its checked Task<T> contract");
                     const auto operand = lower_normalized_argument(0, depth + 1);
                     if (!operand) return std::nullopt;
-                    instruction.opcode = VJ_CPP_OPCODE_TASK_CLOSE;
+                    instruction.opcode = is_task_close_intrinsic
+                        ? VJ_CPP_OPCODE_TASK_CLOSE : VJ_CPP_OPCODE_TASK_IS_READY;
                     instruction.result_type = VJ_CPP_SCALAR_BOOL;
                     instruction.left = *operand;
                     return emit(instruction);
@@ -4289,10 +4506,22 @@ private:
                     call_receiver_parameter_count == 1 && bound_instance_reference;
                 if ((!target || target->kind != SYMBOL_FUNCTION) &&
                     !instantiated_receiver_call) {
+                    const auto parameter_count = signature && signature->kind == TypeKind::TYPE_FUNCTION
+                        ? signature->as.function.param_count : 0;
+                    const bool variadic = signature && signature->kind == TypeKind::TYPE_FUNCTION &&
+                        signature->as.function.is_variadic;
+                    const auto fixed_count = variadic && parameter_count ? parameter_count - 1 : parameter_count;
+                    const bool arity_matches = variadic
+                        ? parameter_count > 0 && call_checked_argument_count ==
+                            std::max(fixed_count,
+                                static_cast<size_t>(call_argument_count + call_receiver_parameter_count))
+                        : call_argument_count + call_receiver_parameter_count <= parameter_count &&
+                            call_checked_argument_count == parameter_count;
                     if (!callee_operand || !signature || signature->kind != TypeKind::TYPE_FUNCTION ||
                         call_type_arg_count || call_receiver_parameter_count || call_has_workflow_input ||
-                        signature->as.function.type_param_count || signature->as.function.is_variadic ||
-                        call_argument_count != signature->as.function.param_count ||
+                        call_checked_argument_count != call_argument_count + call_receiver_parameter_count ||
+                        signature->as.function.type_param_count || !arity_matches ||
+                        (variadic && !signature->as.function.param_types) ||
                         !same_checked_type(operand_type(node, 0, sealed_structure), signature) ||
                         !same_checked_type(signature->as.function.return_type, current_input_type) ||
                         (call_argument_count && (!call_structure || !signature->as.function.param_types)))
@@ -4313,14 +4542,29 @@ private:
                     }
                     if (!callee) return std::nullopt;
                     std::pmr::vector<uint32_t> arguments(resource_for(memory_));
-                    for (size_t index = 0; index < call_checked_argument_count; ++index) {
-                        const auto argument = normalized_argument(index);
-                        if (!argument || !same_checked_type(call_operand_type(index),
-                                signature->as.function.param_types[index]))
-                            return fail("direct CFG indirect argument type mismatch");
-                        const auto value = lower_normalized_argument(index, depth + 1);
-                        if (!value) return std::nullopt;
-                        arguments.push_back(*value);
+                    if (variadic) {
+                        for (size_t index = 0; index < fixed_count; ++index) {
+                            if (!normalized_argument(index) || !same_checked_type(call_operand_type(index),
+                                    signature->as.function.param_types[index]))
+                                return fail("direct CFG indirect fixed argument type mismatch");
+                            const auto value = lower_normalized_argument(index, depth + 1);
+                            if (!value) return std::nullopt;
+                            arguments.push_back(*value);
+                        }
+                        const auto rest = pack_variadic_tail(fixed_count,
+                            call_checked_argument_count, signature->as.function.param_types[parameter_count - 1]);
+                        if (!rest) return std::nullopt;
+                        arguments.push_back(*rest);
+                    } else {
+                        for (size_t index = 0; index < call_checked_argument_count; ++index) {
+                            const auto argument = normalized_argument(index);
+                            if (!argument || !same_checked_type(call_operand_type(index),
+                                    signature->as.function.param_types[index]))
+                                return fail("direct CFG indirect argument type mismatch");
+                            const auto value = lower_normalized_argument(index, depth + 1);
+                            if (!value) return std::nullopt;
+                            arguments.push_back(*value);
+                        }
                     }
                     if (arguments.size() > UINT32_MAX - tables_.call_arguments.size())
                         return fail("direct CFG indirect argument table exceeds ABI limits");
@@ -4383,13 +4627,28 @@ private:
                     return fail("direct CFG instance reference disagrees with its checked declaration");
                 if ((!target || target->kind != SYMBOL_FUNCTION) && !reference)
                     return fail("direct CFG call lacks an instantiated method target");
+                const bool variadic = signature && signature->kind == TypeKind::TYPE_FUNCTION &&
+                    signature->as.function.is_variadic;
+                const auto parameter_count = signature && signature->kind == TypeKind::TYPE_FUNCTION
+                    ? signature->as.function.param_count : 0;
+                const auto fixed_count = variadic && parameter_count ? parameter_count - 1 : parameter_count;
+                const bool arity_matches = variadic
+                    ? parameter_count > 0 && call_checked_argument_count ==
+                        std::max(fixed_count,
+                            static_cast<size_t>(call_argument_count + call_receiver_parameter_count))
+                    : call_argument_count + call_receiver_parameter_count <= parameter_count &&
+                        call_checked_argument_count == parameter_count;
                 if (!signature ||
                     signature->kind != TypeKind::TYPE_FUNCTION || !target_signature ||
                     target_signature->kind != TypeKind::TYPE_FUNCTION || (call_type_arg_count && !reference) ||
                     call_has_workflow_input ||
-                    signature->as.function.type_param_count || signature->as.function.is_variadic ||
-                    call_checked_argument_count != signature->as.function.param_count ||
-                    call_checked_argument_count != target_signature->as.function.param_count ||
+                    signature->as.function.type_param_count || !arity_matches ||
+                    signature->as.function.is_variadic != target_signature->as.function.is_variadic ||
+                    parameter_count != target_signature->as.function.param_count ||
+                    (variadic && (!signature->as.function.param_types ||
+                        !target_signature->as.function.param_types ||
+                        !same_checked_type(signature->as.function.param_types[parameter_count - 1],
+                            target_signature->as.function.param_types[parameter_count - 1]))) ||
                     !same_checked_type(signature->as.function.return_type, current_input_type) ||
                     !same_checked_type(target_signature->as.function.return_type, current_input_type) ||
                     (call_checked_argument_count && ((!call_structure && !call->checked_arguments) || !signature->as.function.param_types ||
@@ -4460,7 +4719,7 @@ private:
                     vj_compiler_host_contract(host_identity);
                 std::optional<uint32_t> selected;
                 if (host_identity != VJCompilerHostIdentity::None) {
-                    if (!host || host->arity != call_checked_argument_count ||
+                    if (variadic || !host || host->arity != call_checked_argument_count ||
                         !matches_host_type(signature->as.function.return_type, host->result) || host->parameters.size() != call_checked_argument_count)
                     {
                         return fail("direct CFG host call does not match the compiler contract");
@@ -4479,23 +4738,40 @@ private:
                     }
                 }
                 std::pmr::vector<uint32_t> arguments(resource_for(memory_));
-                for (size_t index = 0; index < call_checked_argument_count; ++index) {
-                    const auto argument = normalized_argument(index);
-                    const auto expected = value_type(signature->as.function.param_types[index]);
-                    if (!argument || !expected || !same_checked_type(call_operand_type(index), signature->as.function.param_types[index]) ||
-                        (host && !matches_host_type(call_operand_type(index), host->parameters.begin()[index])))
-                        return fail((std::string("direct CFG call argument lacks a matching checked type: target=") +
-                            (target && target->name ? target->name : "<instantiated method>") + " argument=" + std::to_string(index) +
-                            " representation=" + std::to_string(expected.has_value()) +
-                            " argumentMatch=" + std::to_string(argument && same_checked_type(call_operand_type(index), signature->as.function.param_types[index])) +
-                            " declarationMatch=" + std::to_string(same_checked_type(target_signature->as.function.param_types[index], signature->as.function.param_types[index])) +
-                            " argumentIdentity=" + std::to_string(argument && type_identities_ && type_identities_->contains(call_operand_type(index)) ? type_identities_->at(call_operand_type(index)) : 0) +
-                            " parameterIdentity=" + std::to_string(type_identities_ && type_identities_->contains(signature->as.function.param_types[index]) ? type_identities_->at(signature->as.function.param_types[index]) : 0) +
-                            " argumentLayout=" + std::to_string(argument && layouts_ && layouts_->contains(call_operand_type(index)) ? layouts_->at(call_operand_type(index)) : 0) +
-                            " parameterLayout=" + std::to_string(layouts_ && layouts_->contains(signature->as.function.param_types[index]) ? layouts_->at(signature->as.function.param_types[index]) : 0)).c_str());
-                    const auto value = lower_normalized_argument(index, depth + 1);
-                    if (!value) return std::nullopt;
-                    arguments.push_back(*value);
+                if (variadic) {
+                    for (size_t index = 0; index < fixed_count; ++index) {
+                        const auto argument = normalized_argument(index);
+                        const auto expected = value_type(signature->as.function.param_types[index]);
+                        if (!argument || !expected || !same_checked_type(call_operand_type(index), signature->as.function.param_types[index]) ||
+                            !same_checked_type(target_signature->as.function.param_types[index], signature->as.function.param_types[index]))
+                            return fail("direct CFG variadic fixed argument differs from its checked target");
+                        const auto value = lower_normalized_argument(index, depth + 1);
+                        if (!value) return std::nullopt;
+                        arguments.push_back(*value);
+                    }
+                    const auto rest = pack_variadic_tail(fixed_count, call_checked_argument_count,
+                        signature->as.function.param_types[parameter_count - 1]);
+                    if (!rest) return std::nullopt;
+                    arguments.push_back(*rest);
+                } else {
+                    for (size_t index = 0; index < call_checked_argument_count; ++index) {
+                        const auto argument = normalized_argument(index);
+                        const auto expected = value_type(signature->as.function.param_types[index]);
+                        if (!argument || !expected || !same_checked_type(call_operand_type(index), signature->as.function.param_types[index]) ||
+                            (host && !matches_host_type(call_operand_type(index), host->parameters.begin()[index])))
+                            return fail((std::string("direct CFG call argument lacks a matching checked type: target=") +
+                                (target && target->name ? target->name : "<instantiated method>") + " argument=" + std::to_string(index) +
+                                " representation=" + std::to_string(expected.has_value()) +
+                                " argumentMatch=" + std::to_string(argument && same_checked_type(call_operand_type(index), signature->as.function.param_types[index])) +
+                                " declarationMatch=" + std::to_string(same_checked_type(target_signature->as.function.param_types[index], signature->as.function.param_types[index])) +
+                                " argumentIdentity=" + std::to_string(argument && type_identities_ && type_identities_->contains(call_operand_type(index)) ? type_identities_->at(call_operand_type(index)) : 0) +
+                                " parameterIdentity=" + std::to_string(type_identities_ && type_identities_->contains(signature->as.function.param_types[index]) ? type_identities_->at(signature->as.function.param_types[index]) : 0) +
+                                " argumentLayout=" + std::to_string(argument && layouts_ && layouts_->contains(call_operand_type(index)) ? layouts_->at(call_operand_type(index)) : 0) +
+                                " parameterLayout=" + std::to_string(layouts_ && layouts_->contains(signature->as.function.param_types[index]) ? layouts_->at(signature->as.function.param_types[index]) : 0)).c_str());
+                        const auto value = lower_normalized_argument(index, depth + 1);
+                        if (!value) return std::nullopt;
+                        arguments.push_back(*value);
+                    }
                 }
                 if (arguments.size() > UINT32_MAX - tables_.call_arguments.size())
                     return fail("direct CFG call argument table exceeds ABI limits");
@@ -4649,6 +4925,9 @@ private:
                 if (typed_body_ && !unary_operand) return fail("direct CFG unary lacks its sealed operand topology");
                 if (unary_operation == ASTTokenKind::KW_AWAIT) {
                     const auto* task_type = unary_operand ? operand_type(node, 0, sealed_structure) : nullptr;
+                    const bool external_completion =
+                        unary_operand && expression_kind(unary_operand) == EXPR_CALL &&
+                        is_event_loop_external_completion(call_target_for(unary_operand));
                     if (!tables_.descriptor.asynchronous || !task_type || task_type->kind != TypeKind::TYPE_TASK ||
                         !same_checked_type(task_type->as.task.result_type, current_input_type) ||
                         !type_identities_ || !type_identities_->contains(current_input_type))
@@ -4664,7 +4943,8 @@ private:
                     const auto task = lower_operand(node, 0, depth + 1);
                     if (!task) return std::nullopt;
                     const auto resume = new_block(); if (!resume) return std::nullopt;
-                    blocks_[active_].terminator = {VJ_CPP_TERMINATOR_SUSPEND, *task, *resume, 0,
+                    blocks_[active_].terminator = {VJ_CPP_TERMINATOR_SUSPEND, *task, *resume,
+                        external_completion ? 1u : 0u,
                         *type, type_identities_->at(current_input_type)};
                     active_ = *resume;
                     instruction.opcode = VJ_CPP_OPCODE_RESUME_VALUE;
@@ -4743,6 +5023,10 @@ private:
                 if (binary_operation == ast_token_kind(TOKEN_QUESTION_QUESTION)) {
                     const auto optional = left_operand ? operand_type(node, 0, sealed_structure) : nullptr;
                     const auto resolved_optional = source_type(optional);
+                    if (resolved_optional && resolved_optional->type->kind == TypeKind::TYPE_NULL) {
+                        if (!lower_left(depth + 1)) return std::nullopt;
+                        return lower_right(depth + 1);
+                    }
                     const bool dynamic_boxed = resolved_optional && !resolved_optional->nullable &&
                         (resolved_optional->type->kind == TypeKind::TYPE_ANY ||
                          resolved_optional->type->kind == TypeKind::TYPE_OBJECT) &&
@@ -4777,10 +5061,19 @@ private:
                     instruction.opcode = VJ_CPP_OPCODE_PHI;
                     instruction.first_phi_input = static_cast<uint32_t>(tables_.phi_inputs.size()); instruction.phi_input_count = 2;
                     tables_.phi_inputs.push_back({some_exit, *unwrapped}); tables_.phi_inputs.push_back({none_exit, *fallback});
-                    return emit(instruction);
+                    return publish_checked_root(emit(instruction), current_input_type);
                 }
                 if (*type == VJ_CPP_SCALAR_BOOL &&
                     (binary_operation == ASTTokenKind::EQUAL || binary_operation == ast_token_kind(TOKEN_NOT_EQUAL))) {
+                    const auto left_type = source_type(operand_type(node, 0, sealed_structure));
+                    const auto right_type = source_type(operand_type(node, 1, sealed_structure));
+                    if (left_type && left_type->type->kind == TypeKind::TYPE_NULL &&
+                        right_type && right_type->type->kind == TypeKind::TYPE_NULL) {
+                        if (!lower_left(depth + 1) || !lower_right(depth + 1)) return std::nullopt;
+                        instruction.opcode = VJ_CPP_OPCODE_BOOL_CONSTANT;
+                        instruction.immediate = binary_operation == ASTTokenKind::EQUAL ? 1 : 0;
+                        return emit(instruction);
+                    }
                     const auto is_null = [this](ExpressionUse expression, std::size_t operand_index,
                                                 const CheckedExpressionStructure* structure) {
                         if (typed_body_ && structure) {
@@ -4845,6 +5138,93 @@ private:
                         }
                     }
                 }
+                const auto* overload_target = sealed_structure
+                    ? sealed_structure->operator_target
+                    : (binary ? binary->checked_operator_target : nullptr);
+                const auto* overload_signature = resolve_type(sealed_structure
+                    ? sealed_structure->operator_signature
+                    : (binary ? binary->checked_operator_signature : nullptr));
+                if (overload_target) {
+                    if (overload_target->kind != SYMBOL_FUNCTION || !overload_signature ||
+                        overload_signature->kind != TypeKind::TYPE_FUNCTION ||
+                        overload_signature->as.function.type_param_count ||
+                        overload_signature->as.function.is_variadic ||
+                        overload_signature->as.function.param_count != 2 ||
+                        !overload_signature->as.function.param_types ||
+                        !same_checked_type(overload_signature->as.function.return_type, current_input_type) ||
+                        !same_checked_type(operand_type(node, 0, sealed_structure),
+                            overload_signature->as.function.param_types[0]) ||
+                        !same_checked_type(operand_type(node, 1, sealed_structure),
+                            overload_signature->as.function.param_types[1]))
+                        return fail("direct CFG overloaded binary lacks a matching checked signature");
+
+                    std::optional<std::uint32_t> selected;
+                    const Type* selected_signature = nullptr;
+                    const auto target_signature = resolve_type(overload_target->type);
+                    if (target_signature && target_signature->kind == TypeKind::TYPE_FUNCTION &&
+                        !target_signature->as.function.type_param_count) {
+                        if (functions_) {
+                            const auto found = functions_->find(overload_target);
+                            if (found != functions_->end()) selected = found->second;
+                            else for (const auto& [candidate, identity] : *functions_)
+                                if (candidate && candidate->declaration == overload_target->declaration) {
+                                    selected = identity;
+                                    break;
+                                }
+                        }
+                        selected_signature = target_signature;
+                    } else if (function_instances_ && instance_signatures_) {
+                        const auto candidates = function_instances_->find(overload_target);
+                        if (candidates != function_instances_->end()) {
+                            for (const auto identity : candidates->second) {
+                                const auto candidate = instance_signatures_->find(identity);
+                                if (candidate == instance_signatures_->end() || !candidate->second ||
+                                    !same_checked_type(candidate->second, overload_signature)) continue;
+                                if (selected)
+                                    return fail("direct CFG overloaded binary instance is ambiguous");
+                                selected = identity;
+                                selected_signature = candidate->second;
+                            }
+                        }
+                    }
+                    if (!selected || !selected_signature || !type_identities_)
+                        return fail("direct CFG overloaded binary target is outside the checked program");
+                    const auto signature_identity = type_identities_->find(selected_signature);
+                    if (signature_identity == type_identities_->end())
+                        return fail("direct CFG overloaded binary target lacks a canonical signature");
+
+                    VjCppScalarCfgInstruction function_value{};
+                    function_value.opcode = VJ_CPP_OPCODE_FUNCTION_ID;
+                    function_value.result_type = VJ_CPP_SCALAR_FUNCTION;
+                    function_value.target_function = *selected;
+                    function_value.immediate = *selected;
+                    const auto callable = emit(function_value);
+                    if (!callable) return std::nullopt;
+                    if (*callable >= tables_.value_type_roots.size())
+                        tables_.value_type_roots.resize(*callable + 1);
+                    auto& callable_root = tables_.value_type_roots[*callable];
+                    if (callable_root && callable_root != signature_identity->second)
+                        return fail("direct CFG overloaded binary target has a conflicting signature root");
+                    callable_root = signature_identity->second;
+
+                    const auto left = lower_left(depth + 1);
+                    if (!left) return std::nullopt;
+                    const auto right = lower_right(depth + 1);
+                    if (!right) return std::nullopt;
+                    if (tables_.call_arguments.size() > UINT32_MAX - 2)
+                        return fail("direct CFG overloaded binary argument table exceeds ABI limits");
+                    instruction.opcode = VJ_CPP_OPCODE_CALL_DIRECT;
+                    instruction.left = *callable;
+                    instruction.target_function = *selected;
+                    instruction.first_call_argument = static_cast<std::uint32_t>(tables_.call_arguments.size());
+                    instruction.call_argument_count = 2;
+                    tables_.call_arguments.push_back({*left});
+                    tables_.call_arguments.push_back({*right});
+                    const auto result = emit(instruction);
+                    if (result && current_input_type) value_source_types_[*result] = current_input_type;
+                    return result;
+                }
+
                 const auto left_type = scalar(left_operand ? operand_type(node, 0, sealed_structure) : nullptr);
                 const auto right_type = scalar(right_operand ? operand_type(node, 1, sealed_structure) : nullptr);
                 if (!left_type || left_type != right_type)
@@ -6065,6 +6445,7 @@ private:
     const FunctionIdentities* functions_ = nullptr;
     const FunctionInstances* function_instances_ = nullptr;
     const InstanceSignatures* instance_signatures_ = nullptr;
+    const ExternalCompletionDeclarations* external_completion_declarations_ = nullptr;
     const GlobalIdentities* globals_ = nullptr;
     const GlobalIdentities* initialized_string_literals_ = nullptr;
     const HostTypes* host_types_ = nullptr;

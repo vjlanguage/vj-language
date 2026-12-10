@@ -13,6 +13,7 @@
 #include "vj/component_module_state.hpp"
 #include "vj/component_environment_store.hpp"
 #include "vj/component_task_store.hpp"
+#include "vj/component_dynamic_cast.hpp"
 #include "vj/component_inline_host.hpp"
 #include "vj/component_cost_profile.hpp"
 #include "vj/component_borrowed_value_workspace.hpp"
@@ -38,7 +39,7 @@ namespace vj::engine::cpp {
 class ComponentJobFrames final {
     friend class ComponentJobScheduler;
 public:
-    enum class Action { Yield, Effect, ManagedCall, IndirectCall, Await, Return, Continue, Raise, RunCleanup };
+    enum class Action { Yield, Effect, ManagedCall, IndirectCall, Await, Return, Continue, Raise, RunCleanup, NextTick, ExternalCallback };
     enum class KernelCompletion { Completed, NeedsCollection };
     enum class ReadyAwait { Pending, Completed, Failed };
     class AsyncPreparation;
@@ -58,6 +59,10 @@ public:
         Action action;std::uint32_t instruction;std::optional<std::uint32_t> result;
         std::uint64_t steps;std::uint32_t function=UINT32_MAX;
         std::optional<ManagedCallRequest> managed_call;
+        std::optional<VjValue> next_tick_callback;
+        std::uint32_t next_tick_signature=0;
+        bool next_tick_wait=false;
+        bool external_completion_await=false;
     };
     class Handle final {
         friend class ComponentJobFrames;
@@ -3263,7 +3268,8 @@ public:
         std::shared_ptr<ConstructionRoots> roots,std::size_t word_limit,std::size_t segment_words,std::string& error){
         return prepare_async_child_impl(caller,std::move(roots),word_limit,segment_words,error);
     }
-    bool bind_producer(const Handle& handle,ComponentTaskStore::Publication&& publication,std::shared_ptr<ConstructionRoots> roots,std::string& error){
+    bool bind_producer(const Handle& handle,ComponentTaskStore::Publication&& publication,std::shared_ptr<ConstructionRoots> roots,std::string& error,
+        bool allow_synchronous_completion=false,std::uint32_t synchronous_task_shape=UINT32_MAX){
         error.clear();if(!enter(error)||!valid(handle,error))return false;Busy guard(busy_);auto& record=frames_[handle.slot_];
         if(record.producer || !task_owner_ || frames_.size()!=1 || handle.slot_!=0 || record.phase!=Phase::Running || !record.execution ||
             record.execution->entered || record.execution->pending || !roots || !roots->belongs_to(*references_) || !publication.resolver ||
@@ -3272,8 +3278,11 @@ public:
             error="producer binding has no pinned target plan";return false;
         }
         const auto& target=*record.execution->plan->target;
-        if(!target.asynchronous() || !task_owner_->validate(target.result_shape_,publication.task,error)){
-            if(error.empty())error="producer Task differs from its asynchronous result contract";return false;
+        const auto expected_task_shape=target.asynchronous()?target.result_shape_:synchronous_task_shape;
+        if((!target.asynchronous() && !allow_synchronous_completion) ||
+            (target.asynchronous() && allow_synchronous_completion) || expected_task_shape==UINT32_MAX ||
+            !task_owner_->validate(expected_task_shape,publication.task,error)){
+            if(error.empty())error="producer Task differs from its admitted result contract";return false;
         }
         if(task_owner_->state(publication.task,error)!=ComponentTaskStore::State::Pending){if(error.empty())error="producer Task must be pending";return false;}
         record.producer.emplace(handle,std::move(publication),std::move(roots),target.completion_shape_);return true;
@@ -3420,6 +3429,9 @@ private:
         const auto& graph = shapes_->graph();
         const auto& node = graph.nodes()[expected];
         if (graph.structurally_equivalent(expected, dynamic) || node.kind == IR_TYPE_ANY) return true;
+        if (node.kind == IR_TYPE_ARRAY && !node.array_fixed_length && node.children.size() == 1 &&
+            graph.nodes()[node.children.front()].kind == IR_TYPE_ANY &&
+            graph.nodes()[dynamic].kind == IR_TYPE_ARRAY) return true;
         if (node.kind == IR_TYPE_NULLABLE && graph.nodes()[dynamic].kind == IR_TYPE_NULL) return true;
         if (node.kind != IR_TYPE_UNION && node.kind != IR_TYPE_NULLABLE) return false;
         return std::any_of(node.children.begin(), node.children.end(),
@@ -3459,6 +3471,15 @@ private:
                     auto box = heap->make_any(*graph.identity(expected), *graph.identity(dynamic), words, error);
                     if (!box) return false;
                     output.front() = box->payload;
+                    return true;
+                }
+                if (node.kind == IR_TYPE_ARRAY && !node.array_fixed_length && node.children.size() == 1 &&
+                    graph.nodes()[node.children.front()].kind == IR_TYPE_ANY &&
+                    graph.nodes()[dynamic].kind == IR_TYPE_ARRAY && heap) {
+                    std::vector<std::uint64_t> array;
+                    if (!cast_dynamic_value(*heap, dynamic, words, expected, array, error) ||
+                        array.size() != output.size()) return false;
+                    std::copy(array.begin(), array.end(), output.begin());
                     return true;
                 }
                 if (node.kind == IR_TYPE_NULLABLE && graph.nodes()[dynamic].kind == IR_TYPE_NULL) return true;
@@ -4674,6 +4695,16 @@ public:
         return ComponentNativeHelperStatus::Success;
     }
 
+    bool has_direct_async_result(const Execution& cursor,std::uint32_t instruction,
+        const std::shared_ptr<const ComponentCallTarget>& target) const {
+        if(!cursor.plan || !target)return false;
+        const auto& results=cursor.plan->direct_results;
+        const auto found=std::lower_bound(results.begin(),results.end(),instruction,
+            [](const auto& result,auto call){return result.call<call;});
+        return found!=results.end() && found->call==instruction &&
+            shapes_->graph().identity(target->completion_shape_)==std::optional(found->completion_type);
+    }
+
     ComponentNativeHelperStatus run_native_indirect_call(const Handle& caller,std::uint32_t instruction,
         ComponentValueAccess& caller_access,std::string& error) {
         error.clear();
@@ -4862,6 +4893,10 @@ public:
             const auto target_plan=program_owner_->function_plan(target,error);
             if (!target_plan || !target_plan->target) return reject(2);
             if(!roots_owner_ || !task_owner_)return reject(3);
+            // Share the caller's activation only when this call is the exact
+            // value consumed by its next Await. Other async calls must return
+            // their pending Task while the caller continues in its own slot.
+            if(!has_direct_async_result(cursor,instruction,target_plan->target))return reject(10);
             cursor.pending=Boundary{Action::Effect,instruction,
                 call.result_type==VJ_CPP_SCALAR_VOID?std::optional<std::uint32_t>{}:std::optional<std::uint32_t>(call.result),0,cursor.function};
             const bool was_busy=busy_;busy_=false;
@@ -5420,7 +5455,13 @@ public:
                 return false;
             };
             const auto stop=[&](Action action,std::optional<std::uint32_t> result={},std::optional<ManagedCallRequest> managed_call={}){
-                output=Boundary{action,cursor.instruction,result,budget-quantum,cursor.function,std::move(managed_call)};
+                Boundary boundary{action,cursor.instruction,result,budget-quantum,cursor.function,std::move(managed_call)};
+                if(action==Action::Await && cursor.block<function.block_indices.size()){
+                    const auto block_index=function.block_indices[cursor.block];
+                    boundary.external_completion_await=block_index<body.blocks.size() &&
+                        body.blocks[block_index].terminator.second_block==1;
+                }
+                output=std::move(boundary);
                 cursor.pending=output;
             };
             const auto fail=[&]{
@@ -6081,6 +6122,43 @@ public:
                     if(op.opcode==VJ_CPP_OPCODE_CALL_HOST)
                         cost_profile_->record_checked_host(op.host_module_index,op.host_function_ordinal);
                 }
+                if(op.opcode==VJ_CPP_OPCODE_EVENT_LOOP_NEXT_TICK ||
+                   op.opcode==VJ_CPP_OPCODE_EVENT_LOOP_NEXT_TICK_AWAIT ||
+                   op.opcode==VJ_CPP_OPCODE_EVENT_LOOP_EXTERNAL_CALLBACK){
+                    const bool await_callback=op.opcode==VJ_CPP_OPCODE_EVENT_LOOP_NEXT_TICK_AWAIT;
+                    const bool external_callback=op.opcode==VJ_CPP_OPCODE_EVENT_LOOP_EXTERNAL_CALLBACK;
+                    const auto* callback_range=access.range(op.left,error);
+                    std::uint64_t callback_payload=0;
+                    if(op.result==UINT32_MAX ||
+                       op.result_type!=(await_callback?VJ_CPP_SCALAR_TASK:VJ_CPP_SCALAR_BOOL) || op.right ||
+                       op.immediate ||
+                       op.call_argument_count || op.first_call_argument || !callback_range ||
+                       callback_range->shape>=function.frame->owner()->graph().nodes().size() ||
+                       function.frame->owner()->graph().nodes()[callback_range->shape].kind!=IR_TYPE_FUNCTION ||
+                       function.frame->owner()->layouts()[callback_range->shape].words!=1 ||
+                       !read(op.left,callback_payload)){
+                        if(error.empty())error="event-loop callback enqueue has an invalid checked callback instruction";
+                        fail();return;
+                    }
+                    const auto signature=function.frame->owner()->graph().identity(callback_range->shape);
+                    if(!signature){error="event-loop callback has no canonical checked signature";fail();return;}
+                    if(!await_callback){
+                        const std::uint64_t enqueued=1;
+                        if(!access.publish(op.result,std::span<const std::uint64_t>(&enqueued,1),error)){
+                            fail();return;
+                        }
+                    }
+                    const auto instruction=cursor.instruction;
+                    Boundary boundary{external_callback?Action::ExternalCallback:Action::NextTick,
+                        instruction,op.result,budget-quantum,cursor.function};
+                    boundary.next_tick_callback=access.reference(IR_TYPE_FUNCTION,callback_payload);
+                    boundary.next_tick_signature=*signature;
+                    boundary.next_tick_wait=await_callback;
+                    if(await_callback)cursor.pending=boundary;
+                    else ++cursor.instruction;
+                    output=std::move(boundary);
+                    return;
+                }
                 if(operations_owner_ && operation.nonallocating()){
                     if(!operations_owner_->execute_admitted(operation,access,error,cursor.plan)){fail();return;}
                     ++cursor.instruction;continue;
@@ -6195,6 +6273,13 @@ public:
                     const auto closed=task_owner_->close({VJ_VALUE_TASK_HANDLE,task_owner_->arena_id(),left},error);
                     if (!closed) { fail(); return; }
                     value=*closed; break;
+                }
+                case VJ_CPP_OPCODE_TASK_IS_READY: {
+                    if (!task_owner_) { error="Task readiness requires its bound Task owner"; fail(); return; }
+                    if (!read(op.left,left)) { fail(); return; }
+                    const auto ready=task_owner_->is_ready({VJ_VALUE_TASK_HANDLE,task_owner_->arena_id(),left},error);
+                    if (!ready) { fail(); return; }
+                    value=*ready; break;
                 }
                 case VJ_CPP_OPCODE_NEGATE_FLOAT:
                     if(!read(op.left,left)){fail();return;}value=std::bit_cast<std::uint64_t>(-std::bit_cast<double>(left));break;
@@ -6379,6 +6464,48 @@ public:
         ++cursor.instruction;cursor.pending.reset();cursor.allocation_retry=false;return true;
     }
 
+    template<class Inspect>
+    bool inspect_effect(const Handle& handle,Inspect&& inspect,std::string& error){
+        error.clear();if(!enter(error)||!valid(handle,error))return false;Busy guard(busy_);
+        auto& record=frames_[handle.slot_];
+        if(handle.slot_+1!=frames_.size() || record.phase!=Phase::Running || !record.execution ||
+            record.execution->returned || !record.execution->pending ||
+            record.execution->pending->action!=Action::Effect ||
+            record.execution->pending->instruction!=record.execution->instruction){
+            error="effect inspection requires its exact deepest pending job boundary";return false;
+        }
+        auto& cursor=*record.execution;
+        if(!cursor.plan){error="effect inspection has no pinned function plan";return false;}
+        const auto body_owner=cursor.body_owner ? cursor.body_owner : cursor.program->executable_body(cursor.function);
+        if(!body_owner){error="effect inspection has no executable body";return false;}
+        const auto& body=*body_owner;
+        if(cursor.instruction>=body.instructions.size() || cursor.instruction>=cursor.plan->operations.size()){
+            error="effect inspection cursor is outside its admitted instruction tables";return false;
+        }
+        try{
+            bool inspected=false;
+            handle.storage_->with_words_admitted(handle.memory_,[&](auto words){
+                const auto& dimensions=cursor.plan->frame->storage();
+                auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*dimensions.component_words);
+                ComponentValueAccess access(cursor.plan->frame,references_,
+                    words.first(dimensions.component_words),
+                    words.subspan(dimensions.component_words,dimensions.component_words),
+                    {flags,dimensions.values},{flags+dimensions.values,dimensions.values},
+                    words.subspan(2*dimensions.component_words+dimensions.flag_words,
+                        dimensions.traversal_words),{},
+                    words.subspan(dimensions.binding_offset,dimensions.binding_words));
+                access.borrowed_values_=record.borrowed_values;
+                inspected=std::forward<Inspect>(inspect)(body.instructions[cursor.instruction],
+                    body,access,error);
+            });
+            if(!inspected){
+                record.phase=Phase::Failed;
+                if(error.empty())error="external effect inspection was rejected";
+            }
+            return inspected;
+        }catch(...){record.phase=Phase::Failed;throw;}
+    }
+
     template<class Complete>
     bool complete_effect(const Handle& handle,Complete&& complete,std::string& error){
         error.clear();if(!enter(error)||!valid(handle,error))return false;Busy guard(busy_);
@@ -6413,6 +6540,72 @@ public:
                     words.subspan(dimensions.binding_offset,dimensions.binding_words));
                 access.borrowed_values_ = record.borrowed_values;
                 completed=std::forward<Complete>(complete)(body.instructions[cursor.instruction],body,access,error);
+            });
+        }catch(...){record.phase=Phase::Failed;throw;}
+        if(!completed){record.phase=Phase::Failed;return false;}
+        ++cursor.instruction;cursor.pending.reset();cursor.allocation_retry=false;return true;
+    }
+    bool complete_effect_with_failure(const Handle& handle,ComponentTaskStore::Failure failure,
+        std::string& error){
+        error.clear();if(!enter(error)||!valid(handle,error))return false;Busy guard(busy_);
+        auto& record=frames_[handle.slot_];
+        if(handle.slot_+1!=frames_.size() || record.phase!=Phase::Running || !record.execution ||
+            record.execution->returned || !record.execution->pending ||
+            record.execution->pending->action!=Action::Effect ||
+            record.execution->pending->instruction!=record.execution->instruction){
+            error="effect failure requires its exact deepest pending job boundary";return false;
+        }
+        if(!failure.value || !failure.value->belongs_to(*shapes_,*references_,failure.value->type_word())){
+            error="effect failure value has a foreign owner or checked shape";record.phase=Phase::Failed;return false;
+        }
+        raise_failure(*record.execution,std::move(failure));
+        return true;
+    }
+    bool complete_next_tick(const Handle& handle,VjValue callback_task,std::string& error){
+        error.clear();if(!enter(error)||!valid(handle,error))return false;Busy guard(busy_);
+        auto& record=frames_[handle.slot_];
+        if(handle.slot_+1!=frames_.size() || record.phase!=Phase::Running || !record.execution ||
+            record.execution->returned || !record.execution->pending ||
+            record.execution->pending->action!=Action::NextTick ||
+            !record.execution->pending->next_tick_wait ||
+            record.execution->pending->instruction!=record.execution->instruction){
+            error="nextTick Task completion requires its exact deepest pending boundary";return false;
+        }
+        auto& cursor=*record.execution;
+        if(!cursor.plan || !task_owner_){error="nextTick Task completion has no pinned plan or Task owner";record.phase=Phase::Failed;return false;}
+        const auto body_owner=cursor.body_owner ? cursor.body_owner : cursor.program->executable_body(cursor.function);
+        if(!body_owner || cursor.instruction>=body_owner->instructions.size() ||
+            cursor.instruction>=cursor.plan->operations.size()){
+            error="nextTick Task completion has no exact checked instruction";record.phase=Phase::Failed;return false;
+        }
+        const auto& op=body_owner->instructions[cursor.instruction];
+        if(op.opcode!=VJ_CPP_OPCODE_EVENT_LOOP_NEXT_TICK_AWAIT || op.result==UINT32_MAX ||
+            op.result_type!=VJ_CPP_SCALAR_TASK || !cursor.pending->result ||
+            *cursor.pending->result!=op.result){
+            error="nextTick Task completion differs from its checked result register";record.phase=Phase::Failed;return false;
+        }
+        bool completed=false;
+        try{
+            handle.storage_->with_words_admitted(handle.memory_,[&](auto words){
+                const auto& dimensions=cursor.plan->frame->storage();
+                auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*dimensions.component_words);
+                ComponentValueAccess access(cursor.plan->frame,references_,
+                    words.first(dimensions.component_words),
+                    words.subspan(dimensions.component_words,dimensions.component_words),
+                    {flags,dimensions.values},{flags+dimensions.values,dimensions.values},
+                    words.subspan(2*dimensions.component_words+dimensions.flag_words,
+                        dimensions.traversal_words),{},
+                    words.subspan(dimensions.binding_offset,dimensions.binding_words));
+                access.borrowed_values_=record.borrowed_values;
+                const auto* destination=access.range(op.result,error);
+                if(!destination || destination->shape>=shapes_->graph().nodes().size() ||
+                    shapes_->graph().nodes()[destination->shape].kind!=IR_TYPE_TASK ||
+                    !task_owner_->validate(destination->shape,callback_task,error)){
+                    if(error.empty())error="nextTick callback Task differs from Task<void> result";
+                    return;
+                }
+                if(!access.publish(op.result,std::span<const std::uint64_t>(&callback_task.payload,1),error))return;
+                completed=true;
             });
         }catch(...){record.phase=Phase::Failed;throw;}
         if(!completed){record.phase=Phase::Failed;return false;}

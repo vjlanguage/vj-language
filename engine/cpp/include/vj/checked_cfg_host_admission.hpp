@@ -48,7 +48,8 @@ namespace vj::engine::cpp {
     std::pmr::vector<std::optional<HostTarget>> host_targets(scratch);
     bool host_targets_indexed = false;
     const auto primitive = [](std::uint32_t module, std::uint32_t operation) {
-        return (module == optional_runtime_module && operation >= 1 && operation <= 4) ||
+        return (module == optional_runtime_module && operation >= 1 &&
+                operation <= static_cast<std::uint32_t>(OptionalOperation::Undefined)) ||
             (module == variant_runtime_module && operation >= 1 && operation <= 5) ||
             (module == any_runtime_module && operation >= 1 && operation <= 3) ||
             (module == interface_runtime_module && operation >= 1 && operation <= 2) ||
@@ -175,12 +176,19 @@ namespace vj::engine::cpp {
         if (module == optional_runtime_module) {
             const auto identity = op.host_result_type_index;
             const auto operation = static_cast<OptionalOperation>(operation_id);
+            if (operation == OptionalOperation::Undefined) {
+                if (identity == 0 && args.empty() && op.result_type == ScalarType::NullableHandle) continue;
+                if (identity == 6 && args.empty() && op.result_type == ScalarType::Handle) continue;
+                return reject("checked undefined literal signature is invalid");
+            }
             if (identity == 6) {
                 const bool handle_input = args.size() == 1 && matches(0, ScalarType::Handle);
                 const bool optional_handle_input = args.size() == 1 &&
                     (matches(0, ScalarType::Handle) || matches(0, ScalarType::NullableHandle));
                 if (operation == OptionalOperation::None && args.empty() &&
                     op.result_type == ScalarType::NullableHandle) continue;
+                if (operation == OptionalOperation::None && args.empty() &&
+                    op.result_type == ScalarType::Handle) continue;
                 if (operation == OptionalOperation::Wrap && handle_input &&
                     (op.result_type == ScalarType::Handle || op.result_type == ScalarType::NullableHandle)) continue;
                 if (operation == OptionalOperation::HasValue && optional_handle_input &&

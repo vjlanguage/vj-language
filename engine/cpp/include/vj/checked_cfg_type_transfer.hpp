@@ -295,7 +295,9 @@ struct CheckedTypeTransferResult {
     const auto word = [&](uint32_t node) { return *tables.checked_types_.identity(node); };
     const auto call = [&](std::size_t f, const Instruction& op, uint32_t signature) {
         const auto& type = nodes[signature - 1];
-        if (type.kind != IR_TYPE_FUNCTION || type.variadic || type.children.size() != op.call_arguments.size() + 1) {
+        if (type.kind != IR_TYPE_FUNCTION || type.children.size() != op.call_arguments.size() + 1 ||
+            (type.variadic && (type.children.size() < 2 || type.children.back() >= nodes.size() ||
+                nodes[type.children.back()].kind != IR_TYPE_ANY))) {
             error = "checked call differs from its exact function signature"; return false;
         }
         if (checked_type_storage(tables.checked_types_, type.children[0]) != static_cast<uint32_t>(op.result_type)) {
@@ -380,7 +382,8 @@ struct CheckedTypeTransferResult {
     }
     const auto aggregate_state = [&](std::size_t f, const Instruction& op) {
         const bool construct = op.opcode == Opcode::CallHost
-            ? (op.host_module_index == optional_runtime_module ? op.host_function_ordinal <= 2 :
+            ? (op.host_module_index == optional_runtime_module ? op.host_function_ordinal <= 2 ||
+                op.host_function_ordinal == static_cast<uint32_t>(OptionalOperation::Undefined) :
                 op.host_function_ordinal == static_cast<uint32_t>(VariantOperation::Construct)) : op.immediate == 1;
         return value(f, construct ? op.result : op.call_arguments[0]);
     };
@@ -388,7 +391,8 @@ struct CheckedTypeTransferResult {
         const auto at = aggregate_state(f, op);
         auto identity = identities[root(at)];
         const auto operation = static_cast<OptionalOperation>(op.host_function_ordinal);
-        if (operation == OptionalOperation::None && op.host_result_type_index == 0) {
+        if ((operation == OptionalOperation::None || operation == OptionalOperation::Undefined) &&
+            op.host_result_type_index == 0) {
             if (identity && nodes[identity - 1].kind != IR_TYPE_NULL &&
                 nodes[identity - 1].kind != IR_TYPE_ANY && !optional_child(identity - 1)) {
                 error = "checked canonical absence has a nonnullable type"; return false;
@@ -491,6 +495,13 @@ struct CheckedTypeTransferResult {
         const auto identity = word(node);
         if (!candidate) candidate = identity;
         else if (candidate != identity) candidate = ambiguous;
+    }
+    uint32_t task_void_identity = 0;
+    for (uint32_t node = 0; node < nodes.size(); ++node) if (nodes[node].kind == IR_TYPE_VOID) {
+        const auto task = task_roots.find(word(node));
+        if (task != task_roots.end() && task->second != ambiguous)
+            task_void_identity = task->second;
+        break;
     }
     struct AwaitConstraint { std::size_t state; uint32_t completion; };
     std::pmr::vector<AwaitConstraint> awaits{scratch};
@@ -634,8 +645,18 @@ struct CheckedTypeTransferResult {
                     primitive(value(f, op.result), PrimitiveKind::Boolean);
                     break;
                 case Opcode::TaskClose:
+                case Opcode::TaskIsReady:
                     task_reads.push_back(value(f, op.left));
                     primitive(value(f, op.result), PrimitiveKind::Boolean);
+                    break;
+                case Opcode::EventLoopNextTick:
+                case Opcode::EventLoopExternalCallback:
+                    primitive(value(f, op.result), PrimitiveKind::Boolean);
+                    break;
+                case Opcode::EventLoopNextTickAwait:
+                    if (!task_void_identity)
+                        return reject("checked nextTick Task<void> has no unique canonical shape");
+                    if (!bind(value(f, op.result), task_void_identity)) return std::nullopt;
                     break;
                 case Opcode::NotBool:
                     if (!unify(value(f, op.result), value(f, op.left))) return std::nullopt;

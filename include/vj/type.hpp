@@ -24,6 +24,7 @@
 struct ASTInterfaceDecl;
 struct ASTEnumDecl;
 struct ASTDecl;
+struct ASTExpr;
 
 // ============================================================================
 // Type Categories
@@ -144,7 +145,25 @@ struct TypeField {
     Type* type;             // Field type
     bool is_optional;       // Optional field?
     bool is_readonly;       // Readonly field?
+    enum class DefaultKind : uint8_t {
+        None,
+        Null,
+        Boolean,
+        Integer,
+        Float,
+        String,
+        Unsupported,
+    } default_kind;
+    int64_t default_integer;
+    double default_float;
+    const char* default_string;
+    size_t default_string_length;
+    bool default_boolean;
 };
+
+namespace vj::semantic {
+void type_field_set_default(TypeField& field, const ASTExpr* expression);
+}
 
 /**
  * @brief Array type data

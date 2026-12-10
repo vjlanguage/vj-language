@@ -3,6 +3,7 @@
 #include "vj/entity_decoding.hpp"
 #include "vj/entity_sha1.hpp"
 #include "vj/text_decoding.hpp"
+#include "iconv_lite_0_7_3_sbcs_reference.hpp"
 
 #include <algorithm>
 #include <arpa/inet.h>
@@ -191,9 +192,111 @@ TEST_CASE("HTTP entity primitives decode known representations within the output
                            "utf-16le") == "😀");
     CHECK(decodeEntityText("\xe9", "iso-8859-1") == "é");
     CHECK(decodeEntityText("\x80", "windows-1252") == "€");
+    CHECK(decodeEntityText(std::string_view("\0\x80\xff", 3), "base64") == "AID/");
+    CHECK(decodeEntityText(std::string_view("\0\x80\xff", 3), "hex") == "0080ff");
+    CHECK(decodeEntityText("\xed\xa0\xbd\xed\xb8\x80", "cesu8") == "\xf0\x9f\x98\x80");
+    CHECK(decodeEntityText("\xed\xa0\x80", "cesu8") == "\xed\xa0\x80");
+    CHECK(decodeEntityText("\xed\xb0\x80", "cesu8") == "\xed\xb0\x80");
+    CHECK(decodeEntityText("\xe2\x82", "cesu8") == "0\xef\xbf\xbd");
+    CHECK(decodeEntityText("+AOk-", "utf7") == "\xc3\xa9");
+    CHECK(decodeEntityText("+2AA-", "utf7") == "\xed\xa0\x80");
+    CHECK(decodeEntityText("+AA-", "utf7") == std::optional<std::string>(""));
+    CHECK(decodeEntityText("&AOk-", "utf7imap") == "\xc3\xa9");
+    CHECK(decodeEntityText("&2AA-", "utf7imap") == "\xed\xa0\x80");
+    CHECK(decodeEntityText("&AA-", "utf7imap") == std::optional<std::string>(""));
+    CHECK(decodeEntityText(std::string_view("\0\xd8", 2), "utf16le") == "\xed\xa0\x80");
+    CHECK(decodeEntityText("\x82", "cp720") == "\xc3\xa9");
+    CHECK(decodeEntityText("\x8e", "10000") == "\xc3\xa9");
+    CHECK(decodeEntityText("\x80", "10007") == "\xd0\x90");
+    CHECK(decodeEntityText("\xa1", "10006") == "\xce\x93");
+    CHECK(decodeEntityText("\x81", "10029") == "\xc4\x80");
+    CHECK(decodeEntityText("\xa1", "macthai") == "\xe0\xb8\x81");
+    CHECK(decodeEntityText("\x86", "cp808") == "\xd0\x96");
+    CHECK(decodeEntityText("\x80", "mik") == "\xd0\x90");
+    CHECK(decodeEntityText("\x86", "cp869") == "\xce\x86");
+    CHECK(decodeEntityText("\x86", "csibm869") == "\xce\x86");
+    CHECK(decodeEntityText("\xa1", "tis620") == "\xe0\xb8\x81");
+    CHECK(decodeEntityText("\x80", "tcvn5712") == "\xc3\x80");
+    CHECK(decodeEntityText("\x80", "msansi") == "\xe2\x82\xac");
+    CHECK(decodeEntityText("\x80", "1252") == "\xe2\x82\xac");
+#if !defined(_WIN32)
+    CHECK(decodeEntityText("\xd0", "TURKISH8") == "\xc4\x9e");
+    CHECK(decodeEntityText(std::string_view("\xff\xfe\0\0\xe9\0\0\0", 8), "UCS4") == "\xc3\xa9");
+    CHECK(decodeEntityText(std::string_view("\0\0\xfe\xff\0\0\0\xe9", 8), "UCS4") == "\xc3\xa9");
+    CHECK(decodeEntityText(std::string_view("\0\0\0\xe9", 4), "UCS4") == "\xc3\xa9");
+    CHECK(decodeEntityText(std::string_view("\xe9\0\0\0", 4), "UCS4") == "\xc3\xa9");
+    CHECK(decodeEntityText(std::string_view("\xff\xfe\0\0\0\0\x11\0", 8), "UCS4") == "\xef\xbf\xbd");
+    for (std::size_t trailing_bytes = 1; trailing_bytes <= 3; ++trailing_bytes) {
+        std::string input("\xff\xfe\0\0", 4);
+        input.append("\xe9\0\0", trailing_bytes);
+        CHECK(decodeEntityText(input, "UCS4") == "\xef\xbf\xbd");
+    }
+    CHECK(decodeEntityText("\xa1", "iso88592") == "\xc4\x84");
+    CHECK(decodeEntityText("\xc0", "windows1251") == "\xd0\x90");
+    CHECK(decodeEntityText("\x93\xfa", "shiftjis") == "\xe6\x97\xa5");
+    CHECK(decodeEntityText("\x93\xfa", "windows932") == "\xe6\x97\xa5");
+    CHECK(decodeEntityText("\x88\x6d", "big5") == "\xc3\xa9");
+#endif
     CHECK(!decodeEntityText("x", "unknown"));
 
     std::string error;
     CHECK(sha1Base64("", error) == "2jmj7l5rSw0yVb/vlWAYkK/YBwk");
     CHECK(sha1Base64("hello", error) == "qvTGHdzF6KLavt4PO0gs2a6pQ00");
+}
+
+TEST_CASE("single-byte text decoding matches every iconv-lite 0.7.3 SBCS byte and alias") {
+    std::string input(256, '\0');
+    std::vector<char16_t> expectedUnits(256);
+    for (std::size_t byte = 0; byte < 256; ++byte) {
+        input[byte] = static_cast<char>(byte);
+        if (byte < 128) expectedUnits[byte] = static_cast<char16_t>(byte);
+    }
+    for (const auto& codec : test_reference::iconv_lite_0_7_3::sbcsCodecs) {
+        std::copy(codec.highBytes.begin(), codec.highBytes.end(), expectedUnits.begin() + 128);
+        const auto expected = encode_utf16_wtf8(expectedUnits);
+        CAPTURE(codec.name);
+        for (const auto alias : codec.aliases) {
+            CAPTURE(alias);
+            CHECK(decodeEntityText(input, alias) == expected);
+        }
+    }
+}
+
+TEST_CASE("single-byte text decoding covers the complete iconv-lite 0.7.3 table") {
+    std::string input(256, '\0');
+    for (std::size_t byte = 0; byte < input.size(); ++byte) {
+        input[byte] = static_cast<char>(byte);
+    }
+    for (const auto& alias : iconv_lite_0_7_3::aliases) {
+        CAPTURE(alias.name);
+        const auto& codec = iconv_lite_0_7_3::codecs[alias.codecIndex];
+        const std::vector<char16_t> expectedUnits(codec.chars.begin(), codec.chars.end());
+        CHECK(decodeEntityText(input, alias.name) == encode_utf16_wtf8(expectedUnits));
+    }
+    CHECK(decodeEntityText(std::string_view("\x8f\xab\xb1", 3), "EUCJP") == "é");
+    CHECK(decodeEntityText("\x80", "ISO-8859-1:1987") == decodeEntityText("\x80", "iso88591"));
+    CHECK(decodeEntityText("\xac\xa8", "cseuckr") == "Ж");
+    CHECK(decodeEntityText("\xa8\xa6", "csgb2312") == "é");
+    CHECK(decodeEntityText("\x84\x47", "csshiftjis") == "Ж");
+    CHECK(decodeEntityText("\xa8\xa6", "euccn") == "é");
+    CHECK(decodeEntityText("\x84\x47", "ms932") == "Ж");
+    CHECK(decodeEntityText("\xa8\xa6", "ms936") == "é");
+    CHECK(decodeEntityText("\x84\x47", "mskanji") == "Ж");
+    CHECK(decodeEntityText("\x84\x47", "windows31j") == "Ж");
+}
+
+TEST_CASE("EUC-JP 0212 decoder consumes all generated mappings") {
+    for (std::size_t lead = 0; lead < 94; ++lead) {
+        for (std::size_t trail = 0; trail < 94; ++trail) {
+            const auto index = lead * 94 + trail;
+            const auto& mapping = iconv_lite_0_7_3::eucJp0212Mappings[index];
+            const std::string expected(iconv_lite_0_7_3::eucJp0212Utf8 + mapping.offset, mapping.length);
+            const char input[] = {static_cast<char>(0x8f), static_cast<char>(0xa1 + lead),
+                                  static_cast<char>(0xa1 + trail)};
+            CAPTURE(lead);
+            CAPTURE(trail);
+            CHECK(decodeEntityText(std::string_view(input, sizeof(input)), "eucjp") == expected);
+        }
+    }
+    CHECK(decodeEntityText(std::string_view("\xa4\xa2\x8f\xab\xb1\xa4\xa4", 7), "EUCJP") == "あéい");
 }

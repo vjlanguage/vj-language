@@ -1748,6 +1748,10 @@ private:
                     instruction.opcode == VJ_CPP_OPCODE_NEGATE_INT || instruction.opcode == VJ_CPP_OPCODE_NEGATE_FLOAT ||
                     instruction.opcode == VJ_CPP_OPCODE_NOT_BOOL || instruction.opcode == VJ_CPP_OPCODE_INT_TO_FLOAT ||
                     instruction.opcode == VJ_CPP_OPCODE_TASK_CLOSE ||
+                    instruction.opcode == VJ_CPP_OPCODE_TASK_IS_READY ||
+                    instruction.opcode == VJ_CPP_OPCODE_EVENT_LOOP_NEXT_TICK ||
+                    instruction.opcode == VJ_CPP_OPCODE_EVENT_LOOP_NEXT_TICK_AWAIT ||
+                    instruction.opcode == VJ_CPP_OPCODE_EVENT_LOOP_EXTERNAL_CALLBACK ||
                     instruction.opcode == VJ_CPP_OPCODE_CALL_DIRECT ||
                     instruction.opcode == VJ_CPP_OPCODE_CALL_INDIRECT;
                 const bool uses_right = instruction.opcode == VJ_CPP_OPCODE_ADD_INT ||
@@ -2088,7 +2092,7 @@ private:
                         image->operations[index][instruction], allocation_memory};
                     auto& encoded = normalized_operation;
                     if (encoded.function != index || encoded.instruction != instruction ||
-                        encoded.kind > static_cast<std::uint8_t>(ComponentOperationPlan::Kind::ObjectIndexWrite)) {
+                        encoded.kind > static_cast<std::uint8_t>(ComponentOperationPlan::Kind::OptionalUndefined)) {
                         error = "execution image operation identity or kind is invalid";
                         return false;
                     }
@@ -2119,8 +2123,8 @@ private:
                     }
                     if (kind == ComponentOperationPlan::Kind::AnyBox ||
                         kind == ComponentOperationPlan::Kind::AnyDisplay || kind == ComponentOperationPlan::Kind::AnyUnbox) {
-                        const auto expected = kind == ComponentOperationPlan::Kind::AnyBox
-                            ? AnyOperation::Box : kind == ComponentOperationPlan::Kind::AnyDisplay ? AnyOperation::Display : AnyOperation::Unbox;
+                        const auto expected = kind == ComponentOperationPlan::Kind::AnyBox ? AnyOperation::Box :
+                            kind == ComponentOperationPlan::Kind::AnyDisplay ? AnyOperation::Display : AnyOperation::Unbox;
                         if (body_instruction.opcode != VJ_CPP_OPCODE_CALL_HOST ||
                             body_instruction.host_module_index != any_runtime_module ||
                             body_instruction.host_function_ordinal != static_cast<std::uint32_t>(expected) ||
@@ -2131,6 +2135,15 @@ private:
                             error = "execution image Any operation differs from its admitted instruction";
                             return false;
                         }
+                    }
+                    if (kind == ComponentOperationPlan::Kind::OptionalUndefined &&
+                        (body_instruction.opcode != VJ_CPP_OPCODE_CALL_HOST ||
+                         body_instruction.host_module_index != optional_runtime_module ||
+                         body_instruction.host_function_ordinal != static_cast<std::uint32_t>(OptionalOperation::Undefined) ||
+                         body_instruction.result != encoded.result || body_instruction.call_argument_count != 0 ||
+                         !encoded.operands.empty())) {
+                        error = "execution image undefined literal differs from its admitted instruction";
+                        return false;
                     }
                     if (kind == ComponentOperationPlan::Kind::InterfaceBox ||
                         kind == ComponentOperationPlan::Kind::InterfaceMethod) {
@@ -2174,7 +2187,8 @@ private:
                     }
                     const bool constructs_without_operands = kind == ComponentOperationPlan::Kind::RecordBuild ||
                         kind == ComponentOperationPlan::Kind::ArrayBuild || kind == ComponentOperationPlan::Kind::VariantBuild ||
-                        kind == ComponentOperationPlan::Kind::OptionalNone || kind == ComponentOperationPlan::Kind::OptionalWrap;
+                        kind == ComponentOperationPlan::Kind::OptionalNone || kind == ComponentOperationPlan::Kind::OptionalWrap ||
+                        kind == ComponentOperationPlan::Kind::OptionalUndefined;
                     const bool aggregate_operation=kind!=ComponentOperationPlan::Kind::Boundary &&
                         kind!=ComponentOperationPlan::Kind::Literal && kind!=ComponentOperationPlan::Kind::String;
                     if (aggregate_operation) {

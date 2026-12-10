@@ -1,0 +1,3 @@
+export func externalCompletion<T>(pending: Task<T>) -> Task<T> {
+    return pending
+}

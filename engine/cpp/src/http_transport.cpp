@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <cstddef>
 #include <cstring>
+#include <ctime>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -107,6 +108,22 @@ bool requestRequestsClose(const HttpTransportRequest& request) {
     return request.close_after_response || request.http_version == "1.0";
 }
 
+std::string current_http_date() {
+    const auto now = std::time(nullptr);
+    std::tm utc{};
+#if defined(_WIN32)
+    if (gmtime_s(&utc, &now) != 0)
+        return {};
+#else
+    if (!gmtime_r(&now, &utc))
+        return {};
+#endif
+    std::array<char, 30> buffer{};
+    const auto length = std::strftime(buffer.data(), buffer.size(),
+        "%a, %d %b %Y %H:%M:%S GMT", &utc);
+    return length == 29 ? std::string(buffer.data(), length) : std::string();
+}
+
 void finish_bodyless_response(uWS::HttpResponse<false>* response,
                               std::optional<std::size_t> representation_length,
                               bool close = false) {
@@ -117,7 +134,67 @@ void finish_bodyless_response(uWS::HttpResponse<false>* response,
     response->endWithoutBody(representation_length, close);
 }
 }  // namespace
+
+void HttpTransportRequestBodyStream::receive(std::string_view bytes, bool last) {
+    {
+        std::lock_guard lock(mutex_);
+        if (complete_ || aborted_) return;
+        if (!bytes.empty()) chunks_.emplace_back(bytes);
+        complete_ = last;
+    }
+    if (wake_) wake_();
+}
+
+void HttpTransportRequestBodyStream::abort() noexcept {
+    {
+        std::lock_guard lock(mutex_);
+        if (complete_ || aborted_) return;
+        aborted_ = true;
+    }
+    try {
+        if (wake_) wake_();
+    } catch (...) {
+    }
+}
+
+HttpTransportRequestBodyStream::ReadState HttpTransportRequestBodyStream::read(
+    std::string& bytes, std::string& reason) {
+    std::lock_guard lock(mutex_);
+    if (!chunks_.empty()) {
+        bytes = std::move(chunks_.front());
+        chunks_.pop_front();
+        return ReadState::Chunk;
+    }
+    if (aborted_) {
+        reason = "HTTP request was aborted";
+        return ReadState::Aborted;
+    }
+    return complete_ ? ReadState::End : ReadState::Pending;
+}
+
+bool HttpTransportRequestBodyStream::set_trailers(
+    const std::vector<std::pair<std::string, std::string>>& trailers) noexcept {
+    try {
+        std::lock_guard lock(mutex_);
+        trailers_ = trailers;
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+std::vector<std::pair<std::string, std::string>>
+HttpTransportRequestBodyStream::trailers() const {
+    std::lock_guard lock(mutex_);
+    return trailers_;
+}
+
 struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
+    struct KeepAliveTimeout {
+        Impl* owner;
+        uWS::HttpResponse<false>* response;
+        std::uint64_t remaining_ms;
+    };
     // Keep diagnostic resolution at one microsecond while avoiding the old
     // 4.095 ms ceiling, which made ordinary Blog API p99 values indistinguishable
     // from histogram saturation.  This state is allocated only when profiling
@@ -300,6 +377,7 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
         std::uint64_t id;
         uWS::HttpResponse<false>* response;
         HttpTransportRequest request;
+        std::shared_ptr<HttpTransportRequestBodyStream> request_body_stream;
         HttpTransportText output;
         std::unique_ptr<std::ifstream> file;
         std::unique_ptr<Stream> stream;
@@ -308,6 +386,7 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
         std::chrono::steady_clock::time_point started{};
         std::chrono::steady_clock::time_point dispatched_at{};
         std::chrono::steady_clock::time_point response_ready_at{};
+        std::size_t received_body_bytes = 0;
         bool head = false;
         bool dispatched = false;
         bool writing = false;
@@ -320,6 +399,7 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
     HostLoop* loop = nullptr;
     us_listen_socket_t* listener = nullptr;
     std::function<void()> drain_complete;
+    std::function<void()> request_body_wake;
     bool draining = false;
     bool drain_queued = false;
     bool drain_post_handler = false;
@@ -327,6 +407,8 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
     RequestCallback request_callback;
     AbortCallback abort_callback;
     std::unordered_map<std::uint64_t, std::shared_ptr<Connection>> connections;
+    std::unordered_map<uWS::HttpResponse<false>*, us_timer_t*> keepAliveTimeouts;
+    HttpKeepAliveTimeouts keepAlivePolicy;
     std::unordered_set<uWS::HttpResponse<false>*> sockets;
     std::uint64_t next = 1;
     std::size_t limit = 0;
@@ -335,6 +417,7 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
     std::string bound_family;
     bool stopping = false;
     bool listening = false;
+    bool stream_request_body = false;
 
     void check_owner() const {
         if (owner != std::this_thread::get_id())
@@ -379,12 +462,93 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
             if (socket->pendingOutputBytes() != 0)
                 return;
         stopping = true;
+        close_keep_alive_timeouts();
         app->close();
         auto completed = std::move(drain_complete);
         if (completed)
             completed();
     }
+    void cancel_keep_alive_timeout(uWS::HttpResponse<false>* response) noexcept {
+        const auto found = keepAliveTimeouts.find(response);
+        if (found == keepAliveTimeouts.end())
+            return;
+        auto* timer = found->second;
+        keepAliveTimeouts.erase(found);
+        us_timer_close(timer);
+    }
+    void refresh_keep_alive_timeout(uWS::HttpResponse<false>* response) noexcept {
+        const auto found = keepAliveTimeouts.find(response);
+        if (found == keepAliveTimeouts.end())
+            return;
+        auto* timeout = static_cast<KeepAliveTimeout*>(us_timer_ext(found->second));
+        timeout->remaining_ms = keepAlivePolicy.deadline_ms();
+        const auto chunk = std::min<std::uint64_t>(timeout->remaining_ms,
+            std::numeric_limits<unsigned int>::max());
+        timeout->remaining_ms -= chunk;
+        us_timer_set(found->second, keep_alive_timeout_expired,
+                     static_cast<unsigned int>(chunk), 0);
+    }
+    void close_keep_alive_timeouts() noexcept {
+        for (const auto& [response, timer] : keepAliveTimeouts) {
+            (void)response;
+            us_timer_close(timer);
+        }
+        keepAliveTimeouts.clear();
+    }
+    static void keep_alive_timeout_expired(us_timer_t* expired) noexcept {
+        auto* timeout = static_cast<KeepAliveTimeout*>(us_timer_ext(expired));
+        if (timeout->remaining_ms) {
+            const auto chunk = std::min<std::uint64_t>(timeout->remaining_ms,
+                std::numeric_limits<unsigned int>::max());
+            timeout->remaining_ms -= chunk;
+            us_timer_set(expired, keep_alive_timeout_expired,
+                         static_cast<unsigned int>(chunk), 0);
+            return;
+        }
+        const auto owner = timeout->owner;
+        const auto response = timeout->response;
+        const auto found = owner->keepAliveTimeouts.find(response);
+        if (found != owner->keepAliveTimeouts.end() && found->second == expired)
+            owner->keepAliveTimeouts.erase(found);
+        us_timer_close(expired);
+        response->close();
+    }
+    void arm_keep_alive_timeout(uWS::HttpResponse<false>* response) noexcept {
+        if (!response || stopping || draining || keepAlivePolicy.timeout_ms == 0)
+            return;
+        cancel_keep_alive_timeout(response);
+        auto* timer = us_create_timer(reinterpret_cast<us_loop_t*>(app->getLoop()), 0,
+                                      sizeof(KeepAliveTimeout));
+        if (!timer) {
+            response->close();
+            return;
+        }
+        auto* timeout = static_cast<KeepAliveTimeout*>(us_timer_ext(timer));
+        timeout->owner = this;
+        timeout->response = response;
+        timeout->remaining_ms = keepAlivePolicy.deadline_ms();
+        try {
+            const auto [entry, inserted] = keepAliveTimeouts.emplace(response, timer);
+            if (!inserted) {
+                us_timer_close(timer);
+                response->close();
+                return;
+            }
+            (void)entry;
+        } catch (...) {
+            us_timer_close(timer);
+            response->close();
+            return;
+        }
+        const auto chunk = std::min<std::uint64_t>(timeout->remaining_ms,
+            std::numeric_limits<unsigned int>::max());
+        timeout->remaining_ms -= chunk;
+        us_timer_set(timer, keep_alive_timeout_expired,
+                     static_cast<unsigned int>(chunk), 0);
+    }
     void discard(const std::shared_ptr<Connection>& connection) {
+        if (connection->response_completed && !connection->closeAfterResponse)
+            arm_keep_alive_timeout(connection->response);
         if (connection->response_completed && !connection->profile_recorded) {
             connection->profile_recorded = true;
             if (vj::runtime::startup_trace_process_enabled())
@@ -465,10 +629,9 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
                 return false;
             }
             head.content_length = length;
-            head.headers.erase(it);
             break;
         }
-        if (!validHttpFinalStatus(head.status) || !validate_http_response_headers(head.headers, true).valid) {
+        if (!validHttpFinalStatus(head.status) || !validate_http_response_headers(head.headers, true, true).valid) {
             error = "invalid HTTP response status or headers";
             return false;
         }
@@ -542,6 +705,10 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
             connection.response_ready_at = std::chrono::steady_clock::now();
         auto* response = connection.response;
         response->writeStatus(std::to_string(head.status) + " " + std::string(http_status_message(head.status)));
+        const bool responseHasConnection = std::any_of(head.headers.begin(), head.headers.end(),
+            [](const auto& field) { return http_response_header_name_is(field.first, "connection"); });
+        const bool responseHasKeepAlive = std::any_of(head.headers.begin(), head.headers.end(),
+            [](const auto& field) { return http_response_header_name_is(field.first, "keep-alive"); });
         for (const auto& [name, value] : head.headers) {
             if (connection.closeAfterResponse && http_response_header_name_is(name, "connection"))
                 continue;
@@ -549,14 +716,29 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
                 continue;
             response->writeHeader(name, value);
         }
-        if (requestClose)
+        if (automaticDate) {
+            const auto date = current_http_date();
+            if (!date.empty()) response->writeHeader("Date", date);
+        }
+        if (connection.closeAfterResponse)
             response->writeHeader("Connection", "close");
-        if (stream.suppressBody)
-            response->beginFixed(stream.bodylessLength, connection.closeAfterResponse, automaticDate);
+        if (!connection.closeAfterResponse) {
+            if (!responseHasConnection)
+                response->writeHeader("Connection", "keep-alive");
+            if (!responseHasKeepAlive && keepAlivePolicy.timeout_ms != 0)
+                response->writeHeader("Keep-Alive", "timeout=" +
+                    std::to_string(keepAlivePolicy.timeout_ms / 1000));
+        }
+        if (stream.suppressBody) {
+            response->overrideWriteOffset(stream.bodylessLength.value_or(0));
+            response->beginFixed(head.content_length ? std::nullopt : stream.bodylessLength,
+                                 connection.closeAfterResponse, false);
+        }
         else if (representationLength)
-            response->beginFixed(representationLength, connection.closeAfterResponse, automaticDate);
+            response->beginFixed(head.content_length ? std::nullopt : representationLength,
+                                 connection.closeAfterResponse, false);
         else
-            response->beginChunked(connection.closeAfterResponse, automaticDate, !explicitTransferEncoding);
+            response->beginChunked(connection.closeAfterResponse, false, !explicitTransferEncoding);
         stream.headersSent = true;
     }
     void complete_stream(const std::shared_ptr<Connection>& connection) {
@@ -739,7 +921,8 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
     }
 };
 HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallback aborted,
-                             HttpRequestTargetMode targetMode)
+                             HttpRequestTargetMode targetMode, bool streamRequestBody,
+                             std::function<void()> requestBodyWake)
     : loop_(loop) {
     loop_.check_owner();
     if (!request)
@@ -748,6 +931,9 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
     impl->loop = &loop_;
     impl->request_callback = std::move(request);
     impl->abort_callback = std::move(aborted);
+    impl->stream_request_body = streamRequestBody;
+    if (streamRequestBody)
+        impl->request_body_wake = requestBodyWake ? std::move(requestBodyWake) : [&loop] { loop.wake(); };
     impl->app = std::make_unique<uWS::App>();
     // Keep implementation-specific server markers out of the public response.
     impl->app->getLoop()->setSilent(true);
@@ -760,6 +946,7 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
     }
     owner->app->filter([owner](auto* socket, int change) {
         if (change < 0) {
+            owner->cancel_keep_alive_timeout(socket);
             owner->sockets.erase(socket);
             owner->finish_drain();
         } else {
@@ -770,7 +957,11 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
             }
         }
     });
+    owner->app->onDataActivity([owner](auto* response) {
+        owner->refresh_keep_alive_timeout(response);
+    });
     owner->app->any("/*", [owner, targetMode](auto* response, auto* request) {
+        owner->cancel_keep_alive_timeout(response);
         std::shared_ptr<Impl::Connection> connection;
         try {
             if (owner->stopping || owner->draining ||
@@ -796,6 +987,9 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
             connection = std::make_shared<Impl::Connection>();
             connection->id = owner->next++;
             connection->response = response;
+            connection->request_body_stream = std::make_shared<HttpTransportRequestBodyStream>(
+                owner->request_body_wake);
+            connection->request.body_stream = connection->request_body_stream;
             if (owner->profile)
                 connection->started = std::chrono::steady_clock::now();
             if (vj::runtime::startup_trace_process_enabled())
@@ -804,6 +998,8 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
             response->onAborted([owner, connection] {
                 const auto id = connection->id;
                 const bool active = connection->response != nullptr;
+                if (connection->request_body_stream)
+                    connection->request_body_stream->abort();
                 if (vj::runtime::startup_trace_process_enabled())
                     vj::runtime::startup_trace_process_metric("cpp.http.abort.callback", id);
                 owner->discard(connection);
@@ -836,9 +1032,11 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
                 [](const auto& left, const auto& right) { return left.first < right.first; });
             owner->connections.emplace(connection->id, connection);
             response->onData([owner, connection](std::string_view bytes, bool last) {
-                if (!connection->response || connection->dispatched)
+                if (!connection->response)
                     return;
-                if (bytes.size() > owner->limit - connection->request.body.size()) {
+                if (bytes.size() > owner->limit - connection->received_body_bytes) {
+                    if (connection->request_body_stream)
+                        connection->request_body_stream->abort();
                     connection->response->writeStatus("413 Payload Too Large");
                     if (connection->head)
                         finish_bodyless_response(connection->response, 27, true);
@@ -848,7 +1046,11 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
                     return;
                 }
                 try {
-                    connection->request.body.append(bytes);
+                    connection->received_body_bytes += bytes.size();
+                    if (connection->request_body_stream)
+                        connection->request_body_stream->receive(bytes, last);
+                    if (!owner->stream_request_body && !connection->dispatched)
+                        connection->request.body.append(bytes);
                     if (last)
                         owner->dispatch(connection);
                 } catch (...) {
@@ -857,7 +1059,18 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
                 }
             });
             response->onTrailers([connection](const auto& trailers) {
-                connection->request.raw_trailers = trailers;
+                if (!connection->request_body_stream ||
+                    !connection->request_body_stream->set_trailers(trailers)) {
+                    if (connection->response)
+                        connection->response->close();
+                    return;
+                }
+                try {
+                    connection->request.raw_trailers = trailers;
+                } catch (...) {
+                    if (connection->response)
+                        connection->response->close();
+                }
             });
             // uWS does not reliably emit the terminal onData callback for a
             // request whose framing declares no body. Dispatch it at the
@@ -865,6 +1078,10 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
             // and parser callbacks from submitting the same connection twice.
             if (request->getHeader("content-length").empty() &&
                 request->getHeader("transfer-encoding").empty()) {
+                if (connection->request_body_stream)
+                    connection->request_body_stream->receive({}, true);
+                owner->dispatch(connection);
+            } else if (owner->stream_request_body) {
                 owner->dispatch(connection);
             }
         } catch (...) {
@@ -885,10 +1102,11 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
 struct HttpTransport::Reactor : std::enable_shared_from_this<Reactor> {
     struct Request { std::uint64_t id; HttpTransportRequest value; };
     struct Abort { std::uint64_t id; };
+    struct BodyWake {};
     struct Response { std::uint64_t id; HttpTransportResponse value; };
     using Completion = std::function<void()>;
     using StreamCommand = std::function<void(HttpTransport&)>;
-    using Inbound = std::variant<Request, Abort, Completion>;
+    using Inbound = std::variant<Request, Abort, BodyWake, Completion>;
     struct ForceClose { Completion completed; };
     using Outbound = std::variant<Response, Completion, ForceClose, StreamCommand>;
     static constexpr std::size_t mailbox_capacity = 65536;
@@ -964,6 +1182,8 @@ struct HttpTransport::Reactor : std::enable_shared_from_this<Reactor> {
                 request(input->id, std::move(input->value));
             else if (auto* abort = std::get_if<Abort>(&message))
                 aborted(abort->id);
+            else if (std::holds_alternative<BodyWake>(message))
+                worker.wake();
             else
                 std::get<Completion>(message)();
         }
@@ -1054,7 +1274,8 @@ HttpTransport::HttpTransport(HostLoop& loop) : loop_(loop) {}
 std::unique_ptr<HttpTransport> HttpTransport::listen_on_reactor(
     HostLoop& loop, RequestCallback request, AbortCallback aborted,
     std::function<void(std::string)> failure, const std::string& host,
-    unsigned port, std::size_t body_limit, std::string& error, HttpRequestTargetMode targetMode) {
+    unsigned port, std::size_t body_limit, std::string& error, HttpRequestTargetMode targetMode,
+    HttpKeepAliveTimeouts keepAlive, bool streamRequestBody) {
     auto owner = std::unique_ptr<HttpTransport>(new HttpTransport(loop));
     auto reactor = std::make_shared<Reactor>(loop, std::move(request), std::move(aborted));
     struct BoundAddress {
@@ -1066,7 +1287,8 @@ std::unique_ptr<HttpTransport> HttpTransport::listen_on_reactor(
     auto opened = ready.get_future();
     auto* state = reactor.get();
     reactor->thread = std::thread(
-        [state, ready = std::move(ready), host, port, body_limit, targetMode]() mutable {
+        [state, ready = std::move(ready), host, port, body_limit, targetMode, keepAlive,
+         streamRequestBody]() mutable {
             bool published = false;
             try {
                 HostLoop reactor_loop;
@@ -1080,9 +1302,17 @@ std::unique_ptr<HttpTransport> HttpTransport::listen_on_reactor(
                         } catch (const std::exception& failure) {
                             state->report_failure(failure.what());
                         }
-                    }, targetMode);
+                    }, targetMode, streamRequestBody, [state] {
+                        try {
+                            state->send_to_worker(Reactor::BodyWake{});
+                        } catch (const std::exception& failure) {
+                            state->report_failure(failure.what());
+                        } catch (...) {
+                            state->report_failure("HTTP body stream wake failed");
+                        }
+                    });
                 std::string error;
-                if (!transport.listen(host, port, body_limit, error))
+                if (!transport.listen(host, port, body_limit, error, keepAlive))
                     throw std::runtime_error(error);
                 reactor_loop.watch(state, [&] {
                     if (state->stopping.load(std::memory_order_relaxed)) transport.close();
@@ -1158,6 +1388,7 @@ HttpTransport::~HttpTransport() {
     if (impl_->drain_post_handler)
         impl_->app->getLoop()->removePostHandler(impl_.get());
     impl_->stopping = true;
+    impl_->close_keep_alive_timeouts();
     impl_->app->close();
     impl_->connections.clear();
     impl_->app.reset();
@@ -1167,15 +1398,17 @@ HttpTransport::~HttpTransport() {
     loop_.detach_service();
 }
 bool HttpTransport::listen(const std::string& host, unsigned port, std::size_t body_limit,
-                           std::string& error) {
-    return listen(host, port, body_limit, error, false);
+                           std::string& error, HttpKeepAliveTimeouts keepAlive) {
+    return listen(host, port, body_limit, error, false, keepAlive);
 }
 bool HttpTransport::listen_exclusive(const std::string& host, unsigned port,
-                                     std::size_t body_limit, std::string& error) {
-    return listen(host, port, body_limit, error, true);
+                                     std::size_t body_limit, std::string& error,
+                                     HttpKeepAliveTimeouts keepAlive) {
+    return listen(host, port, body_limit, error, true, keepAlive);
 }
 bool HttpTransport::listen(const std::string& host, unsigned port, std::size_t body_limit,
-                           std::string& error, bool exclusive_port) {
+                           std::string& error, bool exclusive_port,
+                           HttpKeepAliveTimeouts keepAlive) {
     impl_->check_owner();
     error.clear();
     if (impl_->listening || impl_->draining || impl_->stopping || port > 65535 ||
@@ -1188,6 +1421,7 @@ bool HttpTransport::listen(const std::string& host, unsigned port, std::size_t b
         return false;
     }
     impl_->limit = body_limit;
+    impl_->keepAlivePolicy = keepAlive;
     impl_->app->listen(host, static_cast<int>(port),
                        exclusive_port ? LIBUS_LISTEN_EXCLUSIVE_PORT : 0, [this](auto* socket) {
         if (socket) {
@@ -1216,7 +1450,8 @@ bool HttpTransport::listen(const std::string& host, unsigned port, std::size_t b
     return impl_->listening;
 }
 #ifndef _WIN32
-bool HttpTransport::open_for_handoff(std::size_t body_limit, std::string& error) {
+bool HttpTransport::open_for_handoff(std::size_t body_limit, std::string& error,
+                                     HttpKeepAliveTimeouts keepAlive) {
     impl_->check_owner();
     error.clear();
     if (impl_->listening || impl_->draining || impl_->stopping ||
@@ -1225,6 +1460,7 @@ bool HttpTransport::open_for_handoff(std::size_t body_limit, std::string& error)
         return false;
     }
     impl_->limit = body_limit;
+    impl_->keepAlivePolicy = keepAlive;
     impl_->listening = true;
     return true;
 }
@@ -1862,6 +2098,7 @@ void HttpTransport::force_close(std::function<void()> completed) {
     impl_->stopping = true;
     impl_->drain_complete = {};
     loop_.post([owner = impl_, completed = std::move(completed)]() mutable {
+        owner->close_keep_alive_timeouts();
         owner->app->close();
         owner->connections.clear();
         owner->listening = false;
@@ -1884,6 +2121,7 @@ void HttpTransport::close() {
     try {
         loop_.post([weak = std::weak_ptr<Impl>(impl_)] {
             if (auto owner = weak.lock()) {
+                owner->close_keep_alive_timeouts();
                 owner->app->close();
                 owner->connections.clear();
                 owner->listening = false;

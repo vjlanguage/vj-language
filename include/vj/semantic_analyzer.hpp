@@ -185,6 +185,10 @@ struct SemanticConfig {
 
     // Lazy source execution
     bool defer_function_bodies;           ///< Defer non-entry function bodies until demand
+
+    // Optional standard-library source root for embedded compiler hosts whose
+    // process executable is not the VJ compiler executable.
+    const char* std_lib_path;
 };
 
 /**

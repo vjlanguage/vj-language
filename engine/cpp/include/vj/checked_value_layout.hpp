@@ -7,9 +7,13 @@
 #include "vj/compiler_host_contract.hpp"
 #include "vj/startup_trace_event.h"
 #include <algorithm>
+#include <array>
 #include <chrono>
 
 namespace vj::engine::cpp {
+
+inline constexpr std::array<std::uint64_t, 1> component_null_words{0};
+inline constexpr std::array<std::uint64_t, 1> component_undefined_words{1};
 
 // Component storage is word-aligned, including narrow source scalars. This is
 // an execution layout, not a native C struct ABI or a serialized byte layout.
@@ -273,8 +277,9 @@ private:
                     layout.words = 1;
                     layout.contains_references = true;
                 } else switch (node.kind) {
-                    case IR_TYPE_VOID: case IR_TYPE_NULL:
+                    case IR_TYPE_VOID:
                         break;
+                    case IR_TYPE_NULL:
                     case IR_TYPE_I1: case IR_TYPE_I8: case IR_TYPE_I16:
                     case IR_TYPE_I32: case IR_TYPE_I64:
                     case IR_TYPE_F32: case IR_TYPE_F64:

@@ -93,6 +93,26 @@ public:
             return store && store->settle(task_, nullptr, State::Rejected, {}, error,
                 &failure.diagnostic, failure.kind, std::move(failure.value));
         }
+        bool reject_value(ValueConstruction& value, std::string& error) {
+            error.clear(); auto store = owner(error);
+            if (!store) return false;
+            if (!store->enter(error)) return false;
+            auto* entry=store->resolve(task_,error);
+            if(!entry)return false;
+            if(entry->state!=State::Pending){error="Task is already settled";return false;}
+            if(entry->scope && entry->scope->requested()){
+                error="Task execution scope is cancelled";return false;
+            }
+            std::string diagnostic="Task rejected with an external value";
+            auto retained = value.seal_shared(error);
+            if (!retained) return false;
+            Failure failure;
+            failure.kind = FailureKind::Execution;
+            failure.diagnostic.swap(diagnostic);
+            failure.value = std::move(retained);
+            return store->settle(task_, nullptr, State::Rejected, {}, error,
+                &failure.diagnostic, failure.kind, std::move(failure.value));
+        }
         bool reject_out_of_memory(std::string& error) {
             error.clear();auto store=owner(error);
             return store && store->settle(task_,nullptr,State::Rejected,{},error,nullptr,FailureKind::OutOfMemory);
@@ -212,6 +232,10 @@ public:
         }
         auto scope=std::make_shared<CancellationScope>();scope->owner_=arena_.id();return scope;
     }
+    Scope detached_execution_scope(std::string& error){
+        error.clear();if(!enter(error))return {};
+        auto scope=std::make_shared<CancellationScope>();scope->owner_=arena_.id();return scope;
+    }
     bool cancel_execution(const Scope& scope,std::string& error){
         error.clear();if(!enter(error))return false;
         if(!scope || scope->owner_!=arena_.id()){error="execution cancellation has a foreign Task owner";return false;}
@@ -317,6 +341,11 @@ public:
     // Close acknowledges a terminal Task; reachability alone owns reclamation.
     // An empty result is an ownership error, distinct from a pending Task.
     std::optional<bool> close(VjValue task, std::string& error) const {
+        const auto current = state(task, error);
+        if (!current) return {};
+        return *current != State::Pending;
+    }
+    std::optional<bool> is_ready(VjValue task, std::string& error) const {
         const auto current = state(task, error);
         if (!current) return {};
         return *current != State::Pending;

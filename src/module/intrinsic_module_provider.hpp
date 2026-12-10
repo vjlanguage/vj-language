@@ -34,8 +34,16 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func writeStdout(text: string) -> void { print(text); }\n";
 #endif
     static constexpr char task_source[] =
-        "export func closeTask<T>(value: Task<T>) -> bool { return _task_close(value); }\n";
+        "export func closeTask(value: any) -> bool { return vj_native_task_close(value); }\n";
 #ifdef VJ_CPP_PRODUCT_EXECUTION
+    static constexpr char process_source[] =
+        "export func registerUncaughtException(handler: func(any, string) -> void) -> bool { return _vjProcessOnUncaughtException(handler); }\n";
+    static constexpr char node_types_source[] =
+        "import { Value } from \"std.nodeTypesTypes\";\n"
+        "export func getProperty(value: Value, key: Value) -> Value { return _vjNodeValueGetProperty(value, key); }\n"
+        "export func callMethod(receiver: Value, key: Value, args: Value) -> Value { return _vjNodeValueCallMethod(receiver, key, args); }\n"
+        "export func callFunction(callback: Value, args: Value) -> Value { return _vjNodeValueCallFunction(callback, args); }\n"
+        "export func toString(value: Value) -> string { return _vjNodeValueToString(value); }\n";
     static constexpr char env_source[] =
         "export func getEnvironmentVariable(name: string) -> string { return _vjEnvironmentGet(name); }\n"
         "export func lookupEnvironmentVariable(name: string) -> string? { return _vjEnvironmentLookup(name); }\n"
@@ -48,7 +56,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func parseQueryPairs(query: string) -> [[string]] { return _vjUrlParseQueryPairs(query); }\n"
         "export func decodePathSegment(segment: string) -> string? { return _vjUrlDecodePathSegment(segment); }\n";
     static constexpr char http_source[] =
-        "import { RateLimitDecision, ServerConfig, Handler, LiveHandler, ServerHandle, ServerAddress, ShutdownResult, ResponseHandle, TransferResult, Response, Header } from \"std.httpTypes\";\n"
+        "import { RateLimitDecision, ServerConfig, Handler, LiveHandler, ServerHandle, ServerAddress, ShutdownResult, ResponseHandle, RequestBodyStream, TransferResult, Response, Header } from \"std.httpTypes\";\n"
         "export func serveHttp(config: ServerConfig, handler: Handler) -> Task<void> { return _vjHttpServe(config, handler); }\n"
         "export func listenHttp(config: ServerConfig, handler: Handler) -> Task<ServerHandle> { return _vjHttpListen(config, handler); }\n"
         "export func listenHttpNodeTargets(config: ServerConfig, handler: Handler) -> Task<ServerHandle> { return _vjHttpListenNodeTargets(config, handler); }\n"
@@ -62,6 +70,9 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func liveSend(response: ResponseHandle, status: int, headers: [Header], bytes: Bytes) -> bool { return _vjHttpLiveSend(response, status, headers, bytes); }\n"
         "export func liveWriteInformation(response: ResponseHandle, status: int, headers: [Header]) -> Task<void> { return _vjHttpLiveWriteInformation(response, status, headers); }\n"
         "export func liveAddTrailers(response: ResponseHandle, headers: [Header]) -> bool { return _vjHttpLiveAddTrailers(response, headers); }\n"
+        "export func requestBodyChunk(stream: RequestBodyStream) -> Task<Bytes> { return _vjHttpRequestBodyRead(stream); }\n"
+        "export func requestBody(stream: RequestBodyStream) -> Task<Bytes> { return _vjHttpRequestBodyCollect(stream); }\n"
+        "export func requestBodyTrailers(stream: RequestBodyStream) -> [string] { return _vjHttpRequestBodyTrailers(stream); }\n"
         "export func serverAddress(server: ServerHandle) -> ServerAddress? { return _vjHttpServerAddress(server); }\n"
         "export func closeServer(server: ServerHandle, deadlineMilliseconds: int) -> Task<ShutdownResult> { return _vjHttpServerClose(server, deadlineMilliseconds); }\n"
         "export func serverClosed(server: ServerHandle) -> Task<ShutdownResult> { return _vjHttpServerClosed(server); }\n"
@@ -88,6 +99,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func isValidJson(text: string) -> bool { return _vjJsonIsValid(text); }\n"
         "export func parseJson(text: string) -> any { return _vjJsonParse(text); }\n"
         "export func stringifyJson(value: any) -> string { return _vjJsonStringify(value); }\n"
+        "export func valueType(value: any) -> string { return _json_value_type(value); }\n"
         "export func parseJsonValue(text: string) -> JsonValue { return _vjJsonParseValue(text); }\n"
         "export func stringifyJsonValue(value: JsonValue) -> string { return _vjJsonStringifyValue(value); }\n"
         "export func createJsonObject() -> JsonObject { return _vjJsonObjectCreate(); }\n"
@@ -234,6 +246,15 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"removeEnvironmentVariable", VJCompilerHostIdentity::EnvironmentRemove},
         {"environmentGeneration", VJCompilerHostIdentity::EnvironmentGeneration},
     };
+    static constexpr VJIntrinsicFunction process_functions[] = {
+        {"registerUncaughtException", VJCompilerHostIdentity::ProcessOnUncaughtException},
+    };
+    static constexpr VJIntrinsicFunction node_types_functions[] = {
+        {"getProperty", VJCompilerHostIdentity::NodeValueGetProperty},
+        {"callMethod", VJCompilerHostIdentity::NodeValueCallMethod},
+        {"callFunction", VJCompilerHostIdentity::NodeValueCallFunction},
+        {"toString", VJCompilerHostIdentity::NodeValueToString},
+    };
     static constexpr VJIntrinsicFunction url_functions[] = {
         {"parseQueryPairs", VJCompilerHostIdentity::UrlParseQueryPairs},
         {"decodePathSegment", VJCompilerHostIdentity::UrlDecodePathSegment},
@@ -252,10 +273,16 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"liveSend", VJCompilerHostIdentity::HttpLiveSend},
         {"liveWriteInformation", VJCompilerHostIdentity::HttpLiveWriteInformation},
         {"liveAddTrailers", VJCompilerHostIdentity::HttpLiveAddTrailers},
+        {"requestBodyChunk", VJCompilerHostIdentity::HttpRequestBodyRead},
+        {"requestBody", VJCompilerHostIdentity::HttpRequestBodyCollect},
+        {"requestBodyTrailers", VJCompilerHostIdentity::HttpRequestBodyTrailers},
         {"serverAddress", VJCompilerHostIdentity::HttpServerAddress},
         {"closeServer", VJCompilerHostIdentity::HttpServerClose},
         {"serverClosed", VJCompilerHostIdentity::HttpServerClosed},
         {"rateLimitConsume", VJCompilerHostIdentity::HttpRateLimitConsume},
+    };
+    static constexpr VJIntrinsicFunction task_functions[] = {
+        {"closeTask", VJCompilerHostIdentity::TaskClose},
     };
     static constexpr VJIntrinsicFunction http_router_functions[] = {
         {"compileRoutes", VJCompilerHostIdentity::HttpRouteCompile},
@@ -280,6 +307,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"isValidJson", VJCompilerHostIdentity::JsonIsValid},
         {"parseJson", VJCompilerHostIdentity::JsonParse},
         {"stringifyJson", VJCompilerHostIdentity::JsonStringify},
+        {"valueType", VJCompilerHostIdentity::JsonValueType},
         {"parseJsonValue", VJCompilerHostIdentity::JsonParseValue},
         {"stringifyJsonValue", VJCompilerHostIdentity::JsonStringifyValue},
         {"createJsonObject", VJCompilerHostIdentity::JsonObjectCreate},
@@ -403,8 +431,12 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"intrinsic.io", "/__vj_intrinsic__/io.vj", "std.io", io_source,
          sizeof(io_source) - 1, io_functions, std::size(io_functions)},
         {"intrinsic.task", "/__vj_intrinsic__/task.vj", "std.task", task_source,
-         sizeof(task_source) - 1},
+         sizeof(task_source) - 1, task_functions, std::size(task_functions)},
 #ifdef VJ_CPP_PRODUCT_EXECUTION
+        {"intrinsic.process", "/__vj_intrinsic__/process.vj", "std.process", process_source,
+         sizeof(process_source) - 1, process_functions, std::size(process_functions)},
+        {"intrinsic.nodeTypes", "/__vj_intrinsic__/nodeTypes.vj", "std.nodeTypes", node_types_source,
+         sizeof(node_types_source) - 1, node_types_functions, std::size(node_types_functions)},
         {"intrinsic.url", "/__vj_intrinsic__/url.vj", "std.url", url_source, sizeof(url_source) - 1, url_functions, std::size(url_functions)},
         {"intrinsic.http", "/__vj_intrinsic__/http.vj", "std.http", http_source, sizeof(http_source) - 1, http_functions, std::size(http_functions)},
         {"intrinsic.httpRouter", "/__vj_intrinsic__/httpRouter.vj", "std.httpRouter", http_router_source, sizeof(http_router_source) - 1, http_router_functions, std::size(http_router_functions)},

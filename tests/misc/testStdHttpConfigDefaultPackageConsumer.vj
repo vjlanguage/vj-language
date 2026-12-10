@@ -1,0 +1,17 @@
+import { Response, ServerConfig } from "std.httpTypes"
+
+func main() -> int {
+    let config = ServerConfig {
+        host: "127.0.0.1",
+        port: 0,
+        maxRequestBodyBytes: 1024,
+    }
+    if config.keepAliveTimeout != 5000 { return 1 }
+    if config.keepAliveTimeoutBuffer != 1000 { return 2 }
+
+    let response = Response { status: 200, headers: [], body: "ok" }
+    if response.bodyBytes != null { return 3 }
+    if response.filePath != "" { return 4 }
+    if response.removeFileAfterOpen != false { return 5 }
+    return 0
+}

@@ -232,6 +232,7 @@ public:
             GeneratedTypes(GeneratedTypes&&) = delete;
             GeneratedTypes& operator=(GeneratedTypes&&) = delete;
         } generated_types;
+        std::vector<std::unique_ptr<Type>> generated_variadic_arrays;
         struct LambdaDescriptor final {
             CheckedLambdaIdentity body;
             CheckedInstanceTypeView* types = nullptr;
@@ -258,6 +259,7 @@ public:
         CheckedExpressionCfg::FunctionIdentities function_identities;
         CheckedExpressionCfg::FunctionInstances function_instances;
         CheckedExpressionCfg::InstanceSignatures instance_signatures;
+        CheckedExpressionCfg::ExternalCompletionDeclarations external_completion_declarations;
         CheckedExpressionCfg::GlobalIdentities global_identities;
         CheckedExpressionCfg::HostTypes host_types;
         CheckedExpressionCfg::TypeIdentities type_identities;
@@ -681,7 +683,8 @@ public:
             &lowering_context_->global_identities, &lowering_context_->host_types,
             &lowering_context_->type_identities, &lowering_context_->variant_payloads,
             &result.capture_types, lowering_view.get(), memory,
-            &lowering_context_->function_instances, &lowering_context_->instance_signatures);
+            &lowering_context_->function_instances, &lowering_context_->instance_signatures,
+            &lowering_context_->external_completion_declarations);
         if (!body) {
             if (error.empty()) error = "deferred body lowering produced no checked CFG (function=" +
                 std::to_string(function) + ", name=" +
@@ -899,7 +902,8 @@ public:
             &lowering_context_->host_types, &lowering_context_->type_identities,
             &lowering_context_->variant_payloads, &result.capture_types,
             lowering_view.get(), memory, &lowering_context_->function_instances,
-            &lowering_context_->instance_signatures);
+            &lowering_context_->instance_signatures,
+            &lowering_context_->external_completion_declarations);
         if (!body) return std::nullopt;
         result.body = std::move(*body);
         return result;
@@ -2918,6 +2922,17 @@ private:
         CheckedExpressionCfg::LambdaIdentities global_lambdas;
         std::unordered_map<uint32_t, const Type*> host_signatures;
         bool needs_dynamic_object = false;
+        std::vector<const Type*> variadic_any_rest_types;
+        const auto is_variadic_any_signature = [](const Type* candidate) {
+            const auto* signature = candidate
+                ? type_resolve(const_cast<Type*>(candidate)) : nullptr;
+            if (!signature || signature->kind != TypeKind::TYPE_FUNCTION ||
+                !signature->as.function.is_variadic || signature->as.function.param_count == 0 ||
+                !signature->as.function.param_types) return false;
+            const auto* rest = type_resolve(const_cast<Type*>(
+                signature->as.function.param_types[signature->as.function.param_count - 1]));
+            return rest && rest->kind == TypeKind::TYPE_ANY;
+        };
         const auto consume_discovery = [&](const CheckedBodyDiscovery& discovery,
                                             CheckedInstanceTypeView& types,
                                             CheckedExpressionCfg::LambdaIdentities& lambdas,
@@ -2931,6 +2946,22 @@ private:
                         return expression.kind == ASTExprType::EXPR_OBJECT ||
                             (type && type->kind == TypeKind::TYPE_OBJECT);
                     });
+            }
+            if (body_owner) {
+                for (const auto& expression : body_owner->expression_structures) {
+                    if (expression.kind != ASTExprType::EXPR_CALL) continue;
+                    const Type* signature = expression.call_signature;
+                    if (!is_variadic_any_signature(signature) && expression.call_target)
+                        signature = expression.call_target->type;
+                    if (!is_variadic_any_signature(signature) && expression.call_variant)
+                        signature = expression.call_variant->type;
+                    if (!is_variadic_any_signature(signature)) continue;
+                    signatures.push_back(signature);
+                    const auto* function = type_resolve(const_cast<Type*>(signature));
+                    const auto* rest = type_resolve(const_cast<Type*>(
+                        function->as.function.param_types[function->as.function.param_count - 1]));
+                    variadic_any_rest_types.push_back(rest);
+                }
             }
             for (const auto& [identity, signature] : discovery.host_signatures) {
                 const auto [found, inserted] = host_signatures.emplace(identity, signature);
@@ -2978,6 +3009,22 @@ private:
                 std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - discovery_started).count());
         auto lowering_context = std::make_shared<LoweringContext>();
+        if (sources) {
+            const auto module_nodes = sources->nodes();
+            for (const auto& declaration : sources->declarations()) {
+                const auto* node_owner = declaration.owner < module_nodes.size()
+                    ? module_nodes[declaration.owner].analyzer : nullptr;
+                const auto* item = declaration.declaration;
+                if (!node_owner || !node_owner->source_path || !item ||
+                    item->type != ASTDeclType::DECL_FUNCTION || !item->as.func.name ||
+                    std::string_view(item->as.func.name, item->as.func.name_length) != "externalCompletion")
+                    continue;
+                const std::string_view module_path(node_owner->source_path);
+                if (module_path.ends_with("/std/eventLoop.vj") ||
+                    module_path.ends_with("\\std\\eventLoop.vj"))
+                    lowering_context->external_completion_declarations.insert(item);
+            }
+        }
         auto& initializer_signature = lowering_context->generated_types.initializer_signature;
         if (!globals.empty()) signatures.push_back(&initializer_signature);
         // Lowering creates loop counters and comparison results even when the
@@ -2987,6 +3034,8 @@ private:
         if (needs_dynamic_object) {
             signatures.push_back(&lowering_context->generated_types.dynamic_any);
             signatures.push_back(&lowering_context->generated_types.dynamic_array);
+        }
+        if (needs_dynamic_object) {
             signatures.push_back(&lowering_context->generated_types.dynamic_null);
             signatures.push_back(&lowering_context->generated_types.dynamic_float);
             signatures.push_back(&lowering_context->generated_types.dynamic_string);
@@ -3005,6 +3054,24 @@ private:
                 if (nominal.identity == VJCompilerHostType::JsonObject)
                     signatures.push_back(nominal.type);
             break;
+        }
+        std::unordered_set<const Type*> published_variadic_any_rests;
+        for (const auto* rest : variadic_any_rest_types) {
+            if (!rest || !published_variadic_any_rests.insert(rest).second) continue;
+            const bool has_source_array = std::any_of(signatures.begin(), signatures.end(), [&](const Type* candidate) {
+                const auto* array = candidate ? type_resolve(const_cast<Type*>(candidate)) : nullptr;
+                if (!array || type_is_nullable(array) || array->kind != TypeKind::TYPE_ARRAY ||
+                    array->as.array.size >= 0 ||
+                    !array->as.array.element_type) return false;
+                return type_resolve(array->as.array.element_type) == rest;
+            });
+            if (has_source_array) continue;
+            auto array = std::make_unique<Type>();
+            array->kind = TypeKind::TYPE_ARRAY;
+            array->as.array.element_type = const_cast<Type*>(rest);
+            array->as.array.size = -1;
+            signatures.push_back(array.get());
+            lowering_context->generated_variadic_arrays.push_back(std::move(array));
         }
         timing.finish("cpp.lowering.body-type-discovery");
         std::unordered_map<const Type*, uint32_t> type_ids;

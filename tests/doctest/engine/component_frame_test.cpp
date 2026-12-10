@@ -135,7 +135,7 @@ TEST_CASE("component frame publication transfer and root lifetime") {
     REQUIRE(current->read(0, error)[2] == first.payload); // Failure preserves old public value.
     const std::uint64_t invalid_optional[]{0, 0, 0, 2, 0};
     REQUIRE(!current->publish(0, invalid_optional, error));
-    const std::uint64_t inactive_garbage[]{0, UINT64_MAX, UINT64_MAX, 0, UINT64_MAX};
+    const std::uint64_t inactive_garbage[]{0, 0, UINT64_MAX, 0, UINT64_MAX};
     REQUIRE(current->publish(1, inactive_garbage, error));
     REQUIRE((materialize_root_sources(&roots, result, error) && result.size() == 2));
 
@@ -284,11 +284,16 @@ TEST_CASE("component frame publication transfer and root lifetime") {
         REQUIRE((materialize_root_sources(&source, result, error) && result.empty()));
         const std::uint32_t words[]{*zero->graph().identity(0), *zero->graph().identity(1)};
         auto units = frame(zero, words, references);
-        REQUIRE((units->publish(0, {}, error) && units->publish(1, {}, error)));
+        REQUIRE((units->publish(0, {}, error) && units->publish(1, component_null_words, error)));
+        REQUIRE(units->read(1, error)[0] == component_null_words[0]);
+        REQUIRE(units->publish(1, component_undefined_words, error));
+        REQUIRE(units->read(1, error)[0] == component_undefined_words[0]);
+        const std::uint64_t malformed[]{2};
+        REQUIRE(!units->publish(1, malformed, error));
         auto units_source = units->root_source();
         REQUIRE((materialize_root_sources(&units_source, result, error) && result.empty()));
         const ComponentTransfer swap[]{{0, 1}};
-        REQUIRE(!units->transfer(*units, swap, error)); // Void and Null are distinct despite zero bytes.
+        REQUIRE(!units->transfer(*units, swap, error));
     }
     {
         auto duplicates = layout_owner({node(IR_TYPE_I64), node(IR_TYPE_I64)});

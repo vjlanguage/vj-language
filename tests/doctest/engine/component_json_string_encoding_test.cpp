@@ -1,5 +1,6 @@
 #include "doctest/doctest.h"
 #include "vj/component_json.hpp"
+#include "vj/json_string.hpp"
 
 using namespace vj::engine::cpp;
 
@@ -77,5 +78,14 @@ TEST_CASE("ComponentJson matches the canonical JSON string escapes") {
 
     const std::string invalid_utf8("\xc0\xaf", 2);
     CHECK_FALSE(heap->make_string(*shapes->graph().identity(5), invalid_utf8, error));
-    CHECK(error == "typed string requires String shape and valid UTF-8");
+    CHECK(error == "typed string requires String shape and well-formed WTF-8");
+
+    const std::string high_surrogate("\xed\xa0\x80", 3);
+    const auto stored_surrogate = heap->make_string(
+        *shapes->graph().identity(5), high_surrogate, error);
+    REQUIRE((stored_surrogate));
+    CHECK(heap->string(*stored_surrogate, error) == high_surrogate);
+    std::string encoded_surrogate;
+    REQUIRE(append_json_string(high_surrogate, encoded_surrogate));
+    CHECK(encoded_surrogate == R"("\ud800")");
 }

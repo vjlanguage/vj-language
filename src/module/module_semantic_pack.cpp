@@ -99,8 +99,10 @@ constexpr unsigned char kMagic[] = {'V', 'J', 'S', 'E', 'M', 'P', 'K', '1'};
 // Version 21 adds an explicit ordinal to every serialized generic parameter;
 // restored consumers must not infer parameter identity from names or source
 // declaration pointers. Version 22 persists structural struct method sets and
-// variadic interface method requirements.
-constexpr uint32_t kVersion = 22;
+// variadic interface method requirements. Version 23 preserves literal struct
+// field defaults and records non-literal defaults that cannot be reconstructed
+// from the exported type graph.
+constexpr uint32_t kVersion = 23;
 constexpr uint32_t kMaxItems = 1u << 20;
 constexpr uint64_t kFnvOffset = 1469598103934665603ULL;
 constexpr uint64_t kFnvPrime = 1099511628211ULL;
@@ -1266,6 +1268,33 @@ bool write_type(Writer& out, const TypeGraph& graph, const Type* type, const VJM
                 const auto& field = type->as.structure.fields[i];
                 out.string(field.name, field.name_length); out.u32(graph.get(field.type));
                 out.u8(field.is_optional); out.u8(field.is_readonly);
+                if (field.default_kind > TypeField::DefaultKind::Unsupported ||
+                    (field.default_kind == TypeField::DefaultKind::String &&
+                     ((field.default_string_length && !field.default_string) ||
+                      field.default_string_length > kMaxItems))) return false;
+                out.u8(static_cast<uint8_t>(field.default_kind));
+                switch (field.default_kind) {
+                    case TypeField::DefaultKind::None:
+                    case TypeField::DefaultKind::Null:
+                    case TypeField::DefaultKind::Unsupported:
+                        break;
+                    case TypeField::DefaultKind::Boolean:
+                        out.u8(field.default_boolean);
+                        break;
+                    case TypeField::DefaultKind::Integer:
+                        out.i64(field.default_integer);
+                        break;
+                    case TypeField::DefaultKind::Float: {
+                        uint64_t bits = 0;
+                        memcpy(&bits, &field.default_float, sizeof(bits));
+                        out.u64(bits);
+                        break;
+                    }
+                    case TypeField::DefaultKind::String:
+                        out.string(field.default_string ? field.default_string : "",
+                                   field.default_string_length);
+                        break;
+                }
             }
             if (type->as.structure.method_count > kMaxItems ||
                 (type->as.structure.method_count && !type->as.structure.methods)) return false;
@@ -1550,7 +1579,45 @@ ASTDecl* synthesize_decl(Arena* arena, Symbol* symbol) {
         value.name = symbol->name; value.name_length = strlen(symbol->name); value.field_count = type.field_count;
         value.fields = type.field_count ? static_cast<ASTStructFieldDecl*>(arena_alloc(arena, sizeof(ASTStructFieldDecl) * type.field_count)) : nullptr;
         if (type.field_count && !value.fields) return nullptr;
-        for (size_t i = 0; i < type.field_count; ++i) { memset(&value.fields[i], 0, sizeof(ASTStructFieldDecl)); value.fields[i].name = type.fields[i].name; value.fields[i].name_length = type.fields[i].name_length; value.fields[i].type_expr = ast_type_from_type(arena, type.fields[i].type); if (!value.fields[i].type_expr) return nullptr; value.fields[i].is_readonly = type.fields[i].is_readonly; value.fields[i].is_public = true; }
+        for (size_t i = 0; i < type.field_count; ++i) {
+            auto& field = value.fields[i];
+            memset(&field, 0, sizeof(field));
+            field.name = type.fields[i].name;
+            field.name_length = type.fields[i].name_length;
+            field.type_expr = ast_type_from_type(arena, type.fields[i].type);
+            if (!field.type_expr) return nullptr;
+            field.is_readonly = type.fields[i].is_readonly;
+            field.is_public = true;
+            const auto& source = type.fields[i];
+            switch (source.default_kind) {
+                case TypeField::DefaultKind::None:
+                case TypeField::DefaultKind::Unsupported:
+                    break;
+                case TypeField::DefaultKind::Null:
+                    field.default_value = ast_null_lit(arena, {});
+                    break;
+                case TypeField::DefaultKind::Boolean:
+                    field.default_value = ast_bool_lit(arena, source.default_boolean, {});
+                    break;
+                case TypeField::DefaultKind::Integer:
+                    field.default_value = ast_integer_lit(arena, source.default_integer, {});
+                    break;
+                case TypeField::DefaultKind::Float:
+                    field.default_value = ast_float_lit(arena, source.default_float, {});
+                    break;
+                case TypeField::DefaultKind::String: {
+                    const std::string text(source.default_string ? source.default_string : "",
+                                           source.default_string_length);
+                    const auto* copied = arena_string(arena, text);
+                    if (!copied) return nullptr;
+                    field.default_value = ast_string_lit(arena, copied, text.size(), {});
+                    break;
+                }
+            }
+            if (source.default_kind != TypeField::DefaultKind::None &&
+                source.default_kind != TypeField::DefaultKind::Unsupported &&
+                !field.default_value) return nullptr;
+        }
         return decl;
     }
     if ((symbol->kind == SYMBOL_INTERFACE || symbol->kind == SYMBOL_TYPE) &&
@@ -2473,6 +2540,30 @@ bool module_semantic_pack_load_for_entry(
                     read_type_id(body);
                     (void)body.u8();
                     (void)body.u8();
+                    const uint8_t default_kind = body.u8();
+                    if (default_kind > static_cast<uint8_t>(TypeField::DefaultKind::Unsupported)) {
+                        body.ok = false;
+                        break;
+                    }
+                    switch (static_cast<TypeField::DefaultKind>(default_kind)) {
+                        case TypeField::DefaultKind::None:
+                        case TypeField::DefaultKind::Null:
+                        case TypeField::DefaultKind::Unsupported:
+                            break;
+                        case TypeField::DefaultKind::Boolean:
+                            if (body.u8() > 1) body.ok = false;
+                            break;
+                        case TypeField::DefaultKind::Integer:
+                            (void)body.i64();
+                            break;
+                        case TypeField::DefaultKind::Float:
+                            (void)body.u64();
+                            break;
+                        case TypeField::DefaultKind::String:
+                            (void)body.string();
+                            break;
+                    }
+                    if (!body.ok) break;
                 }
                 count = body.u32();
                 if (!body.count(count)) break;
@@ -2983,6 +3074,39 @@ bool module_semantic_pack_load_for_entry(
                     field.type = type_ref(types, body.u32(), body);
                     field.is_optional = body.u8();
                     field.is_readonly = body.u8();
+                    const uint8_t default_kind = body.u8();
+                    if (default_kind > static_cast<uint8_t>(TypeField::DefaultKind::Unsupported)) {
+                        body.ok = false;
+                        break;
+                    }
+                    field.default_kind = static_cast<TypeField::DefaultKind>(default_kind);
+                    switch (field.default_kind) {
+                        case TypeField::DefaultKind::None:
+                        case TypeField::DefaultKind::Null:
+                        case TypeField::DefaultKind::Unsupported:
+                            break;
+                        case TypeField::DefaultKind::Boolean: {
+                            const uint8_t value = body.u8();
+                            if (value > 1) body.ok = false;
+                            field.default_boolean = value != 0;
+                            break;
+                        }
+                        case TypeField::DefaultKind::Integer:
+                            field.default_integer = body.i64();
+                            break;
+                        case TypeField::DefaultKind::Float: {
+                            const uint64_t bits = body.u64();
+                            memcpy(&field.default_float, &bits, sizeof(bits));
+                            break;
+                        }
+                        case TypeField::DefaultKind::String: {
+                            const auto value = body.string();
+                            field.default_string = arena_string(loader->arena, value);
+                            field.default_string_length = value.size();
+                            if (!value.empty() && !field.default_string) body.ok = false;
+                            break;
+                        }
+                    }
                 }
                 uint32_t method_count = body.u32();
                 if (!body.count(method_count)) break;

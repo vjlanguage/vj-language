@@ -10,6 +10,7 @@ namespace vj::engine::cpp {
 // allocating. The optional base chain is borrowed and must outlive this owner.
 class ComponentJson;
 class ComponentProductResult;
+class ComponentProcessEnvironment;
 
 class ConstructionRoots final {
     friend class ComponentProductResult;
@@ -19,6 +20,7 @@ class ConstructionRoots final {
     friend class ValueConstruction;
     friend class RegisteredComponentFrame;
     friend class ComponentEnvironmentStore;
+    friend class ComponentProcessEnvironment;
     friend class ComponentJobFrames;
     template<class Payload, class Lease> friend class ComponentNativeOperations;
     friend class ComponentServiceTask;
@@ -228,6 +230,7 @@ class ValueConstruction final {
     void finish(State state) noexcept { state_ = state; roots_->detach(registration_); }
 
 public:
+    [[nodiscard]] std::uint32_t type_word() const noexcept { return shape_ + 1; }
     [[nodiscard]] bool belongs_to(const CheckedValueLayouts& shapes,
         const ComponentReferenceOwner& references, std::uint32_t type_word) const noexcept {
         return roots_->idle() && !busy_ && state_ == State::Active &&
@@ -375,6 +378,16 @@ public:
         Busy guard(busy_);
         if (!complete(error)) return {};
         auto value = std::unique_ptr<ComponentOwnedValue>(new ComponentOwnedValue(
+            owner_, roots_->references_, shape_, words_));
+        finish(State::Committed);
+        return value;
+    }
+    [[nodiscard]] std::shared_ptr<ComponentOwnedValue> seal_shared(std::string& error) {
+        error.clear();
+        if (!enter(error)) return {};
+        Busy guard(busy_);
+        if (!complete(error)) return {};
+        auto value = std::shared_ptr<ComponentOwnedValue>(new ComponentOwnedValue(
             owner_, roots_->references_, shape_, words_));
         finish(State::Committed);
         return value;

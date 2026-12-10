@@ -4,7 +4,7 @@
 
 namespace vj::engine::cpp {
 inline constexpr std::uint32_t optional_runtime_module = 8;
-enum class OptionalOperation : std::uint32_t { None = 1, Wrap = 2, HasValue = 3, Unwrap = 4 };
+enum class OptionalOperation : std::uint32_t { None = 1, Wrap = 2, HasValue = 3, Unwrap = 4, Undefined = 5 };
 
 inline VjStatus call_optional_runtime(ValueStore& values, OptionalOperation operation,
     std::uint32_t inner_identity, std::span<const VjValue> arguments,

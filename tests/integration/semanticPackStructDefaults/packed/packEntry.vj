@@ -1,0 +1,4 @@
+import { Defaults } from "std.httpTypes"
+
+export func preserve(value: Defaults) -> Defaults { return value }
+func main() -> void {}

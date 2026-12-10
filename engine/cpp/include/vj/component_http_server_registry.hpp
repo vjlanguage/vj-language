@@ -4,12 +4,15 @@
 #include "vj/checked_component_program.hpp"
 #include "vj/native_completion_inbox.hpp"
 #include "vj/http_request_target.hpp"
+#include "vj/http_keep_alive_timeout.hpp"
+#include "vj/http_transport.hpp"
 #include <chrono>
 #include <array>
 #include <algorithm>
 #include <optional>
 #include <vector>
 #include <mutex>
+#include <unordered_map>
 
 namespace vj::engine::cpp {
 
@@ -21,6 +24,7 @@ struct ComponentHttpServerGroup final {
     std::string host;
     unsigned requested_port = 0, port = 0;
     std::size_t body_limit = 0;
+    HttpKeepAliveTimeouts keepAlive;
     HttpRequestTargetMode targetMode = HttpRequestTargetMode::strict;
     std::vector<bool> bound, drained;
     std::vector<std::weak_ptr<NativeCompletionWake>> wakes;
@@ -64,6 +68,7 @@ private:
     std::shared_ptr<ComponentTaskStore> tasks_;
     unsigned handle_word_ = 0;
     std::vector<std::weak_ptr<Server>> servers_;
+    std::unordered_map<std::uint64_t, std::shared_ptr<HttpTransportRequestBodyStream>> request_body_streams_;
     const std::thread::id thread_ = current_thread_id();
 
     bool owner(std::string& error) const {
@@ -71,6 +76,51 @@ private:
         if (thread_ != current_thread_id()) { error = "HTTP server registry requires its execution owner"; return false; }
         return true;
     }
+public:
+    bool register_request_body_stream(std::uint64_t token,
+        std::shared_ptr<HttpTransportRequestBodyStream> stream, std::string& error) {
+        if (!owner(error) || !token || !stream) {
+            if (error.empty()) error = "HTTP request body stream registration requires a live token and stream";
+            return false;
+        }
+        try {
+            const auto [_, inserted] = request_body_streams_.emplace(token, std::move(stream));
+            if (!inserted) error = "HTTP request body stream token is already registered";
+            return inserted;
+        } catch (const std::bad_alloc&) {
+            error = "HTTP request body stream registration allocation failed";
+            return false;
+        }
+    }
+    void erase_request_body_stream(std::uint64_t token) noexcept {
+        if (thread_ != current_thread_id()) std::terminate();
+        request_body_streams_.erase(token);
+    }
+    void clear_request_body_streams() noexcept {
+        if (thread_ != current_thread_id()) std::terminate();
+        request_body_streams_.clear();
+    }
+    bool request_body_trailers(std::uint64_t token,
+        std::vector<std::pair<std::string, std::string>>& trailers, std::string& error) const {
+        if (!owner(error)) return false;
+        if (!token) {
+            trailers.clear();
+            return true;
+        }
+        const auto found = request_body_streams_.find(token);
+        if (found == request_body_streams_.end()) {
+            error = "HTTP request body stream capability is no longer active";
+            return false;
+        }
+        try {
+            trailers = found->second->trailers();
+            return true;
+        } catch (const std::bad_alloc&) {
+            error = "HTTP request trailer copy allocation failed";
+            return false;
+        }
+    }
+private:
     bool finish_observer(ComponentServiceTask& observer, const Server& server, std::string& error) {
         const auto state = tasks_->cancellation_requested(observer.task(), error);
         if (!state) return false;

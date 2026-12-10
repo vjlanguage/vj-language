@@ -8,6 +8,7 @@ std/datetime.vj
 std/db.vj
 std/dbTypes.vj
 std/encoding.vj
+std/eventLoop.vj
 std/env.vj
 std/fs.vj
 std/fsTypes.vj
@@ -21,6 +22,9 @@ std/io.vj
 std/json.vj
 std/jsonValue.vj
 std/markdown.vj
+std/nodeTypesTypes.vj
+std/nodeTypes.vj
+std/process.vj
 std/regexp.vj
 std/regexpTypes.vj
 std/result.vj

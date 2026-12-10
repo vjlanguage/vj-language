@@ -1974,6 +1974,8 @@ static ASTExpr* action_build_literal_from_token(LLStarParser* parser,
         case parser_token_kind(TOKEN_KW_NULL):
         case parser_token_kind(TOKEN_KW_UNDEFINED):
             expr = ast_null_lit_impl(parser->arena, loc);
+            if (expr) expr->as.null_literal_is_undefined =
+                token.is(TOKEN_KW_UNDEFINED);
             break;
         default:
             expr = ast_integer_lit_impl(parser->arena, 0, loc);

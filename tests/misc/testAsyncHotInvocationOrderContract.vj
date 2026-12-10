@@ -1,0 +1,19 @@
+import clock from "std.clock"
+import io from "std.io"
+
+async func completeLater(callback: func() -> void) -> void {
+    await clock.sleep(10)
+    callback()
+}
+
+async func main() -> int {
+    mut order = "call"
+    let callStarted = clock.monotonicTimeMilliseconds()
+    completeLater(() => { order = order + ",callback"; })
+    let synchronousElapsed = clock.monotonicTimeMilliseconds() - callStarted
+    order = order + ",after"
+    await clock.sleep(20)
+    io.print(`call-delay:${synchronousElapsed}`)
+    io.print(order)
+    return 0
+}

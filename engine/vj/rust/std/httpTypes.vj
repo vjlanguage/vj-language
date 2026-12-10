@@ -6,6 +6,10 @@ export struct ServerConfig {
     host: string,
     port: int,
     maxRequestBodyBytes: int,
+    /// Time a persistent socket stays idle after a response, in milliseconds.
+    keepAliveTimeout: int = 5000,
+    /// Additional idle time before the transport closes a persistent socket.
+    keepAliveTimeoutBuffer: int = 1000,
 }
 
 /// Opaque process-local capability for one HTTP listener.
@@ -39,7 +43,10 @@ export struct Header {
     value: string,
 }
 
-/// A fully buffered HTTP request with the raw request target and parsed path/query.
+/// Process-local capability for reading the request entity as it arrives.
+export struct RequestBodyStream { token: int }
+
+/// HTTP request metadata and its buffered body values when body middleware has read the entity.
 export struct Request {
     method: string,
     path: string,
@@ -57,6 +64,7 @@ export struct Request {
     httpVersion: string,
     httpVersionMajor: int,
     httpVersionMinor: int,
+    bodyStreamToken: int = 0,
 }
 
 /// One parsed multipart field. File data remains binary.

@@ -242,7 +242,7 @@ static bool semantic_debug_watch_module(const char* module_path);
 static const char* semantic_arena_strdup(Arena* arena, const char* value);
 static bool semantic_stdlib_dir_has_core_modules(const char* stdlib_dir);
 static const char* semantic_find_project_root(Arena* arena, const char* source_path);
-static const char* semantic_resolve_default_stdlib_path(Arena* arena);
+static const char* semantic_resolve_default_stdlib_path(Arena* arena, const char* explicit_path = nullptr);
 static const char* semantic_project_root_from_stdlib(Arena* arena, const char* stdlib_path);
 static bool semantic_should_defer_function_body(const SemanticAnalyzer* analyzer,
                                                 ASTDecl* declaration);
@@ -444,9 +444,12 @@ static const char* semantic_canonical_stdlib_path(Arena* arena, const char* cand
     return semantic_arena_strdup(arena, candidate);
 }
 
-static const char* semantic_resolve_default_stdlib_path(Arena* arena) {
+static const char* semantic_resolve_default_stdlib_path(Arena* arena, const char* explicit_path) {
     const char* env_override = vj_platform_getenv("VJ_STDLIB_PATH");
     if (const char* resolved = semantic_canonical_stdlib_path(arena, env_override)) {
+        return resolved;
+    }
+    if (const char* resolved = semantic_canonical_stdlib_path(arena, explicit_path)) {
         return resolved;
     }
 
@@ -1181,7 +1184,7 @@ SemanticAnalyzer* semantic_analyzer_create(const SemanticConfig* config, TypeCon
         static const char* default_search_paths[] = {"./vj_packages", "vj_packages",
                                                      "node_modules", "stdlib", "./stdlib", "."};
         VJModuleResolverConfig loader_config{};
-        loader_config.std_lib_path = semantic_resolve_default_stdlib_path(arena);
+        loader_config.std_lib_path = semantic_resolve_default_stdlib_path(arena, analyzer->config.std_lib_path);
         analyzer->canonical_stdlib_path = loader_config.std_lib_path;
         const char** search_paths = static_cast<const char**>(arena_alloc(arena, 7 * sizeof(char*)));
         if (!search_paths) {
@@ -1439,6 +1442,90 @@ static bool register_builtin_task_close(SemanticAnalyzer* analyzer) {
                                              SYMBOL_FLAG_COMPILER_PRIVATE, loc);
     if (!symbol) return false;
     symbol->module_path = "std.task";
+    symbol_set_type(symbol, signature);
+    symbol_mark_initialized(symbol);
+    return true;
+}
+
+static bool register_builtin_task_is_ready(SemanticAnalyzer* analyzer) {
+    if (!analyzer || !analyzer->symbol_table || !analyzer->type_ctx) return false;
+    TypeContext* tc = analyzer->type_ctx;
+    Type* result = type_bool(tc);
+    Type* variable = type_var_new(tc, "T");
+    if (!result || !variable) return false;
+    TypeParam parameter{.name = "T", .name_length = 1, .constraint = nullptr,
+                        .default_type = nullptr, .ordinal = 0};
+    Type* argument = type_task(tc, variable);
+    Type* arguments[] = {argument};
+    Type* signature = type_function_generic(tc, &parameter, 1, arguments, 1, result, false);
+    if (!signature || !vj::semantic::bind_function_parameter_variables(*tc, *signature,
+            std::span<Type* const>(&variable, 1))) return false;
+    SourceLocation const loc = source_location_create("<builtin>", 0, 0, 0);
+    Symbol* symbol = symbol_table_define(analyzer->symbol_table, "_task_is_ready", SYMBOL_FUNCTION,
+                                         SYMBOL_FLAG_BUILTIN | SYMBOL_FLAG_EXPORTED |
+                                             SYMBOL_FLAG_COMPILER_PRIVATE, loc);
+    if (!symbol) return false;
+    symbol->module_path = "std.task";
+    symbol_set_type(symbol, signature);
+    symbol_mark_initialized(symbol);
+    return true;
+}
+
+static bool register_builtin_event_loop_next_tick_enqueue(SemanticAnalyzer* analyzer) {
+    if (!analyzer || !analyzer->symbol_table || !analyzer->type_ctx) return false;
+    TypeContext* tc = analyzer->type_ctx;
+    Type* callback_result = type_void(tc);
+    Type* callback = type_function(tc, nullptr, 0, callback_result, false);
+    Type* result = type_bool(tc);
+    Type* parameters[] = {callback};
+    Type* signature = type_function(tc, parameters, 1, result, false);
+    if (!callback_result || !callback || !result || !signature) return false;
+    SourceLocation const loc = source_location_create("<builtin>", 0, 0, 0);
+    Symbol* symbol = symbol_table_define(analyzer->symbol_table, "_event_loop_next_tick_enqueue", SYMBOL_FUNCTION,
+                                         SYMBOL_FLAG_BUILTIN | SYMBOL_FLAG_EXPORTED |
+                                             SYMBOL_FLAG_COMPILER_PRIVATE, loc);
+    if (!symbol) return false;
+    symbol->module_path = "std.eventLoop";
+    symbol_set_type(symbol, signature);
+    symbol_mark_initialized(symbol);
+    return true;
+}
+
+static bool register_builtin_event_loop_external_callback_enqueue(SemanticAnalyzer* analyzer) {
+    if (!analyzer || !analyzer->symbol_table || !analyzer->type_ctx) return false;
+    TypeContext* tc = analyzer->type_ctx;
+    Type* callback_result = type_void(tc);
+    Type* callback = type_function(tc, nullptr, 0, callback_result, false);
+    Type* result = type_bool(tc);
+    Type* parameters[] = {callback};
+    Type* signature = type_function(tc, parameters, 1, result, false);
+    if (!callback_result || !callback || !result || !signature) return false;
+    SourceLocation const loc = source_location_create("<builtin>", 0, 0, 0);
+    Symbol* symbol = symbol_table_define(analyzer->symbol_table, "_event_loop_external_callback_enqueue", SYMBOL_FUNCTION,
+                                         SYMBOL_FLAG_BUILTIN | SYMBOL_FLAG_EXPORTED |
+                                             SYMBOL_FLAG_COMPILER_PRIVATE, loc);
+    if (!symbol) return false;
+    symbol->module_path = "std.eventLoop";
+    symbol_set_type(symbol, signature);
+    symbol_mark_initialized(symbol);
+    return true;
+}
+
+static bool register_builtin_event_loop_next_tick_await(SemanticAnalyzer* analyzer) {
+    if (!analyzer || !analyzer->symbol_table || !analyzer->type_ctx) return false;
+    TypeContext* tc = analyzer->type_ctx;
+    Type* callback_result = type_void(tc);
+    Type* callback = type_function(tc, nullptr, 0, callback_result, false);
+    Type* task_result = type_task(tc, callback_result);
+    Type* parameters[] = {callback};
+    Type* signature = type_function(tc, parameters, 1, task_result, false);
+    if (!callback_result || !callback || !task_result || !signature) return false;
+    SourceLocation const loc = source_location_create("<builtin>", 0, 0, 0);
+    Symbol* symbol = symbol_table_define(analyzer->symbol_table, "_event_loop_next_tick_await", SYMBOL_FUNCTION,
+                                         SYMBOL_FLAG_BUILTIN | SYMBOL_FLAG_EXPORTED |
+                                             SYMBOL_FLAG_COMPILER_PRIVATE, loc);
+    if (!symbol) return false;
+    symbol->module_path = "std.eventLoop";
     symbol_set_type(symbol, signature);
     symbol_mark_initialized(symbol);
     return true;
@@ -1711,7 +1798,10 @@ static bool semantic_publish_core_prelude(SemanticAnalyzer* analyzer) {
         // legacy name or manually restated signature, authorizes execution.
         if (!publisher.publish(declaration, nullptr)) return false;
     }
-    return register_builtin_task_close(analyzer);
+    return register_builtin_task_close(analyzer) && register_builtin_task_is_ready(analyzer) &&
+        register_builtin_event_loop_next_tick_enqueue(analyzer) &&
+        register_builtin_event_loop_external_callback_enqueue(analyzer) &&
+        register_builtin_event_loop_next_tick_await(analyzer);
 }
 
 static bool semantic_publish_compiler_hosts(SemanticAnalyzer* analyzer) {
@@ -2345,7 +2435,6 @@ bool semantic_register_builtins(SemanticAnalyzer* analyzer) { // NOLINT(readabil
     register_builtin_function(analyzer, "_task_is_task", bool_type, 1);
     register_builtin_function(analyzer, "_task_close", bool_type, 1);
     register_builtin_function(analyzer, "_task_state", int_type, 1);
-    register_builtin_function(analyzer, "_task_is_ready", bool_type, 1);
     register_builtin_function(analyzer, "_task_wait_for", any_type, 2);
     register_builtin_function(analyzer, "_task_cancel", bool_type, 1);
     register_builtin_function(analyzer, "_task_is_cancelled", bool_type, 1);
@@ -3509,6 +3598,7 @@ static Type* create_struct_type_from_module(SemanticAnalyzer* analyzer, VJModule
             fields[f].name_length = ast_field->name_length;
             fields[f].is_optional = false;
             fields[f].is_readonly = ast_field->is_readonly;
+            vj::semantic::type_field_set_default(fields[f], ast_field->default_value);
 
             // Resolve field type
             Type* field_type = type_any(analyzer->type_ctx);
@@ -7582,7 +7672,8 @@ bool semantic_prepare_source_context(SemanticAnalyzer* analyzer) {
         module_loader->config.project_root =
             semantic_find_project_root(analyzer->arena, analyzer->source_path);
         if (!module_loader->config.project_root) {
-            const char* stdlib_path = semantic_resolve_default_stdlib_path(analyzer->arena);
+            const char* stdlib_path = semantic_resolve_default_stdlib_path(
+                analyzer->arena, analyzer->config.std_lib_path);
             module_loader->config.project_root =
                 semantic_project_root_from_stdlib(analyzer->arena, stdlib_path);
         }
@@ -10910,6 +11001,7 @@ static void semantic_resolve_decl_body(SemanticAnalyzer* analyzer, ASTDecl* decl
                             fields[i].name_length = ast_field->name_length;
                             fields[i].is_optional = false;
                             fields[i].is_readonly = ast_field->is_readonly;
+                            vj::semantic::type_field_set_default(fields[i], ast_field->default_value);
 
                             // Resolve field type
                             Type* field_type = type_any(analyzer->type_ctx);

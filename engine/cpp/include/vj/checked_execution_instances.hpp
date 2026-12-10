@@ -484,8 +484,11 @@ private:
         // execution-instance identity; retaining one here would turn the
         // intrinsic into an ordinary callable and bypass its opcode boundary.
         if (target.name && (target.flags & SYMBOL_FLAG_COMPILER_PRIVATE) &&
-            std::strcmp(target.name, "_task_close") == 0 &&
-            target.module_path && std::strcmp(target.module_path, "std.task") == 0)
+            (std::strcmp(target.name, "_task_close") == 0 ||
+             std::strcmp(target.name, "_task_is_ready") == 0 ||
+             std::strcmp(target.name, "_event_loop_next_tick_enqueue") == 0 ||
+             std::strcmp(target.name, "_event_loop_next_tick_await") == 0 ||
+             std::strcmp(target.name, "_event_loop_external_callback_enqueue") == 0))
             return true;
         if (external_ && local_definition == definitions_.end()) {
             auto found = external_->find(&target);

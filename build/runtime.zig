@@ -288,6 +288,7 @@ pub fn addSteps(context: *const Context) Result {
     const release_subpath = base.release_subpath;
     const strip = base.strip orelse (optimize != .Debug);
     const dynamic_musl_cli = target.result.os.tag == .linux and target.result.abi == .musl;
+    const position_independent = target.result.os.tag == .linux or target.result.os.tag == .macos;
     const sdk_root = if (target.result.os.tag == .macos) resolveMacOsSdkRoot(b) else null;
     if (sdk_root) |path| b.sysroot = path;
     const run_compiler_profile = switch (optimize) {
@@ -306,7 +307,7 @@ pub fn addSteps(context: *const Context) Result {
         .root_module = b.createModule(.{
             .target = target,
             .optimize = optimize,
-            .pic = dynamic_musl_cli or target.result.os.tag == .macos,
+            .pic = position_independent,
         }),
     });
     vj_libuv_lib.root_module.link_libc = true;
@@ -315,7 +316,7 @@ pub fn addSteps(context: *const Context) Result {
     }
     // Compiler-only ownership: no legacy VM, bytecode runtime, workflow
     // scheduler, hot-reload service, or diagnostic plugin enters this graph.
-    const vj_core = b.addLibrary(.{ .name = "vj_core", .linkage = .static, .root_module = b.createModule(.{ .target = target, .optimize = optimize, .strip = strip, .pic = dynamic_musl_cli or target.result.os.tag == .macos }) });
+    const vj_core = b.addLibrary(.{ .name = "vj_core", .linkage = .static, .root_module = b.createModule(.{ .target = target, .optimize = optimize, .strip = strip, .pic = position_independent }) });
     configureRuntimeSanitizer(vj_core.root_module, use_asan, use_ubsan, use_tsan);
     vj_core.root_module.link_libc = true;
     vj_core.root_module.addIncludePath(b.path("include"));
@@ -341,8 +342,7 @@ pub fn addSteps(context: *const Context) Result {
         .root_module = b.createModule(.{
             .target = target,
             .optimize = optimize,
-            // Avoid musl COPY relocations that collapse stdout and stderr.
-            .pic = dynamic_musl_cli or target.result.os.tag == .macos,
+            .pic = position_independent,
             // Checked programs bind to the producer executable. Strip Linux
             // release builds at link time so build and run use identical bytes.
             .strip = strip,
@@ -693,6 +693,81 @@ pub fn addSteps(context: *const Context) Result {
     );
     linker_module_list_step.dependOn(&run_linker_module_list.step);
     const product = host_link.finish(b, exe, host_tools, host_sanitizers);
+    const node_host_step = b.step(
+        "node-host",
+        "Build the Node-API VJ product host (requires -Dnode_include_dir=<Node include directory>)",
+    );
+    if (b.option([]const u8, "node_include_dir", "Node-API headers directory used to build the Node host")) |node_include_dir| {
+        if (target.result.os.tag != .macos and target.result.os.tag != .linux) {
+            @panic("the VJ Node-API host supports macOS and Linux targets only");
+        }
+        if (target.result.cpu.arch != .aarch64 and target.result.cpu.arch != .x86_64) {
+            @panic("the VJ Node-API host supports ARM64 and x86_64 targets only");
+        }
+        const node_host = b.addLibrary(.{
+            .name = "vj_backend_boot_node_host",
+            .linkage = .dynamic,
+            .max_rss = 4 * 1024 * 1024 * 1024,
+            .root_module = b.createModule(.{
+                .target = target,
+                .optimize = optimize,
+                .pic = true,
+                .strip = strip,
+            }),
+        });
+        configureRuntimeSanitizer(node_host.root_module, use_asan, use_ubsan, use_tsan);
+        node_host.linker_allow_shlib_undefined = true;
+        node_host.root_module.addSystemIncludePath(.{ .cwd_relative = node_include_dir });
+        node_host.root_module.addCMacro("NAPI_VERSION", "8");
+        node_host.root_module.addCMacro("VJ_CPP_PRODUCT_EXECUTION", "1");
+        node_host.root_module.addCMacro("VJ_RUN_COMPILER_PROFILE", b.fmt("\"{s}\"", .{run_compiler_profile}));
+        node_host.root_module.addCMacro("VJ_SEMANTIC_INPUT_FINGERPRINT", b.fmt("\"{s}\"", .{context.base.semantic_input_fingerprint}));
+        node_host.root_module.addCMacro("VJ_CPP_EXECUTION_SOLUTION_NAME", "\"component-runtime\"");
+        node_host.root_module.addIncludePath(b.path("include"));
+        node_host.root_module.addIncludePath(b.path("engine/cpp/include"));
+        node_host.root_module.addIncludePath(b.path("src"));
+        compiler_core.configureCmarkGfmHeaders(b, node_host);
+        node_host.root_module.addCSourceFile(.{
+            .file = b.path("engine/cpp/src/node_vj_host.cpp"),
+            .flags = cpp_http_flags,
+        });
+        node_host.root_module.addCSourceFiles(.{ .files = &.{
+            "engine/cpp/src/cpp_product_compile.cpp",
+            "engine/cpp/src/cpp_product_artifact.cpp",
+        }, .flags = cpp_engine_flags });
+        addCheckedExecutionSources(b, node_host, cpp_engine_flags, cpp_http_flags, disableIcelake);
+        compiler_core.linkInstalledVjCore(node_host, vj_core);
+        addCheckedHostLibraries(b, node_host, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+        node_host.root_module.link_libc = true;
+        node_host.root_module.linkSystemLibrary("c++", .{});
+        if (component_baseline) {
+            const direct_sanitizers = if (use_tsan) "thread" else if (use_asan and use_ubsan) "address,undefined" else if (use_asan) "address" else if (use_ubsan) "undefined" else "";
+            const direct_owner = platform.buildCppDirectCodeOwner(b, target.result, optimize, direct_sanitizers);
+            node_host.step.dependOn(direct_owner.step);
+            node_host.root_module.addObjectFile(direct_owner.owner_archive);
+            node_host.root_module.addObjectFile(direct_owner.assembler_archive);
+            node_host.root_module.addIncludePath(b.path("third_party/vendor/asmjit"));
+            node_host.root_module.addCMacro("VJ_CPP_COMPONENT_BASELINE", "1");
+            node_host.root_module.addObjectFile(direct_owner.component_archive);
+        } else if (target.result.os.tag == .linux or checked_runner != null) {
+            node_host.root_module.addCSourceFile(.{
+                .file = b.path("engine/cpp/src/component_baseline_unavailable.cpp"),
+                .flags = cpp_engine_flags,
+            });
+        }
+        const install_node_host = b.addInstallFile(
+            node_host.getEmittedBin(),
+            if (release_subpath) |sub| b.fmt("{s}/lib/node/vj_backend_boot.node", .{sub}) else "lib/node/vj_backend_boot.node",
+        );
+        node_host_step.dependOn(&install_node_host.step);
+    } else {
+        const missing_headers = b.addSystemCommand(&.{
+            "python3",
+            "-c",
+            "raise SystemExit('node-host requires -Dnode_include_dir=<Node include directory>')",
+        });
+        node_host_step.dependOn(&missing_headers.step);
+    }
     if (checked_runner) |runner| {
         const stamp = b.addSystemCommand(&.{"python3"});
         stamp.addFileArg(b.path("scripts/build/release/write_checked_runner_producer.py"));
@@ -805,7 +880,8 @@ pub fn addSteps(context: *const Context) Result {
     // itself, so ordinary `vj run` can load the stable package boundary
     // instead of rebuilding the imported standard-library graph on every run.
     if (cpp_product and target.result.cpu.arch == b.graph.host.result.cpu.arch and
-        target.result.os.tag == b.graph.host.result.os.tag)
+        target.result.os.tag == b.graph.host.result.os.tag and
+        target.result.abi == b.graph.host.result.abi)
     {
         const stdlib_package = b.addSystemCommand(&.{
             "python3",       "scripts/build/release/build_stdlib_package.py",
@@ -822,7 +898,8 @@ pub fn addSteps(context: *const Context) Result {
 
     if (cpp_product and (target.result.os.tag == .linux or target.result.os.tag == .macos) and
         target.result.cpu.arch == b.graph.host.result.cpu.arch and
-        target.result.os.tag == b.graph.host.result.os.tag)
+        target.result.os.tag == b.graph.host.result.os.tag and
+        target.result.abi == b.graph.host.result.abi)
     {
         const expected_identity = b.fmt(
             "{{\"schema\":\"vj-build-info/v1\",\"executionSolution\":\"{s}\",\"startupPolicy\":\"{s}\",\"buildConfiguration\":{{\"target\":\"{s}\",\"targetTriple\":\"{s}\",\"optimization\":\"{s}\",\"linkage\":\"{s}\",\"sanitizer\":\"{s}\",\"llvmAvailable\":{s}}}}}",
@@ -862,6 +939,7 @@ pub fn addSteps(context: *const Context) Result {
     });
     component_scheduler_test.root_module.addCSourceFiles(.{ .files = &.{
         "engine/cpp/src/value_store.cpp",
+        "engine/cpp/src/component_json.cpp",
         "engine/cpp/src/string_unicode.cpp",
         "src/semantic/type.cpp",
         "src/semantic/type_impl_interop.cpp",
@@ -1032,6 +1110,72 @@ pub fn addSteps(context: *const Context) Result {
     includeIsolatedDoctest(b, context.doctest_step, component_environment_builder_executable);
     b.step("test-component-environment-builder", "Run the isolated component environment builder module")
         .dependOn(focusedDoctestRun(b, component_environment_builder_executable, run_component_environment_builder_test));
+
+    const component_process_environment_test = b.addExecutable(.{
+        .name = "vj-component-process-environment-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(component_process_environment_test.root_module, use_asan, use_ubsan, use_tsan);
+    addIsolatedDoctest(b, component_process_environment_test, cpp_flags);
+    component_process_environment_test.root_module.addCSourceFiles(.{ .files = &.{
+        "engine/cpp/tests/component_process_environment_test.cpp",
+        "engine/cpp/src/value_store.cpp",
+        "engine/cpp/src/string_unicode.cpp",
+        "src/semantic/type.cpp",
+        "src/semantic/type_impl_interop.cpp",
+        "src/utils/arena.cpp",
+        "src/utils/arena_interop.cpp",
+        "src/runtime/startup_trace.cpp",
+    }, .flags = cpp_flags });
+    component_process_environment_test.root_module.addCSourceFile(.{
+        .file = b.path("src/vendor/utf8proc/utf8proc.c"),
+        .flags = c_flags,
+    });
+    component_process_environment_test.root_module.addIncludePath(b.path("include"));
+    component_process_environment_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+    component_process_environment_test.root_module.link_libc = true;
+    component_process_environment_test.root_module.linkSystemLibrary("c++", .{});
+    component_process_environment_test.root_module.linkLibrary(vj_core);
+    const component_process_environment_executable = host_link.finish(b,
+        component_process_environment_test, host_tools, host_sanitizers);
+    const run_component_process_environment_test = component_process_environment_executable.run(b);
+    includeIsolatedDoctest(b, context.doctest_step, component_process_environment_executable);
+    b.step("test-component-process-environment", "Verify process uncaughtException listener ID ownership")
+        .dependOn(focusedDoctestRun(b, component_process_environment_executable,
+            run_component_process_environment_test));
+
+    const component_job_external_completion_test = b.addExecutable(.{
+        .name = "vj-component-job-external-completion-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(component_job_external_completion_test.root_module, use_asan, use_ubsan, use_tsan);
+    addIsolatedDoctest(b, component_job_external_completion_test, cpp_flags);
+    component_job_external_completion_test.root_module.addCSourceFiles(.{ .files = &.{
+        "engine/cpp/tests/component_job_external_completion_test.cpp",
+        "engine/cpp/src/value_store.cpp",
+        "engine/cpp/src/string_unicode.cpp",
+        "src/semantic/type.cpp",
+        "src/semantic/type_impl_interop.cpp",
+        "src/utils/arena.cpp",
+        "src/utils/arena_interop.cpp",
+        "src/runtime/startup_trace.cpp",
+    }, .flags = cpp_flags });
+    component_job_external_completion_test.root_module.addCSourceFile(.{
+        .file = b.path("src/vendor/utf8proc/utf8proc.c"),
+        .flags = c_flags,
+    });
+    component_job_external_completion_test.root_module.addIncludePath(b.path("include"));
+    component_job_external_completion_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+    component_job_external_completion_test.root_module.link_libc = true;
+    component_job_external_completion_test.root_module.linkSystemLibrary("c++", .{});
+    component_job_external_completion_test.root_module.linkLibrary(vj_core);
+    const component_job_external_completion_executable = host_link.finish(b,
+        component_job_external_completion_test, host_tools, host_sanitizers);
+    const run_component_job_external_completion_test = component_job_external_completion_executable.run(b);
+    includeIsolatedDoctest(b, context.doctest_step, component_job_external_completion_executable);
+    b.step("test-component-job-external-completion", "Verify waiter-local external Task completion ordering")
+        .dependOn(focusedDoctestRun(b, component_job_external_completion_executable,
+            run_component_job_external_completion_test));
 
     const native_yield_poll_test = b.addExecutable(.{
         .name = "vj-component-native-yield-poll-test",
@@ -2415,6 +2559,10 @@ pub fn addSteps(context: *const Context) Result {
     addIsolatedDoctest(b, component_product_test, cpp_flags);
     component_product_test.root_module.addCSourceFile(.{
         .file = b.path("tests/doctest/engine/component_product_session_test.cpp"),
+        .flags = cpp_http_flags,
+    });
+    component_product_test.root_module.addCSourceFile(.{
+        .file = b.path("engine/cpp/src/cpp_product_runner.cpp"),
         .flags = cpp_http_flags,
     });
     const component_product_baseline = component_baseline;

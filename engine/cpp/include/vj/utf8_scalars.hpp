@@ -9,7 +9,7 @@
 namespace vj::engine::cpp {
 // Validate UTF-8 and count Unicode scalar values, not grapheme clusters.
 // Reject overlong encodings, surrogates, truncation and values above U+10FFFF.
-inline std::optional<std::size_t> utf8_scalar_count(std::string_view text) {
+inline std::optional<std::size_t> utf8_count(std::string_view text, bool allow_surrogates) {
     std::size_t index = 0;
     std::size_t count = 0;
     while (index < text.size()) {
@@ -33,14 +33,25 @@ inline std::optional<std::size_t> utf8_scalar_count(std::string_view text) {
             codepoint = (codepoint << 6) | (next & 0x3f);
         }
         if (codepoint < minimum || codepoint > 0x10ffff ||
-            (codepoint >= 0xd800 && codepoint <= 0xdfff)) return std::nullopt;
+            (!allow_surrogates && codepoint >= 0xd800 && codepoint <= 0xdfff)) return std::nullopt;
     }
     return count;
 }
 
+inline std::optional<std::size_t> utf8_scalar_count(std::string_view text) {
+    return utf8_count(text, false);
+}
+
+inline std::optional<std::size_t> utf8_wtf8_count(std::string_view text) {
+    return utf8_count(text, true);
+}
 
 inline bool valid_utf8(std::string_view text) {
     return utf8_scalar_count(text).has_value();
+}
+
+inline bool valid_wtf8(std::string_view text) {
+    return utf8_wtf8_count(text).has_value();
 }
 
 // Return the byte offset of a scalar boundary. Validate the entire input even
@@ -51,6 +62,18 @@ inline std::optional<std::size_t> utf8_scalar_offset(std::string_view text,
     if (!count || position > *count) return std::nullopt;
     std::size_t offset = 0;
     for (std::size_t scalar = 0; scalar < position; ++scalar) {
+        const auto first = static_cast<unsigned char>(text[offset]);
+        offset += first < 0x80 ? 1 : first < 0xe0 ? 2 : first < 0xf0 ? 3 : 4;
+    }
+    return offset;
+}
+
+inline std::optional<std::size_t> utf8_wtf8_offset(std::string_view text,
+                                                     std::size_t position) {
+    const auto count = utf8_wtf8_count(text);
+    if (!count || position > *count) return std::nullopt;
+    std::size_t offset = 0;
+    for (std::size_t unit = 0; unit < position; ++unit) {
         const auto first = static_cast<unsigned char>(text[offset]);
         offset += first < 0x80 ? 1 : first < 0xe0 ? 2 : first < 0xf0 ? 3 : 4;
     }

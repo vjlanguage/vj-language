@@ -4,3 +4,8 @@ import { closeTask as runtimeCloseTask } from "intrinsic.task"
 export func close<T>(value: Task<T>) -> bool {
     return runtimeCloseTask(value)
 }
+
+/// Report whether a task has completed without waiting for it.
+export func isReady<T>(value: Task<T>) -> bool {
+    return _task_is_ready(value)
+}

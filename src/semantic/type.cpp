@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <stdint.h>
+#include <limits>
 #include <span>
 #include <utility>
 #include <vector>
@@ -209,6 +210,73 @@ static bool type_struct_implements_interface_basic(const Type* interface_type,
                                                    const Type* struct_type);
 }
 namespace vj::semantic {
+
+void type_field_set_default(TypeField& field, const ASTExpr* expression) {
+    field.default_kind = TypeField::DefaultKind::None;
+    field.default_integer = 0;
+    field.default_float = 0.0;
+    field.default_string = nullptr;
+    field.default_string_length = 0;
+    field.default_boolean = false;
+    if (!expression) return;
+
+    const ASTExpr* literal = expression;
+    bool negate = false;
+    for (;;) {
+        while (literal && literal->type == ASTExprType::EXPR_GROUPING)
+            literal = literal->as.grouping.expr;
+        if (!literal || literal->type != ASTExprType::EXPR_UNARY) break;
+        if (!literal->as.unary.prefix ||
+            (literal->as.unary.op != ASTTokenKind::PLUS &&
+             literal->as.unary.op != ASTTokenKind::MINUS)) {
+            field.default_kind = TypeField::DefaultKind::Unsupported;
+            return;
+        }
+        if (literal->as.unary.op == ASTTokenKind::MINUS) negate = !negate;
+        literal = literal->as.unary.operand;
+    }
+    if (!literal) {
+        field.default_kind = TypeField::DefaultKind::Unsupported;
+        return;
+    }
+
+    switch (literal->type) {
+        case ASTExprType::EXPR_NULL:
+            if (!negate) field.default_kind = TypeField::DefaultKind::Null;
+            break;
+        case ASTExprType::EXPR_BOOL:
+            if (!negate) {
+                field.default_kind = TypeField::DefaultKind::Boolean;
+                field.default_boolean = literal->as.bool_lit.value;
+            }
+            break;
+        case ASTExprType::EXPR_INTEGER:
+            if (!literal->as.integer_lit.requires_unary_minus &&
+                (!negate || literal->as.integer_lit.value !=
+                    std::numeric_limits<long long>::min())) {
+                field.default_kind = TypeField::DefaultKind::Integer;
+                field.default_integer = negate ? -literal->as.integer_lit.value
+                                              : literal->as.integer_lit.value;
+            }
+            break;
+        case ASTExprType::EXPR_FLOAT:
+            field.default_kind = TypeField::DefaultKind::Float;
+            field.default_float = negate ? -literal->as.float_lit.value
+                                         : literal->as.float_lit.value;
+            break;
+        case ASTExprType::EXPR_STRING:
+            if (!negate) {
+                field.default_kind = TypeField::DefaultKind::String;
+                field.default_string = literal->as.string_lit.value;
+                field.default_string_length = literal->as.string_lit.length;
+            }
+            break;
+        default:
+            break;
+    }
+    if (field.default_kind == TypeField::DefaultKind::None)
+        field.default_kind = TypeField::DefaultKind::Unsupported;
+}
 
 
 // ============================================================================

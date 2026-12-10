@@ -1,0 +1,10 @@
+import eventLoop from "./checkedExternalCompletionAwaitLane/std/eventLoop.vj"
+
+async func pending() -> int {
+    return 7
+}
+
+async func main() -> int {
+    let ordinary = await pending()
+    return await eventLoop.externalCompletion(pending()) + ordinary
+}

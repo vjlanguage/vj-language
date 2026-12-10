@@ -65,6 +65,10 @@ enum {
     VJ_CPP_OPCODE_CATCH_VALUE = 36,
     VJ_CPP_OPCODE_RUN_CLEANUP = 37,
     VJ_CPP_OPCODE_REGISTER_SCOPE_CLEANUP = 38,
+    VJ_CPP_OPCODE_TASK_IS_READY = 39,
+    VJ_CPP_OPCODE_EVENT_LOOP_NEXT_TICK = 40,
+    VJ_CPP_OPCODE_EVENT_LOOP_NEXT_TICK_AWAIT = 41,
+    VJ_CPP_OPCODE_EVENT_LOOP_EXTERNAL_CALLBACK = 42,
 
     VJ_CPP_CAPTURE_VALUE = 0,
     VJ_CPP_CAPTURE_SHARED_CELL = 1,
@@ -144,7 +148,7 @@ typedef struct VjCppScalarCfgTerminator {
     uint32_t kind;
     uint32_t value;
     uint32_t first_block;
-    uint32_t second_block;
+    uint32_t second_block; // Suspend resume lane: 0 = PromiseMicrotask, 1 = external completion CurrentStack.
     uint32_t result_type;
     uint32_t result_type_index;
 } VjCppScalarCfgTerminator;

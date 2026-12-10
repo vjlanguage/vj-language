@@ -19,6 +19,7 @@
 
 #include "vj/arena.hpp"
 #include "vj/ast.hpp"
+#include "vj/ast_clone.hpp"
 #include "vj/ast_visitor.hpp"
 using enum ASTDeclType;
 #include "vj/ast.hpp"
@@ -271,8 +272,16 @@ static bool type_checker_can_access_private_builtin(const TypeChecker* checker,
     }
 #ifdef VJ_CPP_PRODUCT_EXECUTION
     if (symbol->flags & SYMBOL_FLAG_COMPILER_PRIVATE) {
-        return symbol->name && std::strcmp(symbol->name, "_task_close") == 0 &&
-            symbol->module_path && std::strcmp(symbol->module_path, "std.task") == 0 &&
+        if (!symbol->name || !symbol->module_path) return false;
+        const bool task_builtin = std::strcmp(symbol->name, "_task_close") == 0 ||
+            std::strcmp(symbol->name, "_task_is_ready") == 0;
+        const bool event_loop_builtin = std::strcmp(symbol->name, "_event_loop_next_tick_enqueue") == 0;
+        const bool event_loop_await_builtin = std::strcmp(symbol->name, "_event_loop_next_tick_await") == 0;
+        const bool event_loop_external_callback_builtin =
+            std::strcmp(symbol->name, "_event_loop_external_callback_enqueue") == 0;
+        return ((task_builtin && std::strcmp(symbol->module_path, "std.task") == 0) ||
+                ((event_loop_builtin || event_loop_await_builtin || event_loop_external_callback_builtin) &&
+                 std::strcmp(symbol->module_path, "std.eventLoop") == 0)) &&
             type_checker_current_program_owns_builtin(checker, symbol->module_path);
     }
     const auto* contract=vj_compiler_host_contract(static_cast<VJCompilerHostIdentity>(symbol->compiler_host_identity));
@@ -373,6 +382,9 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
                                       const CheckedExpressionPublication* publication = nullptr);
 static CheckedExpressionPublication register_checked_expression(
     TypeChecker* checker, const ASTExpr* expression);
+static void publish_checked_struct_literal_fields(
+    const CheckedBodySummary& summary, const ASTExpr* expression,
+    CheckedExpressionStructure& structure);
 static bool publish_checked_formals(TypeChecker* checker, const ASTParam* parameters,
     size_t parameter_count, const Type* signature, bool implicit_receiver,
     const Symbol* receiver_binding, const Symbol* receiver_alias,
@@ -405,24 +417,78 @@ static bool publish_checked_formals(TypeChecker* checker, const ASTParam* parame
 }
 
 static bool publish_checked_call_arguments(TypeChecker* checker, ASTCallExpr& call,
-                                           size_t receiver_count) {
+                                           size_t receiver_count, const Symbol* target,
+                                           Type* signature) {
     if (receiver_count > 1 || call.arg_count > SIZE_MAX - receiver_count ||
         (call.arg_count && !call.arguments)) return false;
-    if (!receiver_count) {
+    if (!signature || signature->kind != TYPE_FUNCTION ||
+        signature->as.function.param_count < receiver_count) return false;
+    const size_t signature_count = signature->as.function.param_count;
+    const bool variadic = signature->as.function.is_variadic;
+    if (variadic && signature_count == 0) return false;
+    const size_t fixed_count = variadic ? signature_count - 1 : signature_count;
+    const size_t provided_count = call.arg_count + receiver_count;
+    const size_t normalized_count = provided_count < fixed_count ? fixed_count : provided_count;
+    if (normalized_count < provided_count || normalized_count > SIZE_MAX / sizeof(ASTExpr*))
+        return false;
+    const size_t missing_count = normalized_count - provided_count;
+    const auto* declaration = target && target->kind == SYMBOL_FUNCTION &&
+        target->declaration && target->declaration->type == ASTDeclType::DECL_FUNCTION
+        ? &target->declaration->as.func : nullptr;
+    const auto* parameter_types = signature->as.function.param_types;
+    const bool explicit_self = receiver_count && declaration && declaration->param_count > 0 &&
+        declaration->params && declaration->params[0].name &&
+        declaration->params[0].name_length == 4 &&
+        memcmp(declaration->params[0].name, "self", 4) == 0;
+    const size_t declaration_receiver_offset = receiver_count && !explicit_self ? receiver_count : 0;
+    if (missing_count && (!declaration ||
+        declaration->param_count > SIZE_MAX - declaration_receiver_offset ||
+        declaration->param_count + declaration_receiver_offset != signature_count ||
+        !declaration->params || !parameter_types)) return false;
+
+    ASTExpr** arguments = call.arguments;
+    if (receiver_count || missing_count) {
+        auto** normalized = static_cast<ASTExpr**>(arena_alloc(
+            checker->arena, normalized_count * sizeof(ASTExpr*)));
+        if (normalized_count && !normalized) return false;
+        if (receiver_count) {
+            if (!call.callee || call.callee->type != EXPR_MEMBER || !call.callee->as.member.object)
+                return false;
+            normalized[0] = call.callee->as.member.object;
+        }
+        for (size_t index = 0; index < call.arg_count; ++index)
+            normalized[index + receiver_count] = call.arguments[index];
+
+        for (size_t index = provided_count; index < normalized_count; ++index) {
+            const size_t parameter_index = index - declaration_receiver_offset;
+            const ASTExpr* const declaration_default = declaration->params[parameter_index].default_expr;
+            const Type* const expected = parameter_types[parameter_index];
+            if (!declaration_default || !expected) return false;
+            ASTExpr* const default_expr = ast_clone_expr(
+                checker->arena, declaration_default, ASTCloneFlags::AST_CLONE_DEFAULT);
+            if (!default_expr) return false;
+            const auto* previous_conversion = default_expr->checked_conversion;
+            Type* const actual = type_check_expr_with_expected(checker, default_expr,
+                const_cast<Type*>(expected));
+            if (!actual || !type_compatible(expected, actual)) {
+                type_checker_add_error(checker, TYPE_ERROR_ERROR, TYPE_ERR_ARGUMENT_TYPE,
+                    "Default argument type does not match its parameter",
+                    default_expr->location, const_cast<Type*>(expected), actual);
+                return false;
+            }
+            if (default_expr->checked_conversion != previous_conversion)
+                publish_checked_body_fact(checker, CheckedBodyFact::Kind::Expression,
+                                          default_expr, nullptr, nullptr);
+            normalized[index] = default_expr;
+        }
+        arguments = normalized;
+    } else if (!receiver_count) {
         call.checked_arguments = call.arguments;
         call.checked_argument_count = call.arg_count;
         return true;
     }
-    if (!call.callee || call.callee->type != EXPR_MEMBER || !call.callee->as.member.object)
-        return false;
-    const size_t count = call.arg_count + 1;
-    if (count > SIZE_MAX / sizeof(ASTExpr*)) return false;
-    auto** arguments = static_cast<ASTExpr**>(arena_alloc(checker->arena, count * sizeof(ASTExpr*)));
-    if (!arguments) return false;
-    arguments[0] = call.callee->as.member.object;
-    for (size_t index = 0; index < call.arg_count; ++index) arguments[index + 1] = call.arguments[index];
     call.checked_arguments = arguments;
-    call.checked_argument_count = count;
+    call.checked_argument_count = normalized_count;
     return true;
 }
 
@@ -772,6 +838,7 @@ static Type* type_checker_build_imported_struct_type(TypeChecker* checker, VJMod
             fields[i].name_length = ast_field->name_length;
             fields[i].is_optional = false;
             fields[i].is_readonly = ast_field->is_readonly;
+            vj::semantic::type_field_set_default(fields[i], ast_field->default_value);
 
             Type* field_type = type_any(checker->types);
             if (ast_field->type_expr) {
@@ -4558,7 +4625,10 @@ static Type* type_checker_specialize_receiver_method(TypeChecker* checker, Type*
 }
 
 static Type* lookup_operator_overload(TypeChecker* checker, ASTTokenKind op, const Type* type, // NOLINT(readability-function-size): operator overload resolution is one exhaustive candidate dispatch.
-                                      const Type* arg_type) {
+                                      const Type* arg_type, const Symbol** selected_target = nullptr,
+                                      const Type** selected_signature = nullptr) {
+    if (selected_target) *selected_target = nullptr;
+    if (selected_signature) *selected_signature = nullptr;
     if (!checker || !type) {
         return nullptr;
     }
@@ -4715,6 +4785,8 @@ static Type* lookup_operator_overload(TypeChecker* checker, ASTTokenKind op, con
         Type const* argument = type_function_param(operator_type, 1);
         if (!argument || !type_compatible(argument, arg_type)) return nullptr;
     }
+    if (selected_target) *selected_target = sym;
+    if (selected_signature) *selected_signature = operator_type;
     Type* result_type = type_function_return(operator_type);
     Type const* resolved_result = result_type ? type_resolve(result_type) : nullptr;
     if (resolved_result && vj::TypeView(resolved_result).as_struct()) {
@@ -4727,7 +4799,10 @@ static Type* lookup_operator_overload(TypeChecker* checker, ASTTokenKind op, con
 }
 
 Type* type_binary_result_impl(TypeChecker* checker, ASTTokenKind op, const Type* left,
-                              const Type* right) {
+                              const Type* right, const Symbol** operator_target,
+                              const Type** operator_signature) {
+    if (operator_target) *operator_target = nullptr;
+    if (operator_signature) *operator_signature = nullptr;
     if (!checker) {
         return nullptr;
     }
@@ -4750,7 +4825,8 @@ Type* type_binary_result_impl(TypeChecker* checker, ASTTokenKind op, const Type*
     // Check for operator overload on struct types first
     if (left_kind == vj::TypeKindEnum::Struct) {
         Type* overload_result =
-            lookup_operator_overload(checker, op, left_resolved, right_resolved);
+            lookup_operator_overload(checker, op, left_resolved, right_resolved,
+                                     operator_target, operator_signature);
         if (overload_result) {
             return overload_result;
         }
@@ -5011,7 +5087,11 @@ Type* type_check_binary(TypeChecker* checker, const ASTExpr* expr) {
         ? type_check_expr_with_expected(checker, expr->as.binary.right, fallback_expected)
         : type_check_expr(checker, expr->as.binary.right);
 
-    Type* result = type_binary_result_impl(checker, expr->as.binary.op, left_type, right_type);
+    auto* binary = const_cast<ASTBinaryExpr*>(&expr->as.binary);
+    binary->checked_operator_target = nullptr;
+    binary->checked_operator_signature = nullptr;
+    Type* result = type_binary_result_impl(checker, expr->as.binary.op, left_type, right_type,
+        &binary->checked_operator_target, &binary->checked_operator_signature);
 
     if (type_is_error(result)) {
         type_checker_add_error(checker, TYPE_ERROR_ERROR, TYPE_ERR_INVALID_OPERATION,
@@ -5322,6 +5402,29 @@ static CheckedBodySummary* active_checked_summary(TypeChecker* checker) {
     return nullptr;
 }
 
+static void publish_checked_struct_literal_fields(
+    const CheckedBodySummary& summary, const ASTExpr* expression,
+    CheckedExpressionStructure& structure) {
+    if (!expression || expression->type != ASTExprType::EXPR_STRUCT) return;
+    const auto& literal = expression->as.struct_lit;
+    structure.operands.clear();
+    structure.field_names.clear();
+    structure.field_is_spread.clear();
+    for (size_t index = 0; index < literal.field_count; ++index) {
+        const auto& field = literal.fields[index];
+        structure.operands.push_back(field.value);
+        structure.field_names.emplace_back(field.name ? field.name : "", field.name_length);
+        structure.field_is_spread.push_back(field.is_spread);
+    }
+    const auto defaults = summary.struct_default_fields.find(expression);
+    if (defaults == summary.struct_default_fields.end()) return;
+    for (const auto& field : defaults->second) {
+        structure.operands.push_back(field.value);
+        structure.field_names.push_back(field.name);
+        structure.field_is_spread.push_back(false);
+    }
+}
+
 static bool copy_checked_conversion_chain(
     const ASTCheckedConversion* conversion, std::vector<CheckedConversionRecord>& output) {
     if (!conversion) return true;
@@ -5569,6 +5672,8 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
                 structure.assignment_pattern = expression->as.destruct_assign.pattern;
                 structure.operands.clear();
                 structure.operands.push_back(expression->as.destruct_assign.value);
+            } else if (expression->type == ASTExprType::EXPR_STRUCT) {
+                publish_checked_struct_literal_fields(*active_summary, expression, structure);
             } else if (expression->type == ASTExprType::EXPR_OBJECT) {
                 structure.operands.clear();
                 structure.field_names.clear();
@@ -5641,6 +5746,9 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
                 structure.integer_value = expression->as.integer_lit.value;
                 structure.has_literal_value = true;
                 break;
+            case ASTExprType::EXPR_NULL:
+                structure.null_literal_is_undefined = expression->as.null_literal_is_undefined;
+                break;
             case ASTExprType::EXPR_FLOAT:
                 structure.float_value = expression->as.float_lit.value;
                 structure.has_literal_value = true;
@@ -5689,7 +5797,13 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
                     }
                 }
                 break;
-            case ASTExprType::EXPR_BINARY: structure.operation = expression->as.binary.op; add(expression->as.binary.left); add(expression->as.binary.right); break;
+            case ASTExprType::EXPR_BINARY:
+                structure.operation = expression->as.binary.op;
+                structure.operator_target = expression->as.binary.checked_operator_target;
+                structure.operator_signature = expression->as.binary.checked_operator_signature;
+                add(expression->as.binary.left);
+                add(expression->as.binary.right);
+                break;
             case ASTExprType::EXPR_UNARY: structure.operation = expression->as.unary.op; add(expression->as.unary.operand); break;
             case ASTExprType::EXPR_TERNARY: add(expression->as.ternary.condition); add(expression->as.ternary.then_expr); add(expression->as.ternary.else_expr); break;
             case ASTExprType::EXPR_GROUPING: add(expression->as.grouping.expr); break;
@@ -5770,11 +5884,11 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
                 }
                 break;
             case ASTExprType::EXPR_STRUCT:
+                publish_checked_struct_literal_fields(summary, expression, structure);
+                break;
             case ASTExprType::EXPR_OBJECT: {
-                const auto* fields = expression->type == ASTExprType::EXPR_STRUCT
-                    ? expression->as.struct_lit.fields : expression->as.object_lit.fields;
-                const auto field_count = expression->type == ASTExprType::EXPR_STRUCT
-                    ? expression->as.struct_lit.field_count : expression->as.object_lit.field_count;
+                const auto* fields = expression->as.object_lit.fields;
+                const auto field_count = expression->as.object_lit.field_count;
                 for (size_t index = 0; index < field_count; ++index) {
                     const auto& field = fields[index];
                     add(field.value);
@@ -7824,7 +7938,9 @@ static Type* type_check_call_with_expected(TypeChecker* checker, const ASTExpr* 
         bool const is_variadic = type_function_is_variadic(resolved);
 
         if (is_variadic) {
-            size_t const min_required = expected_params > 0 ? expected_params - 1 : 0;
+            size_t const total_min_arity = type_function_min_arity(resolved);
+            size_t const min_required =
+                total_min_arity >= param_offset ? total_min_arity - param_offset : 0;
             if (actual_args < min_required) {
                 type_checker_add_error_fmt(
                     checker, TYPE_ERROR_ERROR, TYPE_ERR_ARGUMENT_COUNT, expr->location, nullptr,
@@ -7913,7 +8029,8 @@ static Type* type_check_call_with_expected(TypeChecker* checker, const ASTExpr* 
         }
 
         if (checker->error_count == call_errors_before) {
-            if (!publish_checked_call_arguments(checker, checked_call, param_offset)) {
+            if (!publish_checked_call_arguments(checker, checked_call, param_offset,
+                                                selected_target, instantiated_signature)) {
                 type_checker_add_error(checker, TYPE_ERROR_ERROR, TYPE_ERR_INVALID_OPERATION,
                     "Cannot publish checked call operands", expr->location, nullptr, nullptr);
                 return type_error(checker->types);
@@ -8011,7 +8128,8 @@ static Type* type_check_call_with_expected(TypeChecker* checker, const ASTExpr* 
         (void)type_check_expr(checker, expr->as.call.arguments[i]);
     }
     if (checker->error_count == call_errors_before) {
-        if (!publish_checked_call_arguments(checker, checked_call, param_offset)) {
+        if (!publish_checked_call_arguments(checker, checked_call, param_offset,
+                                            selected_target, resolved)) {
             type_checker_add_error(checker, TYPE_ERROR_ERROR, TYPE_ERR_INVALID_OPERATION,
                 "Cannot publish checked call operands", expr->location, nullptr, nullptr);
             return type_error(checker->types);
@@ -10430,6 +10548,90 @@ static Type* type_check_struct_literal_with_expected(TypeChecker* checker, // NO
                                        field->value->location, type_field->type, value_type,
                                        "Field type mismatch: expected %s, got %s", expected_type,
                                        actual_type);
+        }
+    }
+
+    // A checked record construction must carry every declared field into the
+    // immutable body product. Source fields remain first, in source order;
+    // omitted defaults follow in declaration order, matching typed-HIR
+    // evaluation semantics.
+    CheckedBodySummary* summary = active_checked_summary(checker);
+
+    const ASTDecl* definition = resolved_struct->as.structure.definition_declaration;
+    const ASTStructDecl* declaration = definition && definition->type == DECL_STRUCT
+        ? &definition->as.struct_decl : nullptr;
+    const size_t declared_field_count = type_struct_field_count(resolved_struct);
+    for (size_t index = 0; index < declared_field_count; ++index) {
+        const TypeField* field = type_struct_field(resolved_struct, index);
+        if (!field || !field->name) continue;
+        bool initialized = false;
+        for (size_t source = 0; source < lit->field_count; ++source) {
+            const auto& supplied = lit->fields[source];
+            if (supplied.name && supplied.name_length == field->name_length &&
+                strncmp(supplied.name, field->name, field->name_length) == 0) {
+                initialized = true;
+                break;
+            }
+        }
+        if (initialized) continue;
+
+        const ASTExpr* default_value = nullptr;
+        if (declaration) {
+            for (size_t declared = 0; declared < declaration->field_count; ++declared) {
+                const auto& candidate = declaration->fields[declared];
+                if (candidate.name && candidate.name_length == field->name_length &&
+                    strncmp(candidate.name, field->name, field->name_length) == 0) {
+                    default_value = candidate.default_value;
+                    break;
+                }
+            }
+        }
+        if (!default_value) {
+            if (field->default_kind == TypeField::DefaultKind::Unsupported) {
+                type_checker_add_error_fmt(checker, TYPE_ERROR_ERROR, TYPE_ERR_TYPE_MISMATCH,
+                    expr->location, field->type, nullptr,
+                    "Default for field '%.*s' in imported struct '%.*s' is not a literal and cannot be restored from its semantic package",
+                    static_cast<int>(field->name_length), field->name,
+                    static_cast<int>(lit->type_name_length), lit->type_name);
+            } else {
+                type_checker_add_error_fmt(checker, TYPE_ERROR_ERROR, TYPE_ERR_TYPE_MISMATCH,
+                    expr->location, field->type, nullptr,
+                    "Missing required field '%.*s' in struct '%.*s'",
+                    static_cast<int>(field->name_length), field->name,
+                    static_cast<int>(lit->type_name_length), lit->type_name);
+            }
+            continue;
+        }
+
+        const ASTExpr* checked_default = nullptr;
+        if (summary) {
+            auto& defaults = summary->struct_default_fields[expr];
+            const auto existing = std::find_if(defaults.begin(), defaults.end(),
+                [&](const CheckedStructDefaultField& value) {
+                    return value.name.size() == field->name_length &&
+                        value.name == std::string_view(field->name, field->name_length);
+                });
+            if (existing != defaults.end()) {
+                checked_default = existing->value;
+            }
+        }
+        if (!checked_default) {
+            ASTExpr* clone = ast_clone_expr(checker->arena, default_value,
+                ASTCloneFlags::AST_CLONE_DEFAULT);
+            if (!clone) return type_error(checker->types);
+            checked_default = clone;
+            if (summary) {
+                auto& defaults = summary->struct_default_fields[expr];
+                defaults.push_back({std::string(field->name, field->name_length), clone});
+            }
+        }
+        Type* default_type = type_check_expr_with_expected(
+            checker, checked_default, field->type);
+        if (!type_compatible(field->type, default_type)) {
+            type_checker_add_error_fmt(checker, TYPE_ERROR_ERROR, TYPE_ERR_TYPE_MISMATCH,
+                checked_default->location, field->type, default_type,
+                "Default value for field '%.*s' does not match its declared type",
+                static_cast<int>(field->name_length), field->name);
         }
     }
 

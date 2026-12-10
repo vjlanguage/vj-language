@@ -22,6 +22,62 @@
 
 namespace vj::engine::cpp {
 
+class ComponentHttpLiveResponseExchange {
+public:
+    virtual ~ComponentHttpLiveResponseExchange() = default;
+    virtual bool write_head(HttpTransportResponseHead head, std::string& error) = 0;
+    virtual bool write(HttpTransportText chunk, std::string& error) = 0;
+    virtual bool end(HttpTransportResponseHead head, HttpTransportText chunk, std::string& error) = 0;
+    virtual bool write_information(std::int64_t status,
+        std::vector<std::pair<HttpTransportText, HttpTransportText>> headers,
+        std::string& error, HttpTransport::InformationCompletion callback) = 0;
+    virtual bool add_trailers(std::vector<std::pair<HttpTransportText, HttpTransportText>> headers,
+        std::string& error) = 0;
+    virtual bool destroy() = 0;
+    virtual bool send_file(HttpTransportResponseHead head, std::string path,
+        HttpTransport::FileCompletion callback, std::string& error,
+        bool remove_file_after_open = false, bool* committed = nullptr) = 0;
+    virtual bool on_response_complete(HttpTransport::ResponseCompletion callback) = 0;
+};
+
+class ComponentNativeHttpLiveResponseExchange final : public ComponentHttpLiveResponseExchange {
+    HttpTransport& transport_;
+    const std::uint64_t request_;
+public:
+    ComponentNativeHttpLiveResponseExchange(HttpTransport& transport, std::uint64_t request)
+        : transport_(transport), request_(request) {}
+
+    bool write_head(HttpTransportResponseHead head, std::string& error) override {
+        return transport_.write_head(request_, std::move(head), error);
+    }
+    bool write(HttpTransportText chunk, std::string& error) override {
+        return transport_.write(request_, {}, std::move(chunk), error);
+    }
+    bool end(HttpTransportResponseHead head, HttpTransportText chunk, std::string& error) override {
+        return transport_.end(request_, std::move(head), std::move(chunk), error);
+    }
+    bool write_information(std::int64_t status,
+        std::vector<std::pair<HttpTransportText, HttpTransportText>> headers,
+        std::string& error, HttpTransport::InformationCompletion callback) override {
+        return transport_.write_information(request_, status, std::move(headers), error,
+            std::move(callback));
+    }
+    bool add_trailers(std::vector<std::pair<HttpTransportText, HttpTransportText>> headers,
+        std::string& error) override {
+        return transport_.add_trailers(request_, std::move(headers), error);
+    }
+    bool destroy() override { return transport_.destroy(request_); }
+    bool send_file(HttpTransportResponseHead head, std::string path,
+        HttpTransport::FileCompletion callback, std::string& error,
+        bool remove_file_after_open = false, bool* committed = nullptr) override {
+        return transport_.send_file(request_, std::move(head), std::move(path),
+            std::move(callback), error, remove_file_after_open, committed);
+    }
+    bool on_response_complete(HttpTransport::ResponseCompletion callback) override {
+        return transport_.on_response_complete(request_, std::move(callback));
+    }
+};
+
 #ifndef _WIN32
 struct HttpWorkerListenerBinding {
     std::mutex mutex;
@@ -175,6 +231,7 @@ private:
         std::unique_ptr<ComponentServiceTask> task;
     };
     struct Request {
+        enum class BodyReadMode { None, Chunks, Collect };
         Listener* listener = nullptr;
         ComponentTaskStore::Scope scope;
         std::uint64_t transport_id=0;
@@ -198,6 +255,13 @@ private:
         bool terminal_file_completion_delivered = false;
         bool scope_abort_pending = false;
         unsigned response_status = 200;
+        std::uint64_t body_stream_token = 0;
+        std::shared_ptr<HttpTransportRequestBodyStream> body_stream;
+        BodyReadMode body_read_mode = BodyReadMode::None;
+        std::deque<std::unique_ptr<ComponentServiceTask>> body_chunk_tasks;
+        std::unique_ptr<ComponentServiceTask> body_collect_task;
+        std::string body_collect_data;
+        std::shared_ptr<ComponentHttpLiveResponseExchange> live_response;
     };
     ComponentJobRuntime& runtime_;
     ComponentRuntimeGenerationOwner::Lease generation_;
@@ -205,6 +269,9 @@ private:
     std::unique_ptr<ComponentHttpValues> values_;
     std::shared_ptr<ComponentHttpServerRegistry> server_registry_;
     std::vector<std::unique_ptr<Listener>> listeners_;
+    std::unique_ptr<Listener> external_live_listener_;
+    std::uint64_t next_external_request_id_ = 1;
+    ComponentJobPump::Turn last_turn_ = ComponentJobPump::Turn::Complete;
     bool listen_on_owner_ = false;
     bool reuse_port_listener_ = false;
     std::shared_ptr<HttpWorkerListenerBinding> worker_listener_binding_;
@@ -229,7 +296,9 @@ private:
     std::deque<RequestSlot> requests_;
     std::vector<std::size_t> scheduler_requests_;
     std::unordered_map<std::uint64_t,std::size_t> live_requests_;
+    std::unordered_map<std::uint64_t,std::size_t> body_stream_requests_;
     std::uint64_t next_live_token_ = 1;
+    std::uint64_t next_body_stream_token_ = 1;
     std::uint64_t next_live_information_task_ = 1;
     std::shared_ptr<int> callback_lifetime_ = std::make_shared<int>(0);
     std::size_t free_request_=no_request_,request_count_=0,completed_count_=0;
@@ -308,6 +377,10 @@ private:
         if(scheduler_requests_[scheduler]==index)scheduler_requests_[scheduler]=no_request_;
         if(slot.entry->completed)--completed_count_;
         if (slot.entry->live_token) live_requests_.erase(slot.entry->live_token);
+        if (slot.entry->body_stream_token) {
+            body_stream_requests_.erase(slot.entry->body_stream_token);
+            server_registry_->erase_request_body_stream(slot.entry->body_stream_token);
+        }
         slot.entry.reset();
         slot.next_free=free_request_;
         free_request_=index;
@@ -316,7 +389,8 @@ private:
     }
     void clear_requests() noexcept {
         for (auto& listener : listeners_) if (listener) listener->requests = 0;
-        requests_.clear();scheduler_requests_.clear();live_requests_.clear();
+        requests_.clear();scheduler_requests_.clear();live_requests_.clear();body_stream_requests_.clear();
+        server_registry_->clear_request_body_streams();
         free_request_=no_request_;request_count_=completed_count_=0;
     }
     void mark_completed(Request& request) noexcept {
@@ -528,6 +602,11 @@ private:
         return found == live_requests_.end() ? nullptr : request_at(found->second);
     }
 
+    Request* body_stream_request(std::uint64_t token) noexcept {
+        const auto found = body_stream_requests_.find(token);
+        return found == body_stream_requests_.end() ? nullptr : request_at(found->second);
+    }
+
     void finish_live_request(Request& request) {
         if (request.handler_done && request.transport_done && !request.file_task &&
             request.information_tasks.empty() &&
@@ -540,17 +619,15 @@ private:
         request.handler_done = true;
         if (rejected && !request.transport_done && request.file_task) {
             request.ending = true;
-            request.listener->transport->destroy(request.transport_id);
+            if (request.live_response) request.live_response->destroy();
         }
-        if (!request.transport_done && !request.ending && !request.file_task &&
+        if (request.live_response && !request.transport_done && !request.ending && !request.file_task &&
             (rejected || !request.headers_sent)) {
-            auto& transport = *request.listener->transport;
-            const auto id = request.transport_id;
             std::string error;
             request.ending = true;
             if (request.headers_sent) {
-                transport.destroy(id);
-            } else if (transport.end(id,{500,{{"content-type","application/json"}}},
+                request.live_response->destroy();
+            } else if (request.live_response->end({500,{{"content-type","application/json"}},std::nullopt},
                     HttpTransportText("{\"error\":\"internal_error\"}"),error)) {
                 request.headers_sent = true;
                 request.response_status = 500;
@@ -663,11 +740,11 @@ private:
         if (identity == I::HttpLiveHeadersSent)
             return publish_bool(request && request->headers_sent);
 
-        auto* transport = request && !request->transport_done ? request->listener->transport.get() : nullptr;
+        auto* transport = request && !request->transport_done ? request->live_response.get() : nullptr;
         if (identity == I::HttpLiveDestroy) {
             if (transport) {
                 request->ending = true;
-                transport->destroy(request->transport_id);
+                transport->destroy();
             }
             return true;
         }
@@ -685,7 +762,7 @@ private:
             const auto handle = task->task().payload;
             std::string detail;
             bool committed = false;
-            if (file && transport->send_file(request->transport_id,{file->status,std::move(file->headers)},
+            if (file && transport->send_file({file->status,std::move(file->headers),std::nullopt},
                     std::move(file->file_path),
                     [this,life=std::weak_ptr(callback_lifetime_),id=*token](auto transfer) {
                         if (!life.expired()) complete_live_file(id,std::move(transfer));
@@ -721,7 +798,7 @@ private:
             const auto task_id = next_live_information_task_++;
             const auto live_token = request->live_token;
             std::string detail;
-            (void)transport->write_information(request->transport_id,code,std::move(*headers),detail,
+            (void)transport->write_information(code,std::move(*headers),detail,
                 [this,life=std::weak_ptr(callback_lifetime_),live_token,task_id](bool written) {
                     if (!life.expired()) complete_live_information(live_token,task_id,written);
                 });
@@ -739,8 +816,7 @@ private:
             auto headers = values_->read_headers(*headers_word,error);
             if (!headers) return false;
             std::string detail;
-            const bool accepted = transport->add_trailers(
-                request->transport_id,std::move(*headers),detail);
+            const bool accepted = transport->add_trailers(std::move(*headers),detail);
             if (!detail.empty()) {
                 error = std::move(detail);
                 return false;
@@ -758,11 +834,10 @@ private:
             head = std::move(*decoded);
         }
         const auto status = head.status;
-        const auto id = request->transport_id;
         std::string detail;
         bool accepted = false;
         if (identity == I::HttpLiveWriteHead) {
-            accepted = transport->write_head(id,std::move(head),detail);
+            accepted = transport->write_head(std::move(head),detail);
         } else {
             const auto bytes = one(identity == I::HttpLiveSend ? 3 : 1);
             if (!bytes) return false;
@@ -770,10 +845,10 @@ private:
             if (!chunk) return false;
             if (identity == I::HttpLiveWrite) {
                 const bool commits = !chunk->view().empty();
-                accepted = transport->write(id,std::move(head),std::move(*chunk),detail);
+                accepted = transport->write(std::move(*chunk),detail);
                 if (!commits) return publish_bool(accepted);
             } else
-                accepted = transport->end(id,std::move(head),std::move(*chunk),detail);
+                accepted = transport->end(std::move(head),std::move(*chunk),detail);
         }
         if (accepted || (identity == I::HttpLiveWrite && detail.empty())) {
             if (!request->headers_sent) request->response_status = status;
@@ -781,6 +856,107 @@ private:
             request->ending = identity == I::HttpLiveEnd || identity == I::HttpLiveSend;
         }
         return publish_bool(accepted);
+    }
+
+    bool fulfill_request_body_task(ComponentServiceTask& task,std::string_view bytes,
+        std::string& error) {
+        auto value=ValueConstruction::create(runtime_.program()->shapes(),runtime_.roots(),
+            values_->request_body_bytes_word(),error);
+        if(!value)return false;
+        const auto* data=reinterpret_cast<const std::uint8_t*>(bytes.data());
+        if(!values_->write_request_body_bytes(*value,std::span<const std::uint8_t>(data,bytes.size()),error))
+            return false;
+        return task.fulfill(*value,error);
+    }
+
+    bool settle_request_body_reads(std::string& error) {
+        bool progressed=false;
+        for(auto& slot:requests_){
+            if(!slot.entry || !slot.entry->body_stream)continue;
+            auto& request=*slot.entry;
+            if(request.body_read_mode==Request::BodyReadMode::Chunks){
+                while(!request.body_chunk_tasks.empty()){
+                    auto& task=*request.body_chunk_tasks.front();
+                    if(task.pending()){
+                        const auto cancelled=task.cancellation_requested(error);
+                        if(!cancelled)return false;
+                        if(*cancelled){task.cancel();request.body_chunk_tasks.pop_front();progressed=true;continue;}
+                    }
+                    std::string chunk,reason;
+                    const auto state=request.body_stream->read(chunk,reason);
+                    if(state==HttpTransportRequestBodyStream::ReadState::Pending)break;
+                    if(state==HttpTransportRequestBodyStream::ReadState::Aborted){
+                        if(!task.reject(reason,error))return false;
+                    }else if(state==HttpTransportRequestBodyStream::ReadState::End){
+                        if(!fulfill_request_body_task(task,{},error))return false;
+                    }else if(!fulfill_request_body_task(task,chunk,error))return false;
+                    request.body_chunk_tasks.pop_front();
+                    progressed=true;
+                }
+            }else if(request.body_read_mode==Request::BodyReadMode::Collect && request.body_collect_task){
+                auto& task=*request.body_collect_task;
+                if(task.pending()){
+                    const auto cancelled=task.cancellation_requested(error);
+                    if(!cancelled)return false;
+                    if(*cancelled){task.cancel();request.body_collect_task.reset();progressed=true;continue;}
+                }
+                for(;;){
+                    std::string chunk,reason;
+                    const auto state=request.body_stream->read(chunk,reason);
+                    if(state==HttpTransportRequestBodyStream::ReadState::Pending)break;
+                    if(state==HttpTransportRequestBodyStream::ReadState::Aborted){
+                        if(!task.reject(reason,error))return false;
+                        request.body_collect_task.reset();
+                        progressed=true;
+                        break;
+                    }
+                    if(state==HttpTransportRequestBodyStream::ReadState::End){
+                        if(!fulfill_request_body_task(task,request.body_collect_data,error))return false;
+                        request.body_collect_task.reset();
+                        progressed=true;
+                        break;
+                    }
+                    request.body_collect_data.append(chunk);
+                }
+            }
+        }
+        if(progressed)loop_.wake();
+        return true;
+    }
+
+    template<class Operands>
+    bool complete_request_body(VJCompilerHostIdentity identity,unsigned result,unsigned task_word,
+        const Operands& operands,ComponentValueAccess& frame,std::string& error) {
+        std::uint64_t token=0;
+        if(operands.size()!=1 || !frame.with_value(operands[0].value,[&](const auto& value){
+            if(value.words().size()!=1){error="HTTP request body stream is not one capability word";return false;}
+            token=value.words()[0];return true;
+        },error))return false;
+        const auto scope=runtime_.tasks()->current_scope(error);
+        if(!error.empty())return false;
+        auto task=ComponentServiceTask::create(runtime_.program()->shapes(),runtime_.references(),
+            runtime_.roots(),runtime_.tasks(),task_word,error);
+        if(!task)return false;
+        const auto handle=task->task();
+        const bool collect=identity==VJCompilerHostIdentity::HttpRequestBodyCollect;
+        auto* request=token ? body_stream_request(token) : nullptr;
+        if(!token){
+            if(!fulfill_request_body_task(*task,{},error))return false;
+        }else if(!request || request->scope!=scope || request->completed || request->cancellation_started){
+            if(!task->reject("HTTP request body stream is no longer active",error))return false;
+        }else if(collect && request->body_read_mode==Request::BodyReadMode::Chunks){
+            if(!task->reject("HTTP request body stream is already being read as chunks",error))return false;
+        }else if(!collect && request->body_read_mode==Request::BodyReadMode::Collect){
+            if(!task->reject("HTTP request body stream is already being collected",error))return false;
+        }else if(collect && (request->body_read_mode==Request::BodyReadMode::Collect || request->body_collect_task)){
+            if(!task->reject("HTTP request body can only be collected once",error))return false;
+        }else{
+            request->body_read_mode=collect?Request::BodyReadMode::Collect:Request::BodyReadMode::Chunks;
+            if(collect)request->body_collect_task=std::move(task);
+            else request->body_chunk_tasks.push_back(std::move(task));
+            if(!settle_request_body_reads(error))return false;
+        }
+        return frame.publish(result,std::array<std::uint64_t,1>{handle.payload},error);
     }
 
     bool complete_http(ComponentJobScheduler::Id id,std::uint32_t function,
@@ -825,6 +1001,9 @@ private:
         if (!result_word || !graph.structurally_equivalent(*result_word-1, task_word-1)) {
             error = "HTTP lifecycle result differs from its admitted Task"; return false;
         }
+        if(identity==VJCompilerHostIdentity::HttpRequestBodyRead ||
+            identity==VJCompilerHostIdentity::HttpRequestBodyCollect)
+            return complete_request_body(identity,op.result,task_word,operands,frame,error);
         if (!listening) {
             std::shared_ptr<ComponentHttpServerRegistry::Server> server;
             if (!frame.with_value(operands[0].value,[&](const auto& value) {
@@ -889,28 +1068,31 @@ private:
                 group->host = binding->host;
                 group->requested_port = binding->port;
                 group->body_limit = binding->body_limit;
+                group->keepAlive = binding->keep_alive;
                 group->targetMode = targetMode;
                 shared.groups.push_back(group);
             } else group = shared.groups[ordinal];
         }
 #ifndef _WIN32
         if (handoff_mode_) {
-            listener->transport = std::make_unique<HttpTransport>(loop_,request,aborted,targetMode);
-            opened = listener->transport->open_for_handoff(binding->body_limit,error);
+            listener->transport = std::make_unique<HttpTransport>(loop_,request,aborted,targetMode,listener->live);
+            opened = listener->transport->open_for_handoff(binding->body_limit,error,binding->keep_alive);
             if (opened) handoff_endpoint_.emplace(binding->host,binding->port);
         } else
 #endif
         if (listen_on_owner_) {
-            listener->transport = std::make_unique<HttpTransport>(loop_,request,aborted,targetMode);
+            listener->transport = std::make_unique<HttpTransport>(loop_,request,aborted,targetMode,listener->live);
             if (group) {
                 std::lock_guard lock(group->mutex);
                 if (group->phase != ComponentHttpServerGroup::Phase::Binding ||
                     group->host != binding->host || group->requested_port != binding->port ||
-                    group->body_limit != binding->body_limit || group->targetMode != targetMode || group->bound[worker_index_]) {
+                    group->body_limit != binding->body_limit || group->keepAlive != binding->keep_alive ||
+                    group->targetMode != targetMode || group->bound[worker_index_]) {
                     error = "HTTP workers disagree on a replicated listener configuration"; return false;
                 }
                 group->wakes[worker_index_] = wake_;
-                opened = listener->transport->listen(binding->host,group->port ? group->port : binding->port,binding->body_limit,error);
+                opened = listener->transport->listen(binding->host,group->port ? group->port : binding->port,
+                    binding->body_limit,error,binding->keep_alive);
                 if (opened) {
                     group->port = listener->transport->port();
                     group->bound[worker_index_] = true;
@@ -919,10 +1101,12 @@ private:
                         group->phase = ComponentHttpServerGroup::Phase::Listening;
                     group->wake_locked();
                 }
-            } else opened = listener->transport->listen_exclusive(binding->host,binding->port,binding->body_limit,error);
+            } else opened = listener->transport->listen_exclusive(binding->host,binding->port,
+                binding->body_limit,error,binding->keep_alive);
         } else {
             listener->transport = HttpTransport::listen_on_reactor(loop_,request,aborted,
-                [this](std::string detail) { fail(detail); },binding->host,binding->port,binding->body_limit,error,targetMode);
+                [this](std::string detail) { fail(detail); },binding->host,binding->port,
+                binding->body_limit,error,targetMode,binding->keep_alive,listener->live);
             opened = bool(listener->transport);
         }
         if (!opened) return false;
@@ -968,6 +1152,26 @@ private:
         const TransportIdentity transport_key{listener.server->id, id};
         try{
             std::string error;
+            if (!request.body_stream || !next_body_stream_token_ ||
+                next_body_stream_token_ > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+                fail("HTTP request body stream capability could not be allocated");
+                return;
+            }
+            const auto body_stream_token = next_body_stream_token_++;
+            auto body_stream = request.body_stream;
+            if (!server_registry_->register_request_body_stream(body_stream_token, body_stream, error)) {
+                fail(error.empty() ? "HTTP request body stream registration failed" : error);
+                return;
+            }
+            struct BodyStreamRegistration {
+                std::shared_ptr<ComponentHttpServerRegistry> registry;
+                std::uint64_t token;
+                bool active = true;
+                ~BodyStreamRegistration() {
+                    if (active) registry->erase_request_body_stream(token);
+                }
+                void commit() noexcept { active = false; }
+            } body_stream_registration{server_registry_, body_stream_token};
             if(!listener.handler_plan){
                 auto plan=runtime_.scheduler().prepare_callable(listener.handler,listener.handler_signature,error);
                 if(!plan){if(error.empty())error="handler plan preparation failed";else error="handler plan: "+error;fail(error);return;}
@@ -981,7 +1185,7 @@ private:
                     if(http_ascii_lower(name)=="x-request-id")request_id=value;
             }
             auto decoded_request = http_decode_request(std::move(request),listener.multipart_limits);
-            auto sealed=values_->make_request(std::move(decoded_request),error);
+            auto sealed=values_->make_request(std::move(decoded_request),body_stream_token,error);
             if(!sealed){
                 if(error.empty())error="request value construction failed";else error="request value: "+error;
                 fail(error);return;
@@ -1030,6 +1234,8 @@ private:
             pending_inputs_.pop_back();
             Request pending{&listener,submission->scope,id,submission->id,submission->task,std::move(admitted_input),
                 std::move(log_method),std::move(log_path),std::move(request_id),true,false,false,submission->synchronous_result,{} };
+            pending.body_stream_token = body_stream_token;
+            pending.body_stream = std::move(body_stream);
             const auto scheduler=submission->id.slot();
             if(scheduler>=scheduler_requests_.size())scheduler_requests_.resize(scheduler+1,no_request_);
             const auto index=free_request_==no_request_ ? requests_.size() : free_request_;
@@ -1040,13 +1246,17 @@ private:
             if (live_token) {
                 requests_[index].entry->live_token = live_token;
                 live_requests_.emplace(live_token,index);
+                requests_[index].entry->live_response = std::make_shared<ComponentNativeHttpLiveResponseExchange>(
+                    *listener.transport, id);
             }
+            body_stream_requests_.emplace(body_stream_token,index);
             ++request_count_;
             ++listener.requests;
             runtime_.scheduler().bind_http_request_diagnostic(submission->id,id);
             pending_admissions_.erase(transport_key);
+            body_stream_registration.commit();
             guard.commit();
-            if (live_token && !listener.transport->on_response_complete(id,
+            if (live_token && !requests_[index].entry->live_response->on_response_complete(
                 [this,life=std::weak_ptr(callback_lifetime_),live_token](auto result) {
                     if (!life.expired()) complete_live_transport(live_token,result);
                 })) {
@@ -1395,7 +1605,9 @@ private:
         return true;
     }
 
-    bool drain(std::string& error,const HostLoop::DrainContext& loop_drain_context={}){
+    bool drain(std::string& error,const HostLoop::DrainContext& loop_drain_context={},
+        std::uint64_t quantum=ComponentJobRuntime::product_quantum,
+        ComponentJobPump::ExternalEffect external_effect={}){
         if(!owner(error))return false;
         if(pumping_){error="HTTP job coordinator cannot pump recursively";return false;}
 #ifndef _WIN32
@@ -1423,6 +1635,7 @@ private:
             if(!runtime_.host().drain_native(error,coordinator_drain_started,loop_drain_context))return false;
             if(!drain_external_notifications(error))return false;
         }
+        if(!settle_request_body_reads(error))return false;
         if(loop_drain_context.origin==HostLoop::DrainOrigin::WakeHandler &&
            loop_.has_deferred_callbacks_for_current_wake()){
             // Native completions and roots are current before callbacks run.
@@ -1439,8 +1652,8 @@ private:
             // Native completions were drained immediately before this pump
             // turn. Native CFG backedges sample the host wake at a bounded
             // cadence so a long native job can return to the reactor promptly.
-            turn=pump_.pump(ComponentJobRuntime::product_quantum,error,true,
-                host_wake_pending,&loop_,loop_.native_yield_signal());
+            turn=pump_.pump(quantum,error,true,
+                host_wake_pending,&loop_,loop_.native_yield_signal(),std::move(external_effect));
         } catch(const std::exception& exception) {
             error=std::string("component HTTP pump threw: ")+exception.what();
             return false;
@@ -1449,10 +1662,12 @@ private:
             return false;
         }
         if(!turn)return false;
+        last_turn_=*turn;
         // Keep readiness in the scheduler, but hand control back to the reactor
         // before resuming it. This wake is asynchronous and allocates no job.
         if(*turn==ComponentJobPump::Turn::Yielded)loop_.wake();
         if(!drain_external_notifications(error))return false;
+        if(!settle_request_body_reads(error))return false;
         reap_completed_requests();
         if(!pump_.collect_if_due(error,request_count_!=0))return false;
 #ifndef _WIN32
@@ -1702,6 +1917,133 @@ public:
     }
 #endif
     bool pump(std::string& error){return drain(error);}
+    std::optional<ComponentJobPump::Turn> pump_embedded(std::uint64_t quantum,
+        ComponentJobPump::ExternalEffect external_effect,std::string& error){
+        if(!owner(error))return {};
+        if(!external_live_listener_ || state_!=State::New){
+            error="embedded HTTP pump requires its prepared external exchange listener";return {};
+        }
+        if(!drain(error,{},quantum,std::move(external_effect)))return {};
+        return last_turn_;
+    }
+
+    bool prepare_external_live_handler(VjValue handler,std::uint32_t signature,std::string& error){
+        if(!owner(error))return false;
+        if(state_!=State::New || external_live_listener_ || !values_ ||
+            handler.tag!=VJ_VALUE_FUNCTION_ID || handler.auxiliary!=runtime_.references()->value_arena){
+            error="external live handler requires a new coordinator and an owned function value";return false;
+        }
+        const auto& graph=runtime_.program()->shapes()->graph();
+        if(!signature || signature>graph.nodes().size()){
+            error="external live handler signature is outside the admitted type graph";return false;
+        }
+        const auto& node=graph.nodes()[signature-1];
+        const auto request_node=runtime_.program()->source()->host_nominal_node(VJCompilerHostType::HttpRequest);
+        const auto response_node=runtime_.program()->source()->host_nominal_node(VJCompilerHostType::HttpResponseHandle);
+        const auto request_word=request_node ? graph.identity(*request_node) : std::nullopt;
+        const auto response_word=response_node ? graph.identity(*response_node) : std::nullopt;
+        const auto request_shape=node.kind==IR_TYPE_FUNCTION && node.children.size()==3
+            ? graph.identity(node.children[1]) : std::nullopt;
+        const auto response_shape=node.kind==IR_TYPE_FUNCTION && node.children.size()==3
+            ? graph.identity(node.children[2]) : std::nullopt;
+        const auto task_shape=node.kind==IR_TYPE_FUNCTION && node.children.size()==3
+            ? graph.identity(node.children[0]) : std::nullopt;
+        if(!request_word || !response_word || !request_shape || !response_shape || !task_shape ||
+            *request_shape!=*request_word || *response_shape!=*response_word ||
+            graph.nodes()[*task_shape-1].kind!=IR_TYPE_TASK ||
+            graph.nodes()[*task_shape-1].children.size()!=1 ||
+            graph.nodes()[graph.nodes()[*task_shape-1].children[0]].kind!=IR_TYPE_VOID){
+            error="external live handler must have the checked (Request, ResponseHandle) -> Task signature";return false;
+        }
+        auto listener=std::make_unique<Listener>();
+        listener->live=true;
+        listener->handler=handler;
+        listener->handler_signature=signature;
+        listener->multipart_limits.maximum_part_bytes=64*1024*1024;
+        listener->handler_plan=runtime_.scheduler().prepare_callable(handler,signature,error);
+        if(!listener->handler_plan)return false;
+        external_live_listener_=std::move(listener);
+        return true;
+    }
+
+    std::optional<std::uint64_t> admit_external_live_request(HttpRequestValueInput input,
+        std::shared_ptr<HttpTransportRequestBodyStream> body_stream,
+        std::shared_ptr<ComponentHttpLiveResponseExchange> response,std::string& error){
+        if(!owner(error))return {};
+        if(state_!=State::New || !external_live_listener_ || !values_ || !body_stream || !response ||
+            !next_external_request_id_ ||
+            next_external_request_id_>static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) ||
+            !next_live_token_ ||
+            next_live_token_>static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())){
+            error="external live request requires its prepared coordinator, body stream, response exchange and available identity";return {};
+        }
+        const auto request_method=input.method;
+        const auto request_path=input.path;
+        const auto request_id=next_external_request_id_++;
+        const auto body_stream_token=next_body_stream_token_++;
+        if(!body_stream_token || body_stream_token>static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())){
+            error="HTTP request body stream capability could not be allocated";return {};
+        }
+        if(!server_registry_->register_request_body_stream(body_stream_token,body_stream,error))return {};
+        struct BodyStreamRegistration {
+            std::shared_ptr<ComponentHttpServerRegistry> registry;
+            std::uint64_t token;
+            bool active=true;
+            ~BodyStreamRegistration(){if(active)registry->erase_request_body_stream(token);}
+            void commit() noexcept {active=false;}
+        } body_registration{server_registry_,body_stream_token};
+        auto sealed=values_->make_request(std::move(input),body_stream_token,error);
+        if(!sealed)return {};
+        std::shared_ptr<ComponentOwnedValue> retained(std::move(sealed));
+        std::optional<ComponentJobScheduler::RootSubmission> submission;
+        if(!retained->borrow([&](auto words,std::string& detail){
+            const std::array<std::uint64_t,1> handle{next_live_token_};
+            const std::array<std::span<const std::uint64_t>,2> arguments{words,handle};
+            submission=runtime_.scheduler().submit_callable(*external_live_listener_->handler_plan,arguments,
+                detail,runtime_.tiers(),runtime_.operations());
+            return bool(submission);
+        },error))return {};
+        if(!submission)return {};
+        struct SubmissionGuard {
+            ComponentJobRuntime& runtime;
+            ComponentJobScheduler::Id id;
+            bool active=true;
+            ~SubmissionGuard(){if(active){std::string ignored;(void)runtime.scheduler().cancel(id,ignored);}}
+            void commit() noexcept {active=false;}
+        } submission_guard{runtime_,submission->id};
+        Request pending{external_live_listener_.get(),submission->scope,request_id,submission->id,
+            submission->task,std::move(retained),request_method,request_path,{},true,false,false,
+            submission->synchronous_result,{}};
+        pending.body_stream_token=body_stream_token;
+        pending.body_stream=std::move(body_stream);
+        const auto scheduler=submission->id.slot();
+        if(scheduler>=scheduler_requests_.size())scheduler_requests_.resize(scheduler+1,no_request_);
+        const auto index=free_request_==no_request_ ? requests_.size() : free_request_;
+        if(index==requests_.size())requests_.emplace_back();
+        else free_request_=requests_[index].next_free;
+        const auto live_token=next_live_token_++;
+        pending.live_token=live_token;
+        pending.live_response=std::move(response);
+        requests_[index].entry.emplace(std::move(pending));
+        scheduler_requests_[scheduler]=index;
+        live_requests_.emplace(live_token,index);
+        body_stream_requests_.emplace(body_stream_token,index);
+        ++request_count_;
+        ++external_live_listener_->requests;
+        runtime_.scheduler().bind_http_request_diagnostic(submission->id,request_id);
+        body_registration.commit();
+        submission_guard.commit();
+        if(!requests_[index].entry->live_response->on_response_complete(
+            [this,life=std::weak_ptr(callback_lifetime_),live_token](auto terminal){
+                if(!life.expired())complete_live_transport(live_token,terminal);
+            })){
+            complete_live_transport(live_token,HttpTransportTerminal::aborted);
+            error="external response exchange refused its completion callback";
+            return {};
+        }
+        loop_.wake();
+        return request_id;
+    }
     bool begin_drain(std::string& error){
         if(!owner(error))return false;
         if(state_==State::Closed || state_==State::Draining)return true;

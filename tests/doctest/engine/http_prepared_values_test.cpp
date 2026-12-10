@@ -37,7 +37,8 @@ TEST_CASE("HTTP prepared values enforce session owner schemas") {
         {"httpVersion", &text}, {"httpVersionMajor", &integer}, {"httpVersionMinor", &integer}});
     Record response("Response", 4, {{"status", &integer}, {"headers", &headers}, {"body", &text},
         {"filePath", &text}, {"removeFileAfterOpen", &boolean}, {"bodyBytes", &optional_bytes}});
-    Record config("ServerConfig", 5, {{"host", &text}, {"port", &integer}, {"maxRequestBodyBytes", &integer}});
+    Record config("ServerConfig", 5, {{"host", &text}, {"port", &integer}, {"maxRequestBodyBytes", &integer},
+        {"keepAliveTimeout", &integer}, {"keepAliveTimeoutBuffer", &integer}});
     const IRType* roots[]{&request.type, &response.type, &config.type};
     std::string error; std::unordered_map<const IRType*, std::uint32_t> ids;
     auto graph = CheckedTypeGraph::capture(roots, error, &ids); REQUIRE((graph));
@@ -92,9 +93,11 @@ TEST_CASE("HTTP prepared values enforce session owner schemas") {
     }
     REQUIRE((output->status == 201 && output->body.view() == input.body_text && headers_match));
     auto host = values.make_string("127.0.0.1", error); REQUIRE((host));
-    const VjValue config_fields[]{*host, {VJ_VALUE_INT,0,0}, {VJ_VALUE_INT,0,1024}};
+    const VjValue config_fields[]{*host, {VJ_VALUE_INT,0,0}, {VJ_VALUE_INT,0,1024},
+        {VJ_VALUE_INT,0,2300}, {VJ_VALUE_INT,0,700}};
     auto setting = values.make_record(config_layout, config_fields, error); REQUIRE((setting));
-    auto listen = configs->read(values, *setting, error); REQUIRE((listen && listen->port == 0 && listen->body_limit == 1024));
+    auto listen = configs->read(values, *setting, error); REQUIRE((listen && listen->port == 0 && listen->body_limit == 1024 &&
+        listen->keep_alive.timeout_ms == 2300 && listen->keep_alive.buffer_ms == 700));
     ValueStore unrelated;
     REQUIRE((!requests->make(unrelated, input, error))); REQUIRE((!responses->read(unrelated, *reply, error)));
     REQUIRE((!configs->read(unrelated, *setting, error)));

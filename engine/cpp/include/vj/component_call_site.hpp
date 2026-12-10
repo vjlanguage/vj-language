@@ -48,8 +48,11 @@ public:
             error="call target requires its canonical frame and signature";return {};
         }
         const auto& graph=frame->owner()->graph();const auto& signature=graph.nodes()[signature_word-1];
-        if(signature.kind!=IR_TYPE_FUNCTION || signature.variadic || signature.children.empty()){
-            error="call target requires a fixed callable shape";return {};
+        if(signature.kind!=IR_TYPE_FUNCTION || signature.children.empty() ||
+            (signature.variadic && (signature.children.size() < 2 ||
+                signature.children.back() >= graph.nodes().size() ||
+                graph.nodes()[signature.children.back()].kind != IR_TYPE_ANY))){
+            error="call target requires a complete callable shape";return {};
         }
         const auto memory = frame->candidate_memory();
         auto target=create_owner(memory);
@@ -141,7 +144,10 @@ public:
             return {};
         }
         const auto& node = caller->owner()->graph().nodes()[signature_word - 1];
-        if (node.kind != IR_TYPE_FUNCTION || node.variadic || node.children.size() != arguments.size() + 1) {
+        if (node.kind != IR_TYPE_FUNCTION || node.children.size() != arguments.size() + 1 ||
+            (node.variadic && (node.children.size() < 2 ||
+                node.children.back() >= caller->owner()->graph().nodes().size() ||
+                caller->owner()->graph().nodes()[node.children.back()].kind != IR_TYPE_ANY))) {
             error = "authenticated indirect call site shape is invalid";
             return {};
         }
@@ -181,7 +187,10 @@ public:
             error="call site signature is not canonical";return {};
         }
         const auto& owner=*caller->owner();const auto& signature=owner.graph().nodes()[signature_word-1];
-        if(signature.kind!=IR_TYPE_FUNCTION || signature.variadic || signature.children.size()!=arguments.size()+1){
+        if(signature.kind!=IR_TYPE_FUNCTION || signature.children.size()!=arguments.size()+1 ||
+            (signature.variadic && (signature.children.size() < 2 ||
+                signature.children.back() >= owner.graph().nodes().size() ||
+                owner.graph().nodes()[signature.children.back()].kind != IR_TYPE_ANY))){
             error="call site argument count or signature is invalid";return {};
         }
         const auto matches=[&](std::uint32_t value,std::uint32_t expected){

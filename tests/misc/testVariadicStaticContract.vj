@@ -1,0 +1,109 @@
+import io from "std.io"
+
+struct ExplicitSelfCounter {
+    value: int;
+
+    func capture(self: ExplicitSelfCounter, label: string = "self-default", rest: any...) -> int {
+        let values: [any] = rest as [any]
+        let mut count = 0
+        for value in values {
+            count = count + 1
+        }
+        if label == "self-default" {
+            assert(count == 0, "explicit self default leaves an empty rest array")
+        } else {
+            assert(label == "self-explicit", "explicit self fixed argument")
+            assert(count == 1, "explicit self variadic tail count")
+            assert(values[0] as int == 7, "explicit self variadic tail value")
+        }
+        return self.value + count
+    }
+}
+
+func captureZero(rest: any...) -> int {
+    let values: [any] = rest as [any]
+    let mut count = 0
+    for value in values {
+        count = count + 1
+    }
+    assert(count == 0, "variadic zero-tail array is empty")
+    return count
+}
+
+func captureOne(rest: any...) -> int {
+    let values: [any] = rest as [any]
+    return values[0] as int
+}
+
+func captureMixed(label: string, rest: any...) -> int {
+    let values: [any] = rest as [any]
+    let number = values[0] as int
+    let text = values[1] as string
+    assert(label == "mixed", "variadic fixed argument")
+    assert(number == 7, "variadic first heterogeneous tail value")
+    assert(text == "tail", "variadic second heterogeneous tail value")
+    return number
+}
+
+func captureDefault(label: string = "default", rest: any...) -> int {
+    let values: [any] = rest as [any]
+    let mut count = 0
+    for value in values {
+        count = count + 1
+    }
+    assert(label == "default", "variadic default fixed argument")
+    assert(count == 0, "variadic default leaves an empty rest array")
+    return count
+}
+
+func captureGenericDefault<T>(label: T = "default", rest: any...) -> T {
+    let values: [any] = rest as [any]
+    let mut count = 0
+    for value in values {
+        count = count + 1
+    }
+    assert(count == 0, "generic variadic default leaves an empty rest array")
+    return label
+}
+
+func captureWide(label: string, rest: any...) -> int {
+    let values: [any] = rest as [any]
+    let last = values[6] as int
+    assert(label == "wide", "variadic wide fixed argument")
+    assert(last == 7, "variadic wide tail value")
+    return last
+}
+
+func invokeZero(next: func(rest: any...) -> int) -> int {
+    return next()
+}
+
+func invokeMixed(next: func(label: string, rest: any...) -> int) -> int {
+    return next("mixed", 7, "tail")
+}
+
+func main() -> void {
+    let zero = invokeZero(captureZero)
+    let directZero = captureZero()
+    let defaultPrefix = captureDefault()
+    let genericAnyDefault = captureGenericDefault<any>()
+    let genericAnyText = genericAnyDefault as string
+    let genericStringDefault = captureGenericDefault<string>()
+    let explicitSelfCounter = ExplicitSelfCounter{value: 9}
+    let explicitSelfDefault = explicitSelfCounter.capture()
+    let explicitSelfTail = explicitSelfCounter.capture("self-explicit", 7)
+    let one = captureOne(42)
+    let mixed = invokeMixed(captureMixed)
+    let wide = captureWide("wide", 1, 2, 3, 4, 5, 6, 7)
+    assert(zero == 0, "variadic indirect zero-tail result")
+    assert(directZero == 0, "variadic direct zero-tail result")
+    assert(defaultPrefix == 0, "variadic default fixed argument result")
+    assert(genericAnyText == "default", "generic Any variadic default result")
+    assert(genericStringDefault == "default", "generic string variadic default result")
+    assert(explicitSelfDefault == 9, "explicit self variadic default result")
+    assert(explicitSelfTail == 10, "explicit self variadic tail result")
+    assert(one == 42, "variadic one-tail result")
+    assert(mixed == 7, "variadic indirect mixed result")
+    assert(wide == 7, "variadic wide result")
+    io.print("variadic-static-pass")
+}

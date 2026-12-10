@@ -18,10 +18,19 @@ public:
     using Id=ComponentJobScheduler::Id;
     using HttpEffect = std::function<bool(Id,std::uint32_t,const VjCppScalarCfgInstruction&,
         const CheckedFunctionTables&,ComponentValueAccess&,std::string&)>;
+    using ExternalEffect = std::function<bool(Id,const ComponentJobFrames::Boundary&,
+        const VjCppScalarCfgInstruction&,const CheckedFunctionTables&,ComponentValueAccess&,
+        std::uint64_t&,std::string&)>;
     using Terminal = std::function<void(Id, ComponentTaskStore::FailureKind)>;
+    using TerminalFailure = std::function<void(Id, ComponentTaskStore::FailureKind,
+        const std::shared_ptr<ComponentOwnedValue>&)>;
     // A successful call may hand a still-ready root back to its host. Complete
     // describes this pump turn, not terminal completion of a program/service.
     enum class Turn { Complete, Yielded };
+    static Turn parked_effect_turn() noexcept { return Turn::Yielded; }
+    static Turn idle_turn(bool parked_effects) noexcept {
+        return parked_effects ? Turn::Yielded : Turn::Complete;
+    }
 private:
     struct CombinedRoots {
         const RootSource* primary;
@@ -37,6 +46,8 @@ private:
     ComponentJobRuntime& runtime_;
     HttpEffect http_effect_;
     Terminal terminal_;
+    TerminalFailure terminal_failure_;
+    ExternalEffect external_effect_;
     const RootSource* supplemental_roots_ = nullptr;
     std::string terminal_error_;
     std::uint64_t gc_heap_trigger_count_ = 0;
@@ -45,6 +56,80 @@ private:
     std::uint64_t gc_allocating_kernel_trigger_count_ = 0;
     const std::thread::id thread_=current_thread_id();
     bool busy_=false;
+    bool dispatch_uncaught_exception(const std::shared_ptr<ComponentOwnedValue>& exception,
+        std::string& error){
+        error.clear();
+        const auto listeners=runtime_.host().uncaught_exception_listeners();
+        if(listeners.empty()){error="uncaughtException has no registered listener";return false;}
+        const auto& graph=runtime_.program()->shapes()->graph();
+        const auto signature_word=listeners.front().signature;
+        if(!signature_word || signature_word>graph.nodes().size()){
+            error="uncaughtException listener has no admitted function signature";return false;
+        }
+        const auto& signature=graph.nodes()[signature_word-1];
+        if(signature.kind!=IR_TYPE_FUNCTION || signature.children.size()!=3 ||
+            graph.nodes()[signature.children[0]].kind!=IR_TYPE_VOID ||
+            graph.nodes()[signature.children[1]].kind!=IR_TYPE_ANY ||
+            graph.nodes()[signature.children[2]].kind!=IR_TYPE_STRING || !exception){
+            error="uncaughtException listener signature differs from its checked event contract";return false;
+        }
+        const auto any_word=graph.identity(signature.children[1]);
+        const auto origin_word=graph.identity(signature.children[2]);
+        if(!any_word || !origin_word){error="uncaughtException event types are not canonical";return false;}
+        for(const auto& listener:listeners){
+            if(listener.signature!=signature_word){
+                error="uncaughtException listeners have different checked event signatures";return false;
+            }
+        }
+
+        std::optional<VjValue> boxed;
+        const bool boxed_ok=exception->borrow([&](std::span<const std::uint64_t> words,
+            std::string& detail){
+            boxed=runtime_.heap()->make_any(*any_word,exception->type_word(),words,detail);
+            return boxed.has_value();
+        },error);
+        if(!boxed_ok || !boxed)return false;
+
+        auto error_construction=ValueConstruction::create(runtime_.program()->shapes(),
+            runtime_.roots(),*any_word,error);
+        if(!error_construction)return false;
+        const std::uint64_t error_words[]{boxed->payload};
+        if(!error_construction->write({},error_words,error))return false;
+        auto error_owner=error_construction->seal(error);
+        if(!error_owner)return false;
+
+        auto origin=runtime_.heap()->make_string(*origin_word,"uncaughtException",error);
+        if(!origin)return false;
+        auto origin_construction=ValueConstruction::create(runtime_.program()->shapes(),
+            runtime_.roots(),*origin_word,error);
+        if(!origin_construction)return false;
+        const std::uint64_t origin_words[]{origin->payload};
+        if(!origin_construction->write({},origin_words,error))return false;
+        auto origin_owner=origin_construction->seal(error);
+        if(!origin_owner)return false;
+
+        for(const auto& listener:listeners){
+            auto plan=runtime_.scheduler().prepare_callable(listener.callable,
+                listener.signature,error);
+            if(!plan)return false;
+            const bool submitted=error_owner->borrow([&](std::span<const std::uint64_t> error_arg,
+                std::string& detail){
+                return origin_owner->borrow([&](std::span<const std::uint64_t> origin_arg,
+                    std::string& nested){
+                    const std::span<const std::uint64_t> arguments[]{error_arg,origin_arg};
+                    const auto job=runtime_.scheduler().submit_callable(*plan,arguments,nested,
+                        runtime_.tiers(),runtime_.operations(),true,
+                        ComponentJobScheduler::QueueClass::CurrentStack);
+                    return job.has_value();
+                },detail);
+            },error);
+            if(!submitted){
+                if(error.empty())error="could not submit uncaughtException listener";
+                return false;
+            }
+        }
+        return true;
+    }
     bool collect(std::string& error){
         // Count/timestamp the actual collection owner boundary, including
         // root admission failures. This is diagnostic evidence, not a GC policy.
@@ -92,9 +177,11 @@ private:
         return collected;
     }
 
-    void publish_terminal(Id id,ComponentTaskStore::FailureKind failure,const std::string& error){
+    void publish_terminal(Id id,ComponentTaskStore::FailureKind failure,const std::string& error,
+        const std::shared_ptr<ComponentOwnedValue>& failure_value={}){
         terminal_error_=error;
         if(terminal_)terminal_(id,failure);
+        if(terminal_failure_)terminal_failure_(id,failure,failure_value);
     }
 
     bool complete(Id id,const ComponentJobFrames::Boundary& boundary,std::string& error,
@@ -258,8 +345,10 @@ private:
     }
 
 public:
-    ComponentJobPump(ComponentJobRuntime& runtime,HttpEffect http_effect={},Terminal terminal={},const RootSource* supplemental_roots=nullptr)
-        :runtime_(runtime),http_effect_(std::move(http_effect)),terminal_(std::move(terminal)),supplemental_roots_(supplemental_roots){}
+    ComponentJobPump(ComponentJobRuntime& runtime,HttpEffect http_effect={},Terminal terminal={},const RootSource* supplemental_roots=nullptr,
+        ExternalEffect external_effect={},TerminalFailure terminal_failure={})
+        :runtime_(runtime),http_effect_(std::move(http_effect)),terminal_(std::move(terminal)),
+         terminal_failure_(std::move(terminal_failure)),external_effect_(std::move(external_effect)),supplemental_roots_(supplemental_roots){}
     ComponentJobPump(const ComponentJobPump&)=delete;
     ComponentJobPump& operator=(const ComponentJobPump&)=delete;
     ~ComponentJobPump(){if(thread_!=current_thread_id() || busy_)std::terminate();}
@@ -356,7 +445,8 @@ public:
                              bool native_already_drained=false,
                              bool(*host_wake_pending)(void*) noexcept=nullptr,
                              void* host_wake_context=nullptr,
-                             const std::atomic<bool>* native_yield_signal=nullptr){
+                             const std::atomic<bool>* native_yield_signal=nullptr,
+                             ExternalEffect external_effect={}){
         error.clear();
         if(thread_!=current_thread_id() || busy_ || !quantum){
             error="job pump requires its idle owner thread and positive quantum";return std::nullopt;
@@ -373,6 +463,16 @@ public:
         }
         ComponentJobScheduler::EffectHandler effects=[&](Id effect_id,const ComponentJobFrames::Boundary& boundary,
             std::string& detail,bool& settled,bool& retry){
+            const auto& effect=external_effect ? external_effect : external_effect_;
+            if(effect){
+                std::uint64_t ticket=0;
+                const bool inspected=runtime_.scheduler().inspect_effect_in_turn(effect_id,boundary,
+                    [&](const auto& instruction,const auto& admitted,auto& access,std::string& inspect_error){
+                        return effect(effect_id,boundary,instruction,admitted,access,ticket,inspect_error);
+                    },detail);
+                if(!inspected)return false;
+                if(ticket)return runtime_.scheduler().park_effect_in_turn(effect_id,boundary,ticket,detail);
+            }
             return complete(effect_id,boundary,detail,settled,true,&retry);
         };
         for(;;){
@@ -386,9 +486,13 @@ public:
                 if(!error.empty())error="notifications: "+error;
                 return std::nullopt;
             }
-            if(host_wake_pending && host_wake_pending(host_wake_context))
+            if(host_wake_pending && host_wake_pending(host_wake_context) &&
+               !runtime_.scheduler().has_current_stack_ready())
                 return Turn::Yielded;
-            auto id=runtime_.scheduler().pop(error);if(!id){if(!error.empty())error="pop: "+error;return error.empty() ? std::optional{Turn::Complete} : std::nullopt;}
+            auto id=runtime_.scheduler().pop(error);if(!id){
+                if(!error.empty()){error="pop: "+error;return std::nullopt;}
+                return idle_turn(runtime_.scheduler().has_parked_effects());
+            }
             for(;;){
                 ComponentCostProfile::Scope dispatch_scope(runtime_.cost_profile(), ComponentCostProfile::Phase::Dispatch);
                 ComponentCostProfile::FunctionTurn function_turn(runtime_.cost_profile());
@@ -407,10 +511,35 @@ public:
                             std::chrono::steady_clock::now() - advance_started).count());
                 }
                 if(!step){if(!error.empty())error="advance: "+error;return std::nullopt;}
+                if(step->external_effect_parked)return parked_effect_turn();
                 if(!step->boundary){
                     if(step->finished || step->failure!=ComponentTaskStore::FailureKind::None){
                         // The scheduler has already settled and retired this
                         // root. Failure remains isolated from its ready peers.
+                        if(step->uncaught_exception_handler_failure){
+                            error=error.empty()?"uncaughtException listener threw":
+                                "uncaughtException listener threw: "+error;
+                            terminal_error_=error;
+                            return std::nullopt;
+                        }
+                        if(step->fire_and_forget_callback && step->uncaught_exception){
+                            if(!dispatch_uncaught_exception(step->uncaught_exception,error)){
+                                if(error.empty())error="uncaughtException dispatch failed";
+                                terminal_error_=error;
+                                return std::nullopt;
+                            }
+                            break;
+                        }
+                        if(step->synchronous_root_failure){
+                            publish_terminal(*id,step->failure,error,step->uncaught_exception);
+                            break;
+                        }
+                        if(step->uncaught_exception &&
+                           !dispatch_uncaught_exception(step->uncaught_exception,error)){
+                            if(error.empty())error="uncaughtException dispatch failed";
+                            terminal_error_=error;
+                            return std::nullopt;
+                        }
                         publish_terminal(*id,step->failure,error);
                         break;
                     }
@@ -430,10 +559,14 @@ public:
                         case ComponentJobFrames::Action::Continue:
                         case ComponentJobFrames::Action::Raise:
                         case ComponentJobFrames::Action::RunCleanup: break;
+                        case ComponentJobFrames::Action::NextTick: action=4; break;
+                        case ComponentJobFrames::Action::ExternalCallback: action=5; break;
                     }
                     if (action!=UINT32_MAX) runtime_.cost_profile()->record_boundary_action(action,boundary.steps,boundary.function);
                 }
-                if(boundary.action==ComponentJobFrames::Action::Yield){
+                if(boundary.action==ComponentJobFrames::Action::Yield ||
+                   boundary.action==ComponentJobFrames::Action::NextTick ||
+                   boundary.action==ComponentJobFrames::Action::ExternalCallback){
                     // The scheduler already queued this exact slot at the
                     // tail. Renewing its allowance here starves host I/O,
                     // disconnects and shutdown even when native quotas work.

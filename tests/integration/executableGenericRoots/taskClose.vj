@@ -10,6 +10,9 @@ async func main() -> int {
     if value != 42 {
         return 1
     }
+    if !task.isReady(handle) {
+        return 4
+    }
     if !task.close(handle) {
         return 2
     }

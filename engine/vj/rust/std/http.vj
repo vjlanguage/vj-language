@@ -1,6 +1,6 @@
-import { ServerConfig, ServerHandle, ServerAddress, ShutdownResult, RateLimitDecision, Header, Request, MultipartPart, Response, Handler, LiveHandler, ResponseHandle, TransferResult } from "std.httpTypes"
-export { ServerConfig, ServerHandle, ServerAddress, ShutdownResult, RateLimitDecision, Header, Request, MultipartPart, Response, Handler, LiveHandler, ResponseHandle, TransferResult } from "std.httpTypes"
-import { rateLimitConsume as rateLimitConsumeHost, serveHttp, listenHttp, listenHttpNodeTargets, listenHttpLiveNodeTargets, liveWriteHead as writeHeadHost, liveWrite as writeHost, liveEnd as endHost, liveHeadersSent as headersSentHost, liveDestroy as destroyHost, liveSendFile as sendFileHost, liveSend as sendHost, liveWriteInformation as writeInformationHost, liveAddTrailers as addTrailersHost, serverAddress, closeServer, serverClosed } from "intrinsic.http"
+import { ServerConfig, ServerHandle, ServerAddress, ShutdownResult, RateLimitDecision, Header, Request, RequestBodyStream, MultipartPart, Response, Handler, LiveHandler, ResponseHandle, TransferResult } from "std.httpTypes"
+export { ServerConfig, ServerHandle, ServerAddress, ShutdownResult, RateLimitDecision, Header, Request, RequestBodyStream, MultipartPart, Response, Handler, LiveHandler, ResponseHandle, TransferResult } from "std.httpTypes"
+import { rateLimitConsume as rateLimitConsumeHost, serveHttp, listenHttp, listenHttpNodeTargets, listenHttpLiveNodeTargets, liveWriteHead as writeHeadHost, liveWrite as writeHost, liveEnd as endHost, liveHeadersSent as headersSentHost, liveDestroy as destroyHost, liveSendFile as sendFileHost, liveSend as sendHost, liveWriteInformation as writeInformationHost, liveAddTrailers as addTrailersHost, requestBodyChunk, requestBody, requestBodyTrailers as requestBodyTrailersHost, serverAddress, closeServer, serverClosed } from "intrinsic.http"
 
 /// A bound listener with an application-owned lifetime.
 export struct Server {
@@ -85,6 +85,21 @@ export func liveWriteInformation(response: ResponseHandle, status: int, headers:
 
 export func liveAddTrailers(response: ResponseHandle, headers: [Header]) -> bool {
     return addTrailersHost(response, headers)
+}
+
+/// Read the next request entity chunk. An empty Bytes value marks the end of the stream.
+export func readRequestBodyChunk(stream: RequestBodyStream) -> Task<Bytes> {
+    return requestBodyChunk(stream)
+}
+
+/// Consume the remaining request entity and resolve after its end.
+export func readRequestBody(stream: RequestBodyStream) -> Task<Bytes> {
+    return requestBody(stream)
+}
+
+/// Read current request trailer fields, preserving original names and duplicates.
+export func readRequestTrailers(stream: RequestBodyStream) -> [string] {
+    return requestBodyTrailersHost(stream)
 }
 
 /// Bind a TCP address and dispatch each request to the supplied VJ handler.

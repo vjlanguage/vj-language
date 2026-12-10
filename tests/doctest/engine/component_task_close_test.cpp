@@ -16,24 +16,26 @@ static CheckedProgramTables tables(bool wrong_task_type = false) {
         node(IR_TYPE_FUNCTION, {0, wrong_task_type ? 3u : 2u})}, {4, 5}, error);
     REQUIRE_UNARY(graph);
     CheckedProgramTables result;
-    result.function_signatures_ = {*graph->identity(4), *graph->identity(5)};
-    result.function_results_ = {*graph->identity(1), *graph->identity(0)};
-    result.function_names_ = {"entry", "closeTask"};
+    result.function_signatures_ = {*graph->identity(4), *graph->identity(5), *graph->identity(5)};
+    result.function_results_ = {*graph->identity(1), *graph->identity(0), *graph->identity(0)};
+    result.function_names_ = {"entry", "closeTask", "isReady"};
     result.checked_types_ = std::move(*graph);
-    result.functions_.resize(2);
+    result.functions_.resize(3);
     auto& entry = result.functions_[0];
     entry.descriptor.result_type = VJ_CPP_SCALAR_VOID;
     entry.blocks = {{.terminator = {.kind = VJ_CPP_TERMINATOR_RETURN,
         .value = UINT32_MAX, .result_type = VJ_CPP_SCALAR_VOID}}};
-    auto& close = result.functions_[1];
-    close.descriptor.value_count = 2;
-    close.descriptor.local_count = 1;
-    close.descriptor.result_type = VJ_CPP_SCALAR_BOOL;
-    close.parameters = {{0, VJ_CPP_SCALAR_TASK, 0}};
-    close.instructions = {{.opcode = VJ_CPP_OPCODE_TASK_CLOSE, .result = 1,
-        .result_type = VJ_CPP_SCALAR_BOOL, .left = 0}};
-    close.blocks = {{.instruction_count = 1, .terminator = {
-        .kind = VJ_CPP_TERMINATOR_RETURN, .value = 1, .result_type = VJ_CPP_SCALAR_BOOL}}};
+    for (unsigned index = 1; index < 3; ++index) {
+        auto& operation = result.functions_[index];
+        operation.descriptor.value_count = 2;
+        operation.descriptor.local_count = 1;
+        operation.descriptor.result_type = VJ_CPP_SCALAR_BOOL;
+        operation.parameters = {{0, VJ_CPP_SCALAR_TASK, 0}};
+        operation.instructions = {{.opcode = index == 1 ? VJ_CPP_OPCODE_TASK_CLOSE : VJ_CPP_OPCODE_TASK_IS_READY,
+            .result = 1, .result_type = VJ_CPP_SCALAR_BOOL, .left = 0}};
+        operation.blocks = {{.instruction_count = 1, .terminator = {
+            .kind = VJ_CPP_TERMINATOR_RETURN, .value = 1, .result_type = VJ_CPP_SCALAR_BOOL}}};
+    }
     return result;
 }
 
@@ -49,7 +51,7 @@ struct Domain {
     }
 };
 
-TEST_CASE("Component task close enforces type and lifetime requirements") {
+TEST_CASE("Component Task close and readiness enforce type and lifetime requirements") {
     std::string error;
     for (unsigned invalid = 0; invalid < 4; ++invalid) {
         auto bad = tables(invalid == 3);
@@ -68,12 +70,15 @@ TEST_CASE("Component task close enforces type and lifetime requirements") {
         REQUIRE_UNARY(!error.empty());
     }
     auto valid = tables();
-    auto liveness = ComponentRootLiveness::build(valid.functions_[1], {}, error);
-    REQUIRE_UNARY(liveness && liveness->blocks[0].before[0][0]);
+    for (unsigned index = 1; index < 3; ++index) {
+        auto liveness = ComponentRootLiveness::build(valid.functions_[index], {}, error);
+        REQUIRE_UNARY(liveness && liveness->blocks[0].before[0][0]);
+    }
     auto source = CheckedSourceProgram::publish_tables(std::move(valid), error);
     REQUIRE_UNARY(source);
     auto program = CheckedComponentProgram::freeze(source, 4096, error);
-    REQUIRE_UNARY(program && program->ensure_function_plan(1, error));
+    REQUIRE_UNARY(program && program->ensure_function_plan(1, error) &&
+        program->ensure_function_plan(2, error));
     auto shapes = program->shapes();
     auto heap = std::make_shared<ComponentHeap>(shapes, 64, 4096);
     auto tasks = ComponentTaskStore::create(shapes, 64, error);
@@ -93,18 +98,17 @@ TEST_CASE("Component task close enforces type and lifetime requirements") {
     for (unsigned i = 0; i <= ComponentExecutionTiers::native_promotion_threshold; ++i)
         REQUIRE_UNARY(tiers->promote_native_for_invocation(1) ==
             (i == ComponentExecutionTiers::native_promotion_threshold));
-    const auto execute = [&](bool expected, bool native) {
+    const auto execute = [&](unsigned function, bool expected, bool native) {
         std::unique_ptr<std::FILE, decltype(&std::fclose)> output(std::tmpfile(), &std::fclose);
         REQUIRE_UNARY(output);
         auto profile = std::make_unique<ComponentCostProfile>(output.get(), +[]() -> std::uint64_t { return 0; });
         profile->bind(source->function_names());
         ComponentJobFrames frames(shapes, refs, 4096, 128, 65536, profile.get());
-        auto frame = frames.push(program->functions()[1].executable->frame, error);
+        auto frame = frames.push(program->functions()[function].executable->frame, error);
         REQUIRE_UNARY(frame);
         const std::uint64_t argument[]{task->task.payload};
         REQUIRE_UNARY(frames.publish(*frame, 0, argument, error));
-        REQUIRE_UNARY(frames.bind_execution(*frame, program, 1, error,
-            native ? tiers : nullptr));
+        REQUIRE_UNARY(frames.bind_execution(*frame, program, function, error, native ? tiers : nullptr));
         REQUIRE_UNARY(frames.bind_tasks(tasks, error));
         auto boundary = frames.advance(*frame, 32, error);
         REQUIRE_UNARY(boundary && boundary->action == ComponentJobFrames::Action::Return);
@@ -115,28 +119,31 @@ TEST_CASE("Component task close enforces type and lifetime requirements") {
         }, error));
         REQUIRE_UNARY(frames.pop(*frame, error));
     };
-    execute(false, false);
-    execute(false, true);
-    {
+    for (unsigned function = 1; function < 3; ++function) {
+        execute(function, false, false);
+        execute(function, false, true);
         ComponentJobFrames frames(shapes, refs, 4096, 128);
-        auto frame = frames.push(program->functions()[1].executable->frame, error);
+        auto frame = frames.push(program->functions()[function].executable->frame, error);
         REQUIRE_UNARY(frame);
         const std::uint64_t argument[]{task->task.payload};
         REQUIRE_UNARY(frames.publish(*frame, 0, argument, error));
-        REQUIRE_UNARY(frames.bind_execution(*frame, program, 1, error));
+        REQUIRE_UNARY(frames.bind_execution(*frame, program, function, error));
         REQUIRE_UNARY(!frames.advance(*frame, 32, error));
-        REQUIRE_UNARY(error.find("Task close requires its bound Task owner") != std::string::npos);
+        REQUIRE_UNARY(error.find(function == 1 ? "Task close requires its bound Task owner"
+            : "Task readiness requires its bound Task owner") != std::string::npos);
         REQUIRE_UNARY(tasks->state(task->task, error) == ComponentTaskStore::State::Pending);
     }
     auto result = ValueConstruction::create(shapes, roots, *shapes->graph().identity(3), error);
     REQUIRE_UNARY(result);
     const std::uint64_t payload[]{41};
     REQUIRE_UNARY(result->write({}, payload, error) && task->resolver->fulfill(*result, error));
-    execute(true, false);
-    execute(true, true);
-    execute(true, true);
+    for (unsigned function = 1; function < 3; ++function) {
+        execute(function, true, false);
+        execute(function, true, true);
+        execute(function, true, true);
+    }
     REQUIRE_UNARY(tasks->borrow_result(task->task, [](auto words, auto&) {
         return words.size() == 1 && words[0] == 41;
     }, error));
-    std::cout << "Checked Task close admission, roots, pending and terminal execution passed\n";
+    std::cout << "Checked Task close and readiness admission, roots, pending and terminal execution passed\n";
 }

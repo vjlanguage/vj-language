@@ -1,7 +1,9 @@
 #include "doctest/doctest.h"
+#include "vj/checked_host_nominal_shapes.hpp"
 #include "vj/checked_value_layout.hpp"
 #include "vj/component_frame_layout.hpp"
 #include <iostream>
+#include <map>
 
 using namespace vj::engine::cpp;
 
@@ -135,6 +137,53 @@ TEST_CASE("checked value layouts preserve canonical shapes") {
         REQUIRE((vj_compiler_host_type_node(VJCompilerHostType::CryptoSigningKey)->native_resource));
         REQUIRE((vj_compiler_host_type_node(VJCompilerHostType::CryptoVerificationKey)->native_resource));
         REQUIRE((vj_compiler_host_type_node(VJCompilerHostType::HttpRouteIndex)->native_resource));
+        const auto* node_value_contract = vj_compiler_host_type_node(VJCompilerHostType::NodeValue);
+        REQUIRE((node_value_contract && node_value_contract->native_resource &&
+            node_value_contract->kind == VJCompilerHostTypeKind::Nominal &&
+            std::string_view(node_value_contract->owner_module) == "std.nodeTypes" &&
+            std::string_view(node_value_contract->nominal_name) == "Value"));
+        REQUIRE((vj_compiler_host_source_owner(vj_node_types_host_module) ==
+            std::string_view("std.nodeTypes")));
+        auto node_value = node(IR_TYPE_STRUCT, {1});
+        node_value.name = "Value";
+        node_value.defining_module = "std.nodeTypes";
+        node_value.field_names[0] = "token";
+        node_value.has_declaration_offset = true;
+        auto node_graph = graph({node_value, node(IR_TYPE_I64)});
+        const std::map<std::uint32_t, std::uint32_t> node_anchor{
+            {static_cast<std::uint32_t>(VJCompilerHostType::NodeValue), 0}};
+        REQUIRE((validate_host_nominal_shapes(node_graph, node_anchor, error) && error.empty()));
+        auto node_layout = CheckedValueLayouts::build(node_graph, 64, error);
+        REQUIRE((node_layout && node_layout->layouts()[0].resource_kind ==
+            static_cast<std::uint32_t>(VJCompilerHostType::NodeValue)));
+        REQUIRE((node_layout->layouts()[0].kind == ValueLayoutKind::Reference &&
+            node_layout->layouts()[0].words == 1 &&
+            node_layout->layouts()[0].contains_references));
+        auto wrong_field = node_value;
+        wrong_field.field_names[0] = "reference";
+        REQUIRE((!validate_host_nominal_shapes(
+            graph({wrong_field, node(IR_TYPE_I64)}), node_anchor, error)));
+        auto wrong_field_type = node(IR_TYPE_STRUCT, {1});
+        wrong_field_type.name = "Value";
+        wrong_field_type.defining_module = "std.nodeTypes";
+        wrong_field_type.field_names[0] = "token";
+        wrong_field_type.has_declaration_offset = true;
+        REQUIRE((!validate_host_nominal_shapes(
+            graph({wrong_field_type, node(IR_TYPE_STRING)}), node_anchor, error)));
+        auto extra_field = node(IR_TYPE_STRUCT, {1, 1});
+        extra_field.name = "Value";
+        extra_field.defining_module = "std.nodeTypes";
+        extra_field.field_names = {"token", "extra"};
+        extra_field.has_declaration_offset = true;
+        REQUIRE((!validate_host_nominal_shapes(
+            graph({extra_field, node(IR_TYPE_I64)}), node_anchor, error)));
+        auto foreign_module = node_value;
+        foreign_module.defining_module = "example.nodeTypes";
+        auto foreign_graph = graph({foreign_module, node(IR_TYPE_I64)});
+        REQUIRE((validate_host_nominal_shapes(foreign_graph, node_anchor, error)));
+        auto foreign_layout = CheckedValueLayouts::build(foreign_graph, 64, error);
+        REQUIRE((foreign_layout && foreign_layout->layouts()[0].resource_kind == 0 &&
+            foreign_layout->layouts()[0].kind == ValueLayoutKind::Record));
         REQUIRE((!vj_compiler_host_type_node(VJCompilerHostType::JsonField)->native_resource));
         std::array<VJCompilerHostTypeNode, 1> invalid{VJCompilerHostTypeNode{VJCompilerHostTypeKind::Int, {}, {}, nullptr, nullptr, true}};
         REQUIRE((!vj_compiler_host_type_graph_valid(invalid)));

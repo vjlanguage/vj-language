@@ -446,9 +446,9 @@ private:
         error.clear(); if (!enter(error)) return {}; Busy guard(busy_);
         const auto id = shape(word, error);
         if (!id) return {};
-        const auto scalars=utf8_scalar_count(value);
+        const auto scalars=utf8_wtf8_count(value);
         if (shapes_->graph().nodes()[*id].kind != IR_TYPE_STRING || !scalars) {
-            error = "typed string requires String shape and valid UTF-8"; return {};
+            error = "typed string requires String shape and well-formed WTF-8"; return {};
         }
         const auto length = value.size();
         return publish(*id, String{std::make_shared<const std::string>(std::forward<Text>(value)),0,length,*scalars}, error);

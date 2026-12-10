@@ -26,6 +26,8 @@ class ComponentJson final {
     bool encode_dynamic(std::uint32_t shape, std::span<const std::uint64_t> value,
         std::string& output, unsigned depth, std::unordered_set<std::uint64_t>& active,
         bool& cycle, bool& unsupported, std::string& error) const;
+    bool callable_dynamic(std::uint32_t shape, std::span<const std::uint64_t> value,
+        bool& callable, unsigned depth, std::string& error) const;
 public:
     enum class BoundedParseResult : unsigned { Completed, InsufficientCapacity, Failed };
     ComponentJson(const ComponentJson&) = delete;

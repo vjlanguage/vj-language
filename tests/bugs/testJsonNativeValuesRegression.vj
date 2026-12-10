@@ -5,6 +5,11 @@ import json from "std/json";
 import string from "std/string";
 import arrays from "std/array";
 
+enum JsonCallableVariant { Callback(func() -> int) }
+struct JsonCallableVariantRecord { variant: JsonCallableVariant }
+
+func jsonCallablePayload() -> int { return 1; }
+
 func expectEqualString(label: string, actual: string, expected: string) -> int {
     assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
     return 0;
@@ -21,6 +26,16 @@ func expectTrue(label: string, actual: bool) -> int {
 }
 
 func main() -> int {
+    let callableVariant = JsonCallableVariant::Callback(jsonCallablePayload);
+    expectEqualString("JSON serialization omits callable enum payloads",
+        json.stringifyValue(callableVariant), "{\"tag\":\"Callback\"}");
+    let nestedCallableVariant = JsonCallableVariantRecord { variant: callableVariant };
+    expectEqualString("JSON serialization omits nested callable enum payloads",
+        json.stringifyValue(nestedCallableVariant), "{\"variant\":{\"tag\":\"Callback\"}}");
+    let callableVariants: [any] = [callableVariant];
+    let deferredCallableVariant = { variants: callableVariants };
+    expectEqualString("deferred JSON serialization omits callable enum payloads",
+        json.stringifyValue(deferredCallableVariant), "{\"variants\":[{\"tag\":\"Callback\"}]}");
     let obj = json.object();
     json.objectSet(obj, "name", "VJ");
     json.objectSet(obj, "version", 9);
@@ -119,7 +134,7 @@ func main() -> int {
     let pathCallback = json.getValueAt(dynamicObject, "callback");
     expectEqualInt("path lookup retains a callable", (pathCallback as func(int) -> int)(2), 3);
     expectTrue("clone rejects objects containing callables", json.isNullValue(json.clone(dynamicObject)));
-    expectEqualString("callable object is not JSON serializable", json.stringifyValue(dynamicObject), "");
+    expectEqualString("JSON stringification omits callable object fields", json.stringifyValue(dynamicObject), "{}");
     expectTrue("object accepts a string alongside a callable", json.objectSet(dynamicObject, "label", "ok"));
     expectEqualString("string field remains readable", json.objectGetString(dynamicObject, "label"), "ok");
     expectTrue("object accepts an ordinary field alongside a callable", json.objectSet(dynamicObject, "n", 1));

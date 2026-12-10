@@ -1,0 +1,14 @@
+{
+  "manifestVersion": 1,
+  "name": "semanticPackStructDefaultsUnsupported",
+  "version": "1.0.0",
+  "entry": "entry.vj",
+  "exports": {
+    ".": "entry.vj"
+  },
+  "dependencies": {
+    "defaultValues": {
+      "path": "../library"
+    }
+  }
+}

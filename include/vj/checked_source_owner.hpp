@@ -2,6 +2,7 @@
 
 #include "vj/checked_compilation_graph.hpp"
 #include "vj/arena.hpp"
+#include "vj/module.hpp"
 #include "vj/parser/parser_session.hpp"
 #include "vj/type.hpp"
 #include <memory>
@@ -90,7 +91,8 @@ public:
 
     [[nodiscard]] static std::shared_ptr<const CheckedSourceOwner> check(
         std::string source, std::string path, std::string& error,
-        std::shared_ptr<const ReadOnlyDeclarations> accepted = {}) {
+        std::shared_ptr<const ReadOnlyDeclarations> accepted = {},
+        std::string project_root = {}) {
         error.clear();
         if (path.empty() || source.find('\0') != std::string::npos ||
             path.find('\0') != std::string::npos) {
@@ -127,6 +129,16 @@ public:
         }
         owner->analyzer_->source_path = owner->path_.c_str();
         owner->analyzer_->symbol_table->accepted_declarations = owner->accepted_.get();
+        if (!project_root.empty()) {
+            auto* loader = static_cast<VJModuleLoader*>(owner->analyzer_->module_loader);
+            auto* root = static_cast<char*>(arena_alloc(owner->arena_, project_root.size() + 1));
+            if (!loader || !root) {
+                error = "checked source project root initialization failed";
+                return {};
+            }
+            std::memcpy(root, project_root.c_str(), project_root.size() + 1);
+            loader->config.project_root = root;
+        }
         if (owner->accepted_) {
             auto* loader = static_cast<VJModuleLoader*>(owner->analyzer_->module_loader);
             for (const auto* module : owner->accepted_->checked_modules()) {
@@ -144,6 +156,48 @@ public:
         if (!semantic_analyze(owner->analyzer_, program)) {
             const auto* diagnostic = semantic_first_error(owner->analyzer_);
             error = diagnostic && diagnostic->message ? diagnostic->message : "source checking failed";
+            if (!project_root.empty()) {
+                if (diagnostic && diagnostic->file_path) {
+                error += " at ";
+                error += diagnostic->file_path;
+                error += ":";
+                error += std::to_string(diagnostic->line);
+                error += ":";
+                error += std::to_string(diagnostic->column);
+                }
+                auto* loader = static_cast<VJModuleLoader*>(owner->analyzer_->module_loader);
+                const auto append_unresolved_import = [&](const ASTProgram* imported_program,
+                    const char* importer_path) {
+                    if (!imported_program || !importer_path) return false;
+                    for (std::size_t index = 0; index < imported_program->import_count; ++index) {
+                        const auto* import = imported_program->imports[index];
+                        if (!import || !import->module_path) continue;
+                        char resolved[1024]{};
+                        if (module_loader_resolve_canonical_path(loader, import->module_path,
+                                importer_path, resolved, sizeof(resolved))) continue;
+                        error += "; unresolved import \"";
+                        error += import->module_path;
+                        error += "\" from ";
+                        error += importer_path;
+                        return true;
+                    }
+                    return false;
+                };
+                bool unresolved = append_unresolved_import(program, owner->path_.c_str());
+                if (!unresolved && loader && loader->cache) {
+                    for (std::size_t index = 0; index < loader->cache->module_count; ++index) {
+                        const auto* module = loader->cache->module_list[index];
+                        if (module && append_unresolved_import(module->ast,
+                                module->resolved_path)) {
+                            unresolved = true;
+                            break;
+                        }
+                    }
+                }
+                error += " (project root ";
+                error += project_root;
+                error += unresolved ? ")" : "; no cached import failed direct resolution)";
+            }
             return {};
         }
         owner->graph_ = CheckedCompilationGraph::admit(*owner->analyzer_, error, owner->accepted_.get());

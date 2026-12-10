@@ -1,0 +1,6 @@
+import { Defaults } from "defaultValues"
+
+func main() -> int {
+    let value = Defaults {}
+    return value.computed
+}

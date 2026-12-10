@@ -1,10 +1,13 @@
 #ifndef VJ_CPP_HTTP_TRANSPORT_HPP
 #define VJ_CPP_HTTP_TRANSPORT_HPP
 #include "vj/host_loop.hpp"
+#include "vj/http_keep_alive_timeout.hpp"
 #include "vj/http_request_target.hpp"
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <deque>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -12,6 +15,27 @@
 #include <utility>
 #include <vector>
 namespace vj::engine::cpp {
+class HttpTransportRequestBodyStream final {
+public:
+    enum class ReadState { Chunk, End, Aborted, Pending };
+    explicit HttpTransportRequestBodyStream(std::function<void()> wake = {})
+        : wake_(std::move(wake)) {}
+
+    void receive(std::string_view bytes, bool last);
+    void abort() noexcept;
+    ReadState read(std::string& bytes, std::string& reason);
+    bool set_trailers(const std::vector<std::pair<std::string, std::string>>& trailers) noexcept;
+    std::vector<std::pair<std::string, std::string>> trailers() const;
+
+private:
+    mutable std::mutex mutex_;
+    std::deque<std::string> chunks_;
+    std::vector<std::pair<std::string, std::string>> trailers_;
+    std::function<void()> wake_;
+    bool complete_ = false;
+    bool aborted_ = false;
+};
+
 struct HttpTransportRequest {
     std::string method, path, query, remote_address, url;
     std::string http_version = "1.1";
@@ -21,6 +45,7 @@ struct HttpTransportRequest {
     std::vector<std::pair<std::string, std::string>> raw_headers;
     std::vector<std::pair<std::string, std::string>> raw_trailers;
     std::string body;
+    std::shared_ptr<HttpTransportRequestBodyStream> body_stream;
     bool close_after_response = false;
 };
 // The socket owns either the supplied bytes or an immutable backing lease.
@@ -78,19 +103,24 @@ public:
     using FileCompletion = std::function<void(HttpTransportFileResult)>;
     using InformationCompletion = std::function<void(bool)>;
     HttpTransport(HostLoop& loop, RequestCallback request, AbortCallback aborted,
-                  HttpRequestTargetMode targetMode = HttpRequestTargetMode::strict);
+                  HttpRequestTargetMode targetMode = HttpRequestTargetMode::strict,
+                  bool streamRequestBody = false,
+                  std::function<void()> requestBodyWake = {});
     static std::unique_ptr<HttpTransport> listen_on_reactor(
         HostLoop& loop, RequestCallback request, AbortCallback aborted,
         std::function<void(std::string)> failure, const std::string& host,
-        unsigned port, std::size_t body_limit, std::string& error, HttpRequestTargetMode targetMode);
+        unsigned port, std::size_t body_limit, std::string& error, HttpRequestTargetMode targetMode,
+        HttpKeepAliveTimeouts keepAlive = {}, bool streamRequestBody = false);
     ~HttpTransport();
     HttpTransport(const HttpTransport&) = delete;
     HttpTransport& operator=(const HttpTransport&) = delete;
-    bool listen(const std::string& host, unsigned port, std::size_t body_limit, std::string& error);
+    bool listen(const std::string& host, unsigned port, std::size_t body_limit, std::string& error,
+                HttpKeepAliveTimeouts keepAlive = {});
     bool listen_exclusive(const std::string& host, unsigned port, std::size_t body_limit,
-                          std::string& error);
+                          std::string& error, HttpKeepAliveTimeouts keepAlive = {});
 #ifndef _WIN32
-    bool open_for_handoff(std::size_t body_limit, std::string& error);
+    bool open_for_handoff(std::size_t body_limit, std::string& error,
+                          HttpKeepAliveTimeouts keepAlive = {});
     // Pass a connected TCP descriptor returned by accept(). Ownership
     // transfers only when this call succeeds.
     bool adopt_connection(int descriptor, std::string& error);
@@ -134,7 +164,7 @@ private:
     bool adopt_connection(int descriptor, std::string& error, bool configured);
 #endif
     bool listen(const std::string& host, unsigned port, std::size_t body_limit,
-                std::string& error, bool exclusive_port);
+                std::string& error, bool exclusive_port, HttpKeepAliveTimeouts keepAlive);
     explicit HttpTransport(HostLoop& loop);
     HostLoop& loop_;
     std::shared_ptr<Impl> impl_;

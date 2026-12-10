@@ -39,7 +39,7 @@ TEST_CASE("dynamic array casts validate and convert elements") {
     ComponentHeap heap(shapes, 32, 128);
     const std::uint64_t one_words[]{1};
     const auto one = heap.make_any(word(0), word(1), one_words, error);
-    const auto null = heap.make_any(word(0), word(2), {}, error);
+    const auto null = heap.make_any(word(0), word(2), component_null_words, error);
     REQUIRE_MESSAGE(one, error); REQUIRE_MESSAGE(null, error);
     auto make_array = [&](std::vector<std::uint64_t> values) {
         const auto count = values.size();

@@ -7054,6 +7054,11 @@ static VjValue native_normalize_any_value(VjValue value) {
     return value;
 }
 
+static bool native_json_value_is_callable(VjValue value) {
+    value = native_normalize_any_value(value);
+    return native_callable_bits_acceptable(static_cast<int64_t>(value.bits));
+}
+
 template <size_t InlineCapacity>
 class NativeJsonActivePointers {
    public:
@@ -7218,6 +7223,7 @@ static bool native_typed_array_row_to_json(
         }
         VjValue const value = native_unpack_value_bits(
             storage->typed_fields[row.field_offset + field.field_index]);
+        if (native_json_value_is_callable(value)) continue;
         bool scalar_handled = false;
         if (native_json_append_scalar_field(
                 json_object, field.name, value, &scalar_handled)) {
@@ -7241,10 +7247,11 @@ static bool native_populate_json_object_with_context(
     context.active_objects.push_back(object);
     for (int64_t i = 0; i < object->field_count; ++i) {
         if (!object->field_names || !object->field_names[i]) continue;
+        VjValue const value = native_unpack_value_bits(object->fields[i]);
+        if (native_json_value_is_callable(value)) continue;
         bool scalar_handled = false;
         if (native_json_append_scalar_field(
-                json_object, object->field_names[i],
-                native_unpack_value_bits(object->fields[i]), &scalar_handled)) {
+                json_object, object->field_names[i], value, &scalar_handled)) {
             continue;
         }
         if (scalar_handled) {
@@ -7253,7 +7260,7 @@ static bool native_populate_json_object_with_context(
         }
         VjJsonValue* element = nullptr;
         if (!native_value_to_json_value_with_context(
-                native_unpack_value_bits(object->fields[i]), &element, context) ||
+                value, &element, context) ||
             !vj_json_object_set(json_object, object->field_names[i], element)) {
             vj_json_free(element);
             context.active_objects.pop_back();
@@ -7312,9 +7319,14 @@ static bool native_value_to_json_value_with_context(VjValue value, VjJsonValue**
                 return false;
             }
             if (variant->payload_type_count > 0) {
+                VjValue const value = native_unpack_value_bits(object->fields[1]);
+                if (native_json_value_is_callable(value)) {
+                    *out = json_variant;
+                    return true;
+                }
                 VjJsonValue* payload = nullptr;
                 if (!native_value_to_json_value_with_context(
-                        native_unpack_value_bits(object->fields[1]), &payload, context) ||
+                        value, &payload, context) ||
                     !vj_json_object_set(json_variant, "payload", payload)) {
                     vj_json_free(payload);
                     vj_json_free(json_variant);
@@ -7363,8 +7375,13 @@ static bool native_value_to_json_value_with_context(VjValue value, VjJsonValue**
                 return false;
             }
             if (variant->payload_type_count > 0) {
+                VjValue const value = native_normalize_any_value(object->fields[1]);
+                if (native_json_value_is_callable(value)) {
+                    *out = json_variant;
+                    return true;
+                }
                 VjJsonValue* payload = nullptr;
-                if (!native_value_to_json_value_with_context(object->fields[1], &payload, context) ||
+                if (!native_value_to_json_value_with_context(value, &payload, context) ||
                     !vj_json_object_set(json_variant, "payload", payload)) {
                     vj_json_free(payload);
                     vj_json_free(json_variant);
@@ -7382,9 +7399,11 @@ static bool native_value_to_json_value_with_context(VjValue value, VjJsonValue**
         }
         for (size_t index = 0; index < object->field_count; ++index) {
             if (!object->field_names || !object->field_names[index]) continue;
+            VjValue const field_value = native_normalize_any_value(object->fields[index]);
+            if (native_json_value_is_callable(field_value)) continue;
             VjJsonValue* element = nullptr;
             if (!native_value_to_json_value_with_context(
-                    object->fields[index], &element, context) ||
+                    field_value, &element, context) ||
                 !vj_json_object_set(json_object, object->field_names[index]->chars, element)) {
                 vj_json_free(element);
                 vj_json_free(json_object);
@@ -7433,6 +7452,14 @@ static bool native_value_to_json_value_with_context(VjValue value, VjJsonValue**
                 }
                 VjValue const element_value =
                     native_unpack_value_bits(dyn_array->data[i]);
+                if (native_json_value_is_callable(element_value)) {
+                    if (!vj_json_array_push(json_arr, vj_json_null())) {
+                        vj_json_free(json_arr);
+                        context.active_arrays.pop_back();
+                        return false;
+                    }
+                    continue;
+                }
                 if (VjDynObject* const object_element = obj_ptr(
                         static_cast<int64_t>(element_value.bits))) {
                     VjJsonValue* const json_object = vj_json_array_add_object(json_arr);
@@ -7485,6 +7512,14 @@ static bool native_value_to_json_value_with_context(VjValue value, VjJsonValue**
             return false;
         }
         for (size_t i = 0; i < arr->count; ++i) {
+            if (native_json_value_is_callable(arr->elements[i])) {
+                if (!vj_json_array_push(json_arr, vj_json_null())) {
+                    vj_json_free(json_arr);
+                    context.active_arrays.pop_back();
+                    return false;
+                }
+                continue;
+            }
             VjJsonValue* element = nullptr;
             if (!native_value_to_json_value_with_context(arr->elements[i], &element, context) ||
                 !vj_json_array_push(json_arr, element)) {
@@ -7513,6 +7548,11 @@ static bool native_value_to_json_value_with_context(VjValue value, VjJsonValue**
         }
         for (size_t i = 0; i < wrapped->dynamic_count; ++i) {
             if (!wrapped->dynamic_keys || !wrapped->dynamic_keys[i]) {
+                continue;
+            }
+            if (native_json_value_is_callable(wrapped->dynamic_values[i])) {
+                (void)vj_json_object_remove(
+                    json_object, wrapped->dynamic_keys[i]->chars);
                 continue;
             }
             VjJsonValue* element = nullptr;
@@ -7554,6 +7594,13 @@ static bool native_append_deferred_typed_array(
         bool success = true;
         for (size_t index = 0; index < boxed->count; ++index) {
             VjValue const element = native_normalize_any_value(boxed->elements[index]);
+            if (native_json_value_is_callable(element)) {
+                if (!vj_json_array_push(json_array, vj_json_null())) {
+                    success = false;
+                    break;
+                }
+                continue;
+            }
             VjJsonValue* json_element = nullptr;
             if (!native_value_to_json_value_with_context(element, &json_element, context) ||
                 !vj_json_array_push(json_array, json_element)) {
@@ -7581,6 +7628,13 @@ static bool native_append_deferred_typed_array(
         if (row.type_id == 0) {
             VjValue const element = native_normalize_any_value(
                 native_unpack_value_bits(array->data[index]));
+            if (native_json_value_is_callable(element)) {
+                if (!vj_json_array_push(json_array, vj_json_null())) {
+                    success = false;
+                    break;
+                }
+                continue;
+            }
             VjJsonValue* json_element = nullptr;
             if (!native_value_to_json_value_with_context(element, &json_element, context) ||
                 !vj_json_array_push(json_array, json_element)) {
@@ -7654,6 +7708,24 @@ struct NativeJsonTextWriter {
             text.push_back('"');
             for (size_t index = 0; index < length; ++index) {
                 const unsigned char value = static_cast<unsigned char>(data[index]);
+                if (value == 0xed && index + 2 < length &&
+                    static_cast<unsigned char>(data[index + 1]) >= 0xa0 &&
+                    static_cast<unsigned char>(data[index + 1]) <= 0xbf &&
+                    (static_cast<unsigned char>(data[index + 2]) & 0xc0) == 0x80) {
+                    const auto second = static_cast<unsigned char>(data[index + 1]);
+                    const auto third = static_cast<unsigned char>(data[index + 2]);
+                    const auto surrogate = static_cast<unsigned char>(
+                        ((value & 0x0f) << 4) | ((second & 0x30) >> 2));
+                    const auto low = static_cast<unsigned char>(
+                        ((second & 0x0f) << 6) | (third & 0x3f));
+                    text.append("\\u");
+                    text.push_back(hex[surrogate >> 4]);
+                    text.push_back(hex[surrogate & 0x0f]);
+                    text.push_back(hex[low >> 4]);
+                    text.push_back(hex[low & 0x0f]);
+                    index += 2;
+                    continue;
+                }
                 switch (value) {
                     case '"': text.append("\\\""); break;
                     case '\\': text.append("\\\\"); break;
@@ -7941,6 +8013,37 @@ static bool native_json_stream_json_object(NativeJsonTextWriter& writer,
                                            VjJsonObject* wrapper,
                                            NativeJsonConversionContext& context);
 
+static bool native_json_stream_enum(NativeJsonTextWriter& writer,
+                                    const VjTypeInfo* type, VjValue tag,
+                                    VjValue payload, size_t field_count,
+                                    NativeJsonConversionContext& context,
+                                    bool* handled) {
+    if (handled) *handled = type && type->kind == VJ_TYPE_ENUM;
+    if (!type || type->kind != VJ_TYPE_ENUM) return true;
+    if (field_count < 1 || !vj_is_int(tag)) return false;
+    const VjTypeVariantInfo* variant = nullptr;
+    int64_t const discriminant = vj_as_int(tag);
+    for (size_t index = 0; index < type->variant_count; ++index) {
+        if (type->variants[index].index == static_cast<uint32_t>(discriminant)) {
+            variant = &type->variants[index];
+            break;
+        }
+    }
+    if (!variant || !variant->name ||
+        (variant->payload_type_count > 0 && field_count < 2)) {
+        return false;
+    }
+    bool success = writer.append("{\"tag\":", 7) &&
+        writer.append_json_string(variant->name, std::strlen(variant->name));
+    if (success && variant->payload_type_count > 0 &&
+        !native_json_value_is_callable(payload)) {
+        success = writer.append(",\"payload\":", 11) &&
+            native_json_stream_value(writer, payload, context);
+    }
+    if (success) success = writer.append_char('}');
+    return success;
+}
+
 static bool native_json_stream_scalar(NativeJsonTextWriter& writer, VjValue value) {
     value = native_normalize_any_value(value);
     int64_t const bits = static_cast<int64_t>(value.bits);
@@ -7989,18 +8092,29 @@ static bool native_json_stream_raw_object(NativeJsonTextWriter& writer, VjDynObj
         native_json_object_conversion_active(context, object)) {
         return false;
     }
+    native_register_linked_introspection_metadata();
+    const uint32_t resolved_type_id = vj_type_resolve_legacy_id(object->type_id);
+    const VjTypeInfo* const type = resolved_type_id != 0 ? vj_type_get(resolved_type_id) : nullptr;
+    bool enum_handled = false;
+    if (!native_json_stream_enum(writer, type,
+            object->field_count > 0 ? native_unpack_value_bits(object->fields[0]) : vj_value_null(),
+            object->field_count > 1 ? native_unpack_value_bits(object->fields[1]) : vj_value_null(),
+            static_cast<size_t>(object->field_count), context, &enum_handled)) return false;
+    if (enum_handled) return true;
     context.active_objects.push_back(object);
     bool success = writer.append_char('{');
     bool first = true;
     for (int64_t index = 0; success && index < object->field_count; ++index) {
         if (!object->field_names || !object->field_names[index]) continue;
+        VjValue const value = native_unpack_value_bits(object->fields[index]);
+        if (native_json_value_is_callable(value)) continue;
         if (!first) success = writer.append_char(',');
         first = false;
         if (success) success = writer.append_json_string(
             object->field_names[index], std::strlen(object->field_names[index]));
         if (success) success = writer.append_char(':');
         if (success) success = native_json_stream_value(
-            writer, native_unpack_value_bits(object->fields[index]), context);
+            writer, value, context);
     }
     if (success) success = writer.append_char('}');
     context.active_objects.pop_back();
@@ -8010,17 +8124,27 @@ static bool native_json_stream_raw_object(NativeJsonTextWriter& writer, VjDynObj
 static bool native_json_stream_boxed_object(NativeJsonTextWriter& writer, VjObject* object,
                                             NativeJsonConversionContext& context) {
     if (!object || native_json_object_conversion_active(context, object)) return false;
+    const VjTypeInfo* const type = object->type_id != 0
+        ? vj_type_get(object->type_id) : nullptr;
+    bool enum_handled = false;
+    if (!native_json_stream_enum(writer, type,
+            object->field_count > 0 ? object->fields[0] : vj_value_null(),
+            object->field_count > 1 ? object->fields[1] : vj_value_null(),
+            object->field_count, context, &enum_handled)) return false;
+    if (enum_handled) return true;
     context.active_objects.push_back(object);
     bool success = writer.append_char('{');
     bool first = true;
     for (size_t index = 0; success && index < object->field_count; ++index) {
         if (!object->field_names || !object->field_names[index]) continue;
+        VjValue const value = native_normalize_any_value(object->fields[index]);
+        if (native_json_value_is_callable(value)) continue;
         if (!first) success = writer.append_char(',');
         first = false;
         if (success) success = writer.append_json_string(
             object->field_names[index]->chars, object->field_names[index]->length);
         if (success) success = writer.append_char(':');
-        if (success) success = native_json_stream_value(writer, object->fields[index], context);
+        if (success) success = native_json_stream_value(writer, value, context);
     }
     if (success) success = writer.append_char('}');
     context.active_objects.pop_back();
@@ -8039,27 +8163,33 @@ static bool native_json_stream_typed_row_with_shape(
     }
 
     bool success = writer.append_char('{');
+    bool first = true;
     for (size_t index = 0; success && index < shape->fields.size(); ++index) {
         const NativeJsonTypedFieldPlan& field = shape->fields[index];
-        if (index != 0) success = writer.append_char(',');
-        if (success) success = writer.append_json_string(field.name, field.name_length);
-        if (success) success = writer.append_char(':');
         size_t const raw_index = row.field_offset + field.field_index;
         if (raw_index >= storage->typed_native_strings.size()) return false;
         NativeTypedStringView const& raw = storage->typed_native_strings[raw_index];
-        if (raw.owner || raw.byte_offset != SIZE_MAX) {
-            NativeTypedStringData const raw_data = native_typed_string_data(storage, raw_index);
-            if (!field.string_type) return false;
-            success = writer.append_json_string(raw_data.chars, raw_data.length);
-        } else if (success) {
+        VjValue value{};
+        if (!raw.owner && raw.byte_offset == SIZE_MAX) {
             if (row.field_offset > storage->typed_fields.size() ||
                 field.field_index >= row.field_count ||
                 row.field_count > storage->typed_fields.size() - row.field_offset) {
                 return false;
             }
-            success = native_json_stream_value(
-                writer, native_unpack_value_bits(storage->typed_fields[
-                    row.field_offset + field.field_index]), context);
+            value = native_unpack_value_bits(storage->typed_fields[
+                row.field_offset + field.field_index]);
+            if (native_json_value_is_callable(value)) continue;
+        }
+        if (!first) success = writer.append_char(',');
+        first = false;
+        if (success) success = writer.append_json_string(field.name, field.name_length);
+        if (success) success = writer.append_char(':');
+        if (raw.owner || raw.byte_offset != SIZE_MAX) {
+            NativeTypedStringData const raw_data = native_typed_string_data(storage, raw_index);
+            if (!field.string_type) return false;
+            success = writer.append_json_string(raw_data.chars, raw_data.length);
+        } else if (success) {
+            success = native_json_stream_value(writer, value, context);
         }
     }
     if (success) success = writer.append_char('}');
@@ -8147,8 +8277,10 @@ static bool native_json_stream_dynamic_array(NativeJsonTextWriter& writer, VjDyn
         if (row.type_id != 0) {
             success = native_json_stream_typed_row(writer, storage, row, context);
         } else {
-            success = native_json_stream_value(
-                writer, native_unpack_value_bits(array->data[index]), context);
+            VjValue const value = native_unpack_value_bits(array->data[index]);
+            success = native_json_value_is_callable(value)
+                ? writer.append("null", 4)
+                : native_json_stream_value(writer, value, context);
         }
     }
     if (success) success = writer.append_char(']');
@@ -8170,7 +8302,11 @@ static bool native_json_stream_array(NativeJsonTextWriter& writer, VjValue value
     bool success = writer.append_char('[');
     for (size_t index = 0; success && index < boxed->count; ++index) {
         if (index != 0) success = writer.append_char(',');
-        if (success) success = native_json_stream_value(writer, boxed->elements[index], context);
+        if (success) {
+            success = native_json_value_is_callable(boxed->elements[index])
+                ? writer.append("null", 4)
+                : native_json_stream_value(writer, boxed->elements[index], context);
+        }
     }
     if (success) success = writer.append_char(']');
     context.active_arrays.pop_back();
@@ -8413,12 +8549,13 @@ static bool native_json_stream_json_object(NativeJsonTextWriter& writer,
             success = false;
             break;
         }
+        VjValue* const dynamic = native_dynamic_object_value(wrapper, key);
+        if (dynamic && native_json_value_is_callable(*dynamic)) continue;
         if (!first) success = writer.append_char(',');
         first = false;
         if (success) success = writer.append_json_string(key, key_length);
         if (success) success = writer.append_char(':');
         if (!success) break;
-        VjValue* const dynamic = native_dynamic_object_value(wrapper, key);
         success = dynamic
             ? native_json_stream_value(writer, *dynamic, context)
             : native_json_stream_static_entry(writer, wrapper->json, index);
@@ -8426,6 +8563,7 @@ static bool native_json_stream_json_object(NativeJsonTextWriter& writer,
     for (size_t index = 0; success && index < wrapper->dynamic_count; ++index) {
         VjString* const key = wrapper->dynamic_keys ? wrapper->dynamic_keys[index] : nullptr;
         if (!key || vj_json_object_has(wrapper->json, key->chars)) continue;
+        if (native_json_value_is_callable(wrapper->dynamic_values[index])) continue;
         if (!first) success = writer.append_char(',');
         first = false;
         if (success) success = writer.append_json_string(key->chars, key->length);
@@ -8470,6 +8608,7 @@ static bool native_encode_deferred_wrapper_fields(
 static bool native_append_deferred_value_field(
     VjJsonValue* json_object, const char* key, VjValue value,
     NativeJsonConversionContext& context) {
+    if (native_json_value_is_callable(value)) return true;
     bool scalar_handled = false;
     if (native_json_append_scalar_field(json_object, key, value, &scalar_handled)) {
         return true;

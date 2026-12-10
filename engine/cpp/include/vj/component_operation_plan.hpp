@@ -95,7 +95,7 @@ public:
         ArrayLength, ArrayAppend, VariantBuild, VariantTag, VariantPayload,
         VariantCopy, VariantIs, OptionalNone, OptionalWrap, OptionalHas,
         OptionalUnwrap, String, ArrayExtend, AnyBox, AnyDisplay, AnyUnbox,
-        InterfaceBox, InterfaceMethod, ObjectConstruct, ObjectRead, ObjectWrite, ObjectSpread, ObjectNarrow, ObjectEqual, ObjectIndex, ObjectIndexWrite };
+        InterfaceBox, InterfaceMethod, ObjectConstruct, ObjectRead, ObjectWrite, ObjectSpread, ObjectNarrow, ObjectEqual, ObjectIndex, ObjectIndexWrite, OptionalUndefined };
     // The artifact loader has already authenticated the complete operation
     // record and its frame relation. This constructor only binds that
     // immutable record to the execution frame; it is intentionally separate
@@ -227,6 +227,7 @@ private:
             } else if(op.host_module_index==optional_runtime_module) {
                 switch(static_cast<OptionalOperation>(op.host_function_ordinal)) {
                 case OptionalOperation::None:p.kind_=Kind::OptionalNone;break;
+                case OptionalOperation::Undefined:p.kind_=Kind::OptionalUndefined;break;
                 case OptionalOperation::Wrap:p.kind_=Kind::OptionalWrap;break;
                 case OptionalOperation::HasValue:p.kind_=Kind::OptionalHas;break;
                 case OptionalOperation::Unwrap:p.kind_=Kind::OptionalUnwrap;break;
@@ -307,17 +308,18 @@ private:
         for(const auto arg:p.operands_)if(arg.value>=ranges.size()){
             error="operation plan operand is outside its admitted frame";return {};
         }
-        if (p.kind_ == Kind::AnyBox || p.kind_ == Kind::AnyDisplay || p.kind_ == Kind::AnyUnbox) {
+        const bool boxes_any = p.kind_ == Kind::AnyBox;
+        if (boxes_any || p.kind_ == Kind::AnyDisplay || p.kind_ == Kind::AnyUnbox) {
             if (p.operands_.size() != 1) { error = "Any plan requires one operand"; return {}; }
             const auto& graph = frame.owner()->graph();
             const auto source = ranges[p.operands_[0].value].shape;
             const auto destination = p.result_shape_;
-            const auto required_source = p.kind_ != Kind::AnyBox ? IR_TYPE_ANY : graph.nodes()[source].kind;
-            const auto required_result = p.kind_ == Kind::AnyBox ? IR_TYPE_ANY : p.kind_ == Kind::AnyDisplay ? IR_TYPE_STRING : graph.nodes()[destination].kind;
+            const auto required_source = boxes_any ? graph.nodes()[source].kind : IR_TYPE_ANY;
+            const auto required_result = boxes_any ? IR_TYPE_ANY : p.kind_ == Kind::AnyDisplay ? IR_TYPE_STRING : graph.nodes()[destination].kind;
             if (graph.nodes()[source].kind != required_source || graph.nodes()[destination].kind != required_result) {
                 error = "Any plan disagrees with its checked source or destination"; return {};
             }
-            if (p.kind_ == Kind::AnyBox && graph.identity(source) != std::optional<std::uint32_t>(op.host_result_type_index)) {
+            if (boxes_any && graph.identity(source) != std::optional<std::uint32_t>(op.host_result_type_index)) {
                 error = "Any box source differs from its dynamic checked identity"; return {};
             }
             if (p.kind_ == Kind::AnyUnbox && graph.identity(destination) != std::optional<std::uint32_t>(op.host_result_type_index)) {
@@ -326,7 +328,7 @@ private:
         }
         if(p.kind_!=Kind::Literal && p.kind_!=Kind::String) {
             const bool construct=p.kind_==Kind::RecordBuild || p.kind_==Kind::ArrayBuild ||
-                p.kind_==Kind::VariantBuild || p.kind_==Kind::OptionalNone || p.kind_==Kind::OptionalWrap ||
+                p.kind_==Kind::VariantBuild || p.kind_==Kind::OptionalNone || p.kind_==Kind::OptionalWrap || p.kind_==Kind::OptionalUndefined ||
                 p.kind_==Kind::ObjectConstruct;
             if(!construct && p.operands_.empty()){
                 error="operation plan lacks its admitted source";return {};
@@ -400,7 +402,7 @@ public:
             return {};
         }
         const bool constructs_without_operands = kind == Kind::RecordBuild || kind == Kind::ArrayBuild ||
-            kind == Kind::VariantBuild || kind == Kind::OptionalNone || kind == Kind::OptionalWrap ||
+            kind == Kind::VariantBuild || kind == Kind::OptionalNone || kind == Kind::OptionalWrap || kind == Kind::OptionalUndefined ||
             kind == Kind::ObjectConstruct;
         if (kind != Kind::Literal && kind != Kind::String && kind != Kind::Boundary &&
             ((!constructs_without_operands && operands.empty()) || std::any_of(operands.begin(), operands.end(),
@@ -408,15 +410,16 @@ public:
             error = "execution image operation operand differs from its frame";
             return {};
         }
-        if (kind == Kind::AnyBox || kind == Kind::AnyDisplay || kind == Kind::AnyUnbox) {
+        const bool boxes_any = kind == Kind::AnyBox;
+        if (boxes_any || kind == Kind::AnyDisplay || kind == Kind::AnyUnbox) {
             if (module != any_runtime_module || operands.size() != 1 || result >= ranges.size()) {
                 error = "execution image Any operation has an invalid owner or arity"; return {};
             }
             const auto source = ranges[operands[0].value].shape;
             const auto& graph = frame.owner()->graph();
             if (source != aggregate_shape || source >= graph.nodes().size() || result_shape >= graph.nodes().size() ||
-                (kind != Kind::AnyUnbox && graph.nodes()[result_shape].kind != (kind == Kind::AnyBox ? IR_TYPE_ANY : IR_TYPE_STRING)) ||
-                (kind != Kind::AnyBox && graph.nodes()[source].kind != IR_TYPE_ANY)) {
+                (kind != Kind::AnyUnbox && graph.nodes()[result_shape].kind != (boxes_any ? IR_TYPE_ANY : IR_TYPE_STRING)) ||
+                (!boxes_any && graph.nodes()[source].kind != IR_TYPE_ANY)) {
                 error = "execution image Any operation has incompatible checked shapes"; return {};
             }
         }

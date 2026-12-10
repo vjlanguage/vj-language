@@ -60,7 +60,7 @@ inline VjStatus call_string_runtime(ValueStore& values, StringOperation operatio
     for (std::size_t i = 0; i < text_count; ++i) {
         const auto view = values.string_view(arguments[i], error);
         if (!view) return VJ_STATUS_FAILED;
-        if (!valid_utf8(*view)) return fail("C++ String requires valid UTF-8");
+        if (!valid_wtf8(*view)) return fail("C++ String requires well-formed WTF-8");
         text[i] = *view;
     }
     const auto integer = [&](std::size_t size) {
@@ -74,7 +74,7 @@ inline VjStatus call_string_runtime(ValueStore& values, StringOperation operatio
     case StringOperation::ToLower: return publish(unicode_simple_case(text[0], false));
     case StringOperation::ToUpper: return publish(unicode_simple_case(text[0], true));
     case StringOperation::ByteLength: return integer(text[0].size());
-    case StringOperation::ScalarLength: return integer(*utf8_scalar_count(text[0]));
+    case StringOperation::ScalarLength: return integer(*utf8_wtf8_count(text[0]));
     case StringOperation::SliceScalars: {
         for (std::size_t i = 1; i < 3; ++i)
             if (arguments[i].tag != VJ_VALUE_INT || arguments[i].auxiliary != 0 ||
@@ -83,8 +83,8 @@ inline VjStatus call_string_runtime(ValueStore& values, StringOperation operatio
                 return fail("C++ String slice requires nonnegative integer positions");
         if (arguments[1].payload > arguments[2].payload)
             return fail("C++ String slice range is reversed");
-        const auto start = utf8_scalar_offset(text[0], arguments[1].payload);
-        const auto end = utf8_scalar_offset(text[0], arguments[2].payload);
+        const auto start = utf8_wtf8_offset(text[0], arguments[1].payload);
+        const auto end = utf8_wtf8_offset(text[0], arguments[2].payload);
         if (!start || !end) return fail("C++ String slice position is out of range");
         return publish(text[0].substr(*start, *end - *start));
     }
@@ -106,7 +106,7 @@ inline VjStatus call_string_runtime(ValueStore& values, StringOperation operatio
             result = {VJ_VALUE_INT, 0, std::bit_cast<std::uint64_t>(std::int64_t{-1})};
             return VJ_STATUS_OK;
         }
-        return integer(*utf8_scalar_count(text[0].substr(0, found)));
+        return integer(*utf8_wtf8_count(text[0].substr(0, found)));
     }
     case StringOperation::AllAsciiIn: {
         bool match = true;

@@ -8692,6 +8692,19 @@ copy_ascii:
 #undef expr_stop
 
 copy_utf8:
+    if (!inv && end - src >= 3 && src[0] == 0xED &&
+        src[1] >= 0xA0 && src[1] <= 0xBF &&
+        (src[2] & 0xC0) == 0x80) {
+        u16 surrogate = (u16)(((u16)(src[0] & 0x0F) << 12) |
+                              ((u16)(src[1] & 0x3F) << 6) |
+                              ((u16)(src[2] & 0x3F)));
+        byte_copy_2(cur + 0, &pre);
+        byte_copy_2(cur + 2, &esc_hex_char_table[(surrogate >> 8) * 2]);
+        byte_copy_2(cur + 4, &esc_hex_char_table[(surrogate & 0xFF) * 2]);
+        cur += 6;
+        src += 3;
+        goto copy_utf8;
+    }
     if (unlikely(src + 4 > end)) {
         if (end == src) goto copy_end;
         if (end - src < enc_table[*src] / 2) goto err_one;

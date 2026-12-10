@@ -43,6 +43,11 @@ struct CheckedLambdaFormal final {
     const Symbol* alias = nullptr;
 };
 
+struct CheckedStructDefaultField final {
+    std::string name;
+    const ASTExpr* value = nullptr;
+};
+
 // Published once at named-function semantic completion. Lowering consumes the
 // copied formal list and sealed root index, never ASTFuncDecl execution fields.
 struct CheckedFunctionEntry final {
@@ -109,11 +114,14 @@ struct CheckedStatementStructure final {
 struct CheckedExpressionStructure final {
     const ASTExpr* expression = nullptr;
     ASTExprType kind = ASTExprType::EXPR_INTEGER;
+    bool null_literal_is_undefined = false;
     // Canonical checked result type copied from the expression fact at seal
     // time, so lowering does not re-query the source-node type map.
     const Type* checked_type = nullptr;
     std::size_t source_offset = 0;
     ASTTokenKind operation = static_cast<ASTTokenKind>(-1);
+    const Symbol* operator_target = nullptr;
+    const Type* operator_signature = nullptr;
     ASTMemberOperation member_operation = ASTMemberOperation::None;
     const Symbol* binding = nullptr;
     // Destructuring assignment consumes a separately sealed pattern graph.
@@ -345,6 +353,11 @@ struct CheckedBodySummary final {
         std::size_t fact = SIZE_MAX;
     };
     std::unordered_map<const ASTExpr*, ExpressionPosition> expression_structure_index;
+    // Struct defaults are checked at each construction site using a private
+    // AST clone. Keep those expressions on the construction's immutable
+    // lowering record instead of mutating the declaration-owned AST.
+    std::unordered_map<const ASTExpr*, std::vector<CheckedStructDefaultField>>
+        struct_default_fields;
     // Allocate identity before recursive checking without copying provisional
     // semantic payloads. Completion fills this same structure position.
     ExpressionPosition& register_expression(const ASTExpr* expression) {

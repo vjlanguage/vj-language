@@ -1,0 +1,13 @@
+import { Defaults } from "defaultValues"
+
+func main() -> int {
+    let value = Defaults { computed: 41 }
+    if value.nullableValue != null { return 1 }
+    if value.enabled != true { return 2 }
+    if value.count != -7 { return 3 }
+    if value.ratio != -1.25 { return 4 }
+    if value.label != "package-default" { return 5 }
+    if value.minimum != -9223372036854775808 { return 6 }
+    if value.computed != 41 { return 7 }
+    return 0
+}

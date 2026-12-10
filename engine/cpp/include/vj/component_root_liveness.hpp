@@ -73,7 +73,10 @@ struct ComponentRootLiveness final {
             case VJ_CPP_OPCODE_ADD_FLOAT:case VJ_CPP_OPCODE_SUBTRACT_FLOAT:case VJ_CPP_OPCODE_MULTIPLY_FLOAT:
             case VJ_CPP_OPCODE_DIVIDE_FLOAT:case VJ_CPP_OPCODE_LESS_THAN_FLOAT:case VJ_CPP_OPCODE_EQUAL_FLOAT:
                 value(op.left);value(op.right);break;
-            case VJ_CPP_OPCODE_NEGATE_INT:case VJ_CPP_OPCODE_NEGATE_FLOAT:case VJ_CPP_OPCODE_NOT_BOOL:case VJ_CPP_OPCODE_INT_TO_FLOAT:case VJ_CPP_OPCODE_STORE_GLOBAL:case VJ_CPP_OPCODE_TASK_CLOSE:value(op.left);break;
+            case VJ_CPP_OPCODE_NEGATE_INT:case VJ_CPP_OPCODE_NEGATE_FLOAT:case VJ_CPP_OPCODE_NOT_BOOL:case VJ_CPP_OPCODE_INT_TO_FLOAT:case VJ_CPP_OPCODE_STORE_GLOBAL:case VJ_CPP_OPCODE_TASK_CLOSE:case VJ_CPP_OPCODE_TASK_IS_READY:value(op.left);break;
+            case VJ_CPP_OPCODE_EVENT_LOOP_NEXT_TICK:
+            case VJ_CPP_OPCODE_EVENT_LOOP_NEXT_TICK_AWAIT:
+            case VJ_CPP_OPCODE_EVENT_LOOP_EXTERNAL_CALLBACK:value(op.left);break;
             case VJ_CPP_OPCODE_LOAD_LOCAL:local(op.local_slot);break;
             case VJ_CPP_OPCODE_STORE_LOCAL:value(op.left);if(op.local_slot<locals)define(static_cast<unsigned>(std::size_t(values)+op.local_slot));break;
             case VJ_CPP_OPCODE_CALL_DIRECT:value(op.left);[[fallthrough]];

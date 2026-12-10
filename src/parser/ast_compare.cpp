@@ -466,6 +466,9 @@ static ASTCompareResult ast_expr_compare_literal_kind(
             }
             break;
         case EXPR_NULL:
+            if (a->as.null_literal_is_undefined != b->as.null_literal_is_undefined) {
+                RETURN_DIFF("null literal spelling mismatch", a, b, depth);
+            }
             break;
         case EXPR_IDENTIFIER:
             if (!str_equal(a->as.identifier.name, a->as.identifier.length,

@@ -957,7 +957,7 @@ static void format_expr(VjFormatter* fmt, ASTExpr* expr) { // NOLINT(readability
 
         case EXPR_NULL:
             if (!emit_original_literal(fmt, expr->location, false)) {
-                emit(fmt, "null");
+                emit(fmt, expr->as.null_literal_is_undefined ? "undefined" : "null");
             }
             break;
 

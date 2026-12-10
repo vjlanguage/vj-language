@@ -1,0 +1,6 @@
+import { Defaults } from "std.httpTypes"
+
+func main() -> int {
+    let value = Defaults {}
+    return value.computed
+}

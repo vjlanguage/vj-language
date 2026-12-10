@@ -70,6 +70,10 @@ struct CheckedLocalArrayAppend {
         case VJ_CPP_OPCODE_NEGATE_INT: case VJ_CPP_OPCODE_NEGATE_FLOAT:
         case VJ_CPP_OPCODE_NOT_BOOL: case VJ_CPP_OPCODE_INT_TO_FLOAT:
         case VJ_CPP_OPCODE_STORE_GLOBAL: case VJ_CPP_OPCODE_TASK_CLOSE:
+        case VJ_CPP_OPCODE_TASK_IS_READY:
+        case VJ_CPP_OPCODE_EVENT_LOOP_NEXT_TICK:
+        case VJ_CPP_OPCODE_EVENT_LOOP_NEXT_TICK_AWAIT:
+        case VJ_CPP_OPCODE_EVENT_LOOP_EXTERNAL_CALLBACK:
         case VJ_CPP_OPCODE_STORE_LOCAL:
             use(op.left, index);
             break;

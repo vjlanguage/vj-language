@@ -147,8 +147,9 @@ public:
                 return operation.nonallocating() && operands.size() == 1 &&
                     scalar_value(operands.front().value) && scalar_value(operation.result());
             }
-            if (kind >= ComponentOperationPlan::Kind::VariantBuild &&
-                kind <= ComponentOperationPlan::Kind::OptionalUnwrap)
+            if ((kind >= ComponentOperationPlan::Kind::VariantBuild &&
+                 kind <= ComponentOperationPlan::Kind::OptionalUnwrap) ||
+                kind == ComponentOperationPlan::Kind::OptionalUndefined)
                 return false;
             // The checked activation owns the roots for these reads and
             // transfers. They preserve the existing native helper and its

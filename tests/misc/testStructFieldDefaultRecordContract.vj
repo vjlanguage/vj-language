@@ -1,0 +1,23 @@
+mut defaultCalls: int = 0
+
+func nextDefault() -> int {
+    defaultCalls += 1
+    return defaultCalls
+}
+
+struct DefaultRecord {
+    required: int,
+    timeout: int = nextDefault(),
+    buffer: int = nextDefault(),
+}
+
+func main() -> int {
+    let first = DefaultRecord { required: 0 }
+    let second = DefaultRecord { required: 0 }
+    if first.timeout != 1 { return 1 }
+    if first.buffer != 2 { return 2 }
+    if second.timeout != 3 { return 3 }
+    if second.buffer != 4 { return 4 }
+    if defaultCalls != 4 { return 5 }
+    return 0
+}

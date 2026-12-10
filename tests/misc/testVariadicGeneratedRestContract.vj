@@ -1,0 +1,10 @@
+let nullableValues: [any]? = null
+
+func discardVariadic(rest: any...) -> int {
+    return 0
+}
+
+func main() -> int {
+    if nullableValues == null { return discardVariadic(7) }
+    return discardVariadic(7)
+}

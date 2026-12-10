@@ -121,11 +121,15 @@ class ComponentAggregateExecutor final {
             } else { error = "component variant operation is unsupported"; return false; }
             return true;
         }
-        const bool none = operation == Kind::OptionalNone;
-        if (none && type.kind == IR_TYPE_NULL) { output.clear(); return true; }
+        const bool undefined = operation == Kind::OptionalUndefined;
+        const bool none = operation == Kind::OptionalNone || undefined;
+        if (none && type.kind == IR_TYPE_NULL) {
+            output = {undefined ? component_undefined_words[0] : component_null_words[0]};
+            return true;
+        }
         if (type.kind == IR_TYPE_ANY) {
             if (layout.words != 1) { error = "component dynamic optional requires its one-word Any handle"; return false; }
-            if (operation == Kind::OptionalNone) {
+            if (none) {
                 output.assign(1, 0); return true;
             }
             if (arguments.size() != 1 || arguments.front().size() != 1) {
@@ -134,8 +138,12 @@ class ComponentAggregateExecutor final {
             const auto handle = arguments.front()[0];
             if (operation == Kind::OptionalHas) {
                 if (!handle) { output = {0}; return true; }
-                if (!heap_->any_view(shape, {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), handle}, error)) return false;
-                output = {1}; return true;
+                const auto value = heap_->any_view(shape,
+                    {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), handle}, error);
+                if (!value) return false;
+                const auto dynamic_shape = value->dynamic_type_word - 1;
+                output = {static_cast<std::uint64_t>(shapes.graph().nodes()[dynamic_shape].kind != IR_TYPE_NULL)};
+                return true;
             }
             if (operation == Kind::OptionalWrap || operation == Kind::OptionalUnwrap) {
                 if (!handle) {
@@ -502,7 +510,7 @@ private:
                         [](const auto& item) { return item.kind == IR_TYPE_NULL; });
                     if (null_type == graph.nodes().end()) { error = "dynamic array index lacks its null shape"; return false; }
                     const auto null_word = graph.identity(static_cast<std::uint32_t>(null_type - graph.nodes().begin()));
-                    const auto result = null_word ? heap_->make_any(*any_word, *null_word, {}, error) : std::nullopt;
+                    const auto result = null_word ? heap_->make_any(*any_word, *null_word, component_null_words, error) : std::nullopt;
                     if (!result) return false;
                     output = {result->payload}; return publish(output, error);
                 }
@@ -533,7 +541,7 @@ private:
                         [](const auto& item) { return item.kind == IR_TYPE_NULL; });
                     if (null_type == graph.nodes().end()) { error = "object lookup lacks its null shape"; return false; }
                     const auto null_word = graph.identity(static_cast<std::uint32_t>(null_type - graph.nodes().begin()));
-                    const auto result = null_word ? heap_->make_any(*any_word, *null_word, {}, error) : std::nullopt;
+                    const auto result = null_word ? heap_->make_any(*any_word, *null_word, component_null_words, error) : std::nullopt;
                     if (!result) return false;
                     output = {result->payload}; return publish(output, error);
                 }
@@ -617,7 +625,7 @@ private:
                 output = {view->methods[operation.operation_index()]};
                 return publish(std::span<const std::uint64_t>(output), error);
             }
-            if(kind>=Kind::VariantBuild && kind<=Kind::OptionalUnwrap){
+            if ((kind >= Kind::VariantBuild && kind <= Kind::OptionalUnwrap) || kind == Kind::OptionalUndefined) {
                 std::optional<std::uint32_t> projection;std::span<const std::uint64_t> projected_words;
                 if(!tagged(operation,operation.aggregate_shape(),arguments,output,projection,projected_words,error))return false;
                 if(projection)return project(operation.operands()[0].value,*projection,projected_words,error);

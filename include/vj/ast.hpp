@@ -443,6 +443,9 @@ struct ASTBinaryExpr {
     ASTExpr* left;
     ASTExpr* right;
     ASTTokenKind op;           // Operator token type
+    // Borrowed overload facts, published by successful binary checking.
+    const struct Symbol* checked_operator_target;
+    const struct Type* checked_operator_signature;
 };
 
 /**
@@ -840,6 +843,7 @@ struct ASTExpr {
         ASTStringLit string_lit;
         ASTInterpolatedStr interpolated;
         ASTBoolLit bool_lit;
+        bool null_literal_is_undefined;
         ASTIdentifier identifier;
         ASTBinaryExpr binary;
         ASTUnaryExpr unary;

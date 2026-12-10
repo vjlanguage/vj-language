@@ -637,7 +637,7 @@ ASTExpr* ast_clone_expr_impl(Arena* arena, const ASTExpr* expr, ASTCloneFlags fl
             break;
 
         case EXPR_NULL:
-            // No data to clone
+            clone->as.null_literal_is_undefined = expr->as.null_literal_is_undefined;
             break;
 
         case EXPR_IDENTIFIER:

@@ -45,13 +45,14 @@ inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
         http_node(IR_TYPE_ARRAY, {7}),                              // 6 Header[]
         http_record({3, 3}, {"name", "value"}),                    // 7 Header
         http_node(IR_TYPE_ARRAY, {12}),                             // 8 Part[]
-        http_record({3, 3, 3, 6, 3, 4, 8, 5, 3, 1, 3, 21, 21, 3, 2, 2}, // 9 Request
+        http_record({3, 3, 3, 6, 3, 4, 8, 5, 3, 1, 3, 21, 21, 3, 2, 2, 2}, // 9 Request
             {"method", "path", "query", "headers", "body", "bodyBytes",
              "multipartParts", "multipartError", "remoteAddress", "isSecure", "url", "rawHeaders",
-             "rawTrailers", "httpVersion", "httpVersionMajor", "httpVersionMinor"}),
+             "rawTrailers", "httpVersion", "httpVersionMajor", "httpVersionMinor", "bodyStreamToken"}),
         http_record({2, 6, 3, 3, 1, 22},
             {"status", "headers", "body", "filePath", "removeFileAfterOpen", "bodyBytes"}), // 10 Response
-        http_record({3, 2, 2}, {"host", "port", "maxRequestBodyBytes"}), // 11 Config
+        http_record({3, 2, 2, 2, 2}, {"host", "port", "maxRequestBodyBytes",
+            "keepAliveTimeout", "keepAliveTimeoutBuffer"}), // 11 Config
         http_record({3, 5, 5, 5, 4},                                 // 12 Part
             {"fieldName", "fileName", "contentType", "text", "bytes"}),
         http_node(IR_TYPE_TASK, {0}),                               // 13 Task<Void>
@@ -197,7 +198,7 @@ inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
             .terminator = {.kind = VJ_CPP_TERMINATOR_RETURN, .value = 0,
                 .result_type = VJ_CPP_SCALAR_INT}}};
     } else {
-        entry.descriptor.value_count = 7;
+        entry.descriptor.value_count = 9;
         entry.descriptor.result_type = VJ_CPP_SCALAR_INT;
         entry.descriptor.asynchronous = 1;
         const auto host = static_cast<unsigned>(VJCompilerHostIdentity::HttpServe);
@@ -209,34 +210,39 @@ inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
                 .result_type = VJ_CPP_SCALAR_INT, .immediate = static_cast<std::int64_t>(port)},
             {.opcode = VJ_CPP_OPCODE_INT_CONSTANT, .result = 2,
                 .result_type = VJ_CPP_SCALAR_INT, .immediate = 16 * 1024 * 1024},
-            {.opcode = VJ_CPP_OPCODE_RECORD_PRIMITIVE, .result = 3,
+            {.opcode = VJ_CPP_OPCODE_INT_CONSTANT, .result = 3,
+                .result_type = VJ_CPP_SCALAR_INT, .immediate = 5000},
+            {.opcode = VJ_CPP_OPCODE_INT_CONSTANT, .result = 4,
+                .result_type = VJ_CPP_SCALAR_INT, .immediate = 1000},
+            {.opcode = VJ_CPP_OPCODE_RECORD_PRIMITIVE, .result = 5,
                 .result_type = VJ_CPP_SCALAR_HANDLE,
                 .local_slot = *plan->layout(11), .immediate = 1,
-                .first_call_argument = 0, .call_argument_count = 3},
-            {.opcode = VJ_CPP_OPCODE_FUNCTION_ID, .result = 4,
+                .first_call_argument = 0, .call_argument_count = 5},
+            {.opcode = VJ_CPP_OPCODE_FUNCTION_ID, .result = 6,
                 .result_type = VJ_CPP_SCALAR_FUNCTION, .immediate = 1,
                 .target_function = 1},
-            {.opcode = VJ_CPP_OPCODE_CALL_HOST, .result = 5,
+            {.opcode = VJ_CPP_OPCODE_CALL_HOST, .result = 7,
                 .result_type = VJ_CPP_SCALAR_TASK,
                 .host_module_index = vj_http_host_module,
                 .host_function_ordinal = host,
                 .host_result_type_index = static_cast<unsigned>(VJCompilerHostType::VoidTask),
-                .first_call_argument = 3, .call_argument_count = 2},
+                .first_call_argument = 5, .call_argument_count = 2},
             {.opcode = VJ_CPP_OPCODE_RESUME_VALUE,
                 .result = std::numeric_limits<std::uint32_t>::max(),
                 .result_type = VJ_CPP_SCALAR_VOID},
         };
-        entry.call_arguments = {{0}, {1}, {2}, {3}, {4}};
-        entry.blocks = {{.instruction_count = 6,
-            .terminator = {.kind = VJ_CPP_TERMINATOR_SUSPEND, .value = 5,
+        entry.call_arguments = {{0}, {1}, {2}, {3}, {4}, {5}, {6}};
+        entry.blocks = {{.instruction_count = 8,
+                .terminator = {.kind = VJ_CPP_TERMINATOR_SUSPEND, .value = 7,
                 .first_block = 1, .result_type = VJ_CPP_SCALAR_VOID,
                 .result_type_index = *tables.checked_types_.identity(0)}},
-            {.id = 1, .first_instruction = 6, .instruction_count = 2,
+            {.id = 1, .first_instruction = 8, .instruction_count = 2,
              .terminator = {.kind = VJ_CPP_TERMINATOR_RETURN, .value = 6,
                  .result_type = VJ_CPP_SCALAR_INT}}};
         // The source result is the ordinary integer 42 after service startup.
-        entry.instructions.push_back({.opcode = VJ_CPP_OPCODE_INT_CONSTANT, .result = 6,
+        entry.instructions.push_back({.opcode = VJ_CPP_OPCODE_INT_CONSTANT, .result = 8,
             .result_type = VJ_CPP_SCALAR_INT, .immediate = 42});
+        entry.blocks[1].terminator.value = 8;
     }
 
     auto source = CheckedSourceProgram::publish_tables(std::move(tables), error);

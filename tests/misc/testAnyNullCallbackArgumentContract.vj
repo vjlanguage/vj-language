@@ -1,0 +1,9 @@
+func main() -> int {
+    let localNull: any = null
+    assert(localNull == null, "a local Any null compares to null")
+    let isNull: func(any) -> bool = (value: any) => value == null
+    assert(isNull(null), "a callback Any parameter preserves a null argument")
+    assert(!isNull("error"), "a non-null callback Any argument remains present")
+    assert(!isNull("null"), "the string null remains a present Any value")
+    return 0
+}

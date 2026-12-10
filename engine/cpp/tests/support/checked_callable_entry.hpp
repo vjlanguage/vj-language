@@ -1,8 +1,10 @@
 #pragma once
 
 #include "vj/checked_source_owner.hpp"
+#include "isolated_module_runner.hpp"
 #include "require.hpp"
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 
 inline void checked_callable_entries_ignore_declaration_payloads() {
@@ -349,4 +351,240 @@ inline void checked_callable_entries_ignore_declaration_payloads() {
     std::cout << "checked CFG source independence: retired expression/statement payloads preserve assignment, indirect calls and checked locations passed\n";
     std::cout << "checked body discovery: immutable roots, bindings, hosts and closure locations survive source summary retirement and AST location poisoning passed\n";
     std::cout << "checked callable entries: sync/async, generic captures, expression/block/global closures, poisoned AST and 7 malformed controls passed\n";
+}
+
+inline void checked_external_completion_await_lane_is_lowered() {
+    using namespace vj::engine::cpp;
+    const auto fixture_path = vj::test::module_source_path(
+        "tests/fixtures/checkedExternalCompletionAwaitLane.vj");
+    std::ifstream fixture(fixture_path, std::ios::binary);
+    VJ_TEST_REQUIRE(fixture.good());
+    const std::string source_text((std::istreambuf_iterator<char>(fixture)),
+        std::istreambuf_iterator<char>());
+    std::string error;
+    auto owner = vj::semantic::CheckedSourceOwner::check(source_text,
+        fixture_path.string(), error);
+    if (!owner) std::cerr << error << '\n'; VJ_TEST_REQUIRE(owner);
+    const auto* analyzer = owner->graph().nodes()[0].analyzer;
+    for (const auto& node : owner->graph().nodes())
+        std::cerr << "checked module owner: "
+            << (node.analyzer && node.analyzer->source_path ? node.analyzer->source_path : "<none>")
+            << '\n';
+    const auto* main = symbol_table_lookup(analyzer->symbol_table, "main");
+    VJ_TEST_REQUIRE(main && main->declaration);
+    const auto* function = &main->declaration->as.func;
+    const auto& summary = analyzer->checked_body_summaries.at(function);
+    auto body = CheckedTypedBody::seal(function, summary, summary.facts(), error);
+    if (!body) std::cerr << error << '\n'; VJ_TEST_REQUIRE(body);
+    bool external_await = false;
+    bool ordinary_await = false;
+    for (std::size_t index = 0; index < body->expressions.size(); ++index) {
+        const auto& expression = body->expressions[index];
+        if (expression.kind != ASTExprType::EXPR_UNARY ||
+            index >= body->expression_structure_indices.size()) continue;
+        const auto structure_index = body->expression_structure_indices[index];
+        if (structure_index >= body->expression_structures.size()) continue;
+        const auto& structure = body->expression_structures[structure_index];
+        if (structure.operation != ASTTokenKind::KW_AWAIT ||
+            structure.operand_expression_indices.size() != 1) continue;
+        const auto operand_index = structure.operand_expression_indices.front();
+        if (operand_index >= body->expressions.size() ||
+            body->expressions[operand_index].kind != ASTExprType::EXPR_CALL ||
+            operand_index >= body->expression_structure_indices.size()) continue;
+        const auto call_structure_index = body->expression_structure_indices[operand_index];
+        if (call_structure_index >= body->expression_structures.size()) continue;
+        const auto& call_structure = body->expression_structures[call_structure_index];
+        const auto* target = body->expressions[operand_index].call_target;
+        if (!target) target = call_structure.call_target;
+        const auto* declaration_owner = target && target->declaration
+            ? owner->graph().declaration_owner(target->declaration) : nullptr;
+        const std::string_view declaration_owner_path = declaration_owner && declaration_owner->source_path
+            ? std::string_view(declaration_owner->source_path) : std::string_view{};
+        std::cerr << "await call target: ";
+        if (!target) {
+            std::cerr << "<none>";
+        } else {
+            std::cerr << static_cast<unsigned>(target->kind) << ' '
+                << (target->name ? target->name : "<unnamed>") << " @ "
+                << (target->module_path ? target->module_path : "<no-module-path>");
+            const auto* linked_owner = target->definition_owner &&
+                target->definition_owner->resolved_path
+                ? target->definition_owner->resolved_path : nullptr;
+            std::cerr << " | definition owner="
+                << (linked_owner ? linked_owner : "<none>")
+                << " | declaration owner="
+                << (declaration_owner && declaration_owner->source_path
+                    ? declaration_owner->source_path : "<none>");
+        }
+        std::cerr << '\n';
+        const bool event_loop_owner = declaration_owner_path.ends_with("/std/eventLoop.vj") ||
+            declaration_owner_path.ends_with("\\std\\eventLoop.vj");
+        if (target && target->name && target->declaration &&
+            target->declaration->type == ASTDeclType::DECL_FUNCTION &&
+            target->declaration->as.func.name &&
+            std::string_view(target->name) == "externalCompletion" &&
+            std::string_view(target->declaration->as.func.name,
+                target->declaration->as.func.name_length) == "externalCompletion" &&
+            event_loop_owner) {
+            external_await = true;
+            std::cout << "externalCompletion await target: " << target->name << " @ "
+                << declaration_owner_path << '\n';
+        } else {
+            ordinary_await = true;
+        }
+    }
+    VJ_TEST_REQUIRE(external_await);
+    VJ_TEST_REQUIRE(ordinary_await);
+    auto lowered = CheckedSourceProgram::lower_admitted_graph(owner->graph(), *main, error);
+    if (!lowered) std::cerr << error << '\n'; VJ_TEST_REQUIRE(lowered);
+    lowered->attach_source_generation(owner);
+    auto source_program = std::move(*lowered).publish(error);
+    if (!source_program) std::cerr << error << '\n'; VJ_TEST_REQUIRE(source_program);
+    auto component = CheckedComponentProgram::freeze(source_program, 4096, error);
+    if (!component) std::cerr << error << '\n'; VJ_TEST_REQUIRE(component);
+    const auto names = component->source()->function_names();
+    std::vector<std::uint32_t> suspend_lanes;
+    for (std::size_t index = 0; index < names.size(); ++index) {
+        if (std::string_view(names[index].data(), names[index].size()) != "main") continue;
+        const auto plan = component->function_plan(static_cast<std::uint32_t>(index), error);
+        if (!plan) std::cerr << error << '\n'; VJ_TEST_REQUIRE(plan);
+        VJ_TEST_REQUIRE(plan->body_owner);
+        for (const auto& block : plan->body_owner->blocks)
+            if (block.terminator.kind == VJ_CPP_TERMINATOR_SUSPEND)
+                suspend_lanes.push_back(block.terminator.second_block);
+    }
+    std::sort(suspend_lanes.begin(), suspend_lanes.end());
+    const std::vector<std::uint32_t> expected_lanes{0, 1};
+    if (suspend_lanes != expected_lanes) {
+        std::cerr << "main Suspend lanes:";
+        for (const auto lane : suspend_lanes) std::cerr << ' ' << lane;
+        std::cerr << " | checked functions:";
+        for (const auto& name : names) std::cerr << ' ' << name;
+        std::cerr << '\n';
+    }
+    VJ_TEST_REQUIRE(suspend_lanes == expected_lanes);
+    std::cout << "materialized main Suspend lanes:";
+    for (const auto lane : suspend_lanes) std::cout << ' ' << lane;
+    std::cout << '\n';
+}
+
+inline void checked_backendboot_render_callback_await_lanes() {
+    using namespace vj::engine::cpp;
+    const auto fixture_path = vj::test::module_source_path(
+        "vj_packages/backendBoot/tests/renderCallbackGraph.vj");
+    std::ifstream fixture(fixture_path, std::ios::binary);
+    VJ_TEST_REQUIRE(fixture.good());
+    const std::string source_text((std::istreambuf_iterator<char>(fixture)),
+        std::istreambuf_iterator<char>());
+    std::string error;
+    auto owner = vj::semantic::CheckedSourceOwner::check(source_text,
+        fixture_path.string(), error, {}, vj::test::module_source_path(".").lexically_normal().string());
+    if (!owner) std::cerr << error << '\n'; VJ_TEST_REQUIRE(owner);
+
+    const SemanticAnalyzer* entry_analyzer = nullptr;
+    const SemanticAnalyzer* views_analyzer = nullptr;
+    for (const auto& node : owner->graph().nodes()) {
+        if (!node.analyzer || !node.analyzer->source_path) continue;
+        const std::string_view path(node.analyzer->source_path);
+        if (path == fixture_path.string()) entry_analyzer = node.analyzer;
+        if (path.ends_with("/vj_packages/backendBoot/src/views.vj") ||
+            path.ends_with("\\vj_packages\\backendBoot\\src\\views.vj"))
+            views_analyzer = node.analyzer;
+    }
+    VJ_TEST_REQUIRE(entry_analyzer && views_analyzer);
+    const auto* main = symbol_table_lookup(entry_analyzer->symbol_table, "main");
+    const auto* render_callback = symbol_table_lookup(views_analyzer->symbol_table,
+        "renderWithCallback");
+    const auto* render_internal = symbol_table_lookup(views_analyzer->symbol_table, "renderInternal");
+    const auto* render_callback_async = symbol_table_lookup(
+        views_analyzer->symbol_table, "renderWithCallbackAsync");
+    VJ_TEST_REQUIRE(main && render_callback && render_internal && render_callback_async);
+
+    const auto check_external_target = [&](const Symbol* function, std::size_t expected_count) {
+        VJ_TEST_REQUIRE(function && function->declaration &&
+            function->declaration->type == ASTDeclType::DECL_FUNCTION);
+        const auto& summary = views_analyzer->checked_body_summaries.at(
+            &function->declaration->as.func);
+        auto body = CheckedTypedBody::seal(&function->declaration->as.func,
+            summary, summary.facts(), error);
+        if (!body) std::cerr << error << '\n'; VJ_TEST_REQUIRE(body);
+        std::size_t observed = 0;
+        for (std::size_t index = 0; index < body->expressions.size(); ++index) {
+            if (body->expressions[index].kind != ASTExprType::EXPR_UNARY ||
+                index >= body->expression_structure_indices.size()) continue;
+            const auto structure_index = body->expression_structure_indices[index];
+            if (structure_index >= body->expression_structures.size()) continue;
+            const auto& unary = body->expression_structures[structure_index];
+            if (unary.operation != ASTTokenKind::KW_AWAIT ||
+                unary.operand_expression_indices.size() != 1) continue;
+            const auto operand = unary.operand_expression_indices.front();
+            if (operand >= body->expressions.size() ||
+                body->expressions[operand].kind != ASTExprType::EXPR_CALL ||
+                operand >= body->expression_structure_indices.size()) continue;
+            const auto call_index = body->expression_structure_indices[operand];
+            if (call_index >= body->expression_structures.size()) continue;
+            const auto& call = body->expression_structures[call_index];
+            const auto* target = body->expressions[operand].call_target
+                ? body->expressions[operand].call_target : call.call_target;
+            if (!target || !target->name ||
+                std::string_view(target->name) != "externalCompletion") continue;
+            const auto* declaration_owner = target->declaration
+                ? owner->graph().declaration_owner(target->declaration) : nullptr;
+            const std::string_view module_path = target->module_path
+                ? std::string_view(target->module_path) : std::string_view{};
+            const std::string_view owner_path = declaration_owner && declaration_owner->source_path
+                ? std::string_view(declaration_owner->source_path) : std::string_view{};
+            std::cerr << "backendBoot await target: " << target->name
+                << " @ " << (target->module_path ? target->module_path : "<no-module-path>")
+                << " | owner=" << (declaration_owner && declaration_owner->source_path
+                    ? declaration_owner->source_path : "<none>") << '\n';
+            const bool canonical_module = module_path == "std.eventLoop" ||
+                module_path.ends_with("/std/eventLoop.vj") ||
+                module_path.ends_with("\\std\\eventLoop.vj");
+            const bool canonical_owner = owner_path.ends_with("/std/eventLoop.vj") ||
+                owner_path.ends_with("\\std\\eventLoop.vj");
+            VJ_TEST_REQUIRE(canonical_module || canonical_owner);
+            ++observed;
+        }
+        VJ_TEST_REQUIRE(observed == expected_count);
+        return observed;
+    };
+    check_external_target(render_internal, 2);
+    check_external_target(render_callback_async, 1);
+
+    auto lowered = CheckedSourceProgram::lower_admitted_graph(
+        owner->graph(), *render_callback, error);
+    if (!lowered) std::cerr << error << '\n'; VJ_TEST_REQUIRE(lowered);
+    lowered->attach_source_generation(owner);
+    auto source_program = std::move(*lowered).publish(error);
+    if (!source_program) std::cerr << error << '\n'; VJ_TEST_REQUIRE(source_program);
+    auto component = CheckedComponentProgram::freeze(source_program, 4096, error);
+    if (!component) std::cerr << error << '\n'; VJ_TEST_REQUIRE(component);
+
+    const auto names = component->source()->function_names();
+    const auto require_lanes = [&](std::string_view suffix,
+                                  std::vector<std::uint32_t> expected) {
+        std::vector<std::uint32_t> lanes;
+        bool found = false;
+        for (std::size_t index = 0; index < names.size(); ++index) {
+            const std::string_view name(names[index].data(), names[index].size());
+            if (!name.ends_with(suffix)) continue;
+            found = true;
+            const auto plan = component->function_plan(static_cast<std::uint32_t>(index), error);
+            if (!plan) std::cerr << error << '\n'; VJ_TEST_REQUIRE(plan);
+            VJ_TEST_REQUIRE(plan->body_owner);
+            for (const auto& block : plan->body_owner->blocks)
+                if (block.terminator.kind == VJ_CPP_TERMINATOR_SUSPEND)
+                    lanes.push_back(block.terminator.second_block);
+        }
+        std::sort(lanes.begin(), lanes.end());
+        std::sort(expected.begin(), expected.end());
+        std::cout << suffix << " Suspend lanes:";
+        for (const auto lane : lanes) std::cout << ' ' << lane;
+        std::cout << '\n';
+        VJ_TEST_REQUIRE(found);
+        VJ_TEST_REQUIRE(lanes == expected);
+    };
+    require_lanes("renderWithCallbackAsync", {1});
+    require_lanes("renderInternal", {0, 0, 1, 1});
 }

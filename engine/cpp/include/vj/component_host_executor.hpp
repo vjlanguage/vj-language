@@ -164,6 +164,11 @@ public:
         if (!http_servers_) http_servers_ = std::make_shared<ComponentHttpServerRegistry>(program_, heap_, references_, roots_, tasks_);
         return http_servers_;
     }
+    std::vector<ComponentProcessEnvironment::UncaughtExceptionListener>
+    uncaught_exception_listeners() const {
+        return environment_ ? environment_->uncaught_exception_listeners()
+                            : std::vector<ComponentProcessEnvironment::UncaughtExceptionListener>{};
+    }
     void set_request_diagnostic_id(std::uint64_t request) noexcept override {
         if (thread_ != current_thread_id() || busy_) std::terminate();
         diagnostic_request_id_ = request;
@@ -1065,11 +1070,15 @@ public:
             (source.host_signature({vj_json_host_module,
                  static_cast<unsigned>(VJCompilerHostIdentity::JsonLegacyMergeValue)}) ||
              source.host_signature({vj_json_host_module,
-                 static_cast<unsigned>(VJCompilerHostIdentity::JsonAsObject)}))) {
+                 static_cast<unsigned>(VJCompilerHostIdentity::JsonAsObject)}) ||
+             source.host_signature({vj_json_host_module,
+                 static_cast<unsigned>(VJCompilerHostIdentity::JsonNodeType)}) ||
+             source.host_signature({vj_json_host_module,
+                 static_cast<unsigned>(VJCompilerHostIdentity::JsonTextValue)}))) {
             const auto value = source.host_nominal_node(VJCompilerHostType::JsonValue);
             const auto field = source.host_nominal_node(VJCompilerHostType::JsonField);
             if (!value || !field) {
-                error = "component JSON merge lacks compiler-selected JsonValue anchors";
+                error = "component dynamic JSON operation lacks compiler-selected JsonValue anchors";
                 return {};
             }
             owner->json_dynamic_ = ComponentJson::bind_dynamic(owner->heap_, owner->references_,
@@ -1135,6 +1144,32 @@ public:
             owner->bindings_.emplace(binding_key(vj_http_host_module,
                 static_cast<unsigned>(VJCompilerHostIdentity::HttpServerAddress)),
                 Binding{{*graph.identity(type.children[1])}, *graph.identity(type.children[0]), vj_http_host_module, true});
+        }
+        if (const auto signature = source.host_signature({vj_http_host_module,
+                static_cast<unsigned>(VJCompilerHostIdentity::HttpRequestBodyTrailers)})) {
+            const auto& type = graph.nodes()[*signature];
+            const auto* contract = vj_compiler_host_contract(VJCompilerHostIdentity::HttpRequestBodyTrailers);
+            const auto stream_nominal = source.host_nominal_node(VJCompilerHostType::HttpRequestBodyStream);
+            if (!contract || type.kind != IR_TYPE_FUNCTION || type.children.size() != contract->arity + 1) {
+                error = "HTTP request trailers require the admitted RequestBodyStream -> [string] signature";
+                return {};
+            }
+            const auto& result = graph.nodes()[type.children[0]];
+            if (!stream_nominal || result.kind != IR_TYPE_ARRAY || result.children.size() != 1 ||
+                graph.nodes()[result.children[0]].kind != IR_TYPE_STRING ||
+                !graph.structurally_equivalent(type.children[1], *stream_nominal)) {
+                error = "HTTP request trailers require the admitted RequestBodyStream -> [string] signature";
+                return {};
+            }
+            const auto result_word = graph.identity(type.children[0]);
+            const auto stream_word = graph.identity(type.children[1]);
+            if (!result_word || !stream_word) {
+                error = "HTTP request trailers signature lacks checked shape identities";
+                return {};
+            }
+            owner->bindings_.emplace(binding_key(vj_http_host_module,
+                static_cast<unsigned>(VJCompilerHostIdentity::HttpRequestBodyTrailers)),
+                Binding{{*stream_word}, *result_word, vj_http_host_module, true});
         }
         for (const auto identity : {VJCompilerHostIdentity::HttpRouteCompile,
                 VJCompilerHostIdentity::HttpRouteMatch, VJCompilerHostIdentity::HttpRouteResolve}) {
@@ -1217,15 +1252,21 @@ public:
             if(sleep){owner->timers_=ComponentTimerService::create(owner->program_->shapes(),owner->references_,owner->roots_,owner->tasks_,result,256,error);if(!owner->timers_)return {};}
         }
         bool environment=false;
+        bool environment_snapshot=false;
         for(const auto& contract:vj_compiler_host_contracts())if(ComponentProcessEnvironment::supports(contract.identity)){
             const auto ordinal=static_cast<unsigned>(contract.identity);auto signature=source.host_signature({contract.module,ordinal});if(!signature)continue;
             const auto& type=graph.nodes()[*signature];Binding binding{{},*graph.identity(type.children[0]),contract.module,
                 contract.identity==VJCompilerHostIdentity::EnvironmentGet || contract.identity==VJCompilerHostIdentity::EnvironmentLookup};
             for(std::size_t i=1;i<type.children.size();++i)binding.parameters.push_back(*graph.identity(type.children[i]));
-            owner->bindings_.emplace(binding_key(contract.module, ordinal),std::move(binding));environment=true;
+            owner->bindings_.emplace(binding_key(contract.module, ordinal),std::move(binding));
+            environment=true;
+            environment_snapshot = environment_snapshot || contract.identity!=VJCompilerHostIdentity::ProcessOnUncaughtException;
         }
         if(environment){
-            auto snapshot=process_environment::capture_process(error);if(!snapshot)return {};
+            std::vector<process_environment::Entry> empty_snapshot;
+            auto snapshot=environment_snapshot ? process_environment::capture_process(error)
+                : std::optional<std::vector<process_environment::Entry>>(std::move(empty_snapshot));
+            if(!snapshot)return {};
             owner->environment_=ComponentProcessEnvironment::create(owner->heap_,owner->references_,owner->roots_,*snapshot,error);if(!owner->environment_)return {};
         }
         const auto primitive_word=[&](VJCompilerHostType type)->std::optional<std::uint32_t>{
@@ -1774,8 +1815,7 @@ public:
                     } else if (kind == IR_TYPE_I1) words[0] = yyjson_get_bool(item);
                     else if (kind == IR_TYPE_I64) words[0] = std::bit_cast<std::uint64_t>(yyjson_get_sint(item));
                     else if (kind == IR_TYPE_F64) words[0] = std::bit_cast<std::uint64_t>(yyjson_get_num(item));
-                    return heap_->make_any(binding.result_word, *word,
-                        std::span(words).first(kind == IR_TYPE_NULL ? 0 : 1), error);
+                    return heap_->make_any(binding.result_word, *word, words, error);
                 }
                 const auto node = program_->source()->host_nominal_node(VJCompilerHostType::JsonObject);
                 const auto word = node ? graph.identity(*node) : std::nullopt;
@@ -2294,6 +2334,46 @@ public:
             if (!output || !registry->address(server, binding.result_word, *output, error)) return false;
             return output->borrow([&](auto words, std::string& detail) { return publish(op.result, words, detail); }, error);
         }
+        if (host.module_index == vj_http_host_module && identity == VJCompilerHostIdentity::HttpRequestBodyTrailers) {
+            if (binding.parameters.size() != 1) {
+                error = "job HTTP request trailers host has an invalid admitted signature";
+                return false;
+            }
+            const auto input = frame.read(expected_body->call_arguments[op.first_call_argument].value, error);
+            if (!error.empty() || input.size() != 1) return false;
+            const auto token = std::bit_cast<std::int64_t>(input[0]);
+            if (token < 0) {
+                error = "HTTP request body stream token must not be negative";
+                return false;
+            }
+            std::vector<std::pair<std::string, std::string>> trailers;
+            if (!http_servers()->request_body_trailers(static_cast<std::uint64_t>(token), trailers, error))
+                return false;
+            const auto& graph = program_->shapes()->graph();
+            const auto result_node = binding.result_word - 1;
+            if (result_node >= graph.nodes().size() || graph.nodes()[result_node].kind != IR_TYPE_ARRAY ||
+                graph.nodes()[result_node].children.size() != 1 ||
+                graph.nodes()[graph.nodes()[result_node].children[0]].kind != IR_TYPE_STRING) {
+                error = "job HTTP request trailers result is not a String array";
+                return false;
+            }
+            const auto string_word = graph.identity(graph.nodes()[result_node].children[0]);
+            if (!string_word) {
+                error = "job HTTP request trailers result lacks its admitted String shape";
+                return false;
+            }
+            std::vector<std::uint64_t> fields;
+            fields.reserve(trailers.size() * 2);
+            for (const auto& [name, value] : trailers) {
+                const auto key = heap_->make_string(*string_word, name, error);
+                const auto item = key ? heap_->make_string(*string_word, value, error) : std::nullopt;
+                if (!key || !item) return false;
+                fields.push_back(key->payload);
+                fields.push_back(item->payload);
+            }
+            const auto array = heap_->make_array_owned(binding.result_word, fields.size(), std::move(fields), error);
+            return array && publish(op.result, std::array<std::uint64_t, 1>{array->payload}, error);
+        }
         if(host.module_index==vj_http_host_module && identity==VJCompilerHostIdentity::HttpRateLimitConsume){
             if(binding.parameters.size()!=4 || binding.result_word!=rate_limit_result_word_){
                 error="job HTTP rate-limit host has an invalid admitted signature";return false;
@@ -2631,7 +2711,14 @@ public:
             const auto& graph=program_->shapes()->graph();
             const bool void_result=graph.nodes()[binding.result_word-1].kind==IR_TYPE_VOID;
             auto output=ValueConstruction::create(program_->shapes(),roots_,binding.result_word,error);if(!output)return false;
-            if(!environment_->execute(identity,std::span(arguments).first(binding.parameters.size()),binding.result_word,*output,error))return false;
+            if(identity==VJCompilerHostIdentity::ProcessOnUncaughtException &&
+                (binding.parameters.size()!=1 || op.call_argument_count!=1)){
+                error="uncaughtException registration requires one checked listener";return false;
+            }
+            const auto callable_word=identity==VJCompilerHostIdentity::ProcessOnUncaughtException
+                ? binding.parameters.front() : 0;
+            if(!environment_->execute(identity,std::span(arguments).first(binding.parameters.size()),
+                binding.result_word,*output,error,callable_word))return false;
             if(void_result)return true;
             return output->borrow([&](auto words,std::string& detail){return publish(op.result,words,detail);},error);
         }
@@ -3612,8 +3699,9 @@ public:
         }
         if (host.module_index == vj_json_host_module &&
             (identity == VJCompilerHostIdentity::JsonNodeType || identity == VJCompilerHostIdentity::JsonTextValue || identity == VJCompilerHostIdentity::JsonValueType)) {
-            if (binding.parameters.size() != 1 || op.call_argument_count != 1 || !json_dynamic_) {
-                error = "component JSON node classification requires its checked dynamic codec";
+            if (binding.parameters.size() != 1 || op.call_argument_count != 1 ||
+                (identity != VJCompilerHostIdentity::JsonValueType && !json_dynamic_)) {
+                error = "component JSON node inspection requires its checked dynamic codec";
                 return false;
             }
             const auto input_words = frame.read(
@@ -3631,7 +3719,9 @@ public:
                 if ((nominal && graph.identity(*nominal) == input->dynamic_type_word) ||
                     (object && graph.identity(*object) == input->dynamic_type_word)) name = "json";
                 else switch (graph.nodes()[shape].kind) {
-                    case IR_TYPE_NULL: name = "null"; break;
+                    case IR_TYPE_NULL:
+                        name = input->words[0] == component_undefined_words[0] ? "undefined" : "null";
+                        break;
                     case IR_TYPE_I1: name = "bool"; break;
                     case IR_TYPE_I8: case IR_TYPE_I16: case IR_TYPE_I32: case IR_TYPE_I64: name = "int"; break;
                     case IR_TYPE_F32: case IR_TYPE_F64: name = "float"; break;
@@ -3840,7 +3930,7 @@ public:
                     error = "component JSON sparse array update lacks its checked null type";
                     return false;
                 }
-                const auto null_value = heap_->make_any(*element_word, *null_word, {}, error);
+                const auto null_value = heap_->make_any(*element_word, *null_word, component_null_words, error);
                 if (!null_value) return false;
                 const std::array<std::uint64_t, 1> null_words{null_value->payload};
                 for (auto position = *count; position < static_cast<std::size_t>(index); ++position)

@@ -196,7 +196,11 @@ template<class ValueAllocator>
                 instruction.opcode != VJ_CPP_OPCODE_EQUAL_FLOAT &&
                 instruction.opcode != VJ_CPP_OPCODE_INT_TO_FLOAT &&
                 !(allow_strings && (instruction.opcode == VJ_CPP_OPCODE_TASK_CLOSE ||
-                    instruction.opcode == VJ_CPP_OPCODE_CATCH_VALUE)) &&
+                    instruction.opcode == VJ_CPP_OPCODE_TASK_IS_READY ||
+                    instruction.opcode == VJ_CPP_OPCODE_CATCH_VALUE ||
+                    instruction.opcode == VJ_CPP_OPCODE_EVENT_LOOP_NEXT_TICK ||
+                    instruction.opcode == VJ_CPP_OPCODE_EVENT_LOOP_NEXT_TICK_AWAIT ||
+                    instruction.opcode == VJ_CPP_OPCODE_EVENT_LOOP_EXTERNAL_CALLBACK)) &&
                 !is_register_cleanup && !is_run_cleanup &&
                 !(allow_strings && (instruction.opcode == VJ_CPP_OPCODE_RECORD_PRIMITIVE ||
                     instruction.opcode == VJ_CPP_OPCODE_ARRAY_PRIMITIVE)) && instruction.opcode > (allow_closures ? VJ_CPP_OPCODE_MAKE_CLOSURE :
@@ -439,6 +443,24 @@ template<class ValueAllocator>
                     (instruction.opcode == Opcode::TaskClose &&
                      (!operand_is(instruction.left, ScalarType::Task) || instruction.result_type != ScalarType::Bool ||
                       !instruction.call_arguments.empty() || !instruction.incoming.empty())) ||
+                    (instruction.opcode == Opcode::TaskIsReady &&
+                     (!operand_is(instruction.left, ScalarType::Task) || instruction.result_type != ScalarType::Bool ||
+                      !instruction.call_arguments.empty() || !instruction.incoming.empty())) ||
+                    (instruction.opcode == Opcode::EventLoopNextTick &&
+                     (!operand_is(instruction.left, ScalarType::Function) || instruction.result_type != ScalarType::Bool ||
+                      instruction.immediate)) ||
+                    (instruction.opcode == Opcode::EventLoopNextTick &&
+                     (instruction.result_type != ScalarType::Bool || instruction.right ||
+                      !instruction.call_arguments.empty() ||
+                      !instruction.incoming.empty())) ||
+                    (instruction.opcode == Opcode::EventLoopNextTickAwait &&
+                     (!operand_is(instruction.left, ScalarType::Function) ||
+                      instruction.result_type != ScalarType::Task || instruction.right || instruction.immediate ||
+                      !instruction.call_arguments.empty() || !instruction.incoming.empty())) ||
+                    (instruction.opcode == Opcode::EventLoopExternalCallback &&
+                     (!operand_is(instruction.left, ScalarType::Function) || instruction.result_type != ScalarType::Bool ||
+                      instruction.right || instruction.immediate || !instruction.call_arguments.empty() ||
+                      !instruction.incoming.empty())) ||
                     ((instruction.opcode == Opcode::LessThanInt ||
                       instruction.opcode == Opcode::EqualInt) &&
                      instruction.result_type != ScalarType::Bool) ||
@@ -522,6 +544,7 @@ template<class ValueAllocator>
             (term.kind == TerminatorKind::Suspend &&
              (term.value >= value_types.size() || value_types[term.value] != ScalarType::Task ||
               term.first_block >= function.blocks.size() ||
+              term.second_block > 1 ||
               static_cast<std::uint32_t>(term.result_type) > VJ_CPP_SCALAR_NULLABLE_HANDLE)) ||
             (term.kind == TerminatorKind::ReturnFromCleanup && !cleanup_blocks[block.id]) ||
             ((term.kind == TerminatorKind::Return || term.kind == TerminatorKind::ReturnFromCleanup) &&

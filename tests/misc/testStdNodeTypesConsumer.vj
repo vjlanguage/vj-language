@@ -1,0 +1,9 @@
+import { Value } from "std.nodeTypes"
+
+func preserveNodeValue(value: Value) -> Value {
+    return value
+}
+
+func main() -> int {
+    return 0
+}

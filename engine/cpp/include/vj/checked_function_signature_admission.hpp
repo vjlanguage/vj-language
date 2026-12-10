@@ -80,10 +80,13 @@ namespace vj::engine::cpp {
     for (std::size_t index = 0; index < functions.size(); ++index) {
         const auto& function = functions[index];
         const auto* signature = resolve(signatures[index]);
-        if (!signature || signature->kind != IR_TYPE_FUNCTION || signature->variadic ||
+        if (!signature || signature->kind != IR_TYPE_FUNCTION ||
             function.descriptor.asynchronous > 1 ||
+            (signature->variadic && signature->children.size() < 2) ||
+            (signature->variadic && (signature->children.back() >= nodes.size() ||
+                nodes[signature->children.back()].kind != IR_TYPE_ANY)) ||
             signature->children.size() - 1 != function.parameters.size())
-            return reject("checked callable signature shape is inconsistent");
+            return reject("checked callable signature shape or variadic rest contract is inconsistent");
         auto completion = signature->children[0];
         if (function.descriptor.asynchronous) {
             if (nodes[completion].kind != IR_TYPE_TASK)

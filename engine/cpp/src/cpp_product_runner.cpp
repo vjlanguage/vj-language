@@ -1,12 +1,16 @@
 #include "vj/cpp_product_runner.h"
 #include "vj/component_aggregate_executor.hpp"
 #include "vj/component_product_session.hpp"
+#include "vj/compiler_host_contract.hpp"
 #include "cpp_product_diagnostics.hpp"
 #include "vj/http_worker_supervisor.hpp"
 
 #include <cstdlib>
 #include <exception>
+#include <map>
 #include <new>
+#include <thread>
+#include <vector>
 
 using vj::engine::cpp::product_detail::set_error;
 using vj::engine::cpp::product_detail::StartupPhaseTimer;
@@ -32,22 +36,92 @@ public:
     const std::thread::id thread=std::this_thread::get_id();
 };
 
+class VjCppProductArgument final {
+public:
+    const std::thread::id thread=std::this_thread::get_id();
+    std::shared_ptr<vj::engine::cpp::ComponentJobRuntime> runtime;
+    std::unique_ptr<vj::engine::cpp::ValueConstruction> value;
+    std::uint32_t type_word=0;
+};
+
+struct VjCppProductSessionLifecycle final {
+    bool closed=false;
+};
+
+class VjCppProductExternalTask final {
+public:
+    const std::thread::id thread=std::this_thread::get_id();
+    std::shared_ptr<vj::engine::cpp::ComponentJobRuntime> runtime;
+    std::unique_ptr<vj::engine::cpp::ComponentTaskStore::Resolver> resolver;
+    std::unique_ptr<vj::engine::cpp::ValueConstruction> task_value;
+    std::shared_ptr<VjCppProductSessionLifecycle> session_lifecycle;
+    std::uint32_t completion_type_word=0;
+    bool settled=false;
+
+    VjCppProductExternalTask(std::shared_ptr<vj::engine::cpp::ComponentJobRuntime> owner,
+        std::unique_ptr<vj::engine::cpp::ComponentTaskStore::Resolver> task_resolver,
+        std::unique_ptr<vj::engine::cpp::ValueConstruction> value,
+        std::shared_ptr<VjCppProductSessionLifecycle> lifecycle, std::uint32_t completion_type)
+        :runtime(std::move(owner)),resolver(std::move(task_resolver)),task_value(std::move(value)),
+         session_lifecycle(std::move(lifecycle)),completion_type_word(completion_type){}
+    ~VjCppProductExternalTask(){
+        if(thread!=std::this_thread::get_id())std::terminate();
+        if(!settled && resolver){std::string ignored;(void)resolver->cancel(ignored);}
+    }
+};
+
+void VjCppProductExternalTaskDeleter::operator()(VjCppProductExternalTask* task) const noexcept {
+    delete task;
+}
+void VjCppProductArgumentDeleter::operator()(VjCppProductArgument* argument) const noexcept {
+    if(argument && argument->thread!=std::this_thread::get_id())std::terminate();
+    delete argument;
+}
+vj::engine::cpp::ValueConstruction* vj_cpp_product_argument_value(VjCppProductArgument* argument) noexcept {
+    return argument && argument->thread==std::this_thread::get_id() ? argument->value.get() : nullptr;
+}
+std::uint32_t vj_cpp_product_argument_type_word(const VjCppProductArgument* argument) noexcept {
+    return argument && argument->thread==std::this_thread::get_id() ? argument->type_word : 0;
+}
+
 // Source and artifacts share one canonical component execution owner.
 class VjCppProductSession final {
     VjCppStartupTraceEventFn startup_trace_event;
     void* startup_trace_context;
     bool standalone_=false,busy_=false;
     const std::thread::id thread_=std::this_thread::get_id();
+    std::shared_ptr<VjCppProductSessionLifecycle> lifecycle_=std::make_shared<VjCppProductSessionLifecycle>();
     std::unique_ptr<ComponentProductSession> execution_;
+    struct PendingExternalEffect final {
+        VjCppProductExternalEffectInfo info{};
+        vj::engine::cpp::ComponentJobScheduler::Id id{};
+        vj::engine::cpp::ComponentJobFrames::Boundary boundary{};
+        std::vector<VjCppProductArgumentOwner> arguments;
+    };
+    std::map<std::uint64_t,PendingExternalEffect> pending_external_effects_;
+    std::uint64_t next_external_effect_ticket_=1;
     struct Busy { bool& flag; explicit Busy(bool& value):flag(value){flag=true;} ~Busy(){flag=false;} };
+    VjCppProductArgumentOwner copy_argument(std::uint32_t type_word,
+        std::span<const std::uint64_t> words,std::string& error){
+        auto result=VjCppProductArgumentOwner(new VjCppProductArgument);
+        result->runtime=execution_->runtime();
+        result->type_word=type_word;
+        result->value=vj::engine::cpp::ValueConstruction::create(
+            result->runtime->program()->shapes(),result->runtime->roots(),type_word,error);
+        if(!result->value || !result->value->write({},words,error))return {};
+        return result;
+    }
 public:
     VjCppProductSession(VjCppStartupTraceEventFn trace, void* context)
         :startup_trace_event(trace),startup_trace_context(context){}
-    ~VjCppProductSession(){if(thread_!=std::this_thread::get_id() || busy_)std::terminate();}
+    ~VjCppProductSession(){
+        if(thread_!=std::this_thread::get_id() || busy_)std::terminate();
+        lifecycle_->closed=true;
+    }
     VjCppProductSession(const VjCppProductSession&)=delete;
     VjCppProductSession& operator=(const VjCppProductSession&)=delete;
     bool owner(char* buffer,std::size_t size) const {
-        if(thread_!=std::this_thread::get_id() || busy_ || !execution_){
+        if(thread_!=std::this_thread::get_id() || busy_ || !execution_ || lifecycle_->closed){
             set_error(buffer,size,"C++ product operation requires its idle live owner thread");return false;
         }
         return true;
@@ -103,9 +177,385 @@ public:
         if(!completed){set_error(buffer,size,error);return {};}
         result->value.emplace(std::move(*completed));set_error(buffer,size,{});return result;
     }
+    VjCppProductArgumentOwner argument(unsigned type,std::span<const std::uint64_t> words,char* buffer,std::size_t size){
+        if(!owner(buffer,size))return {};
+        Busy guard(busy_);std::string error;
+        VjCppProductArgumentOwner result(new VjCppProductArgument);
+        result->runtime=execution_->runtime();
+        result->type_word=type;
+        result->value=vj::engine::cpp::ValueConstruction::create(result->runtime->program()->shapes(),result->runtime->roots(),type,error);
+        if(!result->value || !result->value->write({},words,error)){set_error(buffer,size,error);return {};}
+        set_error(buffer,size,{});return result;
+    }
+    VjCppProductArgumentOwner result_argument(const VjCppProductResult* source,
+        char* buffer,std::size_t size){
+        if(!owner(buffer,size))return {};
+        if(!source || source->thread!=std::this_thread::get_id() || !source->value){
+            set_error(buffer,size,"product result argument requires a live owner-thread result");return {};
+        }
+        Busy guard(busy_);std::string error;
+        auto value=execution_->argument_from_result(*source->value,error);
+        if(!value){set_error(buffer,size,error);return {};}
+        VjCppProductArgumentOwner result(new VjCppProductArgument);
+        result->runtime=execution_->runtime();
+        result->type_word=source->value->type_word();
+        result->value=std::move(value);
+        set_error(buffer,size,{});return result;
+    }
+    VjCppProductArgumentOwner node_value_argument(std::shared_ptr<vj::engine::cpp::NativeResource> resource,
+        char* buffer,std::size_t size){
+        if(!owner(buffer,size))return {};
+        Busy guard(busy_);std::string error;
+        if(!resource || resource->kind()!=static_cast<std::uint32_t>(VJCompilerHostType::NodeValue)){
+            set_error(buffer,size,"Node value argument requires an issued std.nodeTypes.Value resource");return {};
+        }
+        auto runtime=execution_->runtime();
+        const auto& layouts=runtime->heap()->shapes()->layouts();
+        unsigned type=0;
+        for(std::size_t index=0;index<layouts.size();++index)
+            if(layouts[index].resource_kind==static_cast<std::uint32_t>(VJCompilerHostType::NodeValue)){
+                type=static_cast<unsigned>(index+1);break;
+            }
+        if(!type){set_error(buffer,size,"checked program has no std.nodeTypes.Value shape");return {};}
+        const auto handle=runtime->heap()->make_resource(type,std::move(resource),error);
+        if(!handle){set_error(buffer,size,error);return {};}
+        VjCppProductArgumentOwner argument(new VjCppProductArgument);
+        argument->runtime=std::move(runtime);
+        argument->type_word=type;
+        argument->value=vj::engine::cpp::ValueConstruction::create(
+            argument->runtime->heap()->shapes(),argument->runtime->roots(),type,error);
+        const std::array<std::uint64_t,1> words{handle->payload};
+        if(!argument->value || !argument->value->write({},words,error)){
+            set_error(buffer,size,error);return {};
+        }
+        set_error(buffer,size,{});return argument;
+    }
+    VjCppProductExternalTaskOwner create_external_task(unsigned task_type_word,
+        char* buffer,std::size_t size){
+        if(!owner(buffer,size))return {};
+        Busy guard(busy_);std::string error;
+        auto runtime=execution_->runtime();
+        const auto& graph=runtime->heap()->shapes()->graph();
+        if(!task_type_word || task_type_word>graph.nodes().size() ||
+            graph.nodes()[task_type_word-1].kind!=IR_TYPE_TASK ||
+            graph.nodes()[task_type_word-1].children.size()!=1){
+            set_error(buffer,size,"external Task requires a canonical Task<T> shape");return {};
+        }
+        const auto completion=graph.identity(graph.nodes()[task_type_word-1].children[0]);
+        if(!completion){set_error(buffer,size,"external Task completion shape is not canonical");return {};}
+        auto publication=runtime->tasks()->pending(task_type_word,error);
+        if(!publication){set_error(buffer,size,error);return {};}
+        struct PendingTaskGuard final {
+            vj::engine::cpp::ComponentTaskStore::Resolver* resolver;
+            bool active=true;
+            ~PendingTaskGuard(){
+                if(!active || !resolver)return;
+                std::string ignored;(void)resolver->cancel(ignored);
+            }
+        } pending_guard{publication->resolver.get()};
+        auto task_value=vj::engine::cpp::ValueConstruction::create(
+            runtime->heap()->shapes(),runtime->roots(),task_type_word,error);
+        const std::array<std::uint64_t,1> words{publication->task.payload};
+        if(!task_value || !task_value->write({},words,error)){
+            set_error(buffer,size,error);return {};
+        }
+        VjCppProductExternalTaskOwner result(new VjCppProductExternalTask(
+            std::move(runtime),std::move(publication->resolver),std::move(task_value),lifecycle_,*completion));
+        pending_guard.active=false;
+        set_error(buffer,size,{});return result;
+    }
+    VjCppProductResultOwner submit_values(unsigned function,
+        std::span<vj::engine::cpp::ValueConstruction* const> arguments,char* buffer,std::size_t size){
+        if(!owner(buffer,size))return {};
+        Busy guard(busy_);
+        VjCppProductResultOwner result(new VjCppProductResult);
+        std::string error;
+        auto completed=execution_->submit(function,arguments,error);
+        if(!completed){set_error(buffer,size,error);return {};}
+        result->value.emplace(std::move(*completed));set_error(buffer,size,{});return result;
+    }
+    int function_is_async(unsigned function,char* buffer,std::size_t size){
+        if(!owner(buffer,size))return -1;
+        Busy guard(busy_);std::string error;
+        const auto asynchronous=execution_->function_is_async(function,error);
+        if(!asynchronous){set_error(buffer,size,error);return -1;}
+        set_error(buffer,size,{});return *asynchronous?1:0;
+    }
+    bool prepare_embedded(char* buffer,std::size_t size){
+        if(!owner(buffer,size))return false;
+        Busy guard(busy_);std::string error;
+        const bool prepared=execution_->prepare_embedded(error);
+        set_error(buffer,size,error);return prepared;
+    }
+    bool prepare_embedded_http(const VjCppProductResult* handler,char* buffer,std::size_t size){
+        if(!owner(buffer,size))return false;
+        if(!handler || handler->thread!=std::this_thread::get_id() || !handler->value){
+            set_error(buffer,size,"embedded HTTP preparation requires a live owner-thread handler result");return false;
+        }
+        Busy guard(busy_);std::string error;
+        const bool prepared=execution_->prepare_embedded_http(*handler->value,error);
+        set_error(buffer,size,error);return prepared;
+    }
+    std::optional<std::uint64_t> admit_external_live_request(
+        vj::engine::cpp::HttpRequestValueInput input,
+        std::shared_ptr<vj::engine::cpp::HttpTransportRequestBodyStream> body_stream,
+        std::shared_ptr<vj::engine::cpp::ComponentHttpLiveResponseExchange> response,
+        char* buffer,std::size_t size){
+        if(!owner(buffer,size))return {};
+        Busy guard(busy_);std::string error;
+        auto request=execution_->admit_external_live_request(std::move(input),
+            std::move(body_stream),std::move(response),error);
+        set_error(buffer,size,error);return request;
+    }
+    VjCppProductResultOwner begin_async_values(unsigned function,
+        std::span<vj::engine::cpp::ValueConstruction* const> arguments,char* buffer,std::size_t size){
+        if(!owner(buffer,size))return {};
+        Busy guard(busy_);std::string error;
+        VjCppProductResultOwner owner(new VjCppProductResult);
+        auto result=execution_->begin_async(function,arguments,error);
+        if(!result){set_error(buffer,size,error);return {};}
+        owner->value.emplace(std::move(*result));set_error(buffer,size,{});return owner;
+    }
+    int pump_async(std::uint64_t quantum,char* buffer,std::size_t size){
+        return pump_async(quantum,nullptr,nullptr,buffer,size);
+    }
+    int pump_async(std::uint64_t quantum,VjCppProductExternalEffectHandler handler,void* context,
+        char* buffer,std::size_t size){
+        if(!owner(buffer,size))return -1;
+        Busy guard(busy_);std::string error;
+        std::uint64_t candidate_ticket=0;
+        vj::engine::cpp::ComponentJobPump::ExternalEffect external_effect;
+        if(handler){
+            external_effect=[&](auto id,const auto& boundary,const auto& instruction,
+                const auto& body,auto& access,auto& ticket,std::string& detail){
+                if(instruction.opcode!=VJ_CPP_OPCODE_CALL_HOST)return true;
+                if(!next_external_effect_ticket_){
+                    detail="external effect ticket space is exhausted";return false;
+                }
+                PendingExternalEffect pending;
+                auto& runtime=*execution_->runtime();
+                pending.info.ticket=next_external_effect_ticket_++;
+                pending.info.function_index=boundary.function;
+                pending.info.instruction_index=boundary.instruction;
+                pending.info.host_module_index=instruction.host_module_index;
+                pending.info.host_function_ordinal=instruction.host_function_ordinal;
+                pending.info.argument_count=instruction.call_argument_count;
+                pending.id=id;
+                pending.boundary=boundary;
+                if(instruction.result!=UINT32_MAX){
+                    const auto& ranges=access.layout()->ranges().values;
+                    if(instruction.result>=ranges.size() || ranges[instruction.result].shape==UINT32_MAX){
+                        detail="external effect result has no admitted frame shape";return false;
+                    }
+                    const auto result_type=runtime.program()->shapes()->graph().identity(ranges[instruction.result].shape);
+                    if(!result_type){detail="external effect result shape is not canonical";return false;}
+                    pending.info.result_type_word=*result_type;
+                }
+                if(instruction.first_call_argument>body.call_arguments.size() ||
+                    instruction.call_argument_count>body.call_arguments.size()-instruction.first_call_argument){
+                    detail="external effect arguments exceed the admitted call table";return false;
+                }
+                pending.arguments.reserve(instruction.call_argument_count);
+                for(std::uint32_t index=0;index<instruction.call_argument_count;++index){
+                    const auto value=body.call_arguments[instruction.first_call_argument+index].value;
+                    const auto& ranges=access.layout()->ranges().values;
+                    if(value>=ranges.size() || ranges[value].shape==UINT32_MAX){
+                        detail="external effect argument has no admitted frame shape";return false;
+                    }
+                    const auto type_word=runtime.program()->shapes()->graph().identity(ranges[value].shape);
+                    if(!type_word){detail="external effect argument shape is not canonical";return false;}
+                    std::vector<std::uint64_t> words;
+                    if(!access.with_value(value,[&](const auto& borrowed){
+                        const auto source=borrowed.words();
+                        words.assign(source.begin(),source.end());return true;
+                    },detail))return false;
+                    auto argument=copy_argument(*type_word,words,detail);
+                    if(!argument)return false;
+                    pending.arguments.push_back(std::move(argument));
+                }
+                std::vector<VjCppProductArgument*> arguments;
+                arguments.reserve(pending.arguments.size());
+                for(auto& argument:pending.arguments)arguments.push_back(argument.get());
+                const auto ticket_id=pending.info.ticket;
+                auto [position,inserted]=pending_external_effects_.emplace(ticket_id,std::move(pending));
+                if(!inserted){detail="external effect ticket was reused";return false;}
+                std::array<char,1024> callback_error{};
+                VjCppProductExternalEffectDecision decision;
+                try{
+                    decision=handler(&position->second.info,arguments.data(),context,
+                        callback_error.data(),callback_error.size());
+                }catch(const std::exception& exception){
+                    pending_external_effects_.erase(position);
+                    detail=exception.what()[0]?exception.what():"external effect handler threw an exception";
+                    return false;
+                }catch(...){
+                    pending_external_effects_.erase(position);
+                    detail="external effect handler threw a non-standard exception";
+                    return false;
+                }
+                callback_error.back()='\0';
+                if(decision==VJ_CPP_PRODUCT_EXTERNAL_EFFECT_DEFAULT){
+                    pending_external_effects_.erase(position);
+                    return true;
+                }
+                if(decision==VJ_CPP_PRODUCT_EXTERNAL_EFFECT_REJECT){
+                    pending_external_effects_.erase(position);
+                    detail=callback_error[0]?callback_error.data():"external effect rejected by host adapter";
+                    return false;
+                }
+                if(decision!=VJ_CPP_PRODUCT_EXTERNAL_EFFECT_PARK){
+                    pending_external_effects_.erase(position);
+                    detail="external effect handler returned an invalid decision";
+                    return false;
+                }
+                candidate_ticket=ticket_id;
+                ticket=ticket_id;
+                return true;
+            };
+        }
+        std::optional<vj::engine::cpp::ComponentJobPump::Turn> turn;
+        const auto erase_unparked_candidate=[&]{
+            if(!candidate_ticket)return;
+            const auto pending=pending_external_effects_.find(candidate_ticket);
+            if(pending!=pending_external_effects_.end() &&
+                !execution_->runtime()->scheduler().parked_effect_matches(
+                    pending->second.id,candidate_ticket))
+                pending_external_effects_.erase(pending);
+        };
+        try{
+            turn=execution_->pump_async(quantum,error,std::move(external_effect));
+        }catch(const std::exception& exception){
+            erase_unparked_candidate();
+            set_error(buffer,size,exception.what());return -1;
+        }catch(...){
+            erase_unparked_candidate();
+            set_error(buffer,size,"external effect pump threw a non-standard exception");return -1;
+        }
+        if(candidate_ticket && (!turn || *turn!=vj::engine::cpp::ComponentJobPump::Turn::Yielded))
+            pending_external_effects_.erase(candidate_ticket);
+        if(!turn){set_error(buffer,size,error);return -1;}
+        set_error(buffer,size,{});
+        return *turn==vj::engine::cpp::ComponentJobPump::Turn::Yielded?1:0;
+    }
+    bool external_effect_info(std::uint64_t ticket,VjCppProductExternalEffectInfo* info,
+        char* buffer,std::size_t size) const {
+        if(!owner(buffer,size) || !info){
+            if(!info)set_error(buffer,size,"external effect info output is null");
+            return false;
+        }
+        const auto found=pending_external_effects_.find(ticket);
+        if(!ticket || found==pending_external_effects_.end()){
+            set_error(buffer,size,"external effect ticket is not pending");return false;
+        }
+        *info=found->second.info;set_error(buffer,size,{});return true;
+    }
+    const VjCppProductArgument* external_effect_argument(std::uint64_t ticket,
+        std::uint32_t index,char* buffer,std::size_t size) const {
+        if(!owner(buffer,size))return nullptr;
+        const auto found=pending_external_effects_.find(ticket);
+        if(!ticket || found==pending_external_effects_.end() || index>=found->second.arguments.size()){
+            set_error(buffer,size,"external effect argument is not pending");return nullptr;
+        }
+        set_error(buffer,size,{});return found->second.arguments[index].get();
+    }
+    bool resume_external_effect(std::uint64_t ticket,
+        vj::engine::cpp::ValueConstruction* result,char* buffer,std::size_t size){
+        if(!owner(buffer,size))return false;
+        Busy guard(busy_);std::string error;
+        const auto found=pending_external_effects_.find(ticket);
+        if(!ticket || found==pending_external_effects_.end()){
+            set_error(buffer,size,"external effect ticket is not pending");return false;
+        }
+        const auto pending=found->second.info;
+        auto runtime=execution_->runtime();
+        if(!pending.result_type_word){
+            if(result){set_error(buffer,size,"void external effect cannot accept a result value");return false;}
+        }else if(!result || !result->belongs_to(*runtime->heap()->shapes(),*runtime->references(),
+            pending.result_type_word,*runtime->roots())){
+            set_error(buffer,size,"external effect result has a foreign owner or checked shape");return false;
+        }
+        vj::engine::cpp::ComponentTaskStore::FailureKind settled_failure=
+            vj::engine::cpp::ComponentTaskStore::FailureKind::None;
+        const bool resumed=runtime->scheduler().resume_parked_effect(found->second.id,ticket,
+            [&](const auto& instruction,const auto&,auto& access,std::string& detail){
+                if(instruction.opcode!=VJ_CPP_OPCODE_CALL_HOST ||
+                    instruction.host_module_index!=pending.host_module_index ||
+                    instruction.host_function_ordinal!=pending.host_function_ordinal ||
+                    (instruction.result==UINT32_MAX)!=(pending.result_type_word==0)){
+                    detail="external effect resume differs from its checked host operation";return false;
+                }
+                if(!result)return true;
+                return result->borrow([&](auto words,std::string& borrow_error){
+                    return access.publish(instruction.result,words,borrow_error);
+                },detail);
+            },error,&settled_failure);
+        if(!resumed){
+            if(settled_failure!=vj::engine::cpp::ComponentTaskStore::FailureKind::None)
+                pending_external_effects_.erase(found);
+            set_error(buffer,size,error);return false;
+        }
+        pending_external_effects_.erase(found);set_error(buffer,size,{});return true;
+    }
+    bool resume_external_effect_string(std::uint64_t ticket, std::string_view value,
+        char* buffer, std::size_t size) {
+        if (!owner(buffer, size)) return false;
+        const auto found = pending_external_effects_.find(ticket);
+        if (!ticket || found == pending_external_effects_.end()) {
+            set_error(buffer, size, "external effect ticket is not pending"); return false;
+        }
+        const auto result_type = found->second.info.result_type_word;
+        auto runtime = execution_->runtime();
+        if (!result_type || result_type > runtime->heap()->shapes()->graph().nodes().size() ||
+            runtime->heap()->shapes()->graph().nodes()[result_type - 1].kind != IR_TYPE_STRING) {
+            set_error(buffer, size, "external effect result is not a checked String"); return false;
+        }
+        std::string error;
+        const auto string = runtime->heap()->make_string(result_type, value, error);
+        if (!string) { set_error(buffer, size, error); return false; }
+        auto construction = vj::engine::cpp::ValueConstruction::create(
+            runtime->heap()->shapes(), runtime->roots(), result_type, error);
+        const std::array<std::uint64_t, 1> words{string->payload};
+        if (!construction || !construction->write({}, words, error)) {
+            set_error(buffer, size, error); return false;
+        }
+        return resume_external_effect(ticket, construction.get(), buffer, size);
+    }
+    bool reject_external_effect_node_value(std::uint64_t ticket,
+        vj::engine::cpp::ValueConstruction* thrown_value,char* buffer,std::size_t size){
+        if(!owner(buffer,size))return false;
+        Busy guard(busy_);std::string error;
+        const auto found=pending_external_effects_.find(ticket);
+        if(!ticket || found==pending_external_effects_.end()){
+            set_error(buffer,size,"external effect ticket is not pending");return false;
+        }
+        auto runtime=execution_->runtime();
+        const auto node_value_type=thrown_value?thrown_value->type_word():0;
+        const auto& layouts=runtime->heap()->shapes()->layouts();
+        if(!node_value_type || node_value_type>layouts.size() ||
+            layouts[node_value_type-1].resource_kind!=static_cast<std::uint32_t>(VJCompilerHostType::NodeValue) ||
+            !thrown_value->belongs_to(*runtime->heap()->shapes(),*runtime->references(),
+                node_value_type,*runtime->roots())){
+            set_error(buffer,size,"external effect rejection requires a session-owned NodeValue");return false;
+        }
+        auto retained=thrown_value->seal_shared(error);
+        if(!retained){set_error(buffer,size,error);return false;}
+        vj::engine::cpp::ComponentTaskStore::Failure failure;
+        failure.kind=vj::engine::cpp::ComponentTaskStore::FailureKind::Execution;
+        failure.diagnostic="external effect threw a NodeValue";
+        failure.value=std::move(retained);
+        const bool resumed=runtime->scheduler().resume_parked_effect_with_failure(
+            found->second.id,ticket,std::move(failure),error);
+        if(!resumed){set_error(buffer,size,error);return false;}
+        pending_external_effects_.erase(found);set_error(buffer,size,{});return true;
+    }
     int close(char* buffer,std::size_t size){
-        if(!owner(buffer,size))return 1;
+        if(thread_!=std::this_thread::get_id() || busy_ || !execution_){
+            set_error(buffer,size,"C++ product close requires its idle owner thread");return 1;
+        }
+        if(lifecycle_->closed){set_error(buffer,size,{});return 0;}
         Busy guard(busy_);std::string error;const bool closed=execution_->close(error);
+        if(closed)lifecycle_->closed=true;
+        if(closed)pending_external_effects_.clear();
         set_error(buffer,size,error);return closed?0:1;
     }
 };
@@ -120,6 +570,114 @@ const ComponentProductResult* vj_cpp_product_result_value(const VjCppProductResu
         set_error(buffer,size,"C++ result access requires its retained owner thread");return nullptr;
     }
     set_error(buffer,size,{});return &*result->value;
+}
+bool vj_cpp_product_result_task_state(const VjCppProductResult* result,int* state,char* buffer,std::size_t size){
+    if(!result || result->thread!=std::this_thread::get_id() || !result->value || !state){
+        set_error(buffer,size,"C++ Task result access requires its retained owner thread and state output");return false;
+    }
+    try{
+        std::string error;const auto value=result->value->task_state(error);
+        if(!value){set_error(buffer,size,error);return false;}
+        switch(*value){
+            case vj::engine::cpp::ComponentTaskStore::State::Pending:*state=VJ_CPP_PRODUCT_TASK_PENDING;break;
+            case vj::engine::cpp::ComponentTaskStore::State::Fulfilled:*state=VJ_CPP_PRODUCT_TASK_FULFILLED;break;
+            case vj::engine::cpp::ComponentTaskStore::State::Rejected:*state=VJ_CPP_PRODUCT_TASK_REJECTED;break;
+            case vj::engine::cpp::ComponentTaskStore::State::Cancelled:*state=VJ_CPP_PRODUCT_TASK_CANCELLED;break;
+        }
+        set_error(buffer,size,{});return true;
+    }catch(const std::bad_alloc&){set_error(buffer,size,"C++ Task state allocation failed");}
+    catch(const std::exception& exception){set_error(buffer,size,exception.what());}
+    catch(...){set_error(buffer,size,"unexpected C++ Task state access exception");}
+    return false;
+}
+bool vj_cpp_product_result_failed(const VjCppProductResult* result,bool* failed,char* buffer,std::size_t size){
+    if(!result || result->thread!=std::this_thread::get_id() || !result->value || !failed){
+        set_error(buffer,size,"C++ product result failure inspection requires its retained owner thread");return false;
+    }
+    *failed=result->value->failed();set_error(buffer,size,{});return true;
+}
+std::shared_ptr<vj::engine::cpp::NativeResource>
+vj_cpp_product_result_failure_node_value_resource(const VjCppProductResult* result,char* buffer,std::size_t size){
+    if(!result || result->thread!=std::this_thread::get_id() || !result->value || !result->value->failed()){
+        set_error(buffer,size,"C++ product result has no synchronous failure value");return {};
+    }
+    try{
+        std::string error;auto resource=result->value->node_value_resource(error);
+        if(!resource){set_error(buffer,size,error);return {};}
+        set_error(buffer,size,{});return resource;
+    }catch(const std::bad_alloc&){set_error(buffer,size,"C++ product failure Node value allocation failed");}
+    catch(const std::exception& exception){set_error(buffer,size,exception.what());}
+    catch(...){set_error(buffer,size,"unexpected C++ product failure Node value exception");}
+    return {};
+}
+std::shared_ptr<vj::engine::cpp::NativeResource> vj_cpp_product_result_node_value_resource(
+    const VjCppProductResult* result,char* buffer,std::size_t size){
+    if(!result || result->thread!=std::this_thread::get_id() || !result->value){
+        set_error(buffer,size,"C++ Node value result access requires its retained owner thread");return {};
+    }
+    try{
+        std::string error;auto resource=result->value->node_value_resource(error);
+        if(!resource){set_error(buffer,size,error);return {};}
+        set_error(buffer,size,{});return resource;
+    }catch(const std::bad_alloc&){set_error(buffer,size,"C++ Node value result allocation failed");}
+    catch(const std::exception& exception){set_error(buffer,size,exception.what());}
+    catch(...){set_error(buffer,size,"unexpected C++ Node value result exception");}
+    return {};
+}
+bool vj_cpp_product_result_task_rejection(const VjCppProductResult* result,int* kind,
+    char* diagnostic_buffer,std::size_t diagnostic_size,std::size_t* diagnostic_required_size,char* buffer,std::size_t size){
+    if(!result || result->thread!=std::this_thread::get_id() || !result->value || !kind ||
+        !diagnostic_required_size || (!diagnostic_buffer && diagnostic_size)){
+        set_error(buffer,size,"C++ Task rejection access requires its retained owner thread and valid outputs");return false;
+    }
+    try{
+        std::string error;const auto failure=result->value->task_rejection(error);
+        if(!failure){set_error(buffer,size,error);return false;}
+        switch(failure->kind){
+            case vj::engine::cpp::ComponentTaskStore::FailureKind::None:*kind=VJ_CPP_PRODUCT_TASK_FAILURE_NONE;break;
+            case vj::engine::cpp::ComponentTaskStore::FailureKind::Execution:*kind=VJ_CPP_PRODUCT_TASK_FAILURE_EXECUTION;break;
+            case vj::engine::cpp::ComponentTaskStore::FailureKind::OutOfMemory:*kind=VJ_CPP_PRODUCT_TASK_FAILURE_OUT_OF_MEMORY;break;
+        }
+        *diagnostic_required_size=failure->diagnostic.size()+1;
+        if(diagnostic_size<*diagnostic_required_size){
+            set_error(buffer,size,"C++ Task rejection diagnostic buffer is too small");return false;
+        }
+        set_error(diagnostic_buffer,diagnostic_size,failure->diagnostic);
+        set_error(buffer,size,{});return true;
+    }catch(const std::bad_alloc&){set_error(buffer,size,"C++ Task rejection allocation failed");}
+    catch(const std::exception& exception){set_error(buffer,size,exception.what());}
+    catch(...){set_error(buffer,size,"unexpected C++ Task rejection access exception");}
+    return false;
+}
+std::shared_ptr<vj::engine::cpp::NativeResource>
+vj_cpp_product_result_task_rejection_node_value_resource(const VjCppProductResult* result,
+    char* buffer,std::size_t size){
+    if(!result || result->thread!=std::this_thread::get_id() || !result->value){
+        set_error(buffer,size,"C++ Task rejection Node value access requires its retained owner thread");return {};
+    }
+    try{
+        std::string error;auto resource=result->value->task_rejection_node_value_resource(error);
+        if(!resource){set_error(buffer,size,error);return {};}
+        set_error(buffer,size,{});return resource;
+    }catch(const std::bad_alloc&){set_error(buffer,size,"C++ Task rejection Node value allocation failed");}
+    catch(const std::exception& exception){set_error(buffer,size,exception.what());}
+    catch(...){set_error(buffer,size,"unexpected C++ Task rejection Node value access exception");}
+    return {};
+}
+VjCppProductResultOwner vj_cpp_product_result_settled_task_result(const VjCppProductResult* result,char* buffer,std::size_t size){
+    if(!result || result->thread!=std::this_thread::get_id() || !result->value){
+        set_error(buffer,size,"C++ Task result access requires its retained owner thread");return {};
+    }
+    try{
+        std::string error;
+        auto value=result->value->settled_task_result(error);
+        if(!value){set_error(buffer,size,error);return {};}
+        VjCppProductResultOwner owner(new VjCppProductResult);
+        owner->value.emplace(std::move(*value));set_error(buffer,size,{});return owner;
+    }catch(const std::bad_alloc&){set_error(buffer,size,"C++ result allocation failed");}
+    catch(const std::exception& exception){set_error(buffer,size,exception.what());}
+    catch(...){set_error(buffer,size,"unexpected C++ Task result access exception");}
+    return {};
 }
 
 #ifndef VJ_CHECKED_ARTIFACT_RUNNER
@@ -165,6 +723,222 @@ VjCppProductResultOwner vj_cpp_product_session_execute(VjCppProductSession* sess
 }
 VjCppProductResultOwner vj_cpp_product_session_submit(VjCppProductSession* session,unsigned function,char* buffer,std::size_t size){
     return result_operation(session,buffer,size,[&](auto& owner){return owner.drive(function,buffer,size);});
+}
+VjCppProductResultOwner vj_cpp_product_session_submit_values(VjCppProductSession* session,
+    unsigned function,std::span<vj::engine::cpp::ValueConstruction* const> arguments,char* buffer,std::size_t size){
+    return result_operation(session,buffer,size,[&](auto& owner){return owner.submit_values(function,arguments,buffer,size);});
+}
+int vj_cpp_product_session_function_is_async(VjCppProductSession* session,unsigned function,char* buffer,std::size_t size){
+    if(!session){set_error(buffer,size,"C++ session owner is null");return -1;}
+    try{return session->function_is_async(function,buffer,size);}
+    catch(const std::bad_alloc&){set_error(buffer,size,"C++ session allocation failed");}
+    catch(const std::exception& exception){set_error(buffer,size,exception.what());}
+    catch(...){set_error(buffer,size,"unexpected C++ function inspection exception");}
+    return -1;
+}
+bool vj_cpp_product_session_prepare_embedded(VjCppProductSession* session,char* buffer,std::size_t size) try {
+    if(!session){set_error(buffer,size,"C++ session owner is null");return false;}
+    return session->prepare_embedded(buffer,size);
+}catch(const std::bad_alloc&){set_error(buffer,size,"C++ session allocation failed");return false;}
+catch(const std::exception& exception){set_error(buffer,size,exception.what());return false;}
+catch(...){set_error(buffer,size,"unexpected C++ embedded preparation exception");return false;}
+bool vj_cpp_product_session_prepare_embedded_http(VjCppProductSession* session,
+    const VjCppProductResult* handler,char* buffer,std::size_t size) try {
+    if(!session){set_error(buffer,size,"C++ session owner is null");return false;}
+    return session->prepare_embedded_http(handler,buffer,size);
+}catch(const std::bad_alloc&){set_error(buffer,size,"C++ session allocation failed");return false;}
+catch(const std::exception& exception){set_error(buffer,size,exception.what());return false;}
+catch(...){set_error(buffer,size,"unexpected C++ embedded HTTP preparation exception");return false;}
+std::optional<std::uint64_t> vj_cpp_product_session_admit_external_live_request(
+    VjCppProductSession* session,vj::engine::cpp::HttpRequestValueInput input,
+    std::shared_ptr<vj::engine::cpp::HttpTransportRequestBodyStream> body_stream,
+    std::shared_ptr<vj::engine::cpp::ComponentHttpLiveResponseExchange> response,
+    char* buffer,std::size_t size) try {
+    if(!session){set_error(buffer,size,"C++ session owner is null");return {};}
+    return session->admit_external_live_request(std::move(input),std::move(body_stream),
+        std::move(response),buffer,size);
+}catch(const std::bad_alloc&){set_error(buffer,size,"C++ session allocation failed");return {};}
+catch(const std::exception& exception){set_error(buffer,size,exception.what());return {};}
+catch(...){set_error(buffer,size,"unexpected C++ live request admission exception");return {};}
+VjCppProductResultOwner vj_cpp_product_session_begin_async_values(VjCppProductSession* session,
+    unsigned function,std::span<vj::engine::cpp::ValueConstruction* const> arguments,char* buffer,std::size_t size){
+    return result_operation(session,buffer,size,[&](auto& owner){return owner.begin_async_values(function,arguments,buffer,size);});
+}
+int vj_cpp_product_session_pump_async(VjCppProductSession* session,std::uint64_t quantum,char* buffer,std::size_t size) try {
+    if(!session){set_error(buffer,size,"C++ session owner is null");return -1;}
+    return session->pump_async(quantum,buffer,size);
+}catch(const std::bad_alloc&){set_error(buffer,size,"C++ session allocation failed");return -1;}
+catch(const std::exception& exception){set_error(buffer,size,exception.what());return -1;}
+catch(...){set_error(buffer,size,"unexpected C++ async pump exception");return -1;}
+int vj_cpp_product_session_pump_async_with_external_effect(VjCppProductSession* session,
+    std::uint64_t quantum,VjCppProductExternalEffectHandler handler,void* context,
+    char* buffer,std::size_t size) try {
+    if(!session || !handler){set_error(buffer,size,"external effect pump requires a live session and handler");return -1;}
+    return session->pump_async(quantum,handler,context,buffer,size);
+}catch(const std::bad_alloc&){set_error(buffer,size,"C++ external effect pump allocation failed");return -1;}
+catch(const std::exception& exception){set_error(buffer,size,exception.what());return -1;}
+catch(...){set_error(buffer,size,"unexpected C++ external effect pump exception");return -1;}
+bool vj_cpp_product_session_external_effect_info(const VjCppProductSession* session,
+    std::uint64_t ticket,VjCppProductExternalEffectInfo* info,char* buffer,std::size_t size){
+    if(!session){set_error(buffer,size,"C++ session owner is null");return false;}
+    try{return session->external_effect_info(ticket,info,buffer,size);}
+    catch(const std::exception& exception){set_error(buffer,size,exception.what());}
+    catch(...){set_error(buffer,size,"unexpected C++ external effect info exception");}
+    return false;
+}
+const VjCppProductArgument* vj_cpp_product_session_external_effect_argument(
+    const VjCppProductSession* session,std::uint64_t ticket,std::uint32_t index,
+    char* buffer,std::size_t size){
+    if(!session){set_error(buffer,size,"C++ session owner is null");return nullptr;}
+    try{return session->external_effect_argument(ticket,index,buffer,size);}
+    catch(const std::exception& exception){set_error(buffer,size,exception.what());}
+    catch(...){set_error(buffer,size,"unexpected C++ external effect argument exception");}
+    return nullptr;
+}
+bool vj_cpp_product_session_resume_external_effect(VjCppProductSession* session,
+    std::uint64_t ticket,vj::engine::cpp::ValueConstruction* result,char* buffer,std::size_t size){
+    if(!session){set_error(buffer,size,"C++ session owner is null");return false;}
+    try{return session->resume_external_effect(ticket,result,buffer,size);}
+    catch(const std::bad_alloc&){set_error(buffer,size,"C++ external effect completion allocation failed");}
+    catch(const std::exception& exception){set_error(buffer,size,exception.what());}
+    catch(...){set_error(buffer,size,"unexpected C++ external effect completion exception");}
+    return false;
+}
+bool vj_cpp_product_session_resume_external_effect_string(VjCppProductSession* session,
+    std::uint64_t ticket, const char* value, std::size_t value_size, char* buffer, std::size_t size) try {
+    if (!session || (!value && value_size)) { set_error(buffer, size, "String external effect completion requires a session and value"); return false; }
+    return session->resume_external_effect_string(ticket, std::string_view(value ? value : "", value_size), buffer, size);
+}catch(const std::bad_alloc&){set_error(buffer,size,"C++ String external effect allocation failed");return false;}
+catch(const std::exception& exception){set_error(buffer,size,exception.what());return false;}
+catch(...){set_error(buffer,size,"unexpected C++ String external effect exception");return false;}
+bool vj_cpp_product_session_reject_external_effect_node_value(VjCppProductSession* session,
+    std::uint64_t ticket,vj::engine::cpp::ValueConstruction* value,char* buffer,std::size_t size){
+    if(!session){set_error(buffer,size,"C++ session owner is null");return false;}
+    try{return session->reject_external_effect_node_value(ticket,value,buffer,size);}
+    catch(const std::bad_alloc&){set_error(buffer,size,"C++ external effect rejection allocation failed");}
+    catch(const std::exception& exception){set_error(buffer,size,exception.what());}
+    catch(...){set_error(buffer,size,"unexpected C++ external effect rejection exception");}
+    return false;
+}
+VjCppProductArgumentOwner vj_cpp_product_argument_create(VjCppProductSession* session,unsigned type,
+    std::span<const std::uint64_t> words,char* buffer,std::size_t size) try {
+    if(!session){set_error(buffer,size,"C++ session owner is null");return {};}
+    return session->argument(type,words,buffer,size);
+}catch(const std::exception& exception){set_error(buffer,size,exception.what());return {};}
+catch(...){set_error(buffer,size,"unexpected C++ argument operation exception");return {};}
+VjCppProductArgumentOwner vj_cpp_product_result_argument_create(VjCppProductSession* session,
+    const VjCppProductResult* source,char* buffer,std::size_t size) try {
+    if(!session){set_error(buffer,size,"C++ session owner is null");return {};}
+    return session->result_argument(source,buffer,size);
+}catch(const std::bad_alloc&){set_error(buffer,size,"C++ product result argument allocation failed");return {};}
+catch(const std::exception& exception){set_error(buffer,size,exception.what());return {};}
+catch(...){set_error(buffer,size,"unexpected C++ product result argument exception");return {};}
+VjCppProductArgumentOwner vj_cpp_product_node_value_argument_create(VjCppProductSession* session,
+    std::shared_ptr<vj::engine::cpp::NativeResource> resource,char* buffer,std::size_t size) try {
+    if(!session){set_error(buffer,size,"C++ session owner is null");return {};}
+    return session->node_value_argument(std::move(resource),buffer,size);
+}catch(const std::bad_alloc&){set_error(buffer,size,"C++ Node value argument allocation failed");return {};}
+catch(const std::exception& exception){set_error(buffer,size,exception.what());return {};}
+catch(...){set_error(buffer,size,"unexpected C++ Node value argument exception");return {};}
+std::shared_ptr<vj::engine::cpp::NativeResource> vj_cpp_product_argument_node_value_resource(
+    const VjCppProductArgument* argument,char* buffer,std::size_t size) try {
+    if(!argument || argument->thread!=std::this_thread::get_id() || !argument->runtime || !argument->value){
+        set_error(buffer,size,"Node value extraction requires its live argument owner thread");return {};
+    }
+    const auto& layouts=argument->runtime->heap()->shapes()->layouts();
+    if(!argument->type_word || argument->type_word>layouts.size() ||
+        layouts[argument->type_word-1].resource_kind!=static_cast<std::uint32_t>(VJCompilerHostType::NodeValue)){
+        set_error(buffer,size,"product argument is not a std.nodeTypes.Value");return {};
+    }
+    std::shared_ptr<vj::engine::cpp::NativeResource> resource;
+    std::string error;
+    if(!argument->value->borrow([&](auto words,std::string& detail){
+        if(words.size()!=1){detail="std.nodeTypes.Value must contain one resource handle";return false;}
+        resource=argument->runtime->heap()->resource(
+            {VJ_VALUE_HEAP_HANDLE,argument->runtime->heap()->arena_id(),words[0]},argument->type_word,detail);
+        return static_cast<bool>(resource);
+    },error)){
+        set_error(buffer,size,error);return {};
+    }
+    set_error(buffer,size,{});return resource;
+}catch(const std::bad_alloc&){set_error(buffer,size,"Node value extraction allocation failed");return {};}
+catch(const std::exception& exception){set_error(buffer,size,exception.what());return {};}
+catch(...){set_error(buffer,size,"unexpected Node value extraction exception");return {};}
+VjCppProductExternalTaskOwner vj_cpp_product_session_create_external_task(
+    VjCppProductSession* session,std::uint32_t task_type_word,char* buffer,std::size_t size){
+    if(!session){set_error(buffer,size,"C++ session owner is null");return {};}
+    try{return session->create_external_task(task_type_word,buffer,size);}
+    catch(const std::bad_alloc&){set_error(buffer,size,"C++ external Task allocation failed");}
+    catch(const std::exception& exception){set_error(buffer,size,exception.what());}
+    catch(...){set_error(buffer,size,"unexpected C++ external Task creation exception");}
+    return {};
+}
+vj::engine::cpp::ValueConstruction* vj_cpp_product_external_task_value(
+    VjCppProductExternalTask* task) noexcept {
+    return task && task->thread==std::this_thread::get_id() && task->session_lifecycle &&
+        !task->session_lifecycle->closed ? task->task_value.get() : nullptr;
+}
+bool vj_cpp_product_external_task_fulfill(VjCppProductExternalTask* task,
+    vj::engine::cpp::ValueConstruction* value,char* buffer,std::size_t size){
+    if(!task || task->thread!=std::this_thread::get_id()){
+        set_error(buffer,size,"external Task fulfillment requires its live unsettled owner and value");return false;
+    }
+    if(!task->session_lifecycle){
+        set_error(buffer,size,"external Task fulfillment requires its live unsettled owner and value");return false;
+    }
+    if(task->session_lifecycle->closed){
+        set_error(buffer,size,"external Task owner session is closed");return false;
+    }
+    if(!task->runtime || !task->resolver || task->settled || !value){
+        set_error(buffer,size,"external Task fulfillment requires its live unsettled owner and value");return false;
+    }
+    try{
+        auto runtime=task->runtime;
+        if(!value->belongs_to(*runtime->heap()->shapes(),*runtime->references(),
+            task->completion_type_word,*runtime->roots())){
+            set_error(buffer,size,"external Task fulfillment value has a foreign owner or completion shape");return false;
+        }
+        std::string error;
+        if(!task->resolver->fulfill(*value,error)){set_error(buffer,size,error);return false;}
+        task->settled=true;set_error(buffer,size,{});return true;
+    }catch(const std::bad_alloc&){set_error(buffer,size,"external Task fulfillment allocation failed");}
+    catch(const std::exception& exception){set_error(buffer,size,exception.what());}
+    catch(...){set_error(buffer,size,"unexpected external Task fulfillment exception");}
+    return false;
+}
+bool vj_cpp_product_external_task_reject_value(VjCppProductExternalTask* task,
+    vj::engine::cpp::ValueConstruction* value,char* buffer,std::size_t size){
+    if(!task || task->thread!=std::this_thread::get_id()){
+        set_error(buffer,size,"external Task rejection requires its live unsettled owner and value");return false;
+    }
+    if(!task->session_lifecycle){
+        set_error(buffer,size,"external Task rejection requires its live unsettled owner and value");return false;
+    }
+    if(task->session_lifecycle->closed){
+        set_error(buffer,size,"external Task owner session is closed");return false;
+    }
+    if(!task->runtime || !task->resolver || task->settled || !value){
+        set_error(buffer,size,"external Task rejection requires its live unsettled owner and value");return false;
+    }
+    try{
+        auto runtime=task->runtime;
+        const auto& layouts=runtime->heap()->shapes()->layouts();
+        std::uint32_t node_value_type=0;
+        for(std::size_t index=0;index<layouts.size();++index)
+            if(layouts[index].resource_kind==static_cast<std::uint32_t>(VJCompilerHostType::NodeValue)){
+                node_value_type=static_cast<std::uint32_t>(index+1);break;
+            }
+        if(!node_value_type || !value->belongs_to(*runtime->heap()->shapes(),
+            *runtime->references(),node_value_type,*runtime->roots())){
+            set_error(buffer,size,"external Task rejection requires a session-owned NodeValue");return false;
+        }
+        std::string error;
+        if(!task->resolver->reject_value(*value,error)){set_error(buffer,size,error);return false;}
+        task->settled=true;set_error(buffer,size,{});return true;
+    }catch(const std::bad_alloc&){set_error(buffer,size,"external Task rejection allocation failed");}
+    catch(const std::exception& exception){set_error(buffer,size,exception.what());}
+    catch(...){set_error(buffer,size,"unexpected external Task rejection exception");}
+    return false;
 }
 int vj_cpp_product_session_close(VjCppProductSession* session,char* buffer,std::size_t size) try {
     if(!session){set_error(buffer,size,"C++ session owner is null");return 1;}

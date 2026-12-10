@@ -34,6 +34,7 @@ struct alignas(16) HttpContextData {
     template <bool, typename> friend struct TemplatedApp;
 private:
     std::vector<MoveOnlyFunction<void(HttpResponse<SSL> *, int)>> filterHandlers;
+    std::vector<MoveOnlyFunction<void(HttpResponse<SSL> *)>> dataActivityHandlers;
 
     MoveOnlyFunction<void(const char *hostname)> missingServerNameHandler;
 

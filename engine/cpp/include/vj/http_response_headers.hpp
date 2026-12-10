@@ -67,8 +67,9 @@ inline bool valid_http_response_information_header(std::string_view name,
 }
 
 inline bool valid_http_response_header(std::string_view name, std::string_view value,
-                                       bool live = false) noexcept {
-    if (http_response_header_name_is(name, "content-length") ||
+                                       bool live = false,
+                                       bool allow_content_length = false) noexcept {
+    if ((!allow_content_length && http_response_header_name_is(name, "content-length")) ||
         (!live && (http_response_header_name_is(name, "transfer-encoding") ||
                    http_response_header_name_is(name, "date"))) ||
         !valid_http_response_header_name(name)) {
@@ -84,13 +85,14 @@ struct HttpResponseHeaderValidation {
 
 template <class Headers>
 HttpResponseHeaderValidation validate_http_response_headers(const Headers& headers,
-                                                            bool live = false) {
+                                                            bool live = false,
+                                                            bool allow_content_length = false) {
     HttpResponseHeaderValidation result;
     result.invalid_header_index = headers.size();
     bool content_type_seen = false;
     for (std::size_t index = 0; index < headers.size(); ++index) {
         const auto& [name, value] = headers[index];
-        if (!valid_http_response_header(name, value, live) ||
+        if (!valid_http_response_header(name, value, live, allow_content_length) ||
             (http_response_header_name_is(name, "content-type") && content_type_seen)) {
             result.invalid_header_index = index;
             return result;

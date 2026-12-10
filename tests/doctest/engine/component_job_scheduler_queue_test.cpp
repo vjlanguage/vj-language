@@ -5,6 +5,7 @@
 #include "doctest/doctest.h"
 #include <cstdlib>
 #include <new>
+#include <stdexcept>
 using namespace vj::engine::cpp;
 static bool allocation_disabled=false;
 void* operator new(std::size_t n){if(allocation_disabled)throw std::bad_alloc{};if(auto* p=std::malloc(n?n:1))return p;throw std::bad_alloc{};}
@@ -16,13 +17,13 @@ void operator delete[](void* p,std::size_t)noexcept{std::free(p);}
 static CheckedTypeNode node(IRTypeKind kind,std::vector<unsigned> children={}){CheckedTypeNode n;n.kind=kind;n.children.assign(children.begin(), children.end());return n;}
 static std::shared_ptr<const CheckedComponentProgram> program(){
     std::string error;
-    auto graph=CheckedTypeGraph::admit_owned({node(IR_TYPE_I64),node(IR_TYPE_TASK,{0}),node(IR_TYPE_FUNCTION,{1,0}),node(IR_TYPE_FUNCTION,{0})},{2,3},error);REQUIRE_UNARY(graph);
-    CheckedProgramTables t;t.function_signatures_={*graph->identity(3),*graph->identity(2),*graph->identity(2)};
-    t.function_results_={*graph->identity(0),*graph->identity(1),*graph->identity(0)};t.checked_types_=std::move(*graph);
+    auto graph=CheckedTypeGraph::admit_owned({node(IR_TYPE_I64),node(IR_TYPE_TASK,{0}),node(IR_TYPE_FUNCTION,{1,0}),node(IR_TYPE_FUNCTION,{0}),node(IR_TYPE_FUNCTION,{1})},{2,3,4},error);REQUIRE_UNARY(graph);
+    CheckedProgramTables t;t.function_signatures_={*graph->identity(3),*graph->identity(2),*graph->identity(2),*graph->identity(4)};
+    t.function_results_={*graph->identity(0),*graph->identity(1),*graph->identity(0),*graph->identity(0)};t.checked_types_=std::move(*graph);
     const auto identity=VJCompilerHostIdentity::ClockUnixSeconds;
     const auto* contract=vj_compiler_host_contract(identity);REQUIRE_UNARY(contract);
     t.host_signatures_={{static_cast<unsigned>(identity),3}};
-    t.function_names_={"entry","spawn","incrementTask"};t.functions_.resize(3);
+    t.function_names_={"entry","spawn","incrementTask","threeEffects"};t.functions_.resize(4);
     auto& entry=t.functions_[0];entry.descriptor.value_count=1;entry.descriptor.result_type=VJ_CPP_SCALAR_INT;
     entry.instructions={{.opcode=VJ_CPP_OPCODE_CALL_HOST,.result=0,.result_type=VJ_CPP_SCALAR_INT,
         .host_module_index=contract->module,.host_function_ordinal=static_cast<unsigned>(identity),
@@ -40,6 +41,18 @@ static std::shared_ptr<const CheckedComponentProgram> program(){
         {.opcode=VJ_CPP_OPCODE_ADD_INT,.result=3,.result_type=VJ_CPP_SCALAR_INT,.left=2,.right=1},
         {.opcode=VJ_CPP_OPCODE_ADD_INT,.result=4,.result_type=VJ_CPP_SCALAR_INT,.left=3,.right=1}};
     child.blocks={{.instruction_count=4,.terminator={.kind=VJ_CPP_TERMINATOR_RETURN,.value=4,.result_type=VJ_CPP_SCALAR_INT}}};
+    auto& two_effects=t.functions_[3];two_effects.descriptor.value_count=3;two_effects.descriptor.result_type=VJ_CPP_SCALAR_INT;
+    two_effects.descriptor.asynchronous=1;
+    two_effects.instructions={{.opcode=VJ_CPP_OPCODE_CALL_HOST,.result=0,.result_type=VJ_CPP_SCALAR_INT,
+        .host_module_index=contract->module,.host_function_ordinal=static_cast<unsigned>(identity),
+        .host_result_type_index=static_cast<unsigned>(contract->result)},
+        {.opcode=VJ_CPP_OPCODE_CALL_HOST,.result=1,.result_type=VJ_CPP_SCALAR_INT,
+        .host_module_index=contract->module,.host_function_ordinal=static_cast<unsigned>(identity),
+        .host_result_type_index=static_cast<unsigned>(contract->result)},
+        {.opcode=VJ_CPP_OPCODE_CALL_HOST,.result=2,.result_type=VJ_CPP_SCALAR_INT,
+        .host_module_index=contract->module,.host_function_ordinal=static_cast<unsigned>(identity),
+        .host_result_type_index=static_cast<unsigned>(contract->result)}};
+    two_effects.blocks={{.instruction_count=3,.terminator={.kind=VJ_CPP_TERMINATOR_RETURN,.value=2,.result_type=VJ_CPP_SCALAR_INT}}};
     auto source=CheckedSourceProgram::publish_tables(std::move(t),error);if(!source){std::fprintf(stderr,"queue fixture program admission failed: %s\n",error.c_str());std::abort();}
     auto p=CheckedComponentProgram::freeze(source,4096,error);REQUIRE_UNARY(p);;
     return p;
@@ -110,10 +123,11 @@ static std::uint64_t profile_clock(){return 1;}
 static void rotation(){
     Fixture f(3);const std::array jobs{f.admit(10),f.admit(20),f.admit(30)};
     REQUIRE_UNARY(!f.scheduler->reserve(f.error));
-    for(unsigned round=0;round<5;++round){
-        f.collect();
-        for(const auto& job:jobs){
-            allocation_disabled=true;auto selected=f.scheduler->pop(f.error);REQUIRE_UNARY(selected);
+    for(const auto& job:jobs){
+        for(unsigned round=0;round<5;++round){
+            f.collect();
+            allocation_disabled=true;auto selected=f.scheduler->pop(f.error);
+            REQUIRE_UNARY(selected && *selected==job.id);
             auto step=f.scheduler->advance(job.id,1,f.error);allocation_disabled=false;
             REQUIRE_UNARY(step && step->boundary && step->boundary->steps==1);
             if(round<4){REQUIRE_UNARY(step->boundary->action==ComponentJobFrames::Action::Yield);
@@ -213,6 +227,130 @@ static void yield_to_host_rotates_running_job_without_losing_it(){
     REQUIRE_UNARY(f.tasks->borrow_result(first.task,[&](auto words,std::string&){return words.size()==1 && words[0]==first.input+3;},f.error));
     REQUIRE_UNARY(!f.scheduler->pop(f.error));
 }
+static void external_effect_ticket_parks_and_resumes_exact_continuation(){
+    Fixture f(3);
+    REQUIRE_UNARY(!f.scheduler->has_parked_effects());
+    const std::span<const std::span<const std::uint64_t>> no_arguments{};
+    const auto original=f.scheduler->submit_root(3,no_arguments,f.error);
+    if(!original)std::fprintf(stderr,"external effect root submission failed: %s\n",f.error.c_str());
+    REQUIRE_UNARY(original);
+    auto selected=f.scheduler->pop(f.error);REQUIRE_UNARY(selected && *selected==original->id);
+    constexpr std::uint64_t ticket=0xabc;
+    ComponentJobScheduler::EffectHandler effects=[&](ComponentJobScheduler::Id id,
+        const ComponentJobFrames::Boundary& boundary,std::string& detail,bool&,bool&){
+        return f.scheduler->park_effect_in_turn(id,boundary,ticket,detail);
+    };
+    auto parked=f.scheduler->advance_with_effect(original->id,32,effects,f.error);
+    REQUIRE_UNARY(parked && parked->external_effect_parked && parked->external_effect_ticket==ticket);
+    REQUIRE_UNARY(parked->boundary && parked->boundary->action==ComponentJobFrames::Action::Effect);
+    REQUIRE_UNARY(f.scheduler->has_parked_effects());
+    REQUIRE_UNARY(f.scheduler->parked_effect_matches(original->id,ticket));
+    REQUIRE_UNARY(!f.scheduler->parked_effect_matches(original->id,ticket+1));
+    REQUIRE_UNARY(!f.scheduler->parked_effect_matches(ComponentJobScheduler::Id{},ticket));
+
+    // A nested VJ root can run while the exact outer effect remains parked.
+    const auto nested=f.scheduler->submit_synchronous_root(0,no_arguments,f.error);REQUIRE_UNARY(nested);
+    selected=f.scheduler->pop(f.error);REQUIRE_UNARY(selected && *selected==nested->id);
+    auto nested_step=f.scheduler->advance(nested->id,32,f.error);
+    REQUIRE_UNARY(nested_step && nested_step->boundary && nested_step->boundary->action==ComponentJobFrames::Action::Effect);
+    constexpr std::uint64_t nested_ticket=0xdef;
+    REQUIRE_UNARY(f.scheduler->park_effect_in_turn(nested->id,*nested_step->boundary,nested_ticket,f.error));
+    REQUIRE_UNARY(f.scheduler->parked_effect_matches(original->id,ticket));
+    REQUIRE_UNARY(f.scheduler->parked_effect_matches(nested->id,nested_ticket));
+    REQUIRE_UNARY(!f.scheduler->parked_effect_matches(original->id,nested_ticket));
+    REQUIRE_UNARY(!f.scheduler->parked_effect_matches(nested->id,ticket));
+    REQUIRE_UNARY(f.scheduler->resume_parked_effect(nested->id,nested_ticket,
+        [&](const auto& instruction,const auto&,auto& access,std::string& detail){
+            const std::array<std::uint64_t,1> words{7};
+            return access.publish(instruction.result,words,detail);
+        },f.error));
+    selected=f.scheduler->pop(f.error);REQUIRE_UNARY(selected && *selected==nested->id);
+    nested_step=f.scheduler->advance(nested->id,32,f.error);
+    REQUIRE_UNARY(nested_step && nested_step->boundary && nested_step->boundary->action==ComponentJobFrames::Action::Return);
+    REQUIRE_UNARY(f.scheduler->finish(nested->id,f.error)==ComponentTaskStore::FailureKind::None);
+    REQUIRE_UNARY(nested->synchronous_result && nested->synchronous_result->size()==1 && (*nested->synchronous_result)[0]==7);
+
+    REQUIRE_UNARY(!f.scheduler->resume_parked_effect(original->id,ticket+1,
+        [&](const auto&,const auto&,auto&,std::string&){return true;},f.error));
+    const std::array<std::uint64_t,1> result{42};
+    REQUIRE_UNARY(f.scheduler->resume_parked_effect(original->id,ticket,
+        [&](const auto& instruction,const auto&,auto& access,std::string& detail){
+            return access.publish(instruction.result,result,detail);
+        },f.error));
+    REQUIRE_UNARY(!f.scheduler->has_parked_effects());
+    REQUIRE_UNARY(!f.scheduler->resume_parked_effect(original->id,ticket,
+        [&](const auto&,const auto&,auto&,std::string&){return true;},f.error));
+    selected=f.scheduler->pop(f.error);REQUIRE_UNARY(selected && *selected==original->id);
+    auto resumed=f.scheduler->advance(original->id,32,f.error);
+    REQUIRE_UNARY(resumed && resumed->boundary && resumed->boundary->action==ComponentJobFrames::Action::Effect);
+    REQUIRE_UNARY(!f.scheduler->park_effect_in_turn(original->id,*resumed->boundary,ticket,f.error));
+    REQUIRE_UNARY(f.scheduler->park_effect_in_turn(original->id,*resumed->boundary,ticket+1,f.error));
+    REQUIRE_UNARY(f.scheduler->has_parked_effects());
+    REQUIRE_UNARY(f.scheduler->resume_parked_effect(original->id,ticket+1,
+        [&](const auto& instruction,const auto&,auto& access,std::string& detail){
+            return access.publish(instruction.result,result,detail);
+        },f.error));
+    REQUIRE_UNARY(!f.scheduler->has_parked_effects());
+    selected=f.scheduler->pop(f.error);REQUIRE_UNARY(selected && *selected==original->id);
+    resumed=f.scheduler->advance(original->id,32,f.error);
+    REQUIRE_UNARY(resumed && resumed->boundary && resumed->boundary->action==ComponentJobFrames::Action::Effect);
+    REQUIRE_UNARY(!f.scheduler->park_effect_in_turn(original->id,*resumed->boundary,ticket,f.error));
+    REQUIRE_UNARY(f.scheduler->park_effect_in_turn(original->id,*resumed->boundary,ticket+2,f.error));
+    REQUIRE_UNARY(f.scheduler->has_parked_effects());
+    const std::array<std::uint64_t,1> final_result{99};
+    REQUIRE_UNARY(f.scheduler->resume_parked_effect(original->id,ticket+2,
+        [&](const auto& instruction,const auto&,auto& access,std::string& detail){
+            return access.publish(instruction.result,final_result,detail);
+        },f.error));
+    REQUIRE_UNARY(!f.scheduler->has_parked_effects());
+    selected=f.scheduler->pop(f.error);REQUIRE_UNARY(selected && *selected==original->id);
+    resumed=f.scheduler->advance(original->id,32,f.error);
+    REQUIRE_UNARY(resumed && resumed->boundary && resumed->boundary->action==ComponentJobFrames::Action::Return);
+    REQUIRE_UNARY(f.scheduler->finish(original->id,f.error)==ComponentTaskStore::FailureKind::None);
+    REQUIRE_UNARY(f.tasks->borrow_result(original->task,[&](auto words,std::string&){return words.size()==1 && words[0]==99;},f.error));
+    REQUIRE_UNARY(!f.scheduler->pop(f.error));
+}
+static void throwing_external_effect_completion_rejects_task_and_retires_slot(){
+    Fixture f(1);
+    const std::span<const std::span<const std::uint64_t>> no_arguments{};
+    const auto submission=f.scheduler->submit_root(3,no_arguments,f.error);REQUIRE_UNARY(submission);
+    auto selected=f.scheduler->pop(f.error);REQUIRE_UNARY(selected && *selected==submission->id);
+    constexpr std::uint64_t ticket=0xdef;
+    ComponentJobScheduler::EffectHandler effects=[&](ComponentJobScheduler::Id id,
+        const ComponentJobFrames::Boundary& boundary,std::string& detail,bool&,bool&){
+        return f.scheduler->park_effect_in_turn(id,boundary,ticket,detail);
+    };
+    auto parked=f.scheduler->advance_with_effect(submission->id,32,effects,f.error);
+    REQUIRE_UNARY(parked && parked->external_effect_parked && parked->external_effect_ticket==ticket);
+    REQUIRE_UNARY(!f.scheduler->resume_parked_effect(submission->id,ticket,
+        [&](const auto&,const auto&,auto&,std::string&)->bool{throw std::runtime_error("host effect callback failed");},f.error));
+    REQUIRE_UNARY(f.tasks->state(submission->task,f.error)==ComponentTaskStore::State::Rejected);
+    REQUIRE_UNARY(!f.scheduler->resume_parked_effect(submission->id,ticket,
+        [&](const auto&,const auto&,auto&,std::string&){return true;},f.error));
+    REQUIRE_UNARY(!f.scheduler->pop(f.error));
+    const auto replacement=f.scheduler->submit_root(3,no_arguments,f.error);REQUIRE_UNARY(replacement);
+    REQUIRE_UNARY(f.scheduler->cancel(replacement->id,f.error));
+}
+static void parked_external_effect_can_be_cancelled_and_released(){
+    Fixture f(1);
+    const std::span<const std::span<const std::uint64_t>> no_arguments{};
+    const auto submission=f.scheduler->submit_root(3,no_arguments,f.error);REQUIRE_UNARY(submission);
+    auto selected=f.scheduler->pop(f.error);REQUIRE_UNARY(selected && *selected==submission->id);
+    constexpr std::uint64_t ticket=0xfed;
+    ComponentJobScheduler::EffectHandler effects=[&](ComponentJobScheduler::Id id,
+        const ComponentJobFrames::Boundary& boundary,std::string& detail,bool&,bool&){
+        return f.scheduler->park_effect_in_turn(id,boundary,ticket,detail);
+    };
+    auto parked=f.scheduler->advance_with_effect(submission->id,32,effects,f.error);
+    REQUIRE_UNARY(parked && parked->external_effect_parked && parked->external_effect_ticket==ticket);
+    REQUIRE_UNARY(f.scheduler->cancel(submission->id,f.error));
+    REQUIRE_UNARY(f.tasks->state(submission->task,f.error)==ComponentTaskStore::State::Cancelled);
+    REQUIRE_UNARY(!f.scheduler->resume_parked_effect(submission->id,ticket,
+        [&](const auto&,const auto&,auto&,std::string&){return true;},f.error));
+    REQUIRE_UNARY(!f.scheduler->pop(f.error));
+    const auto replacement=f.scheduler->submit_root(3,no_arguments,f.error);REQUIRE_UNARY(replacement);
+    REQUIRE_UNARY(f.scheduler->cancel(replacement->id,f.error));
+}
 static void request_slot_ready_queue_intervals(){
     using Profile=ComponentCostProfile;
     auto* file=std::tmpfile();REQUIRE_UNARY(file!=nullptr);
@@ -232,14 +370,14 @@ static void request_slot_ready_queue_intervals(){
             auto selected=f.scheduler->pop(f.error);REQUIRE_UNARY(selected && *selected==first.id);
             auto step=f.scheduler->advance(first.id,1,f.error);
             REQUIRE_UNARY(step && step->boundary && step->boundary->action==ComponentJobFrames::Action::Yield);
-            selected=f.scheduler->pop(f.error);REQUIRE_UNARY(selected && *selected==second.id);
-            step=f.scheduler->advance(second.id,32,f.error);
-            REQUIRE_UNARY(step && step->boundary && step->boundary->action==ComponentJobFrames::Action::Return);
-            REQUIRE_UNARY(f.scheduler->finish(second.id,f.error)==ComponentTaskStore::FailureKind::None);
             selected=f.scheduler->pop(f.error);REQUIRE_UNARY(selected && *selected==first.id);
             step=f.scheduler->advance(first.id,32,f.error);
             REQUIRE_UNARY(step && step->boundary && step->boundary->action==ComponentJobFrames::Action::Return);
             REQUIRE_UNARY(f.scheduler->finish(first.id,f.error)==ComponentTaskStore::FailureKind::None);
+            selected=f.scheduler->pop(f.error);REQUIRE_UNARY(selected && *selected==second.id);
+            step=f.scheduler->advance(second.id,32,f.error);
+            REQUIRE_UNARY(step && step->boundary && step->boundary->action==ComponentJobFrames::Action::Return);
+            REQUIRE_UNARY(f.scheduler->finish(second.id,f.error)==ComponentTaskStore::FailureKind::None);
 
             REQUIRE_UNARY(!ledger.scheduler_ready_queue_incomplete());
             REQUIRE_UNARY(ledger.scheduler_ready_queue_size()==4);
@@ -311,6 +449,15 @@ TEST_CASE("synchronous_root_oom_releases_unwindable_slot") {
 
 TEST_CASE("yield_to_host_rotates_running_job_without_losing_it") {
     yield_to_host_rotates_running_job_without_losing_it();
+}
+TEST_CASE("external_effect_ticket_parks_and_resumes_exact_continuation") {
+    external_effect_ticket_parks_and_resumes_exact_continuation();
+}
+TEST_CASE("throwing_external_effect_completion_rejects_task_and_retires_slot") {
+    throwing_external_effect_completion_rejects_task_and_retires_slot();
+}
+TEST_CASE("parked_external_effect_can_be_cancelled_and_released") {
+    parked_external_effect_can_be_cancelled_and_released();
 }
 
 TEST_CASE("request_slot_ready_queue_intervals") {

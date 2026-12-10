@@ -67,6 +67,7 @@ public:
             references_.lock().get() == &references &&
             layouts_->graph().identity(shape_) == std::optional<std::uint32_t>(type_word);
     }
+    [[nodiscard]] std::uint32_t type_word() const noexcept { return shape_ + 1; }
     // Callback must not collect, reenter, or retain the borrowed word span.
     template<class Reader>
     bool borrow(Reader&& reader, std::string& error) {

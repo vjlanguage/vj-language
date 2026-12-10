@@ -1,0 +1,10 @@
+import io from "std.io"
+import jsonRuntime from "intrinsic.json"
+import { JsonValue } from "std.jsonValue"
+
+func main() -> int {
+    if jsonRuntime.valueType("plain") != "string" { return 1; }
+    if jsonRuntime.valueType(JsonValue::String("wrapped")) != "json" { return 2; }
+    io.print("json-value-type-pass")
+    return 0
+}

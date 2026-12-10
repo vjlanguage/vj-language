@@ -143,9 +143,14 @@ namespace vj::engine::cpp {
                 case Opcode::DivideFloat: case Opcode::LessThanFloat: case Opcode::EqualFloat:
                     if (!use(op.left) || !use(op.right)) return reject();
                     break;
-                case Opcode::NegateInt: case Opcode::NotBool: case Opcode::TaskClose:
+                case Opcode::NegateInt: case Opcode::NotBool: case Opcode::TaskClose: case Opcode::TaskIsReady:
                 case Opcode::NegateFloat: case Opcode::IntToFloat:
                 case Opcode::StoreLocal: case Opcode::StoreGlobal:
+                    if (!use(op.left)) return reject();
+                    break;
+                case Opcode::EventLoopNextTick:
+                case Opcode::EventLoopNextTickAwait:
+                case Opcode::EventLoopExternalCallback:
                     if (!use(op.left)) return reject();
                     break;
                 case Opcode::CallDirect: case Opcode::CallIndirect:

@@ -3675,18 +3675,20 @@ static void test_direct_checked_http_config() {
     assert(execute_attached_program(moved.values(), compiled, &moved, direct_record_host, moved.values().arena_id(), 0,
         nullptr, 0, &result, diagnostics, sizeof(diagnostics)) == VJ_STATUS_OK);
     const auto config = config_reader->read(moved.values(), result, error);
-    assert(config && config->host == "127.0.0.1" && config->port == 8080 && config->body_limit == 4096);
+    assert(config && config->host == "127.0.0.1" && config->port == 8080 && config->body_limit == 4096 &&
+        config->keep_alive.timeout_ms == 5000 && config->keep_alive.buffer_ms == 1000);
     vj::engine::cpp::ValueStore foreign;
     assert(!config_reader->read(foreign, result, error));
     assert(!vj::engine::cpp::HttpServerConfigValues::bind_checked(UINT32_MAX,
         moved.checked_types(), moved.aggregate_layouts(), moved.values(), error));
-    const auto schema = vj::engine::cpp::CheckedHostRecordBinding<3>::bind_node(*node,
+    const auto schema = vj::engine::cpp::CheckedHostRecordBinding<5>::bind_node(*node,
         moved.checked_types(), moved.aggregate_layouts(), moved.values(),
-        {"host", "port", "maxRequestBodyBytes"}, {IR_TYPE_STRING, IR_TYPE_I64, IR_TYPE_I64}, error); assert(schema);
-    std::array<VjValue, 3> fields{};
-    for (size_t i = 0; i < 3; ++i) {
-        const auto field = moved.values().inspect_record_field(result, schema->layout, i, error); assert(field);
-        fields[i] = *field;
+        {"host", "port", "maxRequestBodyBytes", "keepAliveTimeout", "keepAliveTimeoutBuffer"},
+        {IR_TYPE_STRING, IR_TYPE_I64, IR_TYPE_I64, IR_TYPE_I64, IR_TYPE_I64}, error); assert(schema);
+    std::array<VjValue, 5> fields{};
+    for (size_t i = 0; i < 5; ++i) {
+        const auto field = moved.values().inspect_record_field(result, schema->layout, schema->fields[i], error); assert(field);
+        fields[schema->fields[i]] = *field;
     }
     fields[schema->fields[1]] = {VJ_VALUE_INT, 0, 65536};
     const auto invalid = moved.values().make_record(schema->layout, fields, error); assert(invalid);

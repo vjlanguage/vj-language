@@ -123,6 +123,10 @@ private:
                 return s;
             }
 
+            for (auto &handler : httpContextData->dataActivityHandlers) {
+                handler((HttpResponse<SSL> *) s);
+            }
+
             HttpResponseData<SSL> *httpResponseData = (HttpResponseData<SSL> *) us_socket_ext(SSL, s);
 
             /* Cork this socket */
@@ -426,6 +430,10 @@ public:
 
     void filter(MoveOnlyFunction<void(HttpResponse<SSL> *, int)> &&filterHandler) {
         getSocketContextData()->filterHandlers.emplace_back(std::move(filterHandler));
+    }
+
+    void onDataActivity(MoveOnlyFunction<void(HttpResponse<SSL> *)> &&handler) {
+        getSocketContextData()->dataActivityHandlers.emplace_back(std::move(handler));
     }
 
     /* Register an HTTP route handler acording to URL pattern */

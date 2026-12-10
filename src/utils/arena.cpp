@@ -2,6 +2,7 @@
 #include "vj_alloc.hpp"
 #include <assert.h>
 #include <cstddef>
+#include <cstdint>
 
 namespace {
 
@@ -116,9 +117,9 @@ void* arena_alloc_aligned_impl(Arena* arena, size_t size, size_t alignment) {
     ArenaBlock* block = arena->current;
 
     // Align the absolute address: the block base only guarantees max_align_t.
-    uintptr_t const base = reinterpret_cast<uintptr_t>(block->memory);
-    uintptr_t const current = base + block->used;
-    uintptr_t const aligned = (current + alignment - 1) & ~(alignment - 1);
+    std::uintptr_t const base = reinterpret_cast<std::uintptr_t>(block->memory);
+    std::uintptr_t const current = base + block->used;
+    std::uintptr_t const aligned = (current + alignment - 1) & ~(alignment - 1);
     size_t aligned_used = static_cast<size_t>(aligned - base);
     size_t const required = aligned_used + size;
 
@@ -141,8 +142,8 @@ void* arena_alloc_aligned_impl(Arena* arena, size_t size, size_t alignment) {
         arena->current = new_block;
 
         block = new_block;
-        const uintptr_t new_base = reinterpret_cast<uintptr_t>(block->memory);
-        const uintptr_t new_aligned = (new_base + alignment - 1) & ~(alignment - 1);
+        const std::uintptr_t new_base = reinterpret_cast<std::uintptr_t>(block->memory);
+        const std::uintptr_t new_aligned = (new_base + alignment - 1) & ~(alignment - 1);
         aligned_used = static_cast<size_t>(new_aligned - new_base);
     }
 

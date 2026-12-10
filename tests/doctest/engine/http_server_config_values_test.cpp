@@ -1,5 +1,6 @@
 #include "doctest/doctest.h"
 #include "vj/http_decoded_request.hpp"
+#include "vj/http_keep_alive_timeout.hpp"
 #include "vj/http_server_config_values.hpp"
 #include "vj/http_transport.hpp"
 #include <arpa/inet.h>
@@ -9,15 +10,25 @@
 #include <thread>
 #include <vector>
 using namespace vj::engine::cpp;
+TEST_CASE("HTTP keep-alive deadline matches Node's signed timer limit") {
+    const auto timer_limit = static_cast<std::uint64_t>(std::numeric_limits<int>::max());
+    REQUIRE((HttpKeepAliveTimeouts{2300, 700}.deadline_ms() == 3000));
+    REQUIRE((HttpKeepAliveTimeouts{timer_limit - 500, 700}.deadline_ms() == timer_limit));
+    REQUIRE((HttpKeepAliveTimeouts{timer_limit + 1, 0}.deadline_ms() == timer_limit));
+    REQUIRE((HttpKeepAliveTimeouts{timer_limit, 1000}.deadline_ms() == timer_limit));
+    REQUIRE((HttpKeepAliveTimeouts{0, 0}.deadline_ms() == 0));
+}
+
 TEST_CASE("HTTP server configuration validates nominal fields and listener binding") {
     IRType text{}, integer{}, config{};
     text.kind = IR_TYPE_STRING; integer.kind = IR_TYPE_I64; config.kind = IR_TYPE_STRUCT;
     config.name = const_cast<char*>("ServerConfig"); config.name_length = 12;
     config.defining_module_path = const_cast<char*>("/checked/std/httpTypes.vj");
     config.has_declaration_offset = true; config.declaration_offset = 10;
-    char* names[] = {const_cast<char*>("port"), const_cast<char*>("maxRequestBodyBytes"), const_cast<char*>("host")};
-    IRType* types[] = {&integer, &integer, &text};
-    config.struct_type.field_names = names; config.struct_type.field_types = types; config.struct_type.field_count = 3;
+    char* names[] = {const_cast<char*>("port"), const_cast<char*>("maxRequestBodyBytes"), const_cast<char*>("host"),
+        const_cast<char*>("keepAliveTimeout"), const_cast<char*>("keepAliveTimeoutBuffer")};
+    IRType* types[] = {&integer, &integer, &text, &integer, &integer};
+    config.struct_type.field_names = names; config.struct_type.field_types = types; config.struct_type.field_count = 5;
     IRCompilerHostNominal anchor{static_cast<std::uint32_t>(VJCompilerHostType::HttpServerConfig), &config};
     IRModule module{}; module.compiler_host_nominals = &anchor; module.compiler_host_nominal_count = 1;
     const IRType* roots[] = {&config};
@@ -31,12 +42,14 @@ TEST_CASE("HTTP server configuration validates nominal fields and listener bindi
     const auto layout = *optional_layout;
     const auto optional_host = values.make_string("127.0.0.1", error); REQUIRE((optional_host));
     const auto host = *optional_host;
-    const VjValue fields[] = {{VJ_VALUE_INT, 0, 0}, {VJ_VALUE_INT, 0, 1024}, host};
+    const VjValue fields[] = {{VJ_VALUE_INT, 0, 0}, {VJ_VALUE_INT, 0, 1024}, host,
+        {VJ_VALUE_INT, 0, 2300}, {VJ_VALUE_INT, 0, 700}};
     const auto optional_source = values.make_record(layout, fields, error); REQUIRE((optional_source));
     auto source = *optional_source;
     const auto count = values.allocation_count();
     auto result = contract->read(values, source, error);
-    REQUIRE((result && result->host == "127.0.0.1" && result->port == 0 && result->body_limit == 1024));
+    REQUIRE((result && result->host == "127.0.0.1" && result->port == 0 && result->body_limit == 1024 &&
+        result->keep_alive.timeout_ms == 2300 && result->keep_alive.buffer_ms == 700));
     REQUIRE((values.allocation_count() == count));
 #if defined(__unix__) || defined(__APPLE__)
     HostLoop loop;
@@ -56,6 +69,12 @@ TEST_CASE("HTTP server configuration validates nominal fields and listener bindi
     REQUIRE((!contract->read(values, source, error)));
     REQUIRE((values.record_set(source, layout, 1, {VJ_VALUE_INT, 0, 0}, error)));
     REQUIRE((contract->read(values, source, error)));
+    REQUIRE((values.record_set(source, layout, 3, {VJ_VALUE_INT, 0, std::bit_cast<std::uint64_t>(std::int64_t{-1})}, error)));
+    REQUIRE((!contract->read(values, source, error)));
+    REQUIRE((values.record_set(source, layout, 3, {VJ_VALUE_INT, 0, 0}, error)));
+    REQUIRE((values.record_set(source, layout, 4, {VJ_VALUE_INT, 0, std::bit_cast<std::uint64_t>(std::int64_t{-1})}, error)));
+    REQUIRE((!contract->read(values, source, error)));
+    REQUIRE((values.record_set(source, layout, 4, {VJ_VALUE_INT, 0, 0}, error)));
     const auto invalid_host = *values.make_string(std::string("host\0suffix", 11), error);
     REQUIRE((values.record_set(source, layout, 2, invalid_host, error)));
     REQUIRE((!contract->read(values, source, error)));
@@ -88,7 +107,8 @@ TEST_CASE("HTTP server configuration validates nominal fields and listener bindi
     module.compiler_host_nominals = duplicates; module.compiler_host_nominal_count = 2;
     REQUIRE((!HttpServerConfigValues::bind(module, *graph, *layouts, values, error)));
     module.compiler_host_nominals = &anchor; module.compiler_host_nominal_count = 1;
-    const ValueType same_shape[] = {{ValueKind::Int}, {ValueKind::Int}, {ValueKind::String}};
+    const ValueType same_shape[] = {{ValueKind::Int}, {ValueKind::Int}, {ValueKind::String},
+        {ValueKind::Int}, {ValueKind::Int}};
     const auto optional_other_layout = values.register_record_layout(same_shape, error); REQUIRE((optional_other_layout));
     const auto other_layout = *optional_other_layout;
     const auto optional_lookalike = values.make_record(other_layout, fields, error); REQUIRE((optional_lookalike));

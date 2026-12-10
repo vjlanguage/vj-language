@@ -70,7 +70,9 @@ template<class NominalMap>
         const auto& node = nodes[index];
         bool valid = false;
         switch (static_cast<T>(identity)) {
-        case T::HttpServerConfig: valid = record(node, {{"host", T::String}, {"port", T::Int}, {"maxRequestBodyBytes", T::Int}}); break;
+        case T::HttpServerConfig: valid = record(node, {{"host", T::String}, {"port", T::Int},
+            {"maxRequestBodyBytes", T::Int}, {"keepAliveTimeout", T::Int},
+            {"keepAliveTimeoutBuffer", T::Int}}); break;
         case T::HttpServerAddress: valid = record(node, {{"address", T::String}, {"family", T::String}, {"port", T::Int}}); break;
         case T::HttpShutdownResult: {
             valid = node.is_variant && node.children.size() == 2 &&
@@ -88,14 +90,16 @@ template<class NominalMap>
             {"multipartParts", T::HttpMultipartPart, true}, {"multipartError", T::NullableString},
             {"remoteAddress", T::String}, {"isSecure", T::Bool}, {"url", T::String},
             {"rawHeaders", T::String, true}, {"rawTrailers", T::String, true},
-            {"httpVersion", T::String}, {"httpVersionMajor", T::Int}, {"httpVersionMinor", T::Int}}); break;
+            {"httpVersion", T::String}, {"httpVersionMajor", T::Int}, {"httpVersionMinor", T::Int},
+            {"bodyStreamToken", T::Int}}); break;
         case T::HttpMultipartPart: valid = record(node, {{"fieldName", T::String}, {"fileName", T::NullableString},
             {"contentType", T::NullableString}, {"text", T::NullableString}, {"bytes", T::Bytes}}); break;
         case T::HttpResponse: valid = record(node, {{"status", T::Int}, {"headers", T::HttpHeader, true}, {"body", T::String}, {"filePath", T::String}, {"removeFileAfterOpen", T::Bool}, {"bodyBytes", T::Bytes, false, true}}); break;
         case T::FsMetadata: valid = record(node, {{"isFile", T::Bool}, {"isDirectory", T::Bool}, {"length", T::Int}, {"modifiedUnixSeconds", T::NullableInt}, {"modifiedUnixMilliseconds", T::NullableInt}}); break;
         case T::HttpTransferResult: valid = record(node, {{"status", T::Int}, {"httpStatus", T::Int}, {"error", T::String}, {"headersSent", T::Bool}}); break;
-        case T::HttpResponseHandle: case T::HttpServerHandle: case T::DbDatabase: case T::DbTransaction: case T::CryptoSigningKey: case T::CryptoVerificationKey: case T::JsonObject:
+        case T::HttpResponseHandle: case T::HttpRequestBodyStream: case T::HttpServerHandle: case T::DbDatabase: case T::DbTransaction: case T::CryptoSigningKey: case T::CryptoVerificationKey: case T::JsonObject:
             valid = record(node, {{"token", T::Int}}); break;
+        case T::NodeValue: valid = record(node, {{"token", T::Int}}); break;
         case T::HttpRouteIndex: valid = record(node, {{"routeCount", T::Int}}); break;
         case T::RegExp: valid = record(node, {{"token", T::Int}}); break;
         case T::RegExpMatch: valid = record(node, {{"text", T::String}, {"start", T::Int},

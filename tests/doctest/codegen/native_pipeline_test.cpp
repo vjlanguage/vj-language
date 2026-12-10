@@ -35,6 +35,9 @@ namespace {
 
 static void assert_program_builds_and_runs(const char* source_path, const char* output_name,
                                           const char* required_output = nullptr);
+static void assert_program_source_and_vjp_match(const char* source_path,
+                                                const char* output_name,
+                                                const char* required_output);
 
 bool make_module_temp_dir(char* out, size_t out_size) {
     std::string const pattern = vj::test::module_temp_pattern("vj_native_pipeline_XXXXXX");
@@ -4604,6 +4607,97 @@ void assert_program_builds_and_runs(const char* source_path, const char* output_
     rmdir(temp_dir);
 }
 
+void assert_program_source_and_vjp_match(const char* source_path, const char* output_name,
+                                         const char* required_output) {
+    char temp_dir[4096];
+    REQUIRE(make_module_temp_dir(temp_dir, sizeof(temp_dir)));
+    struct Cleanup final {
+        const char* temp_dir = nullptr;
+        std::string vjp_path;
+        std::string manifest_path;
+        char* build_output = nullptr;
+        char* source_output = nullptr;
+        char* vjp_output = nullptr;
+        ~Cleanup() {
+            free(build_output);
+            free(source_output);
+            free(vjp_output);
+            cleanup_path(vjp_path.c_str());
+            cleanup_path(manifest_path.c_str());
+            if (temp_dir) rmdir(temp_dir);
+        }
+    } cleanup{temp_dir};
+    const char* source_root = std::getenv("VJ_GA_TEST_SOURCE_ROOT");
+    const std::filesystem::path source_file = std::filesystem::path(
+        source_root && *source_root ? source_root : ".") / source_path;
+    const std::string absolute_source_path = source_file.string();
+    char vjp_name[256];
+    REQUIRE(std::snprintf(vjp_name, sizeof(vjp_name), "%s.vjp", output_name) > 0);
+    char vjp_path[512];
+    build_path(vjp_path, sizeof(vjp_path), temp_dir, vjp_name);
+    cleanup.vjp_path = vjp_path;
+    char manifest_path[520];
+    REQUIRE(std::snprintf(manifest_path, sizeof(manifest_path), "%s.manifest", vjp_path) > 0);
+    cleanup.manifest_path = manifest_path;
+
+    char command[4096];
+    const int build_command_length = std::snprintf(command, sizeof(command),
+        "\"$VJ_VJ_BINARY\" build \"%s\" --emit program -o \"%s\"",
+        absolute_source_path.c_str(), vjp_path);
+    REQUIRE((build_command_length > 0 &&
+        static_cast<std::size_t>(build_command_length) < sizeof(command)));
+    size_t build_output_len = 0;
+    int build_status = 0;
+    char* build_output = read_command_output_with_status(command, &build_output_len, &build_status);
+    cleanup.build_output = build_output;
+    REQUIRE((build_output != nullptr));
+    if (build_status != 0) {
+        std::printf("\n    VJP build failed (%d): %.*s\n", build_status,
+                    static_cast<int>(build_output_len), build_output);
+    }
+    REQUIRE((build_status) == (0));
+
+    const int source_command_length = std::snprintf(command, sizeof(command),
+        "\"$VJ_VJ_BINARY\" run \"%s\"", absolute_source_path.c_str());
+    REQUIRE((source_command_length > 0 &&
+        static_cast<std::size_t>(source_command_length) < sizeof(command)));
+    size_t source_output_len = 0;
+    int source_status = 0;
+    char* source_output = read_command_output_with_status(command, &source_output_len, &source_status);
+    cleanup.source_output = source_output;
+    REQUIRE((source_output != nullptr));
+    if (source_status != 0) {
+        std::printf("\n    source run failed (%d): %.*s\n", source_status,
+                    static_cast<int>(source_output_len), source_output);
+    }
+    REQUIRE((source_status) == (0));
+
+    const int vjp_command_length = std::snprintf(command, sizeof(command),
+        "\"$VJ_VJ_BINARY\" run \"%s\"", vjp_path);
+    REQUIRE((vjp_command_length > 0 &&
+        static_cast<std::size_t>(vjp_command_length) < sizeof(command)));
+    size_t vjp_output_len = 0;
+    int vjp_status = 0;
+    char* vjp_output = read_command_output_with_status(command, &vjp_output_len, &vjp_status);
+    cleanup.vjp_output = vjp_output;
+    REQUIRE((vjp_output != nullptr));
+    if (vjp_status != 0) {
+        std::printf("\n    VJP run failed (%d): %.*s\n", vjp_status,
+                    static_cast<int>(vjp_output_len), vjp_output);
+    }
+    REQUIRE((vjp_status) == (0));
+    if (source_output_len != vjp_output_len ||
+        std::memcmp(source_output, vjp_output, source_output_len) != 0) {
+        std::printf("\n    source/VJP output differs\n    source: %.*s\n    VJP: %.*s\n",
+                    static_cast<int>(source_output_len), source_output,
+                    static_cast<int>(vjp_output_len), vjp_output);
+    }
+    CHECK((source_output_len) == (vjp_output_len));
+    CHECK((source_output_len == vjp_output_len &&
+        std::memcmp(source_output, vjp_output, source_output_len) == 0));
+    if (required_output) CHECK((std::strstr(source_output, required_output) != nullptr));
+}
+
 TEST_CASE("native_pipeline_runs_process_contracts") {
     assert_program_builds_and_runs("tests/misc/testProcessBasic.vj",
                                    "process_basic.out");
@@ -4683,6 +4777,21 @@ TEST_CASE("native_pipeline_runs_namespace_imported_generic_impl_semantic_contrac
 TEST_CASE("native_pipeline_packages_variadic_callback_arguments") {
     assert_program_builds_and_runs("tests/misc/testVariadicCallbackContract.vj",
                                    "variadic_callback.out");
+}
+
+TEST_CASE("native_pipeline_binds_json_value_type_without_other_json_operations") {
+    assert_program_source_and_vjp_match("tests/misc/testJsonValueTypeOnlyContract.vj",
+                                        "json_value_type_only", "json-value-type-pass");
+}
+
+TEST_CASE("native_pipeline_packages_static_variadic_arguments") {
+    assert_program_source_and_vjp_match("tests/misc/testVariadicStaticContract.vj",
+                                        "variadic_static", "variadic-static-pass");
+}
+
+TEST_CASE("native_pipeline_packages_generated_variadic_rest_layout") {
+    assert_program_source_and_vjp_match("tests/misc/testVariadicGeneratedRestContract.vj",
+                                        "variadic_generated_rest", nullptr);
 }
 
 TEST_CASE("native_pipeline_packages_named_variadic_dispatch_arguments") {

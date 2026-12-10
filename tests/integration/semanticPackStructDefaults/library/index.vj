@@ -1,0 +1,11 @@
+func nextValue() -> int { return 41 }
+
+export struct Defaults {
+    nullableValue: int? = null,
+    enabled: bool = true,
+    count: int = -7,
+    ratio: float = -1.25,
+    label: string = "package-default",
+    minimum: int = -9223372036854775808,
+    computed: int = nextValue(),
+}
