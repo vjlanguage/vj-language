@@ -6,7 +6,7 @@ import regexp from "std.regexp"
 import strings from "std.string"
 import { JsonField, JsonValue } from "std.jsonValue"
 import boot from "backendBoot"
-import { Action, Context, FrameworkError, HandlerGroup, Header, Next, Outcome, ParameterValue, Path, PathParameter, Request, Response, Router, RouterOptions } from "backendBoot"
+import { Action, Context, FrameworkError, HandlerGroup, Header, Next, Outcome, ParameterValue, Path, PathParameter, Request, Response, Router, RouterOptions, TypeError } from "backendBoot"
 import { application } from "./orderedService"
 
 func reply(status: int, body: string) -> Outcome {
@@ -49,7 +49,8 @@ func requestAs(request: Request, path: string, method: string, headers: [Header]
         bodyBytes: request.bodyBytes, multipartParts: request.multipartParts, multipartError: request.multipartError,
         remoteAddress: request.remoteAddress, isSecure: request.isSecure, url: url,
         rawHeaders: request.rawHeaders, rawTrailers: request.rawTrailers,
-        httpVersion: request.httpVersion, httpVersionMajor: request.httpVersionMajor, httpVersionMinor: request.httpVersionMinor }
+        httpVersion: request.httpVersion, httpVersionMajor: request.httpVersionMajor, httpVersionMinor: request.httpVersionMinor,
+        bodyStreamToken: request.bodyStreamToken }
 }
 
 func withTrace(context: Context, entry: string) -> Context {
@@ -92,6 +93,14 @@ async func failed(context: Context, next: Next) -> Outcome {
 async func recover(error: FrameworkError, context: Context, next: Next) -> Outcome {
     if error.status != 422 { return reply(500, "wrong error"); }
     return await next(Action::Continue(withTrace(context, "recover>")))
+}
+async func failVariadicError(context: Context, next: Next) -> Outcome {
+    return await next(Action::Fail(FrameworkError { status: 422, message: "variadic failure" },
+        withTrace(context, "variadic-fail>")))
+}
+async func recoverVariadicError(error: FrameworkError, context: Context, next: Next) -> Outcome {
+    if error.status != 422 || error.message != "variadic failure" { return reply(500, "wrong variadic error"); }
+    return await next(Action::Continue(withTrace(context, "variadic-recover>")))
 }
 async func reportError(error: FrameworkError, _context: Context, _next: Next) -> Outcome {
     return reply(error.status, error.message)
@@ -180,6 +189,14 @@ async func confirmGroupParent(context: Context, _next: Next) -> Outcome {
 
 func routing() -> Router {
     let app = application()
+    let invalidHandler: any = 42
+    try { let _ = app.use("/partial-use", first, invalidHandler); }
+    catch (_error: TypeError) {}
+    let _ = app.get("/partial-use", result)
+    let partialRoute = app.route("/partial-route")
+    try { let _ = partialRoute.get(first, invalidHandler); }
+    catch (_error: TypeError) {}
+    let _ = partialRoute.get(result)
     let _ = app.param(["aliasFirst", "aliasSecond"], traceId)
     let _ = app.get("/param-alias/:aliasFirst/:aliasSecond", result)
     let _ = app.get("/", done)
@@ -233,6 +250,51 @@ func routing() -> Router {
     let _ = app.at("/initial", rewrite).post("/initial/rewritten", done)
     let _ = app.at("/rewriter{/:id/}", rewriteWithinMount).get("/rewriter/value/changed", done)
     let _ = app.route("/local-head").get(methodGet).head(methodHead)
+    let _ = app.get("/array-verb", [first, second, result])
+    let _ = app.onPath("GET", Path::Pattern("/path-array-verb"), [first, second, result])
+    let _ = app.get(Path::Alternatives([Path::Pattern("/path-alternative-one"), Path::Pattern("/path-alternative-two")]), done)
+    let regexPath = Path::Regex(regexp.compile("^/path-regex/[0-9]+$", ""))
+    let _ = app.post(regexPath, done)
+    let mixedMount = boot.createRouter().get("/child", result)
+    let _ = app.use("/mixed-mount", first, mixedMount)
+    let mixedLongMount = boot.createRouter().get("/child", result)
+    let _ = app.use("/mixed-long", first, second, mixedLongMount)
+    let mixedArrayMount = boot.createRouter().get("/child", result)
+    let _ = app.use("/mixed-array", [first, second], mixedArrayMount)
+    let mixedAtMount = boot.createRouter().get("/child", result)
+    let _ = app.at("/mixed-at-long", first, second, mixedAtMount)
+    let _ = app.use("/mixed-variadic-array", first, [second], result)
+    let _ = app.use("/mixed-variadic-nested-array", first, [[second]], result)
+    let variadicArrayChild = boot.createRouter().get("/child", pass)
+    let _ = app.use("/mixed-variadic-router-array", first, [variadicArrayChild], result)
+    let variadicChildHandlers: [any] = [first, variadicArrayChild]
+    let nestedVariadicChildValues: [any] = [variadicChildHandlers]
+    let _ = app.use("/mixed-variadic-router-array-first", nestedVariadicChildValues, result)
+    let mixedGroupMount = boot.createRouter().get("/child", result)
+    let _ = app.use("/mixed-group-pair", first, HandlerGroup::Group([
+        HandlerGroup::Normal(second), mixedGroupMount.asHandler()
+    ]))
+    let _ = app.get("/route-mixed", first, boot.createRouter().get("/route-mixed", result))
+    let _ = app.get("/route-mixed-long", first, second, boot.createRouter().get("/route-mixed-long", result))
+    let _ = app.get("/route-variadic-array", first, [second], result)
+    let _ = app.get("/route-variadic-nested-array", first, [[second]], result)
+    let routeArrayChild = boot.createRouter().get("/route-variadic-router-array", pass)
+    let _ = app.get("/route-variadic-router-array", first, [routeArrayChild], result)
+    let routeArrayHandlers: [any] = [[first, second], result]
+    let _ = app.route("/route-first-nested-array").get(routeArrayHandlers)
+    let _ = app.get("/route-mixed-array", [first, second], boot.createRouter().get("/route-mixed-array", result))
+    let mixedRouteGroup = boot.createRouter().get("/route-mixed-group-pair", result)
+    let _ = app.get("/route-mixed-group-pair", first, HandlerGroup::Group([
+        HandlerGroup::Normal(second), mixedRouteGroup.asHandler()
+    ]))
+    let mixedOnPath = boot.createRouter().get("/mixed-on-path-long", result)
+    let _ = app.onPath("GET", Path::Pattern("/mixed-on-path-long"), first, second, mixedOnPath)
+    let mixedRouteObject = boot.createRouter().get("/route-object-mixed", result)
+    let _ = app.route("/route-object-mixed").get(first, second, mixedRouteObject)
+    let variadicErrors: [any] = [recoverVariadicError]
+    let nestedVariadicErrors: [any] = [variadicErrors]
+    let _ = app.get("/variadic-error", failVariadicError)
+    let _ = app.use("/variadic-error", nestedVariadicErrors, result)
     let _ = app.options("/explicit-options", done).get("/explicit-options", bad)
     let _ = app.query("/router-query", done)
     let _ = app.route("/route-query").get(done).query(parameters)

@@ -1,0 +1,37 @@
+import { Context, Next, Outcome, Response, createApp } from "backendBoot"
+import env from "std.env"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+import bytes from "std.bytes"
+import { Header, RequestBodyStream, ServerConfig, readRequestBodyChunk } from "std.http"
+
+async func ready(context: Context, _next: Next) -> Outcome {
+    let firstChunk = await readRequestBodyChunk(RequestBodyStream { token: context.request.bodyStreamToken })
+    mut responseBody = "wrong chunk"
+    mut status = 500
+    mut length = "11"
+    if bytes.len(firstChunk) == 0 { responseBody = "eof"; status = 200; length = "3"; }
+    if bytes.len(firstChunk) == 2 { responseBody = "ready"; status = 200; length = "5"; }
+    return Outcome::Respond(Response {
+        status: status,
+        headers: [Header { name: "Content-Length", value: length }],
+        body: responseBody,
+        bodyBytes: null,
+        filePath: "",
+        removeFileAfterOpen: false,
+    })
+}
+
+async func main() -> void {
+    let app = createApp().post("/upload", ready)
+    let port = match json.parseValue(env.get("VJ_INCOMING_STREAM_PORT")) {
+        JsonValue::Integer(value) => value,
+        _ => 0,
+    }
+    let server = await app.listenOn(ServerConfig {
+        host: "127.0.0.1",
+        port: port,
+        maxRequestBodyBytes: 1024,
+    })
+    let _ = await server.closed()
+}

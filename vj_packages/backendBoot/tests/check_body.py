@@ -14,6 +14,19 @@ import time
 import zlib
 
 
+def stable_headers(headers):
+    if not headers:
+        return []
+    if isinstance(headers[0], str):
+        if len(headers) % 2:
+            raise AssertionError(f'odd raw header field count: {headers!r}')
+        pairs = zip(headers[::2], headers[1::2])
+    else:
+        pairs = headers
+    return [(name, '<dynamic-date>' if name.lower() == 'date' else value)
+            for name, value in pairs]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('runtime', type=Path, nargs='?')
@@ -115,8 +128,37 @@ def main():
     case('text-default-latin1', '/latin-text', b'caf\xe9', 'text/plain')
     case('text-charset-override', '/latin-text', '世界', 'text/plain; charset=UTF-8')
     case('text-windows1252', '/text', b'\x80', 'text/plain; charset=windows-1252')
+    case('text-iso88592-alias', '/text', b'\xa1', 'text/plain; charset=iso88592')
+    case('text-windows1251-alias', '/text', b'\xc0', 'text/plain; charset=windows1251')
+    case('text-base64-charset', '/text', b'\x00\x80\xff', 'text/plain; charset=base64')
+    case('text-hex-charset', '/text', b'\x00\x80\xff', 'text/plain; charset=hex')
+    case('text-cesu8', '/text', b'\xed\xa0\xbd\xed\xb8\x80', 'text/plain; charset=cesu8')
+    case('encoding-cesu8-surrogate-state', '/encoding-surrogate-state', b'\xed\xa0\x80', 'application/octet-stream')
+    case('text-cesu8-surrogate-state', '/text-surrogate-state', b'\xed\xa0\x80', 'text/plain; charset=cesu8')
+    case('text-cesu8-high-surrogate', '/text', b'\xed\xa0\x80', 'text/plain; charset=cesu8')
+    case('text-cesu8-low-surrogate', '/text', b'\xed\xb0\x80', 'text/plain; charset=cesu8')
+    case('text-cesu8-truncated', '/text', b'\xe2\x82', 'text/plain; charset=cesu8')
+    case('text-utf7', '/text', b'+AOk-', 'text/plain; charset=utf7')
+    case('text-utf7-high-surrogate', '/text', b'+2AA-', 'text/plain; charset=utf7')
+    case('text-utf7-odd-byte', '/text', b'+AA-', 'text/plain; charset=utf7')
+    case('text-utf7imap', '/text', b'&AOk-', 'text/plain; charset=utf7imap')
+    case('text-utf7imap-high-surrogate', '/text', b'&2AA-', 'text/plain; charset=utf7imap')
+    case('text-utf7imap-odd-byte', '/text', b'&AA-', 'text/plain; charset=utf7imap')
+    case('text-utf16le-high-surrogate', '/text', b'\x00\xd8', 'text/plain; charset=utf16le')
+    case('text-big5-hkscs', '/text', b'\x88\x6d', 'text/plain; charset=big5')
+    case('text-cp720', '/text', b'\x82', 'text/plain; charset=cp720')
+    case('text-cp808', '/text', b'\x86', 'text/plain; charset=cp808')
+    case('text-mik', '/text', b'\x80', 'text/plain; charset=mik')
+    case('text-cp869', '/text', b'\x86', 'text/plain; charset=cp869')
+    case('text-ibm869', '/text', b'\x86', 'text/plain; charset=ibm869')
+    case('text-tis620', '/text', b'\xa1', 'text/plain; charset=tis620')
+    case('text-tcvn5712', '/text', b'\x80', 'text/plain; charset=tcvn5712')
+    case('text-msansi', '/text', b'\x80', 'text/plain; charset=msansi')
+    case('text-1252', '/text', b'\x80', 'text/plain; charset=1252')
     case('text-gbk', '/text', '中文'.encode('gbk'), 'text/plain; charset=gbk')
     case('text-shift-jis', '/text', '日本語'.encode('shift_jis'), 'text/plain; charset=shift_jis')
+    case('text-shiftjis-alias', '/text', b'\x93\xfa', 'text/plain; charset=shiftjis')
+    case('text-windows932-alias', '/text', b'\x93\xfa', 'text/plain; charset=windows932')
     case('text-windows1251', '/text', 'Привет'.encode('cp1251'), 'text/plain; charset=windows-1251')
     case('text-invalid-gbk', '/text', b'\x81', 'text/plain; charset=gbk')
     case('text-invalid-charset', '/text', b'raw', 'text/plain; charset=unrecognized')
@@ -179,13 +221,27 @@ def main():
                     conn=http.client.HTTPConnection('127.0.0.1',port,timeout=10)
                     try:
                         conn.request('POST',item['path'],base64.b64decode(item['body']),item['headers'])
-                        reply=conn.getresponse();got=dict(name=item['name'],status=reply.status,body=json.loads(reply.read()))
-                        results.append(got);assert got==want,(got,want)
+                        reply=conn.getresponse();wire_body=reply.read()
+                        got=dict(name=item['name'],status=reply.status,rawHeaders=list(reply.headers.raw_items()),
+                                 bodyBytes=base64.b64encode(wire_body).decode(),body=json.loads(wire_body))
+                        results.append(got)
                     finally:conn.close()
                 proc.send_signal(signal.SIGTERM);assert proc.wait(timeout=5)==0
             finally:
                 if proc.poll() is None:proc.kill();proc.wait()
                 (args.evidence/'results.json').write_text(json.dumps(results,indent=2)+'\n')
-    print(f'PASS {len(results)} parser TCP cases; program={args.program}')
+    header_differences=[dict(name=want['name'],express=want['rawHeaders'],vj=got['rawHeaders'])
+                        for got,want in zip(results,expected)
+                        if stable_headers(got['rawHeaders']) != stable_headers(want['rawHeaders'])]
+    body_differences=[dict(name=want['name'],express=dict(status=want['status'],bodyBytes=want['bodyBytes'],body=want['body']),
+                           vj=dict(status=got['status'],bodyBytes=got['bodyBytes'],body=got['body']))
+                      for got,want in zip(results,expected)
+                      if (got['status'],got['bodyBytes'],got['body']) !=
+                         (want['status'],want['bodyBytes'],want['body'])]
+    (args.evidence/'raw-header-differences.json').write_text(json.dumps(header_differences,indent=2)+'\n')
+    (args.evidence/'body-byte-differences.json').write_text(json.dumps(body_differences,indent=2)+'\n')
+    assert not body_differences, body_differences[:3]
+    assert not header_differences, header_differences[:3]
+    print(f'PASS {len(results)} parser TCP cases with exact body bytes and raw headers; program={args.program}')
 
 if __name__=='__main__':main()

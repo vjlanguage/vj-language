@@ -1,0 +1,28 @@
+import boot from "backendBoot"
+import { Body, Context, Next, Outcome } from "backendBoot"
+import env from "std.env"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+import { ServerConfig } from "std.http"
+import { response } from "backendBoot/response"
+
+async func parsed(context: Context, _next: Next) -> Outcome {
+    return match context.state.readBody() {
+        Body::Json(value) => response(context).json(value),
+        _ => response(context).status(500).send("body was not parsed"),
+    }
+}
+
+async func main() -> void {
+    let port = match json.parseValue(env.get("VJ_INCOMING_BODY_PARSER_PORT")) {
+        JsonValue::Integer(value) => value,
+        _ => 0,
+    }
+    let app = boot.createApp().useMiddleware(boot.json()).post("/upload", parsed)
+    let server = await app.listenOn(ServerConfig {
+        host: "127.0.0.1",
+        port: port,
+        maxRequestBodyBytes: 1024,
+    })
+    let _ = await server.closed()
+}

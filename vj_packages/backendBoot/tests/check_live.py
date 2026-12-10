@@ -50,6 +50,38 @@ def parse_chunked_body(body):
         offset += chunk_size + 2
 
 
+def raw_response_contract(raw, head_only=False):
+    head, separator, body = raw.partition(b"\r\n\r\n")
+    assert separator, raw
+    lines = head.split(b"\r\n")
+    normalized = []
+    for line in lines:
+        name, delimiter, value = line.partition(b":")
+        if delimiter and name.lower() == b"date":
+            line = name + b": <dynamic>"
+        normalized.append(line)
+    if any(line.lower().startswith(b"transfer-encoding:") and b"chunked" in line.lower()
+           for line in lines[1:]):
+        if head_only and not body:
+            body_contract = ("chunked", b"", ())
+        else:
+            payload, trailers = parse_chunked_body(body)
+            body_contract = ("chunked", payload, tuple(trailers))
+    else:
+        body_contract = ("fixed", body)
+    return tuple(normalized), body_contract
+
+
+def assert_raw_responses_match(express, backend_boot):
+    assert set(express) == set(backend_boot), (set(express), set(backend_boot))
+    for path in express:
+        expected = bytes.fromhex(express[path])
+        actual = bytes.fromhex(backend_boot[path])
+        head_only = path == "/trailers-head-chunked"
+        assert raw_response_contract(actual, head_only) == raw_response_contract(expected, head_only), (
+            path, expected, actual)
+
+
 def until(conn, marker):
     received = bytearray()
     while marker not in received:
@@ -338,6 +370,7 @@ def main():
             finally:
                 connection.close()
             results["backendBoot"] = check(port, small, file_data, raw_wire_hex["backendBoot"])
+        assert_raw_responses_match(raw_wire_hex["express"], raw_wire_hex["backendBoot"])
         assert results["backendBoot"] == results["express"], results
     except Exception as error:
         results["failure"] = repr(error)

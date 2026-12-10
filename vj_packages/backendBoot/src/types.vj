@@ -100,6 +100,9 @@ export struct Context {
     state: RequestState,
 }
 export struct FrameworkError { status: int, message: string }
+export type RenderCallback = func(any, any) -> void
+export type RenderErrorCallback = func(any) -> void
+export struct TypeError { name: string, message: string }
 /// Typed projections of Node error.statusCode, error.headers, and error.stack.
 export struct ErrorResponseMetadata { statusCode: int?, headers: [Header], stack: string? }
 export enum Action {

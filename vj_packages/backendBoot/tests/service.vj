@@ -8,7 +8,7 @@ import { JsonValue } from "std.jsonValue"
 import { Header, Request, Response, ServerConfig } from "std.http"
 import storage from "bootStorage"
 import boot from "backendBoot"
-import { Action, Context, Next, Outcome, Router } from "backendBoot"
+import { Action, Body, Context, Next, Outcome, Router } from "backendBoot"
 import { Plugin, withPlugin } from "backendBoot/plugins"
 
 func reply(status: int, body: string) -> Response { return Response { bodyBytes: null, status: status, body: body, filePath: "", removeFileAfterOpen: false,
@@ -19,17 +19,17 @@ async func health(_context: Context, _next: Next) -> Outcome {
     return Outcome::Respond(reply(200, "{\"ok\":true}"))
 }
 
-async func write(database: Database, request: Request) -> Response { defer { if request.body == "hold" { io.print("write-settled"); } }
-    if request.body == "fail" {
+async func write(database: Database, request: Request, body: string) -> Response { defer { if body == "hold" { io.print("write-settled"); } }
+    if body == "fail" {
         await clock.sleep(5)
         let _ = await db.execute(database, "INSERT INTO deliberately_missing_table DEFAULT VALUES", [])
     }
-    if request.body == "hold" {
+    if body == "hold" {
         io.print("write-admitted")
         await clock.sleep(400)
     }
     let _ = await db.execute(database, "INSERT INTO writes DEFAULT VALUES", [])
-    if request.body == "hold" { io.print("write-committed"); }
+    if body == "hold" { io.print("write-committed"); }
     return reply(201, "{\"saved\":true}")
 }
 
@@ -58,7 +58,11 @@ async func parameterEcho(context: Context, _next: Next) -> Outcome {
     return Outcome::Respond(reply(200, boot.parameter(context.parameters, "id")))
 }
 async func writeOutcome(database: Database, context: Context, _next: Next) -> Outcome {
-    return Outcome::Respond(await write(database, context.request))
+    let body = match context.state.readBody() {
+        Body::Text(value) => value,
+        _ => context.request.body,
+    }
+    return Outcome::Respond(await write(database, context.request, body))
 }
 
 async func serveApplication(database: Database) -> void {
@@ -75,7 +79,7 @@ async func serveApplication(database: Database) -> void {
     let publicRoutes = boot.createRouter().get("/health", health)
     let objectRoutes = boot.createRouter().useMiddleware(inner).get("/:id", parameterEcho)
     let apiRoutes = boot.createRouter().useMiddleware(outer).mount("/objects", objectRoutes)
-    let protectedRoutes = boot.createRouter().useMiddleware(protect).post("/writes",
+    let protectedRoutes = boot.createRouter().useMiddleware(boot.text()).useMiddleware(protect).post("/writes",
         (context: Context, next: Next) => writeOutcome(database, context, next))
     let app = boot.createApp().mount("/public", publicRoutes).mount("/api", apiRoutes).mount("/protected", protectedRoutes)
     let server = await app.listen(port)

@@ -1,5 +1,5 @@
 import http from "std.http"
-import { Request, Response, Header, Server, ServerConfig, ResponseHandle } from "std.http"
+import { Request, Response, Header, Server, ServerConfig, ResponseHandle, LiveHandler } from "std.http"
 import bytes from "std.bytes"
 import strings from "std.string"
 import { JsonValue } from "std.jsonValue"
@@ -85,7 +85,8 @@ func requestPath(request: Request, path: string) -> Request {
         body: request.body, bodyBytes: request.bodyBytes, multipartParts: request.multipartParts,
         multipartError: request.multipartError, remoteAddress: request.remoteAddress, isSecure: request.isSecure, url: url,
         rawHeaders: request.rawHeaders, rawTrailers: request.rawTrailers,
-        httpVersion: request.httpVersion, httpVersionMajor: request.httpVersionMajor, httpVersionMinor: request.httpVersionMinor }
+        httpVersion: request.httpVersion, httpVersionMajor: request.httpVersionMajor, httpVersionMinor: request.httpVersionMinor,
+        bodyStreamToken: request.bodyStreamToken }
 }
 func scoped(context: Context, path: string, baseUrl: string, parameters: [PathParameter], application: Application) -> Context {
     return Context { request: requestPath(context.request, path), baseUrl: baseUrl,
@@ -739,6 +740,9 @@ async func handleLive(router: RouterState, request: Request, handle: ResponseHan
         let _ = http.liveSend(handle, failure.status, failure.headers, bytes.fromString(failure.body))
     }
 }
+export func liveHandler(router: RouterState) -> LiveHandler {
+    return (request: Request, handle: ResponseHandle) => handleLive(router, request, handle)
+}
 export func listen(router: RouterState, config: ServerConfig) -> Task<Server> {
-    return http.listenLiveNodeTargets(config, (request: Request, handle: ResponseHandle) => handleLive(router, request, handle))
+    return http.listenLiveNodeTargets(config, liveHandler(router))
 }

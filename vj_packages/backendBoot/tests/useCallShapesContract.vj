@@ -18,18 +18,49 @@ async func main() -> int {
     let parent: Router = boot.createApp()
     let child: Router = boot.createRouter().get("/child", reply)
     let _ = parent.use(reply)
+    let _ = parent.use([reply, reply], reply)
     let _ = parent.use("/middleware", reply)
+    let _ = parent.use("/variadic", reply, reply)
+    let _ = parent.use("/array", [reply, reply])
+    let _ = parent.use("/array-first", [reply, reply], reply)
     let _ = parent.use(HandlerGroup::Group([HandlerGroup::Normal(reply), HandlerGroup::Normal(reply)]))
     let _ = parent.use("/group", HandlerGroup::Normal(reply))
     let _ = parent.use(child)
     let _ = parent.use("/mounted", child)
     let _ = parent.use(Path::Alternatives([Path::Pattern("/a"), Path::Pattern("/b")]), reply)
     let _ = parent.use(Path::Pattern("/pattern"), child)
+    let _ = parent.route("/route-variadic").get(reply, reply).post([reply, reply])
+    let mixedChild = boot.createRouter().get("/child", reply)
+    let _ = parent.use("/mixed", reply, mixedChild)
+    let _ = parent.use("/mixed-reversed", mixedChild, reply)
+    let _ = parent.get("/route-mixed", reply, boot.createRouter().get("/route-mixed", reply))
+    let _ = parent.route("/route-array-first").get([reply, reply], reply)
     let routes = parent.listRoutes()
-    if routes.length != 3 { return 1; }
+    if routes.length != 8 { return 1; }
     if !mountedAt(routes[0], "/") || !mountedAt(routes[1], "/mounted") || !mountedAt(routes[2], "/pattern") { return 2; }
-    for route in routes {
+    for route in [routes[0], routes[1], routes[2]] {
         match route.methods { RouteMethods::NotApplicable => {}, _ => { return 3; } }
+    }
+    match routes[3].path {
+        Path::Pattern(path) => { if path != "/route-variadic" { return 4; } },
+        _ => { return 5; },
+    }
+    match routes[3].methods {
+        RouteMethods::Methods(methods) => {
+            if methods.length != 3 || methods[0] != "GET" || methods[1] != "POST" || methods[2] != "HEAD" { return 6; }
+        },
+        _ => { return 7; },
+    }
+    if !mountedAt(routes[4], "/mixed") || !mountedAt(routes[5], "/mixed-reversed") { return 8; }
+    match routes[6].methods {
+        RouteMethods::Methods(methods) => {
+            if methods.length != 2 || methods[0] != "GET" || methods[1] != "HEAD" { return 9; }
+        },
+        _ => { return 10; },
+    }
+    match routes[7].path {
+        Path::Pattern(path) => { if path != "/route-array-first" { return 11; } },
+        _ => { return 12; },
     }
     io.print("EXPRESS_USE_CALL_SHAPES_PASS")
     return 0

@@ -4,14 +4,15 @@ import clock from "std.clock"
 import crypto from "std.crypto"
 import datetime from "std.datetime"
 import json from "std.json"
+import jsonRuntime from "intrinsic.json"
 import { JsonValue } from "std.jsonValue"
 import http from "std.http"
-import { Header, Response, ResponseHandle } from "std.http"
+import { Header, Response, ResponseHandle, RequestBodyStream } from "std.http"
 import strings from "std.string"
 import requests from "./request"
 import views from "./views"
 import { charset, mimeType } from "./mime"
-import { Application, Body, Context, EtagEncoding, EtagLookup, FrameworkError, HeaderValues, Outcome, ParameterLookup, PathParameter, QueryParserLookup, ResponseHeaderValue, RouteLookup, TrustProxyLookup } from "./types"
+import { Application, Body, Context, EtagEncoding, EtagLookup, FrameworkError, HeaderValues, Outcome, ParameterLookup, PathParameter, QueryParserLookup, RenderCallback, RenderErrorCallback, ResponseHeaderValue, RouteLookup, TrustProxyLookup } from "./types"
 import { Request } from "std.http"
 import transforms from "./jsonTransform"
 import jsonNormalize from "./jsonNormalize"
@@ -221,7 +222,9 @@ func prepareSend(draft: ResponseDraft, body: Bytes, digest: func() -> string) ->
     if selected.statusCode() == 204 || selected.statusCode() == 304 {
         return selected.remove("Content-Type").remove("Content-Length").remove("Transfer-Encoding")
     }
-    if selected.statusCode() == 205 && live { return selected.remove("Transfer-Encoding").set("Content-Length", "0"); }
+    if selected.statusCode() == 205 && live {
+        return selected.remove("Transfer-Encoding").set("Content-Length", "0");
+    }
     return selected
 }
 
@@ -744,6 +747,22 @@ impl ResponseDraft {
     func render(name: string) -> Task<Outcome> {
         return self.render(name, JsonValue::Object([]))
     }
+    func render(name: string, callback: RenderCallback) -> void {
+        views.validateCallbackRender(self.context.application, name)
+        let _ = views.renderContextWithCallback(self.context, name, JsonValue::Object([]), callback)
+    }
+    func render(name: string, locals: JsonValue, callback: RenderCallback) -> void {
+        views.validateCallbackRender(self.context.application, name)
+        let _ = views.renderContextWithCallback(self.context, name, locals, callback)
+    }
+    func render(name: string, callback: RenderErrorCallback) -> void {
+        views.validateCallbackRender(self.context.application, name)
+        let _ = views.renderContextWithErrorCallback(self.context, name, JsonValue::Object([]), callback)
+    }
+    func render(name: string, locals: JsonValue, callback: RenderErrorCallback) -> void {
+        views.validateCallbackRender(self.context.application, name)
+        let _ = views.renderContextWithErrorCallback(self.context, name, locals, callback)
+    }
 
     func format(choices: [Representation]) -> Task<Outcome> {
         return negotiate(self, choices, Representation { mediaType: "", render: unavailable })
@@ -944,6 +963,17 @@ export func request(context: Context) -> RequestView {
     return RequestView { context: context }
 }
 
+func stringCandidates(first: string, rest: [any]) -> [string] {
+    mut values: [string] = [first]
+    for value in rest { values.append(stringCandidate(value)); }
+    return values
+}
+
+func stringCandidate(value: any) -> string {
+    if jsonRuntime.valueType(value) == "string" { return value as string; }
+    throw FrameworkError { status: 500, message: "Request negotiation candidates must be strings" }
+}
+
 func requestTrust(application: Application) -> TrustProxy {
     match application.findTrustProxy() {
         TrustProxyLookup::Custom(trust) => { return trust; },
@@ -967,7 +997,7 @@ impl RequestView {
     func headersDistinct() -> [HeaderValues] { return requests.headersDistinct(self.raw()); }
     func trailers() -> JsonValue { return requests.trailers(self.raw()); }
     func trailersDistinct() -> JsonValue { return requests.trailersDistinct(self.raw()); }
-    func rawTrailers() -> [string] { return self.context.request.rawTrailers; }
+    func rawTrailers() -> [string] { return requests.rawTrailers(self.raw()); }
     func httpVersion() -> string { return self.context.request.httpVersion; }
     func httpVersionMajor() -> int { return self.context.request.httpVersionMajor; }
     func httpVersionMinor() -> int { return self.context.request.httpVersionMinor; }
@@ -975,6 +1005,11 @@ impl RequestView {
     func get(name: string) -> string? { return self.header(name); }
     func params() -> [PathParameter] { return self.context.parameters; }
     func parameter(name: string) -> ParameterLookup { return matcher.parameterValue(self.params(), name); }
+    func bodyStream() -> RequestBodyStream {
+        return RequestBodyStream { token: self.context.request.bodyStreamToken }
+    }
+    func readBodyChunk() -> Task<Bytes> { return http.readRequestBodyChunk(self.bodyStream()); }
+    func readBodyBytes() -> Task<Bytes> { return requests.readBodyBytes(self.raw()); }
     func body() -> Body { return self.context.state.readBody(); }
     func route() -> RouteLookup { return self.context.state.readRoute(); }
 
@@ -1031,15 +1066,27 @@ impl RequestView {
     func is(choice: string) -> ContentMatch { return requests.is(self.raw(), [choice]); }
     func accepts(choices: [string]) -> string? { return requests.accepts(self.raw(), choices); }
     func accepts(choice: string) -> string? { return requests.accepts(self.raw(), [choice]); }
+    func accepts(choice: string, rest: any...) -> string? {
+        return requests.accepts(self.raw(), stringCandidates(choice, rest as [any]))
+    }
     func accepts() -> [string] { return requests.acceptedTypes(self.raw()); }
     func acceptsCharsets(choices: [string]) -> string? { return requests.acceptsCharsets(self.raw(), choices); }
     func acceptsCharsets(charset: string) -> string? { return requests.acceptsCharsets(self.raw(), [charset]); }
+    func acceptsCharsets(charset: string, rest: any...) -> string? {
+        return requests.acceptsCharsets(self.raw(), stringCandidates(charset, rest as [any]))
+    }
     func acceptsCharsets() -> [string] { return requests.acceptedCharsets(self.raw()); }
     func acceptsEncodings(choices: [string]) -> string? { return requests.acceptsEncodings(self.raw(), choices); }
     func acceptsEncodings(encoding: string) -> string? { return requests.acceptsEncodings(self.raw(), [encoding]); }
+    func acceptsEncodings(encoding: string, rest: any...) -> string? {
+        return requests.acceptsEncodings(self.raw(), stringCandidates(encoding, rest as [any]))
+    }
     func acceptsEncodings() -> [string] { return requests.acceptedEncodings(self.raw()); }
     func acceptsLanguages(choices: [string]) -> string? { return requests.acceptsLanguages(self.raw(), choices); }
     func acceptsLanguages(language: string) -> string? { return requests.acceptsLanguages(self.raw(), [language]); }
+    func acceptsLanguages(language: string, rest: any...) -> string? {
+        return requests.acceptsLanguages(self.raw(), stringCandidates(language, rest as [any]))
+    }
     func acceptsLanguages() -> [string] { return requests.acceptedLanguages(self.raw()); }
     func acceptedTypes() -> [string] { return requests.acceptedTypes(self.raw()); }
     func acceptedCharsets() -> [string] { return requests.acceptedCharsets(self.raw()); }

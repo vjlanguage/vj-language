@@ -27,8 +27,6 @@ REGISTRATION_DIAGNOSTICS = {
     '/old/:a:"b"': "Route captures require separating text",
     '/old/:a{:"b"}': "Route captures require separating text",
     "/old/" + "{a}" * 9: "Too many route path combinations",
-    "empty-route-handlers": "Route handler is required",
-    "empty-middleware": "Middleware is required",
     "invalid-alternative": "Unexpected reserved route character",
     "invalid-regexp": "invalid regular expression: expecting ')'",
 }
@@ -127,6 +125,14 @@ def main():
         ("GET", "/recover/x", 200, "recovered", {}),
         ("GET", "/methods/x", 200, "get", {"x-handler": "get"}),
         ("HEAD", "/methods/x", 200, "", {"x-handler": "get"}),
+        ("GET", "/array-verb", 200, "first>second>", {}),
+        ("POST", "/array-verb", 404, None, {}),
+        ("GET", "/path-array-verb", 200, "first>second>", {}),
+        ("POST", "/path-array-verb", 404, None, {}),
+        ("GET", "/mixed-mount/child", 200, "first>", {}),
+        ("POST", "/mixed-mount/child", 404, None, {}),
+        ("GET", "/route-mixed", 200, "first>", {}),
+        ("POST", "/route-mixed", 404, None, {}),
         ("OPTIONS", "/methods/x", 200, "GET, HEAD, PUT", {"allow": "GET, HEAD, PUT"}),
         ("POST", "/methods/x", 404, None, {}),
         ("GET", "/boundary/foobar", 404, None, {}),
@@ -189,7 +195,17 @@ def main():
                     registration = {"input": case["input"], "exit": result.returncode,
                                     "stdout": result.stdout, "stderr": result.stderr}
                     record["validation"].append(registration)
-                    expected_error = "Error: " + REGISTRATION_DIAGNOSTICS[case["input"]]
+                    if case["input"] in {"empty-route-handlers", "empty-route-static-handlers",
+                                        "empty-middleware", "empty-middleware-static-handlers",
+                                        "invalid-route-handler", "invalid-use-handler"}:
+                        expected_output = ["CHECKING_INVALID_REGISTRATION",
+                                           "TypeError|" + case["error"]]
+                        if case.get("name") != "TypeError" or result.returncode != 0 \
+                                or result.stdout.splitlines() != expected_output or result.stderr:
+                            mismatches.append({"expected": case, "actual": registration})
+                        continue
+                    else:
+                        expected_error = "Error: " + REGISTRATION_DIAGNOSTICS[case["input"]]
                     if (result.returncode != 1 or result.stdout.splitlines() != ["CHECKING_INVALID_REGISTRATION"]
                             or result.stderr.splitlines() != [expected_error]):
                         mismatches.append({"expected": case, "actual": registration})
@@ -213,6 +229,17 @@ def main():
                                                     "stderr": use_contract.stderr}
             assert use_contract.returncode == 0 and use_contract.stdout.splitlines() == ["EXPRESS_USE_CALL_SHAPES_PASS"], \
                 json.dumps(record["use_call_shapes_contract"], ensure_ascii=False, indent=2)
+            normalization_entry = Path(__file__).with_name("variadicNormalizationContract.vj").resolve()
+            if args.program:
+                normalization_entry = emit_program(normalization_entry, "normalization-contract-")
+            normalization_contract = subprocess.run([str(runtime), "run", str(normalization_entry)],
+                                                     env=environment, capture_output=True, text=True, timeout=120)
+            record["variadic_normalization_contract"] = {
+                "entry": str(normalization_entry), "exit": normalization_contract.returncode,
+                "stdout": normalization_contract.stdout, "stderr": normalization_contract.stderr,
+            }
+            assert normalization_contract.returncode == 0 and normalization_contract.stdout.splitlines() == ["EXPRESS_VARIADIC_DYNAMIC_MATCH_PASS"], \
+                json.dumps(record["variadic_normalization_contract"], ensure_ascii=False, indent=2)
             record["mismatches"] = mismatches
             assert not mismatches, json.dumps(mismatches, ensure_ascii=False, indent=2)
             record["status"] = "passed"

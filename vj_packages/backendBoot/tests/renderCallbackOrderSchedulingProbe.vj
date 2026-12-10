@@ -1,0 +1,39 @@
+import clock from "std.clock"
+import env from "std.env"
+import eventLoop from "std.eventLoop"
+import fs from "std.fs"
+import io from "std.io"
+
+mut order = ""
+
+async func engine() -> string {
+    await clock.sleep(10)
+    let html = fs.readText(env.get("BOOT_VIEWS_ROOT") + "/hello.txt")
+    if !eventLoop.nextTick(() => { order = order + "marker," }) {
+        throw "Could not enqueue engine marker"
+    }
+    return html
+}
+
+async func renderInternal() -> string {
+    let pending = engine()
+    return await eventLoop.externalCompletion(pending)
+}
+
+async func renderWithCallbackAsync() -> void {
+    let pending = renderInternal()
+    let _ = await eventLoop.externalCompletion(pending)
+    if !eventLoop.externalCallback(() => { order = order + "callback," }) {
+        throw "Could not enqueue render callback"
+    }
+}
+
+func renderWithCallback() -> void {
+    let _ = renderWithCallbackAsync()
+}
+
+async func main() -> void {
+    renderWithCallback()
+    await clock.sleep(50)
+    io.print(order)
+}

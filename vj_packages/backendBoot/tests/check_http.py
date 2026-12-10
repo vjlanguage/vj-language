@@ -26,7 +26,8 @@ with tempfile.TemporaryDirectory(prefix="backend-boot-contract-") as directory:
     def request(method, path, body=None):
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
         try:
-            conn.request(method, path, body)
+            headers = {"Content-Type": "text/plain"} if body is not None else {}
+            conn.request(method, path, body, headers=headers)
             response = conn.getresponse()
             return {"status": response.status, "body": response.read().decode()}
         finally:

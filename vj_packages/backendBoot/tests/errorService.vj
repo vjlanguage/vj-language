@@ -11,6 +11,8 @@ import { Action, Context, ErrorCause, ErrorMiddleware, ErrorResponseMetadata, Fr
 import { response } from "backendBoot/response"
 
 struct InvalidItem { code: int, detail: string }
+enum ErrorMetadataFunctionVariant { Callback(func() -> int) }
+struct ErrorMetadataFunctionVariantRecord { pub variant: ErrorMetadataFunctionVariant }
 struct ErrorMetadataRecord {
     pub status: int
     pub statusCode: int
@@ -24,6 +26,16 @@ struct ErrorStatusCodeRecord {
     pub headers: JsonValue
     pub stack: string
     pub message: string
+}
+struct ErrorMetadataFunctionFieldRecord {
+    pub status: int
+    pub statusCode: int
+    pub headers: JsonValue
+    pub stack: string
+    pub message: string
+    pub unrelated: func() -> int
+    pub functionArray: [func() -> int]
+    pub unrelatedVariant: ErrorMetadataFunctionVariant
 }
 struct InvalidErrorMetadataRecord {
     pub status: int
@@ -116,6 +128,29 @@ async func rejectErrorStatusCode(_context: Context, _next: Next) -> Outcome {
         headers: JsonValue::Object([JsonField { key: "X-Error-Metadata", value: JsonValue::String("fallback") }]),
         stack: "typed error stack: fallback",
         message: "typed error message",
+    }
+}
+func unrelatedErrorMethod() -> int { return 1; }
+async func jsonFunctionVariant(_context: Context, _next: Next) -> Outcome {
+    let value = ErrorMetadataFunctionVariant::Callback(unrelatedErrorMethod)
+    return reply(200, json.stringify(value))
+}
+async func jsonNestedFunctionVariant(_context: Context, _next: Next) -> Outcome {
+    let value = ErrorMetadataFunctionVariantRecord {
+        variant: ErrorMetadataFunctionVariant::Callback(unrelatedErrorMethod)
+    }
+    return reply(200, json.stringify(value))
+}
+async func rejectErrorMetadataFunctionField(_context: Context, _next: Next) -> Outcome {
+    throw ErrorMetadataFunctionFieldRecord {
+        status: 409,
+        statusCode: 422,
+        headers: JsonValue::Object([JsonField { key: "X-Error-Metadata", value: JsonValue::String("function-field") }]),
+        stack: "typed error stack: function field",
+        message: "typed error message",
+        unrelated: unrelatedErrorMethod,
+        functionArray: [unrelatedErrorMethod],
+        unrelatedVariant: ErrorMetadataFunctionVariant::Callback(unrelatedErrorMethod),
     }
 }
 async func rejectStringErrorStatus(_context: Context, _next: Next) -> Outcome {
@@ -313,7 +348,8 @@ async func rewriteRequest(database: Database, context: Context, next: Next, path
         body: request.body, bodyBytes: request.bodyBytes, multipartParts: request.multipartParts, multipartError: request.multipartError,
         remoteAddress: request.remoteAddress, isSecure: request.isSecure, url: path,
         rawHeaders: request.rawHeaders, rawTrailers: request.rawTrailers,
-        httpVersion: request.httpVersion, httpVersionMajor: request.httpVersionMajor, httpVersionMinor: request.httpVersionMinor }
+        httpVersion: request.httpVersion, httpVersionMajor: request.httpVersionMajor, httpVersionMinor: request.httpVersionMinor,
+        bodyStreamToken: request.bodyStreamToken }
     await record(database, context, "rewrite")
     return await next(Action::Continue(Context { request: changed, originalUrl: context.originalUrl, baseUrl: context.baseUrl,
         parameters: context.parameters, application: context.application, errorCause: context.errorCause, state: context.state }))
@@ -391,8 +427,11 @@ func application(database: Database) -> Router {
     let _ = app.get("/error-metadata-status-code", (context: Context, next: Next) => metadataFailure(context, next, 0, 422, "fallback"))
     let _ = app.get("/error-object-status-priority", rejectErrorMetadata)
         .get("/error-object-status-code", rejectErrorStatusCode)
+        .get("/error-object-function-field", rejectErrorMetadataFunctionField)
         .get("/error-object-string-status", rejectStringErrorStatus)
         .get("/error-object-invalid-status", rejectInvalidErrorMetadata)
+    let _ = app.get("/json-function-variant", jsonFunctionVariant)
+        .get("/json-nested-function-variant", jsonNestedFunctionVariant)
     let _ = app.get("/sync", syncFailure).get("/sync", bad).atError("/sync", originalReporter(database, "plain", "sync error", 418))
     let _ = app.get("/duplicate-error", syncFailure)
         .atError("/duplicate-error", (_error: FrameworkError, context: Context, next: Next) => repeatAfterError(context, next))

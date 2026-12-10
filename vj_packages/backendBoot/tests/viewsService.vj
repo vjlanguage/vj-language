@@ -3,12 +3,26 @@ import views from "backendBoot/views"
 import fs from "std.fs"
 import env from "std.env"
 import json from "std.json"
+import jsonRuntime from "intrinsic.json"
 import io from "std.io"
+import eventLoop from "std.eventLoop"
 import strings from "std.string"
+import { onUncaughtException } from "std.process"
 import { JsonValue } from "std.jsonValue"
 import { Application, Context, FrameworkError, Next, Outcome, ParentApplication, Path, Request, Response, Router } from "backendBoot"
 import bytes from "std.bytes"
 import { response } from "backendBoot/response"
+
+struct RenderCallbackException { message: string }
+
+mut renderCallbackUncaught = ""
+
+func observeRenderCallbackException(reason: any, origin: string) -> void {
+    if origin == "uncaughtException" {
+        let thrown = reason as RenderCallbackException
+        renderCallbackUncaught = "uncaught:" + thrown.message
+    }
+}
 
 async func engine(path: string, locals: JsonValue) -> string {
     mut selected = JsonValue::Object([])
@@ -82,15 +96,148 @@ async func renderedDefault(context: Context, _next: Next) -> Outcome {
     context.state.writeLocals(json.parseValue("{\"common\":\"request\",\"requestOnly\":true}"))
     return await response(context).render("hello")
 }
+async func renderedCallback(context: Context, _next: Next) -> Outcome {
+    context.state.writeLocals(json.parseValue("{\"common\":\"request\",\"requestOnly\":true}"))
+    let draft = response(context)
+    mut callbackHtml = ""
+    draft.render("hello", json.parseValue("{\"common\":\"explicit\",\"explicitOnly\":2}"), (error: any, html: any) => {
+        if error != null { throw "render callback unexpectedly failed"; }
+        callbackHtml = html as string
+    })
+    await eventLoop.nextTickAndWait(() => {})
+    return draft.status(201).send("callback:" + callbackHtml)
+}
+async func renderedCallbackDefault(context: Context, _next: Next) -> Outcome {
+    context.state.writeLocals(json.parseValue("{\"common\":\"request\",\"requestOnly\":true}"))
+    let draft = response(context)
+    mut callbackHtml = ""
+    draft.render("hello", (error: any, html: any) => {
+        if error != null { throw "render callback unexpectedly failed"; }
+        callbackHtml = html as string
+    })
+    await eventLoop.nextTickAndWait(() => {})
+    return draft.status(202).send("callback:" + callbackHtml)
+}
+async func renderedCallbackError(context: Context, _next: Next) -> Outcome {
+    let draft = response(context)
+    mut callbackResult = ""
+    draft.render("missing", (error: any, html: any) => {
+        callbackResult = json.stringify(JsonValue::Array([
+            JsonValue::Bool(error != null), JsonValue::String(jsonRuntime.valueType(html))
+        ]))
+    })
+    return draft.status(422).send(callbackResult)
+}
+async func renderedCallbackErrorSingle(context: Context, _next: Next) -> Outcome {
+    let draft = response(context)
+    mut callbackResult = ""
+    draft.render("missing", (error: any) => {
+        callbackResult = json.stringifyValue(JsonValue::Bool(error != null))
+    })
+    return draft.status(423).send(callbackResult)
+}
+async func renderedCallbackErrorSingleLocals(context: Context, _next: Next) -> Outcome {
+    let draft = response(context)
+    mut callbackResult = ""
+    draft.render("missing", JsonValue::Object([]), (error: any) => {
+        callbackResult = json.stringifyValue(JsonValue::Bool(error != null))
+    })
+    return draft.status(424).send(callbackResult)
+}
+async func renderedCallbackConfigError(context: Context, _next: Next) -> Outcome {
+    let draft = response(context)
+    mut order = "before"
+    try {
+        draft.render("missing", (_error: any, _html: any) => { order = order + ",callback" })
+        order = order + ",return"
+    } catch (_error) {
+        order = order + ",throw"
+    }
+    order = order + ",after"
+    return draft.send(order)
+}
+async func renderedCallbackConfigErrorWithOptions(context: Context, _next: Next) -> Outcome {
+    let draft = response(context)
+    mut order = "before"
+    try {
+        draft.render("missing", JsonValue::Object([]), (_error: any, _html: any) => { order = order + ",callback" })
+        order = order + ",return"
+    } catch (_error) {
+        order = order + ",throw"
+    }
+    order = order + ",after"
+    return draft.send(order)
+}
 async func main() -> int {
+    if !onUncaughtException(observeRenderCallbackException) {
+        throw "Could not register render callback uncaughtException listener"
+    }
     let root = env.get("BOOT_VIEWS_ROOT")
     let app = boot.createApp().set("views", root).set("view engine", "txt").engine(".txt", engine)
         .local("common", JsonValue::String("application")).local("appOnly", JsonValue::Integer(1))
     let child = boot.createApp().set("views", root).get("/", rendered).get("/default", renderedDefault)
+        .get("/callback", renderedCallback).get("/callback-default", renderedCallbackDefault)
+        .get("/callback-error", renderedCallbackError).get("/callback-error-single", renderedCallbackErrorSingle)
+        .get("/callback-error-single-locals", renderedCallbackErrorSingleLocals)
+        .get("/callback-config-error", renderedCallbackConfigError)
+        .get("/callback-config-error-options", renderedCallbackConfigErrorWithOptions)
     let _ = app.mount("/child", child)
     let explicit = json.parseValue("{\"common\":\"explicit\"}")
     io.print(await app.render("hello", explicit))
     io.print(await app.render("hello"))
+    mut callbackHtml = ""
+    app.render("hello", (error: any, html: any) => {
+        if error != null { callbackHtml = "callback-error:" + (error as FrameworkError).message; }
+        else { callbackHtml = html as string; }
+    })
+    await eventLoop.nextTickAndWait(() => {})
+    io.print(callbackHtml)
+    mut singleArgumentSuccess = ""
+    app.render("hello", (error: any) => {
+        if error == null { singleArgumentSuccess = "success"; } else { singleArgumentSuccess = (error as FrameworkError).message; }
+    })
+    await eventLoop.nextTickAndWait(() => {})
+    io.print(singleArgumentSuccess)
+    mut singleArgumentFailure = ""
+    app.render("missing", (error: any) => {
+        if error == null { singleArgumentFailure = "success"; } else { singleArgumentFailure = "error"; }
+    })
+    io.print(singleArgumentFailure)
+    mut singleArgumentLocalsSuccess = ""
+    app.render("hello", explicit, (error: any) => {
+        if error == null { singleArgumentLocalsSuccess = "success"; } else { singleArgumentLocalsSuccess = "error"; }
+    })
+    await eventLoop.nextTickAndWait(() => {})
+    io.print(singleArgumentLocalsSuccess)
+    mut callbackOrder = "before"
+    app.render("hello", (error: any, _html: any) => {
+        if error != null { throw "render callback unexpectedly failed"; }
+        callbackOrder = callbackOrder + ",callback"
+    })
+    callbackOrder = callbackOrder + ",after"
+    await eventLoop.nextTickAndWait(() => {})
+    io.print(callbackOrder)
+    mut errorCallbackOrder = "before"
+    app.render("missing", (error: any, _html: any) => {
+        if error == null { throw "missing-view callback did not receive an error"; }
+        errorCallbackOrder = errorCallbackOrder + ",callback"
+    })
+    errorCallbackOrder = errorCallbackOrder + ",after"
+    io.print(errorCallbackOrder)
+    mut callbackLocalsHtml = ""
+    app.render("hello", explicit, (error: any, html: any) => {
+        if error != null { callbackLocalsHtml = "callback-error:" + json.stringify(error); }
+        else { callbackLocalsHtml = html as string; }
+    })
+    await eventLoop.nextTickAndWait(() => {})
+    io.print(callbackLocalsHtml)
+    mut callbackFailure = ""
+    app.render("missing", (error: any, html: any) => {
+        callbackFailure = json.stringify(JsonValue::Array([
+            JsonValue::Bool(error != null), JsonValue::String(jsonRuntime.valueType(html))
+        ]))
+    })
+    io.print(callbackFailure)
     io.print(await app.render("hello.txt", explicit))
     io.print(await app.render("nested", explicit))
     io.print(await app.render(`${root}/hello.txt`, explicit))
@@ -104,6 +251,55 @@ async func main() -> int {
         rawHeaders: [], rawTrailers: [], httpVersion: "1.1", httpVersionMajor: 1, httpVersionMinor: 1 }
     let defaultReply = await app.handle(defaultRequest)
     io.print(defaultReply.body)
+    let callbackRequest = Request { method: "GET", path: "/child/callback", query: "", headers: [], body: "", bodyBytes: bytes.fromString(""),
+        multipartParts: [], multipartError: null, remoteAddress: "127.0.0.1", isSecure: false, url: "/child/callback",
+        rawHeaders: [], rawTrailers: [], httpVersion: "1.1", httpVersionMajor: 1, httpVersionMinor: 1 }
+    let callbackReply = await app.handle(callbackRequest)
+    io.print(json.stringifyValue(JsonValue::Array([
+        JsonValue::Integer(callbackReply.status), JsonValue::String(callbackReply.body)
+    ])))
+    let callbackDefaultRequest = Request { method: "GET", path: "/child/callback-default", query: "", headers: [], body: "", bodyBytes: bytes.fromString(""),
+        multipartParts: [], multipartError: null, remoteAddress: "127.0.0.1", isSecure: false, url: "/child/callback-default",
+        rawHeaders: [], rawTrailers: [], httpVersion: "1.1", httpVersionMajor: 1, httpVersionMinor: 1 }
+    let callbackDefaultReply = await app.handle(callbackDefaultRequest)
+    io.print(json.stringifyValue(JsonValue::Array([
+        JsonValue::Integer(callbackDefaultReply.status), JsonValue::String(callbackDefaultReply.body)
+    ])))
+    let callbackErrorRequest = Request { method: "GET", path: "/child/callback-error", query: "", headers: [], body: "", bodyBytes: bytes.fromString(""),
+        multipartParts: [], multipartError: null, remoteAddress: "127.0.0.1", isSecure: false, url: "/child/callback-error",
+        rawHeaders: [], rawTrailers: [], httpVersion: "1.1", httpVersionMajor: 1, httpVersionMinor: 1 }
+    let callbackErrorReply = await app.handle(callbackErrorRequest)
+    io.print(json.stringifyValue(JsonValue::Array([
+        JsonValue::Integer(callbackErrorReply.status), JsonValue::String(callbackErrorReply.body)
+    ])))
+    let callbackErrorSingleRequest = Request { method: "GET", path: "/child/callback-error-single", query: "", headers: [], body: "", bodyBytes: bytes.fromString(""),
+        multipartParts: [], multipartError: null, remoteAddress: "127.0.0.1", isSecure: false, url: "/child/callback-error-single",
+        rawHeaders: [], rawTrailers: [], httpVersion: "1.1", httpVersionMajor: 1, httpVersionMinor: 1 }
+    let callbackErrorSingleReply = await app.handle(callbackErrorSingleRequest)
+    io.print(json.stringifyValue(JsonValue::Array([
+        JsonValue::Integer(callbackErrorSingleReply.status), JsonValue::String(callbackErrorSingleReply.body)
+    ])))
+    let callbackErrorSingleLocalsRequest = Request { method: "GET", path: "/child/callback-error-single-locals", query: "", headers: [], body: "", bodyBytes: bytes.fromString(""),
+        multipartParts: [], multipartError: null, remoteAddress: "127.0.0.1", isSecure: false, url: "/child/callback-error-single-locals",
+        rawHeaders: [], rawTrailers: [], httpVersion: "1.1", httpVersionMajor: 1, httpVersionMinor: 1 }
+    let callbackErrorSingleLocalsReply = await app.handle(callbackErrorSingleLocalsRequest)
+    io.print(json.stringifyValue(JsonValue::Array([
+        JsonValue::Integer(callbackErrorSingleLocalsReply.status), JsonValue::String(callbackErrorSingleLocalsReply.body)
+    ])))
+    let callbackConfigErrorRequest = Request { method: "GET", path: "/child/callback-config-error", query: "", headers: [], body: "", bodyBytes: bytes.fromString(""),
+        multipartParts: [], multipartError: null, remoteAddress: "127.0.0.1", isSecure: false, url: "/child/callback-config-error",
+        rawHeaders: [], rawTrailers: [], httpVersion: "1.1", httpVersionMajor: 1, httpVersionMinor: 1 }
+    let callbackConfigErrorReply = await app.handle(callbackConfigErrorRequest)
+    io.print(json.stringifyValue(JsonValue::Array([
+        JsonValue::Integer(callbackConfigErrorReply.status), JsonValue::String(callbackConfigErrorReply.body)
+    ])))
+    let callbackConfigErrorOptionsRequest = Request { method: "GET", path: "/child/callback-config-error-options", query: "", headers: [], body: "", bodyBytes: bytes.fromString(""),
+        multipartParts: [], multipartError: null, remoteAddress: "127.0.0.1", isSecure: false, url: "/child/callback-config-error-options",
+        rawHeaders: [], rawTrailers: [], httpVersion: "1.1", httpVersionMajor: 1, httpVersionMinor: 1 }
+    let callbackConfigErrorOptionsReply = await app.handle(callbackConfigErrorOptionsRequest)
+    io.print(json.stringifyValue(JsonValue::Array([
+        JsonValue::Integer(callbackConfigErrorOptionsReply.status), JsonValue::String(callbackConfigErrorOptionsReply.body)
+    ])))
     let cached = boot.createApp().set("views", root).set("view engine", "txt").enable("view cache").engine("txt", engine)
     io.print(await cached.render("hello", JsonValue::Object([])))
     let _ = cached.engine("txt", replacement)
@@ -148,7 +344,15 @@ async func main() -> int {
     await showError(production, "missing")
     await showError(boot.createApp(), "hello")
     await showError(boot.createApp(), "hello.definitely-missing-view-engine")
+    io.print(await callbackRenderTiming(boot.createApp(), "missing"))
+    io.print(await callbackRenderTiming(boot.createApp(), "missing.definitely-missing-view-engine"))
+    io.print(await callbackRenderTimingWithOptions(boot.createApp(), "missing"))
     let _ = await typedSettings(root)
+    app.render("hello", (_error: any, _html: any) => {
+        throw RenderCallbackException { message: "render callback failure" }
+    })
+    await eventLoop.nextTickAndWait(() => {})
+    io.print(renderCallbackUncaught)
     return 0
 }
 async func replacement(path: string, _locals: JsonValue) -> string { return "replacement:" + fs.readText(path); }
@@ -171,4 +375,28 @@ async func showError(app: Router, name: string) -> void {
         if strings.startsWith(reason.message, "No registered view engine") { io.print("no-registered-engine"); return; }
         throw reason
     }
+}
+async func callbackRenderTiming(app: Router, name: string) -> string {
+    mut order = "before"
+    try {
+        app.render(name, (_error: any, _html: any) => { order = order + ",callback" })
+        order = order + ",return"
+    } catch (_error) {
+        order = order + ",throw"
+    }
+    order = order + ",after"
+    await eventLoop.nextTickAndWait(() => {})
+    return order
+}
+async func callbackRenderTimingWithOptions(app: Router, name: string) -> string {
+    mut order = "before"
+    try {
+        app.render(name, JsonValue::Object([]), (_error: any, _html: any) => { order = order + ",callback" })
+        order = order + ",return"
+    } catch (_error) {
+        order = order + ",throw"
+    }
+    order = order + ",after"
+    await eventLoop.nextTickAndWait(() => {})
+    return order
 }

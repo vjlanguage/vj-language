@@ -1,15 +1,17 @@
 import boot from "backendBoot"
 import body from "backendBoot/body"
 import { JsonReviver, ParserKind, ParserOptions, RevivedValue, TypeSelector, VerifyCharset } from "backendBoot/body"
-import { Body, Context, FrameworkError, Middleware, Next, Outcome, Response } from "backendBoot"
+import { Body, Context, FrameworkError, Middleware, Next, Outcome } from "backendBoot"
+import { response } from "backendBoot/response"
 import { JsonField, JsonValue } from "std.jsonValue"
 import json from "std.json"
 import bytes from "std.bytes"
 import strings from "std.string"
+import encoding from "std.encoding"
 import env from "std.env"
 
-func reply(status: int, value: JsonValue) -> Outcome {
-    return Outcome::Respond(Response { bodyBytes: null, status: status, headers: [], body: json.stringifyValue(value), filePath: "", removeFileAfterOpen: false })
+func reply(context: Context, status: int, value: JsonValue) -> Outcome {
+    return response(context).status(status).json(value)
 }
 async func echo(context: Context, _next: Next) -> Outcome {
     let value = match context.state.readBody() {
@@ -21,10 +23,26 @@ async func echo(context: Context, _next: Next) -> Outcome {
         Body::Raw(value) => JsonValue::Integer(bytes.len(value)),
     }
     if json.stringifyValue(context.state.readLocals()) != "{}" { throw "Request locals leaked"; }
-    return reply(200, value)
+    return reply(context, 200, value)
 }
-async func failed(error: FrameworkError, _context: Context, _next: Next) -> Outcome {
-    return reply(error.status, JsonValue::Integer(error.status))
+async func echoTextSurrogateState(context: Context, _next: Next) -> Outcome {
+    mut state = "preserved"
+    match context.state.readBody() {
+        Body::Text(value) => {
+            if value == "�" { state = "replacement"; }
+        },
+        _ => { state = "not-text"; },
+    }
+    return reply(context, 200, JsonValue::String(state))
+}
+async func decodeSurrogateState(context: Context, _next: Next) -> Outcome {
+    let value = encoding.decode(context.request.bodyBytes, "cesu8") ?? ""
+    mut state = "preserved"
+    if value == "�" { state = "replacement"; }
+    return reply(context, 200, JsonValue::String(state))
+}
+async func failed(error: FrameworkError, context: Context, _next: Next) -> Outcome {
+    return reply(context, error.status, JsonValue::Integer(error.status))
 }
 func revise(key: string, item: JsonValue) -> RevivedValue {
     if key == "remove" || key == "1" { return RevivedValue::Delete; }
@@ -69,8 +87,8 @@ func configuredParser(options: ParserOptions) -> Middleware {
 }
 async func jsonShape(context: Context, _next: Next) -> Outcome {
     match context.state.readBody() {
-        Body::Json(value) => { return reply(200, JsonValue::String(json.stringifyValue(value))); },
-        _ => { return reply(200, JsonValue::Null); },
+        Body::Json(value) => { return reply(context, 200, JsonValue::String(json.stringifyValue(value))); },
+        _ => { return reply(context, 200, JsonValue::Null); },
     }
 }
 async func main() -> int {
@@ -126,6 +144,8 @@ async func main() -> int {
     let _ = app.mount("/json-shape", boot.createRouter().useMiddleware(boot.json()).all("/", jsonShape))
     let _ = app.mount("/trace-reviver", boot.createRouter().useMiddleware(traceReviver).all("/", echo))
     let _ = app.mount("/json", boot.createRouter().useMiddleware(boot.json()).all("/", echo))
+    let _ = app.mount("/text-surrogate-state", boot.createRouter().useMiddleware(boot.text()).all("/", echoTextSurrogateState))
+    let _ = app.mount("/encoding-surrogate-state", boot.createRouter().all("/", decodeSurrogateState))
     let _ = app.mount("/text", boot.createRouter().useMiddleware(boot.text()).all("/", echo))
     let _ = app.mount("/raw", boot.createRouter().useMiddleware(boot.raw()).all("/", echo))
     let _ = app.mount("/form", boot.createRouter().useMiddleware(boot.urlencoded()).all("/", echo))

@@ -1,0 +1,18 @@
+import clock from "std.clock"
+import io from "std.io"
+import { sleep } from "intrinsic.clock"
+import task from "std.task"
+
+async func main() -> void {
+    let started = clock.monotonicTimeMilliseconds()
+    let pending = sleep(80)
+    let createdAt = clock.monotonicTimeMilliseconds()
+    io.print(`createElapsedMs=${createdAt - started}`)
+    if task.isReady(pending) {
+        io.print("beforeAwait=ready")
+    } else {
+        io.print("beforeAwait=pending")
+    }
+    let _ = await pending
+    io.print("afterAwait=complete")
+}

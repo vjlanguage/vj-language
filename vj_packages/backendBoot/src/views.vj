@@ -1,10 +1,12 @@
-import { Application, Context, EngineLookup, FrameworkError } from "./types"
+import { Application, Context, EngineLookup, FrameworkError, RenderCallback, RenderErrorCallback } from "./types"
 import routes from "./routes"
 import { ViewLookup } from "./viewTypes"
 import { JsonValue } from "std.jsonValue"
 import json from "std.json"
 import strings from "std.string"
 import fs from "std.fs"
+import eventLoop from "std.eventLoop"
+import task from "std.task"
 
 export func merge(base: JsonValue, values: JsonValue) -> JsonValue {
     mut result = base
@@ -33,7 +35,25 @@ func findPath(roots: [string], file: string, suffix: string) -> string {
     }
     return ""
 }
-export async func render(application: Application, name: string, locals: JsonValue) -> string {
+export func validateCallbackRender(application: Application, name: string) -> void {
+    mut suffix = extension(name)
+    if suffix == "" {
+        suffix = application.setting("view engine") ?? ""
+        if suffix == "" {
+            throw FrameworkError { status: 500, message: "No default engine was specified and no extension was provided." }
+        }
+        if !strings.startsWith(suffix, ".") { suffix = "." + suffix; }
+    }
+    let ext = strings.substring(suffix, 1, strings.len(suffix))
+    match application.findEngine(ext) {
+        EngineLookup::Found(_) => {},
+        EngineLookup::Missing => {
+            throw FrameworkError { status: 500, message: `No registered view engine for extension "${ext}"` }
+        },
+    }
+}
+async func renderInternal(application: Application, name: string, locals: JsonValue,
+    callbackCompletion: bool) -> string {
     mut values = merge(application.readLocals(), locals)
     let cacheValue = json.objectGet(values, "cache")
     mut cache = routes.settingEnabled(cacheValue)
@@ -46,7 +66,11 @@ export async func render(application: Application, name: string, locals: JsonVal
     }
     if cache {
         match application.findView(name) {
-            ViewLookup::Found(path, engine) => { return await engine(path, values); },
+            ViewLookup::Found(path, engine) => {
+                let pending = engine(path, values)
+                if callbackCompletion { return await eventLoop.externalCompletion(pending); }
+                return await pending
+            },
             ViewLookup::Missing => {},
         }
     }
@@ -64,11 +88,110 @@ export async func render(application: Application, name: string, locals: JsonVal
             let path = findPath(application.readViewRoots(), file, suffix)
             if path == "" { throw FrameworkError { status: 500, message: `Failed to lookup view "${name}"` }; }
             if cache { application.writeView(name, path, engine); }
-            return await engine(path, values)
+            let pending = engine(path, values)
+            if callbackCompletion { return await eventLoop.externalCompletion(pending); }
+            return await pending
         },
         EngineLookup::Missing => { throw FrameworkError { status: 500, message: `No registered view engine for extension "${ext}"` }; },
     }
 }
+export async func render(application: Application, name: string, locals: JsonValue) -> string {
+    return await renderInternal(application, name, locals, false)
+}
+func callbackMissingView(application: Application, name: string, locals: JsonValue) -> FrameworkError? {
+    let values = merge(application.readLocals(), locals)
+    let cacheValue = json.objectGet(values, "cache")
+    mut cache = routes.settingEnabled(cacheValue)
+    match cacheValue {
+        JsonValue::Null => { cache = application.enabled("view cache"); },
+        _ => {},
+    }
+    if cache {
+        match application.findView(name) {
+            ViewLookup::Found(_, _) => { return null; },
+            ViewLookup::Missing => {},
+        }
+    }
+    mut file = name
+    mut suffix = extension(file)
+    if suffix == "" {
+        suffix = application.setting("view engine") ?? ""
+        if suffix == "" { return null; }
+        if !strings.startsWith(suffix, ".") { suffix = "." + suffix; }
+        file = name + suffix
+    }
+    let ext = strings.substring(suffix, 1, strings.len(suffix))
+    match application.findEngine(ext) {
+        EngineLookup::Missing => { return null; },
+        EngineLookup::Found(_) => {},
+    }
+    if findPath(application.readViewRoots(), file, suffix) == "" {
+        return FrameworkError { status: 500, message: `Failed to lookup view "${name}"` }
+    }
+    return null
+}
+
+export func renderWithCallback(application: Application, name: string, locals: JsonValue, callback: RenderCallback) -> void {
+    let missing = callbackMissingView(application, name, locals)
+    if missing != null {
+        callback(missing, undefined)
+        return
+    }
+    let _ = renderWithCallbackAsync(application, name, locals, callback)
+}
+
+async func renderWithCallbackAsync(application: Application, name: string, locals: JsonValue, callback: RenderCallback) -> void {
+    mut error: any = null
+    mut output: any = undefined
+    let pending = renderInternal(application, name, locals, true)
+    let externalCompletion = !task.isReady(pending)
+    try {
+        output = await eventLoop.externalCompletion(pending)
+    } catch (reason) {
+        error = reason
+    }
+    if externalCompletion {
+        if !eventLoop.externalCallback(() => callback(error, output)) {
+            throw "Could not enqueue render callback from external completion"
+        }
+    } else if !eventLoop.nextTick(() => callback(error, output)) {
+        throw "Could not enqueue render callback on nextTick"
+    }
+}
+
+export func renderWithErrorCallback(application: Application, name: string, locals: JsonValue, callback: RenderErrorCallback) -> void {
+    let missing = callbackMissingView(application, name, locals)
+    if missing != null {
+        callback(missing)
+        return
+    }
+    let _ = renderWithErrorCallbackAsync(application, name, locals, callback)
+}
+
+async func renderWithErrorCallbackAsync(application: Application, name: string, locals: JsonValue, callback: RenderErrorCallback) -> void {
+    mut error: any = null
+    let pending = renderInternal(application, name, locals, true)
+    let externalCompletion = !task.isReady(pending)
+    try {
+        let _ = await eventLoop.externalCompletion(pending)
+    } catch (reason) {
+        error = reason
+    }
+    if externalCompletion {
+        if !eventLoop.externalCallback(() => callback(error)) {
+            throw "Could not enqueue render callback from external completion"
+        }
+    } else if !eventLoop.nextTick(() => callback(error)) {
+        throw "Could not enqueue render callback on nextTick"
+    }
+}
+
 export async func renderContext(context: Context, name: string, locals: JsonValue) -> string {
     return await render(context.application, name, merge(context.state.readLocals(), locals))
+}
+export func renderContextWithCallback(context: Context, name: string, locals: JsonValue, callback: RenderCallback) -> void {
+    renderWithCallback(context.application, name, merge(context.state.readLocals(), locals), callback)
+}
+export func renderContextWithErrorCallback(context: Context, name: string, locals: JsonValue, callback: RenderErrorCallback) -> void {
+    renderWithErrorCallback(context.application, name, merge(context.state.readLocals(), locals), callback)
 }

@@ -1,0 +1,48 @@
+import clock from "std.clock"
+import eventLoop from "std.eventLoop"
+import io from "std.io"
+import task from "std.task"
+
+mut order = ""
+mut externalCompletionSelected = false
+
+async func engine() -> string {
+    await clock.sleep(10)
+    if !eventLoop.nextTick(() => { order = order + "marker," }) {
+        throw "Could not enqueue engine marker"
+    }
+    return "rendered"
+}
+
+async func renderInternal() -> string {
+    let pending = engine()
+    return await eventLoop.externalCompletion(pending)
+}
+
+async func renderWithCallbackAsync() -> void {
+    let pending = renderInternal()
+    externalCompletionSelected = !task.isReady(pending)
+    let _ = await eventLoop.externalCompletion(pending)
+    if externalCompletionSelected {
+        if !eventLoop.externalCallback(() => { order = order + "callback," }) {
+            throw "Could not enqueue external callback"
+        }
+    } else if !eventLoop.nextTick(() => { order = order + "callback," }) {
+        throw "Could not enqueue nextTick callback"
+    }
+}
+
+func renderWithCallback() -> void {
+    let _ = renderWithCallbackAsync()
+}
+
+async func main() -> void {
+    renderWithCallback()
+    await clock.sleep(50)
+    io.print("order=" + order)
+    if externalCompletionSelected {
+        io.print("externalCompletionSelected=true")
+    } else {
+        io.print("externalCompletionSelected=false")
+    }
+}

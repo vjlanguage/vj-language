@@ -18,6 +18,13 @@ CASES = [
     ("extended sparse indices", "GET", "/extended/?items%5B1%5D=one&items%5B0%5D=zero&items%5B22%5D=wide", FORWARDED, None),
     ("extended deep and duplicate query", "GET", "/extended/?a%5Bb%5D%5Bc%5D%5Bd%5D%5Be%5D%5Bf%5D%5Bg%5D=x&x=1&x=2", FORWARDED, None),
     ("default settings", "GET", "/?tag=a&tag=b&x=hello+world", FORWARDED, None),
+    ("positional media, charset, encoding and language candidates", "GET", "/", {
+        **FORWARDED,
+        "Accept": "text/html;q=.2, application/json;q=1",
+        "Accept-Charset": "iso-8859-1;q=1, utf-8;q=.5",
+        "Accept-Encoding": "gzip;q=.5, br;q=1",
+        "Accept-Language": "en;q=.4, fr;q=1",
+    }, None),
     ("raw header casing, mixed-case duplicates and wire order", "GET", "/", {
         "Host": "edge.internal:8080", "X-Probe": ["first"], "x-probe": ["second"], "x-trace": "third"
     }, None),
@@ -107,6 +114,22 @@ def request_http10_without_host(port):
         return {"status": response.status, "body": body}
 
 
+def request_error(port, method, path, headers, body):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+    try:
+        connection.request(method, path, body=body, headers={"Host": "backend.test", **headers})
+        response = connection.getresponse()
+        content = response.read()
+        selected_headers = {
+            name: response.getheader(name)
+            for name in ("Content-Type", "Content-Length", "Content-Security-Policy", "X-Content-Type-Options")
+        }
+        return {"status": response.status, "headers": selected_headers,
+                "body": content.decode("utf-8", errors="replace")}
+    finally:
+        connection.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runtime", type=Path)
@@ -115,13 +138,25 @@ def main():
     parser.add_argument("--program", action="store_true")
     args = parser.parse_args()
     args.evidence.mkdir(parents=True, exist_ok=False)
-    environment = dict(os.environ, NODE_PATH=str(args.node_path.resolve()))
-    versions = subprocess.check_output(["node", "-p", "require('express/package.json').version"],
-                                       text=True, env=environment).strip()
-    assert versions == "5.3.0", versions
+    environment = dict(os.environ, NODE_PATH=str(args.node_path.resolve()), NODE_ENV="production")
+    version_script = (
+        "const fs=require('fs'),path=require('path');"
+        "const root=process.env.NODE_PATH;"
+        "const version=name=>JSON.parse(fs.readFileSync(path.join(root,name,'package.json'),'utf8')).version;"
+        "console.log(JSON.stringify({"
+        "express:version('express'),router:version('router'),"
+        "pathToRegexp:version('path-to-regexp'),accepts:version('accepts'),"
+        "negotiator:version('negotiator')}))"
+    )
+    versions = json.loads(subprocess.check_output([
+        "node", "-e", version_script
+    ], text=True, env=environment).strip())
+    expected_versions = {"express": "5.3.0", "router": "2.3.0", "pathToRegexp": "8.4.2",
+                         "accepts": "2.0.0", "negotiator": "1.1.0"}
+    assert versions == expected_versions, versions
     runtime = str(args.runtime.resolve())
     entry = Path(__file__).with_name("contextRequestService.vj").resolve()
-    record = {"express": versions, "runtime": runtime, "program": args.program, "cases": [], "passed": False}
+    record = {"versions": versions, "runtime": runtime, "program": args.program, "cases": [], "passed": False}
     try:
         if args.program:
             program = args.evidence.resolve() / "contextRequestService.vjp"
@@ -142,6 +177,15 @@ def main():
                         raise AssertionError(name) from exc
                     record["cases"].append({"name": name, "expected": expected, "actual": actual,
                                             "passed": actual == expected})
+                invalid_headers = {**FORWARDED, "Accept": "text/html"}
+                expected = request_error(expected_port, "GET", "/invalid-accept", invalid_headers, None)
+                actual = request_error(actual_port, "GET", "/invalid-accept", invalid_headers, None)
+                record["cases"].append({"name": "non-string dynamic positional negotiation candidate",
+                                        "expected": expected, "actual": actual, "passed": actual == expected})
+                expected = request_error(expected_port, "GET", "/invalid-accept-json-string", invalid_headers, None)
+                actual = request_error(actual_port, "GET", "/invalid-accept-json-string", invalid_headers, None)
+                record["cases"].append({"name": "JSON string variant is not a positional string candidate",
+                                        "expected": expected, "actual": actual, "passed": actual == expected})
                 expected = request_chunked(expected_port)
                 actual = request_chunked(actual_port)
                 record["cases"].append({"name": "chunked request trailers including duplicate merge rules",
@@ -161,7 +205,7 @@ def main():
         (args.evidence / "results.json").write_text(json.dumps(record, indent=2) + "\n")
         completed = len(record["cases"])
         outcome = "passed" if record["passed"] else "completed with failures"
-        print(f"{completed} Express {versions} context request cases {outcome} over TCP")
+        print(f"{completed} Express {versions['express']} context request cases {outcome} over TCP")
 
 
 if __name__ == "__main__":

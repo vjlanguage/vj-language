@@ -10,19 +10,23 @@ not for serving application requests.
 router. Register middleware in order, mount routers or applications, and acquire
 a listener separately from constructing the application.
 
-`use()` composes middleware and mounts through typed `HandlerGroup` and `Path`
-overloads. `route(path)` retains one registration position while methods and
-callbacks are added. `Path` also represents regular expressions and ordered
-alternatives. The Router API uses VJ Tasks and explicit `Next` actions instead
-of JavaScript callback arity.
+`use()` recursively flattens direct and nested callback arrays and mounts through
+typed `HandlerGroup` and `Path` overloads. `route(path)` retains one registration
+position while methods and callbacks are added. `Path` also represents regular
+expressions and ordered alternatives. The Router API uses VJ Tasks and explicit
+`Next` actions instead of JavaScript callback arity.
 
 `Router.get(name)` reads a setting; `Router.get(path, handler)` registers a GET
 route. `settingValue(name)` is the explicit JSON-valued form. `listRoutes()`
 returns route and mount registrations in order, expands path alternatives,
 deduplicates methods, and reports automatic `HEAD` for GET routes.
 `Route` and `Router` also provide named helpers for Node's HTTP methods,
-including WebDAV, UPnP, and subscription methods. `delete()` registers DELETE,
-`mSearch()` registers `M-SEARCH`, and `onGroup()` accepts a typed handler group.
+including WebDAV, UPnP, and subscription methods. Named verbs accept variadic
+callbacks and nested arrays; Router verbs also accept `Path`. `delete()`
+registers DELETE, `mSearch()` registers `M-SEARCH`, and `onGroup()` accepts a
+typed handler group. Registration is incremental, so valid entries before an
+invalid callback remain registered. Empty or invalid callback lists throw the
+exported `TypeError { name, message }` VJ value.
 
 Applications provide `set` / `setting` and the explicit typed alias
 `settingValue`, `enable` / `disable`, `enabled` /
@@ -49,8 +53,12 @@ over the staged response status. Metadata headers are applied only with a valid
 error status. For `ErrorCause::Original`, JSON-serializable VJ records are serialized
 and inspected for integer `status` or `statusCode`, header values, and a string
 `stack`. Error headers are applied only when the record supplies a valid 4xx or 5xx
-status. JavaScript Error prototypes, non-enumerable properties, and custom
-`toString()` methods are outside the typed runtime surface.
+status. Function-valued object properties follow `JSON.stringify`: they are
+omitted from objects and become `null` inside arrays, so unrelated callable
+fields do not prevent valid error metadata from being read. JavaScript Error
+prototypes, non-enumerable properties, and custom `toString()` methods are
+outside the typed runtime surface. The exported backendBoot `TypeError` supports
+typed VJ catch by name and message; it is not a native JavaScript Error object.
 
 ## Request and response views
 
@@ -96,11 +104,19 @@ wire names and values, `trailersDistinct()` returns lowercase names with all
 values, and `trailers()` applies Node's duplicate merge rules. Like the other
 request metadata, these are typed `RequestView` methods rather than dynamic
 properties on a JavaScript IncomingMessage.
+On live requests, `Request.bodyStream` exposes `readRequestBodyChunk()` and
+`readRequestBody()` as Task-based typed operations. The first yields arriving
+chunks and then an empty `Bytes` EOF marker; the second collects to EOF. A
+zero-length `Content-Length` request resolves immediately. Body parser middleware
+consumes the stream before it calls downstream middleware, preserving Express's
+dispatch order. This API does not expose Node's `Readable`, socket, or event
+objects.
 `accepts`, `acceptsCharsets`, `acceptsEncodings`, and `acceptsLanguages` accept
-one candidate, a candidate array, or no arguments to return the ordered accepted
-value list. Express also accepts separate positional candidate arguments; the
-VJ checked callable surface currently exposes the array form for arbitrary
-candidate counts.
+one candidate, a candidate array, multiple positional candidates, or no
+arguments to return the ordered accepted value list. The positional calls keep
+candidate order and use the same negotiated preference rules as Express. A
+non-string dynamic positional value raises a framework error through the
+application error path instead of attempting an unchecked cast.
 
 `range(size)` preserves separate intervals by default, matching Express's
 `req.range(size)` default. `range(size, combine)` controls interval combining
@@ -208,12 +224,28 @@ postcommit failures cannot start another HTTP response.
 
 Register a VJ engine with `engine(extension, callback)`. Configure `views` or
 `setViewRoots`, choose `view engine`, and render with application or response
-locals. `app.render(name)` and `res.render(name)` use an empty explicit-local
-object while preserving application and request locals. Application locals,
-request locals, and explicit render locals merge in that order. View lookup
-supports ordered roots and directory indexes. Production view caching, a
-render's boolean `cache` override, and `clearViewCache` control
-lookup caching; rendering output is not cached.
+locals. Application rendering supports `render(name[, locals])` as a
+`Task<string>` and callback overloads `render(name, callback)` and
+`render(name, locals, callback)`. Callback types may accept `(error, html)` or
+just `error`; callback overloads return `void`, as Express does. A successful
+synchronous engine queues its callback through `std.eventLoop.nextTick`; a
+missing-view lookup invokes the error callback synchronously. Response rendering
+has the same callback forms. When a response callback is supplied, it controls
+whether and how the response is sent.
+No-locals rendering uses an empty explicit-local object while preserving
+application and request locals. Application locals, request locals, and
+explicit render locals merge in that order. View lookup supports ordered roots
+and directory indexes. Production view caching, a render's boolean `cache`
+override, and `clearViewCache` control lookup caching; rendering output is not
+cached. Callback overloads synchronously throw when no default engine is
+configured or the selected engine is not registered, before invoking the
+callback, as Express does for view construction and module-load failures. On
+render errors, a two-argument callback receives `undefined` for html when
+Express omits that argument. Detached callback failures scheduled through
+`std.eventLoop` are delivered to listeners registered with
+`std.process.onUncaughtException`, preserving the thrown VJ value and event
+origin. View engines are registered as typed VJ callbacks; Node module-based
+engine loading and arbitrary JavaScript callbacks are not supported.
 
 ## Coverage
 

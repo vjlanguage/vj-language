@@ -4,6 +4,7 @@ const { createRequire } = require('node:module')
 const path = require('node:path')
 const load = createRequire(path.resolve(process.argv[2], 'package.json'))
 const express = load('express')
+const iconv = load('iconv-lite')
 require('node:assert/strict').equal(load('express/package.json').version, '5.3.0');
 const cases = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'))
 const app = express()
@@ -14,6 +15,12 @@ app.use('/trace-reviver', (req,res,next)=>{
   express.json({reviver(key,item){keys.push(key); return key === '' ? {value:item,keys} : item}})(req,res,next)
 }, echo)
 app.use('/json', express.json(), echo)
+app.use('/text-surrogate-state', express.text(), (req,res) => res.json(
+  req.body.charCodeAt(0) === 0xd800 ? 'preserved' : 'replacement'
+))
+app.use('/encoding-surrogate-state', express.raw({type:'*/*'}), (req,res) => res.json(
+  iconv.decode(req.body, 'cesu8').charCodeAt(0) === 0xd800 ? 'preserved' : 'replacement'
+))
 app.use('/text', express.text(), echo)
 app.use('/raw', express.raw(), echo)
 app.use('/form', express.urlencoded({extended:false}), echo)
@@ -40,10 +47,10 @@ const server=app.listen(0,'127.0.0.1',async()=>{
  try {
   const results=[]
   for(const item of cases){
-   results.push(await new Promise((resolve,reject)=>{
+    results.push(await new Promise((resolve,reject)=>{
     const body=Buffer.from(item.body,'base64')
     const req=http.request({host:'127.0.0.1',port:server.address().port,path:item.path,method:item.method||'POST',headers:{...item.headers,'content-length':body.length}},res=>{
-     let data='';res.setEncoding('utf8');res.on('data',part=>data+=part);res.on('end',()=>resolve({name:item.name,status:res.statusCode,body:JSON.parse(data)}))
+     const chunks=[];res.on('data',part=>chunks.push(part));res.on('end',()=>{const data=Buffer.concat(chunks);resolve({name:item.name,status:res.statusCode,rawHeaders:res.rawHeaders,bodyBytes:data.toString('base64'),body:JSON.parse(data.toString('utf8'))})})
     });req.on('error',reject);req.end(body)
    }))
   }

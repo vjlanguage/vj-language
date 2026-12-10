@@ -1,0 +1,239 @@
+import boot from "backendBoot"
+import clock from "std.clock"
+import env from "std.env"
+import eventLoop from "std.eventLoop"
+import fs from "std.fs"
+import io from "std.io"
+import json from "std.json"
+import jsonRuntime from "intrinsic.json"
+import strings from "std.string"
+import { JsonField, JsonValue } from "std.jsonValue"
+import { Action, Context, FrameworkError, Next, Outcome, ServerConfig } from "backendBoot"
+import { response } from "backendBoot/response"
+import { onUncaughtException } from "std.process"
+
+struct RenderCallbackException {
+    message: string,
+}
+
+mut uncaughtCount = 0
+mut orderingEventCount = 0
+mut callbackEventCount = 0
+mut callbackMessage = ""
+mut callbackOrigin = ""
+mut callbackListenerOrder = ""
+mut callbackSecondOrigin = ""
+mut asyncEngineOrder = ""
+mut asyncEngineErrorOrder = ""
+mut asyncCachedEngineOrder = ""
+mut engineErrorCallbackCount = 0
+mut engineErrorValue = ""
+mut engineErrorHtmlType = ""
+mut requestErrorCount = 0
+mut tickOrder = ""
+mut waitFailurePreserved = false
+
+func observeUncaught(error: any, origin: string) -> void {
+    uncaughtCount = uncaughtCount + 1
+    let thrown = error as RenderCallbackException
+    if thrown.message == "nextTick ordering failure" {
+        orderingEventCount = orderingEventCount + 1
+        tickOrder = tickOrder + "first,"
+    } else if thrown.message == "response render callback failure" {
+        callbackEventCount = callbackEventCount + 1
+        callbackMessage = thrown.message
+        callbackOrigin = origin
+        callbackListenerOrder = callbackListenerOrder + "first,"
+    }
+    io.print("uncaught-event:first:" + thrown.message + ":" + origin)
+}
+
+func observeUncaughtSecond(error: any, origin: string) -> void {
+    let thrown = error as RenderCallbackException
+    if thrown.message == "nextTick ordering failure" {
+        tickOrder = tickOrder + "second,"
+    } else if thrown.message == "response render callback failure" {
+        callbackListenerOrder = callbackListenerOrder + "second"
+        callbackSecondOrigin = origin
+    }
+    io.print("uncaught-event:second:" + thrown.message + ":" + origin)
+}
+
+async func engine(path: string, locals: JsonValue) -> string {
+    await clock.sleep(10)
+    if strings.endsWith(path, "reject.txt") {
+        if !eventLoop.nextTick(() => { asyncEngineErrorOrder = asyncEngineErrorOrder + "marker," }) {
+            throw "Could not enqueue async-engine error ordering marker"
+        }
+        throw "engine failed"
+    }
+    let html = fs.readText(path)
+    mut cached = false
+    match json.objectGet(locals, "cache") {
+        JsonValue::Bool(value) => { cached = value; },
+        _ => {},
+    }
+    if cached {
+        if !eventLoop.nextTick(() => { asyncCachedEngineOrder = asyncCachedEngineOrder + "marker," }) {
+            throw "Could not enqueue cached-engine ordering marker"
+        }
+    } else if !eventLoop.nextTick(() => { asyncEngineOrder = asyncEngineOrder + "marker," }) {
+        throw "Could not enqueue async-engine ordering marker"
+    }
+    return html
+}
+
+async func nextTickAndWaitRejection() -> bool {
+    let before = uncaughtCount
+    try {
+        await eventLoop.nextTickAndWait(() => { throw "awaited nextTick failure" })
+        return false
+    } catch (reason: string) {
+        return reason == "awaited nextTick failure" && uncaughtCount == before
+    }
+}
+
+async func tickOrderingProbe() -> bool {
+    let before = uncaughtCount
+    tickOrder = ""
+    if !eventLoop.nextTick(() => {
+        tickOrder = tickOrder + "A,"
+        throw RenderCallbackException { message: "nextTick ordering failure" }
+    }) { return false; }
+    if !eventLoop.nextTick(() => { tickOrder = tickOrder + "B," }) { return false; }
+    await eventLoop.nextTickAndWait(() => { tickOrder = tickOrder + "wait" })
+    return tickOrder == "A,first,second,B,wait" && uncaughtCount == before + 1 && orderingEventCount == 1
+}
+
+async func callbackThrowsAfterSend(context: Context, _next: Next) -> Outcome {
+    let draft = response(context)
+    mut callbackInvoked = false
+    draft.render("hello", JsonValue::Object([JsonField { key: "cache", value: JsonValue::Bool(false) }]), (_error: any, _html: any) => {
+        callbackInvoked = true
+        asyncEngineOrder = asyncEngineOrder + "callback,"
+        let _sent = draft.status(425).send("callback-sent")
+        throw RenderCallbackException { message: "response render callback failure" }
+    })
+    mut callbackWaitTurns = 0
+    while callbackWaitTurns < 100 {
+        if callbackInvoked { break; }
+        callbackWaitTurns = callbackWaitTurns + 1
+        await clock.sleep(1)
+    }
+    if !callbackInvoked { throw "render callback did not complete"; }
+    return Outcome::Fallthrough(context)
+}
+
+async func callbackCachedOrder(context: Context, _next: Next) -> Outcome {
+    let draft = response(context)
+    mut callbackInvoked = false
+    draft.render("hello", JsonValue::Object([JsonField { key: "cache", value: JsonValue::Bool(true) }]), (_error: any, _html: any) => {
+        callbackInvoked = true
+        asyncCachedEngineOrder = asyncCachedEngineOrder + "callback,"
+        let _sent = draft.send("cached-callback")
+    })
+    mut callbackWaitTurns = 0
+    while callbackWaitTurns < 100 {
+        if callbackInvoked { break; }
+        callbackWaitTurns = callbackWaitTurns + 1
+        await clock.sleep(1)
+    }
+    if !callbackInvoked { throw "cached render callback did not complete"; }
+    return Outcome::Fallthrough(context)
+}
+
+async func callbackMissingView(context: Context, _next: Next) -> Outcome {
+    let draft = response(context)
+    mut callbackInvoked = false
+    mut htmlType = ""
+    draft.render("missing", (_error: any, html: any) => {
+        callbackInvoked = true
+        htmlType = jsonRuntime.valueType(html)
+    })
+    if !callbackInvoked { throw "missing-view callback was not synchronous"; }
+    return draft.status(422).send("missing-html:" + htmlType)
+}
+
+async func callbackEngineError(context: Context, _next: Next) -> Outcome {
+    let draft = response(context)
+    mut callbackInvoked = false
+    draft.render("reject", (error: any, html: any) => {
+        callbackInvoked = true
+        asyncEngineErrorOrder = asyncEngineErrorOrder + "callback,"
+        engineErrorCallbackCount = engineErrorCallbackCount + 1
+        engineErrorValue = error as string
+        engineErrorHtmlType = jsonRuntime.valueType(html)
+        let _sent = draft.status(424).send("engine-error:" + engineErrorValue + ":" + engineErrorHtmlType)
+    })
+    mut callbackWaitTurns = 0
+    while callbackWaitTurns < 100 {
+        if callbackInvoked { break; }
+        callbackWaitTurns = callbackWaitTurns + 1
+        await clock.sleep(1)
+    }
+    if !callbackInvoked { throw "engine error callback did not complete"; }
+    return Outcome::Fallthrough(context)
+}
+
+async func observeRequestError(error: FrameworkError, context: Context, next: Next) -> Outcome {
+    requestErrorCount = requestErrorCount + 1
+    io.print("request-error-middleware:" + error.message)
+    return await next(Action::Fail(error, context))
+}
+
+async func callbackState(context: Context, _next: Next) -> Outcome {
+    mut state = JsonValue::Object([])
+    state = json.objectSet(state, "orderingEventCount", JsonValue::Integer(orderingEventCount))
+    state = json.objectSet(state, "tickOrder", JsonValue::String(tickOrder))
+    state = json.objectSet(state, "waitFailurePreserved", JsonValue::Bool(waitFailurePreserved))
+    state = json.objectSet(state, "callbackEventCount", JsonValue::Integer(callbackEventCount))
+    state = json.objectSet(state, "callbackMessage", JsonValue::String(callbackMessage))
+    state = json.objectSet(state, "callbackOrigin", JsonValue::String(callbackOrigin))
+    state = json.objectSet(state, "callbackListenerOrder", JsonValue::String(callbackListenerOrder))
+    state = json.objectSet(state, "callbackSecondOrigin", JsonValue::String(callbackSecondOrigin))
+    state = json.objectSet(state, "asyncEngineOrder", JsonValue::String(asyncEngineOrder))
+    state = json.objectSet(state, "asyncEngineErrorOrder", JsonValue::String(asyncEngineErrorOrder))
+    state = json.objectSet(state, "asyncCachedEngineOrder", JsonValue::String(asyncCachedEngineOrder))
+    state = json.objectSet(state, "engineErrorCallbackCount", JsonValue::Integer(engineErrorCallbackCount))
+    state = json.objectSet(state, "engineErrorValue", JsonValue::String(engineErrorValue))
+    state = json.objectSet(state, "engineErrorHtmlType", JsonValue::String(engineErrorHtmlType))
+    state = json.objectSet(state, "requestErrorCount", JsonValue::Integer(requestErrorCount))
+    return response(context).send(json.stringifyValue(state))
+}
+
+async func main() -> void {
+    if !onUncaughtException(observeUncaught) {
+        throw "Could not register first uncaughtException listener"
+    }
+    if !onUncaughtException(observeUncaughtSecond) {
+        throw "Could not register second uncaughtException listener"
+    }
+    waitFailurePreserved = await nextTickAndWaitRejection()
+    if !waitFailurePreserved { throw "nextTickAndWait did not preserve its Task rejection"; }
+    io.print("nextTickAndWait:task-rejection-preserved")
+    if !await tickOrderingProbe() { throw "uncaughtException listeners ran after a queued nextTick"; }
+    io.print("nextTick-order:" + tickOrder)
+
+    let app = boot.createApp().set("views", env.get("BOOT_VIEWS_ROOT"))
+        .set("view engine", "txt").engine("txt", engine)
+    let cacheLocals = JsonValue::Object([JsonField { key: "cache", value: JsonValue::Bool(true) }])
+    let _ = await app.render("hello", cacheLocals)
+    await eventLoop.nextTickAndWait(() => {})
+    asyncCachedEngineOrder = ""
+    let _ = app.get("/callback-throws-after-send", callbackThrowsAfterSend)
+        .useError(observeRequestError)
+    let _ = app.get("/callback-cached-order", callbackCachedOrder)
+    let _ = app.get("/callback-missing-view", callbackMissingView)
+    let _ = app.get("/callback-engine-error", callbackEngineError)
+    let _ = app.get("/callback-state", callbackState)
+    let port = match json.parseValue(env.get("VJ_CALLBACK_EXCEPTION_PORT")) {
+        JsonValue::Integer(value) => value,
+        _ => 0,
+    }
+    let server = await app.listenOn(ServerConfig {
+        host: "127.0.0.1",
+        port: port,
+        maxRequestBodyBytes: 1048576,
+    })
+    let _ = await server.closed()
+}

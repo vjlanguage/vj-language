@@ -1,0 +1,18 @@
+import clock from "std.clock"
+import io from "std.io"
+import strings from "std.string"
+
+async func delayedValue() -> int {
+    await clock.sleep(25)
+    return 73
+}
+
+async func receiveTask(pending: Task<int>) -> int {
+    return await pending
+}
+
+async func main() -> int {
+    let received = await receiveTask(delayedValue())
+    io.print(strings.fromInt(received))
+    return 0
+}

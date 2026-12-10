@@ -1,0 +1,22 @@
+import clock from "std.clock"
+import io from "std.io"
+import task from "std.task"
+
+async func delayed() -> string {
+    await clock.sleep(80)
+    return "ready"
+}
+
+async func main() -> void {
+    let started = clock.monotonicTimeMilliseconds()
+    let pending = delayed()
+    let createdAt = clock.monotonicTimeMilliseconds()
+    io.print(`createElapsedMs=${createdAt - started}`)
+    if task.isReady(pending) {
+        io.print("beforeAwait=ready")
+    } else {
+        io.print("beforeAwait=pending")
+    }
+    let value = await pending
+    io.print("afterAwait=" + value)
+}

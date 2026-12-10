@@ -34,12 +34,16 @@ function probe(req, res) {
         xhr: req.xhr,
         isSingle: req.is('json') ?? null,
         accept: req.accepts(['html', 'json']) || null,
+        acceptMultiple: req.accepts('html', 'json', 'text/plain') || null,
         acceptSingle: req.accepts('html') || null,
         acceptedTypes: req.accepts(),
+        acceptCharsetMultiple: req.acceptsCharsets('utf-8', 'iso-8859-1') || null,
         acceptCharsetSingle: req.acceptsCharsets('utf-8') || null,
         acceptedCharsets: req.acceptsCharsets(),
+        acceptEncodingMultiple: req.acceptsEncodings('gzip', 'br') || null,
         acceptEncodingSingle: req.acceptsEncodings('gzip') || null,
         acceptedEncodings: req.acceptsEncodings(),
+        acceptLanguageMultiple: req.acceptsLanguages('en', 'fr') || null,
         acceptLanguageSingle: req.acceptsLanguages('en') || null,
         acceptedLanguages: req.acceptsLanguages(),
         rangeDefault: (() => {
@@ -65,6 +69,9 @@ app.use((req, res, next) => {
     }
 });
 app.get('/', probe);
+app.get('/invalid-accept', (req, res) => res.send(req.accepts('html', 1) || 'unexpected'));
+app.get('/invalid-accept-json-string', (req, res) =>
+    res.send(req.accepts('html', { tag: 'String', payload: 'html' }) || 'unexpected'));
 const trustTrue = express().set('owner', 'trustTrue').enable('trust proxy').set('subdomain offset', 1).disable('query parser');
 const inherited = express().set('owner', 'inherited');
 const disabled = express().set('owner', 'disabled').disable('trust proxy').disable('query parser');

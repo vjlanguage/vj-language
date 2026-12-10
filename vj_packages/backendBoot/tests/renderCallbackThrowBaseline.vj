@@ -1,0 +1,25 @@
+import boot from "backendBoot"
+import env from "std.env"
+import fs from "std.fs"
+import { JsonValue } from "std.jsonValue"
+import io from "std.io"
+import eventLoop from "std.eventLoop"
+
+async func engine(path: string, _locals: JsonValue) -> string {
+    return fs.readText(path)
+}
+
+async func main() -> int {
+    let app = boot.createApp().set("views", env.get("BOOT_VIEWS_ROOT"))
+        .set("view engine", "txt").engine("txt", engine)
+    mut order = "before"
+    app.render("hello", (_error: any, _html: any) => {
+        order = order + ",callback"
+        throw "render callback failure"
+    })
+    order = order + ",after"
+    await eventLoop.nextTickAndWait(() => {})
+    order = order + ",idle"
+    io.print(order)
+    return 0
+}

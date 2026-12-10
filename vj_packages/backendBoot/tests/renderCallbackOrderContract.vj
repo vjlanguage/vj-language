@@ -1,0 +1,45 @@
+import boot from "backendBoot"
+import clock from "std.clock"
+import env from "std.env"
+import eventLoop from "std.eventLoop"
+import fs from "std.fs"
+import io from "std.io"
+import { JsonField, JsonValue } from "std.jsonValue"
+
+mut order = ""
+mut callbackAfterReturn = false
+mut renderReturned = false
+
+async func engine(path: string, _locals: JsonValue) -> string {
+    await clock.sleep(80)
+    let html = fs.readText(path)
+    if !eventLoop.nextTick(() => {
+        if order != "" { order = order + "," }
+        order = order + "marker"
+    }) {
+        throw "Could not enqueue engine marker"
+    }
+    return html
+}
+
+async func main() -> void {
+    let app = boot.createApp().set("views", env.get("BOOT_VIEWS_ROOT"))
+        .set("view engine", "txt").engine("txt", engine)
+    let locals = JsonValue::Object([JsonField { key: "cache", value: JsonValue::Bool(false) }])
+    let renderStarted = clock.monotonicTimeMilliseconds()
+    app.render("hello", locals, (_error: any, _html: any) => {
+        callbackAfterReturn = renderReturned
+        if order != "" { order = order + "," }
+        order = order + "callback"
+    })
+    renderReturned = true
+    let renderReturnedAt = clock.monotonicTimeMilliseconds()
+    await clock.sleep(120)
+    io.print("order=" + order)
+    io.print(`renderCallElapsedMs=${renderReturnedAt - renderStarted}`)
+    if callbackAfterReturn {
+        io.print("callbackAfterReturn=true")
+    } else {
+        io.print("callbackAfterReturn=false")
+    }
+}

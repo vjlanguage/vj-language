@@ -1,4 +1,4 @@
-import { Request, Response, Header } from "std.http"
+import { Request, Response, Header, RequestBodyStream, readRequestBody, readRequestTrailers } from "std.http"
 import { QueryParameter } from "std.url"
 import url from "std.url"
 import strings from "std.string"
@@ -52,6 +52,12 @@ export func get(request: Request, name: string) -> string? {
     return header(request, name)
 }
 
+/// Read the full entity from a live listener, or use the buffered bytes on a synthetic Request.
+export async func readBodyBytes(request: Request) -> Bytes {
+    if request.bodyStreamToken == 0 { return request.bodyBytes; }
+    return await readRequestBody(RequestBodyStream { token: request.bodyStreamToken })
+}
+
 func appendHeaderValue(headers: [HeaderValues], name: string, value: string) -> [HeaderValues] {
     mut updated: [HeaderValues] = []
     mut found = false
@@ -102,12 +108,19 @@ func appendTrailerValue(values: JsonValue, name: string, value: string) -> JsonV
     return json.objectSet(values, name, JsonValue::Array(entries))
 }
 
+/// Read the current wire trailers for a live request, or the captured values on a synthetic Request.
+export func rawTrailers(request: Request) -> [string] {
+    if request.bodyStreamToken == 0 { return request.rawTrailers; }
+    return readRequestTrailers(RequestBodyStream { token: request.bodyStreamToken })
+}
+
 /// Project Node IncomingMessage.trailersDistinct into a JSON object of value arrays.
 export func trailersDistinct(request: Request) -> JsonValue {
     mut result = JsonValue::Object([])
+    let fields = rawTrailers(request)
     mut index = 0
-    while index + 1 < request.rawTrailers.length {
-        result = appendTrailerValue(result, strings.toLower(request.rawTrailers[index]), request.rawTrailers[index + 1])
+    while index + 1 < fields.length {
+        result = appendTrailerValue(result, strings.toLower(fields[index]), fields[index + 1])
         index = index + 2
     }
     return result
@@ -124,10 +137,11 @@ func firstTrailerValue(name: string) -> bool {
 /// Project Node IncomingMessage.trailers with Node's duplicate-field merge rules.
 export func trailers(request: Request) -> JsonValue {
     mut result = JsonValue::Object([])
+    let fields = rawTrailers(request)
     mut index = 0
-    while index + 1 < request.rawTrailers.length {
-        let name = strings.toLower(request.rawTrailers[index])
-        let value = JsonValue::String(request.rawTrailers[index + 1])
+    while index + 1 < fields.length {
+        let name = strings.toLower(fields[index])
+        let value = JsonValue::String(fields[index + 1])
         if !json.objectHas(result, name) {
             mut firstValue = value
             if name == "set-cookie" { firstValue = JsonValue::Array([value]); }
@@ -147,7 +161,7 @@ export func trailers(request: Request) -> JsonValue {
             if name == "cookie" { separator = "; " }
             match previous {
                 JsonValue::String(text) => {
-                    result = json.objectSet(result, name, JsonValue::String(`${text}${separator}${request.rawTrailers[index + 1]}`))
+                    result = json.objectSet(result, name, JsonValue::String(`${text}${separator}${fields[index + 1]}`))
                 },
                 _ => {},
             }

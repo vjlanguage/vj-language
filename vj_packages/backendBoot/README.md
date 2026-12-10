@@ -27,26 +27,29 @@ Router copies share registration identity. Registering a child route after mount
 
 | API | Behavior |
 | --- | --- |
-| `get`, `post`, `put`, `patch`, `head`, `options`, `all` | Register endpoint middleware in order |
-| `on(method, path, handler)` | Register another HTTP method, including DELETE |
+| `get`, `post`, `put`, `patch`, `head`, `options`, `all` | Register endpoint middleware in order; named HTTP verbs accept variadic callbacks, recursively nested arrays, routers, and typed mixed groups |
+| `on(method, path, handler)` | Register another HTTP method, including DELETE; `on` accepts variadic callbacks, recursively nested arrays, routers, and typed mixed groups |
 | `route(path)` | Create a Route with its own method-handler sequence |
 | `useMiddleware(handler)` | Register prefix middleware at `/` |
-| `at(path, handler)` | Register middleware at a path prefix |
+| `at(path, handler)` | Register middleware at a path prefix; `use` and `at` accept variadic callbacks, recursively nested arrays, child routers, and typed mixed groups |
 | `useError(handler)`, `atError(path, handler)` | Register typed error middleware |
 | `mount(path, child)` | Mount a Router or Application scope |
 | `routePath`, `onPath`, `atPath`, `mountPath(path, child)` | Register or mount a `Path` with patterns, regular expressions, or ordered alternatives |
 | `mountPath()`, `mountTarget()` | Read all mounted patterns as a `Path` or the most recent mount target |
-| `onGroup`, `atGroup` | Register ordered callbacks, mounts, and nested `HandlerGroup` values |
+| `onGroup`, `atGroup` | Register ordered callbacks, mounts, and nested `HandlerGroup` values; `use` and route registration accept typed middleware/router sequences and callback arrays followed by a child router |
 | `param(name, handler)`, `params(names, handler)` | Register callbacks for named captures |
 | `withErrorResponseMetadata(context, metadata)` | Project typed statusCode, headers, and development stack data into the final error response |
 | `named(name)`, `set(name, value)`, `setting(name)` | Configure identity and string settings; setValue/settingValue support typed JSON settings |
 | `response(context)` | Build buffered or live responses; `set`, `header`, and `append` accept typed string arrays |
+| `RequestView.accepts*()` | Accept one string candidate, a candidate array, multiple positional candidates, or no arguments for the ordered accepted list; non-string dynamic positional values enter the error path |
 | `handle(request)` | Dispatch without opening a socket |
 | `listenOn(config)`, `listen(port)`, `listen(port, host)` | Acquire a bound Server |
 
 VJ reserves `use` and `delete`, so the package uses the names above. `createApp` and `createRouter` return the same Router composition handle. An application factory marks an application scope. An ordinary Router does not create an application scope. Direct App-to-App mounts establish child identity and custom-setting fallback, then restore the parent on continuation. An App passed through an ordinary Router follows Express middleware behavior: it does not receive the App-to-App settings hook, and subsequent handlers retain the child application identity.
 
 Middleware has type `func(Context, Next) -> Task<Outcome>`. Context contains the current request, base URL, original URL, parameters, application handle, and the current `errorCause`. `parameter(context.parameters, name)` reads a scalar capture. `parameterValue` returns `ParameterLookup::Found` with a `ParameterValue::Scalar`, `Segments`, or `Utf16` payload, or `Missing` for an absent capture.
+
+`use`, `at`, `on`, `route`, and named HTTP methods flatten nested callback arrays in order. Each valid callback or mount is registered as it is visited. If a later value is invalid, earlier registrations remain in place. Empty or invalid callback lists throw the exported `TypeError { name, message }`; this catchable VJ value matches Express's error name and message, but is not a native JavaScript Error object.
 
 Use `request(context).query()` from `backendBoot/contextRequest` to read the parsed query as a `JsonValue`. Set `"query parser"` to `"extended"` to parse nested bracket notation. Register `queryParserValueWith(func(string) -> JsonValue)` to parse the raw query text into a JSON object, array, scalar, or null. With this callback, `queryPairs()` still reads the raw text as decoded name/value pairs. Use `queryParserWith(func(string) -> [QueryParameter])` when both methods should read the callback's ordered pairs.
 

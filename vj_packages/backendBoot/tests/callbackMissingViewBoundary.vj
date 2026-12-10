@@ -1,0 +1,54 @@
+import boot from "backendBoot"
+import clock from "std.clock"
+import env from "std.env"
+import fs from "std.fs"
+import io from "std.io"
+import json from "std.json"
+import jsonRuntime from "intrinsic.json"
+import { JsonValue } from "std.jsonValue"
+import { onUncaughtException } from "std.process"
+
+mut callbackInvoked = false
+mut callbackAfterReturn = false
+mut caughtSynchronously = false
+mut caughtValue = ""
+mut callbackHtmlType = ""
+mut uncaughtCount = 0
+
+func observeUncaught(_error: any, _origin: string) -> void {
+    uncaughtCount = uncaughtCount + 1
+}
+
+async func engine(path: string, _locals: JsonValue) -> string {
+    return fs.readText(path)
+}
+
+async func main() -> int {
+    if !onUncaughtException(observeUncaught) { throw "Could not register uncaughtException listener"; }
+    let app = boot.createApp().set("views", env.get("BOOT_VIEWS_ROOT"))
+        .set("view engine", "txt").engine("txt", engine)
+    mut callReturned = false
+    try {
+        app.render("missing", (_error: any, html: any) => {
+            callbackInvoked = true
+            callbackAfterReturn = callReturned
+            callbackHtmlType = jsonRuntime.valueType(html)
+            throw "missing-view-callback-sentinel"
+        })
+        callReturned = true
+    } catch (reason: string) {
+        caughtSynchronously = reason == "missing-view-callback-sentinel"
+        caughtValue = reason
+        callReturned = true
+    }
+    await clock.sleep(20)
+    mut state = JsonValue::Object([])
+    state = json.objectSet(state, "callbackInvoked", JsonValue::Bool(callbackInvoked))
+    state = json.objectSet(state, "callbackAfterReturn", JsonValue::Bool(callbackAfterReturn))
+    state = json.objectSet(state, "caughtSynchronously", JsonValue::Bool(caughtSynchronously))
+    state = json.objectSet(state, "caughtValue", JsonValue::String(caughtValue))
+    state = json.objectSet(state, "callbackHtmlType", JsonValue::String(callbackHtmlType))
+    state = json.objectSet(state, "uncaughtCount", JsonValue::Integer(uncaughtCount))
+    io.print(json.stringifyValue(state))
+    return 0
+}

@@ -13,9 +13,17 @@ coordinator retains request roots and pending transfers until the handler,
 transport, and transfer callbacks settle. A disconnect delivers an aborted file
 transfer result before retiring the request scope.
 
-Request bodies are collected before dispatch. This contract provides response
-streaming and preserves Node `rawHeaders`; it does not expose Node
-IncomingMessage streams or socket objects.
+For live listeners, `Request.bodyStream` is admitted with the request headers and
+the handler starts before the entity ends. `readRequestBodyChunk()` returns each
+available chunk and an empty `Bytes` value at EOF; `readRequestBody()` consumes
+the remaining entity into one value. Zero-length `Content-Length` requests also
+resolve as EOF. The ordinary buffered `Handler` path continues to dispatch with
+a completed body snapshot. `backendBoot` body parsers collect the live stream
+before invoking downstream middleware, matching Express parser ordering.
+
+These are typed Task operations, not Node `IncomingMessage` objects. Node
+`Readable` methods and events, socket access, completion/abort fields, and
+request timeout methods remain outside this contract.
 
 ## Public operations
 
@@ -55,7 +63,8 @@ write/end, commitment state, destruction, and file transfer. Operation 134 sends
 a known-length byte response. Operation 135 computes byte-oriented SHA1 base64
 for entity tags. Operation 136 sends an informational response. Typed nominal contracts are declared in
 `include/vj/compiler_host_contract.hpp` and implemented by the component HTTP
-coordinator and transport.
+coordinator and transport. Operations 182 and 183 read one body chunk or collect
+the remaining request body.
 
 ## Wire behavior and qualification
 
@@ -71,6 +80,6 @@ The paired Node reference and native transport evidence is retained in
 The tested scalar Latin-1 string header matches Node over TCP. Both reject a
 string header value above U+00FF. The typed VJ header API does not accept Node's
 numeric or array header values.
-Node socket events, request streaming, trailers, and all http.Server overloads
+Node socket events and stream lifecycle, trailers, and all http.Server overloads
 remain outside this interface. See the [API inventory](vj-express-api-parity.md)
 for the complete remaining differences.

@@ -315,6 +315,16 @@ app.get('/error-object-status-priority', () => {
 app.get('/error-object-status-code', () => {
   throw metadataError(0, 422, 'fallback', 'typed error stack: fallback');
 });
+app.get('/error-object-function-field', () => {
+  const error = metadataError(409, 422, 'function-field', 'typed error stack: function field');
+  error.unrelated = () => 1;
+  error.functionArray = [() => 1];
+  error.unrelatedVariant = { tag: 'Callback', payload: () => 1 };
+  throw error;
+});
+const functionVariant = { tag: 'Callback', payload: () => 1 };
+app.get('/json-function-variant', (req, res) => res.send(JSON.stringify(functionVariant)));
+app.get('/json-nested-function-variant', (req, res) => res.send(JSON.stringify({ variant: functionVariant })));
 app.get('/error-object-string-status', () => {
   throw metadataError('invalid', 422, 'string-status', 'typed error stack: string status');
 });
@@ -355,6 +365,10 @@ const cases = [
     '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Error</title>\n</head>\n<body>\n<pre>typed error stack: primary</pre>\n</body>\n</html>\n', [], null, 'primary'],
   ['error statusCode supplies the response status', 'GET', '/error-object-status-code', 422,
     '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Error</title>\n</head>\n<body>\n<pre>typed error stack: fallback</pre>\n</body>\n</html>\n', [], null, 'fallback'],
+  ['unrelated function-valued error field is omitted', 'GET', '/error-object-function-field', 409,
+    '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Error</title>\n</head>\n<body>\n<pre>typed error stack: function field</pre>\n</body>\n</html>\n', [], null, 'function-field'],
+  ['function-valued enum payload is omitted', 'GET', '/json-function-variant', 200, '{"tag":"Callback"}', []],
+  ['nested function-valued enum payload is omitted', 'GET', '/json-nested-function-variant', 200, '{"variant":{"tag":"Callback"}}', []],
   ['wrong-typed status does not hide numeric statusCode', 'GET', '/error-object-string-status', 422,
     '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Error</title>\n</head>\n<body>\n<pre>typed error stack: string status</pre>\n</body>\n</html>\n', [], null, 'string-status'],
   ['invalid error status uses staged status and omits error headers', 'GET', '/error-object-invalid-status', 418,

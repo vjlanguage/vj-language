@@ -28,6 +28,14 @@ function routing() {
   const append = (req, entry) => { req.trace = (req.trace || '') + entry; };
   const result = (req, res) => res.send(req.trace || '');
   const reportError = (error, req, res, next) => res.status(error.status).send(error.message);
+  try { app.use('/partial-use', (req, res, next) => { append(req, 'first>'); next(); }, 42); }
+  catch (error) { assert.ok(error instanceof TypeError); }
+  app.get('/partial-use', result);
+  const partialRoute = app.route('/partial-route');
+  try {
+    partialRoute.get((req, res, next) => { append(req, 'first>'); next(); }, 42);
+  } catch (error) { assert.ok(error instanceof TypeError); }
+  partialRoute.get(result);
   app.get('/', done);
   app.get('/wild/*parts', parameters).get('/rootwild/{*parts}', parameters);
   app.use('/catch-root', express.Router().get('/{*parts}', parameters));
@@ -90,6 +98,87 @@ function routing() {
   app.get('/rewriter/value/changed', done);
   app.route('/local-head').get((req, res) => res.set('x-handler', 'get').send('get'))
     .head((req, res) => res.set('x-handler', 'head').send('head'));
+  app.get('/array-verb', [
+    (req, res, next) => { append(req, 'first>'); next(); },
+    (req, res, next) => { append(req, 'second>'); next(); },
+    result,
+  ]);
+  app.get('/path-array-verb', [
+    (req, res, next) => { append(req, 'first>'); next(); },
+    (req, res, next) => { append(req, 'second>'); next(); },
+    result,
+  ]);
+  app.get(['/path-alternative-one', '/path-alternative-two'], done);
+  app.post(/^\/path-regex\/[0-9]+$/, done);
+  app.use('/mixed-mount', (req, res, next) => { append(req, 'first>'); next(); },
+    express.Router().get('/child', result));
+  app.use('/mixed-long', (req, res, next) => { append(req, 'first>'); next(); },
+    (req, res, next) => { append(req, 'second>'); next(); }, express.Router().get('/child', result));
+  app.use('/mixed-array', [
+    (req, res, next) => { append(req, 'first>'); next(); },
+    (req, res, next) => { append(req, 'second>'); next(); },
+  ], express.Router().get('/child', result));
+  app.use('/mixed-at-long', (req, res, next) => { append(req, 'first>'); next(); },
+    (req, res, next) => { append(req, 'second>'); next(); }, express.Router().get('/child', result));
+  app.use('/mixed-variadic-array', (req, res, next) => { append(req, 'first>'); next(); }, [
+    (req, res, next) => { append(req, 'second>'); next(); },
+  ], result);
+  app.use('/mixed-variadic-nested-array', (req, res, next) => { append(req, 'first>'); next(); }, [[
+    (req, res, next) => { append(req, 'second>'); next(); },
+  ]], result);
+  const variadicArrayChild = express.Router().get('/child', (req, res, next) => next());
+  app.use('/mixed-variadic-router-array', (req, res, next) => { append(req, 'first>'); next(); },
+    [variadicArrayChild], result);
+  const nestedVariadicChildValues = [[
+    (req, res, next) => { append(req, 'first>'); next(); }, variadicArrayChild,
+  ]];
+  app.use('/mixed-variadic-router-array-first', nestedVariadicChildValues, result);
+  app.use('/mixed-group-pair', (req, res, next) => { append(req, 'first>'); next(); }, [
+    (req, res, next) => { append(req, 'second>'); next(); }, express.Router().get('/child', result),
+  ]);
+  app.get('/route-mixed', (req, res, next) => { append(req, 'first>'); next(); },
+    express.Router().get('/route-mixed', result));
+  app.get('/route-mixed-long', (req, res, next) => { append(req, 'first>'); next(); },
+    (req, res, next) => { append(req, 'second>'); next(); },
+    express.Router().get('/route-mixed-long', result));
+  app.get('/route-variadic-array', (req, res, next) => { append(req, 'first>'); next(); }, [
+    (req, res, next) => { append(req, 'second>'); next(); },
+  ], result);
+  app.get('/route-variadic-nested-array', (req, res, next) => { append(req, 'first>'); next(); }, [[
+    (req, res, next) => { append(req, 'second>'); next(); },
+  ]], result);
+  const routeArrayChild = express.Router().get('/route-variadic-router-array', (req, res, next) => next());
+  app.get('/route-variadic-router-array', (req, res, next) => { append(req, 'first>'); next(); },
+    [routeArrayChild], result);
+  app.route('/route-first-nested-array').get([[
+    (req, res, next) => { append(req, 'first>'); next(); },
+    (req, res, next) => { append(req, 'second>'); next(); },
+  ], result]);
+  app.get('/route-mixed-array', [
+    (req, res, next) => { append(req, 'first>'); next(); },
+    (req, res, next) => { append(req, 'second>'); next(); },
+  ], express.Router().get('/route-mixed-array', result));
+  app.get('/route-mixed-group-pair', (req, res, next) => { append(req, 'first>'); next(); }, [
+    (req, res, next) => { append(req, 'second>'); next(); },
+    express.Router().get('/route-mixed-group-pair', result),
+  ]);
+  app.get('/mixed-on-path-long', (req, res, next) => { append(req, 'first>'); next(); },
+    (req, res, next) => { append(req, 'second>'); next(); },
+    express.Router().get('/mixed-on-path-long', result));
+  app.route('/route-object-mixed').get((req, res, next) => { append(req, 'first>'); next(); },
+    (req, res, next) => { append(req, 'second>'); next(); },
+    express.Router().get('/route-object-mixed', result));
+  app.get('/variadic-error', (req, res, next) => {
+    append(req, 'variadic-fail>');
+    next(Object.assign(new Error('variadic failure'), { status: 422 }));
+  });
+  app.use('/variadic-error', [[(error, req, res, next) => {
+    if (error.status !== 422 || error.message !== 'variadic failure') {
+      return res.status(500).send('wrong variadic error');
+    }
+    append(req, 'variadic-recover>');
+    next();
+  }]], result);
   app.options('/explicit-options', done).get('/explicit-options', bad);
   app.query('/router-query', done);
   app.route('/route-query').get(done).query(parameters);
@@ -188,6 +277,8 @@ function tcpRequest(port, pathname, method) {
 }
 
 const requests = [
+  ['partial middleware registration before invalid callback', '/partial-use'],
+  ['partial route registration before invalid callback', '/partial-route'],
   ['root', '/'], ['root trailing delimiter', '//'],
   ['required wildcard', '/wild/a/b'], ['wildcard nonempty', '/wild/'], ['wildcard percent decoding', '/wild/a%2Fb/%2B/c/'],
   ['wildcard internal empty segment', '/wild/a//b'], ['root wildcard absent', '/rootwild/'],
@@ -217,6 +308,42 @@ const requests = [
   ['mounted application lazy options inherit', '/settings/new/exact'], ['inherited strict trailing', '/settings/new/Exact/'],
   ['subapp already initialized', '/settings/allocated/exact/'],
   ['nested normal and error arrays', '/group'], ['rewrite method and mounted location', '/initial'],
+  ['middleware before a child router', '/mixed-mount/child'],
+  ['method mismatch under a child router', '/mixed-mount/child', 'POST'],
+  ['multiple middleware before a child router', '/mixed-long/child'],
+  ['method mismatch under a variadic child router', '/mixed-long/child', 'POST'],
+  ['middleware array before a child router', '/mixed-array/child'],
+  ['method mismatch under a middleware array router', '/mixed-array/child', 'POST'],
+  ['at alias with two callbacks before a child router', '/mixed-at-long/child'],
+  ['method mismatch under the at alias child router', '/mixed-at-long/child', 'POST'],
+  ['array within variadic middleware arguments', '/mixed-variadic-array'],
+  ['first alternative in named method path', '/path-alternative-one'],
+  ['second alternative in named method path', '/path-alternative-two'],
+  ['named method regex path', '/path-regex/42', 'POST'],
+  ['named method regex path method mismatch', '/path-regex/42', 'GET'],
+  ['nested array within variadic middleware arguments', '/mixed-variadic-nested-array'],
+  ['router within variadic middleware array', '/mixed-variadic-router-array/child'],
+  ['router within first nested middleware array', '/mixed-variadic-router-array-first/child'],
+  ['middleware and nested handler group before a child router', '/mixed-group-pair/child'],
+  ['method mismatch under a nested handler group', '/mixed-group-pair/child', 'POST'],
+  ['middleware before a child route callback', '/route-mixed'],
+  ['method mismatch under a child route callback', '/route-mixed', 'POST'],
+  ['multiple middleware before a child route callback', '/route-mixed-long'],
+  ['method mismatch under a variadic child route callback', '/route-mixed-long', 'POST'],
+  ['array within variadic route callback arguments', '/route-variadic-array'],
+  ['nested array within variadic route callback arguments', '/route-variadic-nested-array'],
+  ['method mismatch under a variadic array route', '/route-variadic-array', 'POST'],
+  ['router within variadic route callback array', '/route-variadic-router-array'],
+  ['first nested route callback array', '/route-first-nested-array'],
+  ['middleware array before a child route callback', '/route-mixed-array'],
+  ['method mismatch under a middleware array route callback', '/route-mixed-array', 'POST'],
+  ['middleware and nested handler group before a child route callback', '/route-mixed-group-pair'],
+  ['method mismatch under a nested route handler group', '/route-mixed-group-pair', 'POST'],
+  ['onPath method and mixed child callback stack', '/mixed-on-path-long'],
+  ['method mismatch under onPath mixed stack', '/mixed-on-path-long', 'POST'],
+  ['Route.get mixed child callback stack', '/route-object-mixed'],
+  ['method mismatch under Route.get mixed stack', '/route-object-mixed', 'POST'],
+  ['nested variadic array error middleware recovers in order', '/variadic-error'],
   ['nested handler arrays with mounted application identity', '/handler-alt/inside'],
   ['router as endpoint callback', '/route-callback'],
   ['rewrite under consumed slash', '/rewriter/value/'], ['HEAD on same Route', '/local-head', 'HEAD'],
@@ -270,7 +397,9 @@ function validationResults() {
     '*', '/old/:id?', '/old/:id(\\d+)', '/old/[page|section]', '/old/:id+', '/old/:id*',
     '/old/:', '/old/:1', '/old/:😀', '/old/:‌x', '/old/:""', '/old/:"unfinished', '/old/{ignored', '/old/}',
     '/old/end\\', '/old/:a:"b"', '/old/:a{:"b"}', '/old/' + '{a}'.repeat(9),
-    'empty-route-handlers', 'empty-middleware', 'invalid-alternative', 'invalid-regexp',
+    'empty-route-handlers', 'empty-route-static-handlers', 'empty-middleware',
+    'empty-middleware-static-handlers', 'invalid-route-handler', 'invalid-use-handler',
+    'invalid-alternative', 'invalid-regexp',
   ];
   return invalid.map(input => {
     const app = express();
@@ -278,7 +407,11 @@ function validationResults() {
     let error;
     try {
       if (input === 'empty-route-handlers') app.get('/x', [[]]);
+      else if (input === 'empty-route-static-handlers') app.get('/x', []);
       else if (input === 'empty-middleware') app.use('/x', [[]]);
+      else if (input === 'empty-middleware-static-handlers') app.use('/x', []);
+      else if (input === 'invalid-route-handler') app.get('/x', 42);
+      else if (input === 'invalid-use-handler') app.use('/x', 42);
       else if (input === 'invalid-alternative') app.get(['/x', '/bad/:id?'], handler);
       else if (input === 'invalid-regexp') app.get(new RegExp('('), handler);
       else app.get(input, handler);
@@ -286,7 +419,7 @@ function validationResults() {
       error = failure;
     }
     assert.ok(error instanceof TypeError || error instanceof SyntaxError, input);
-    return { input, error: error.message };
+    return { input, name: error.name, error: error.message };
   });
 }
 

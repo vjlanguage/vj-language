@@ -1,0 +1,49 @@
+import boot from "backendBoot"
+import env from "std.env"
+import fs from "std.fs"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+import { Action, Context, FrameworkError, Next, Outcome, ServerConfig } from "backendBoot"
+import { response } from "backendBoot/response"
+import io from "std.io"
+import eventLoop from "std.eventLoop"
+
+async func engine(path: string, _locals: JsonValue) -> string {
+    return fs.readText(path)
+}
+
+async func callbackThrowsAfterSend(context: Context, _next: Next) -> Outcome {
+    let draft = response(context)
+    mut callbackInvoked = false
+    draft.render("hello", (_error: any, _html: any) => {
+        callbackInvoked = true
+        let _sent = draft.status(425).send("callback-sent")
+        throw "response render callback failure"
+    })
+    while !callbackInvoked {
+        await eventLoop.nextTickAndWait(() => {})
+    }
+    return Outcome::Fallthrough(context)
+}
+
+async func observeCallbackError(error: FrameworkError, context: Context, next: Next) -> Outcome {
+    io.print("response-render-task-rejected:" + error.message)
+    return await next(Action::Fail(error, context))
+}
+
+async func main() -> void {
+    let app = boot.createApp().set("views", env.get("BOOT_VIEWS_ROOT"))
+        .set("view engine", "txt").engine("txt", engine)
+    let _ = app.get("/callback-throws-after-send", callbackThrowsAfterSend)
+        .useError(observeCallbackError)
+    let port = match json.parseValue(env.get("VJ_VIEWS_LIVE_PORT")) {
+        JsonValue::Integer(value) => value,
+        _ => 0,
+    }
+    let server = await app.listenOn(ServerConfig {
+        host: "127.0.0.1",
+        port: port,
+        maxRequestBodyBytes: 1048576,
+    })
+    let _ = await server.closed()
+}

@@ -1,0 +1,175 @@
+import boot from "backendBoot"
+import views from "backendBoot/views"
+import fs from "std.fs"
+import env from "std.env"
+import json from "std.json"
+import io from "std.io"
+import strings from "std.string"
+import { JsonValue } from "std.jsonValue"
+import { Application, Context, FrameworkError, Next, Outcome, ParentApplication, Path, Request, Response, Router } from "backendBoot"
+import bytes from "std.bytes"
+import { response } from "backendBoot/response"
+
+async func engine(path: string, locals: JsonValue) -> string {
+    mut selected = JsonValue::Object([])
+    match locals {
+        JsonValue::Object(fields) => {
+            for key in ["common", "appOnly", "requestOnly", "explicitOnly"] {
+                for field in fields {
+                    if field.key == key { selected = json.objectSet(selected, key, field.value); }
+                }
+            }
+        },
+        _ => {},
+    }
+    return `${fs.readText(path)}:${json.stringifyValue(selected)}`
+}
+async func optionsEngine(_path: string, options: JsonValue) -> string {
+    let settings = json.objectGet(options, "settings")
+    return json.stringifyValue(JsonValue::Array([
+        json.objectGet(options, "cache"),
+        json.objectGet(settings, "flag"),
+        json.objectGet(settings, "count"),
+        json.objectGet(settings, "label"),
+        json.objectGet(settings, "config"),
+        json.objectGet(settings, "views")
+    ]))
+}
+
+async func typedSettings(root: string) -> int {
+    let empty = JsonValue::Object([])
+    let app = boot.createApp().setViewRoots([root, root + "/second"]).set("view engine", "txt").engine("txt", optionsEngine)
+        .enable("flag").setValue("count", JsonValue::Integer(7)).set("label", "false")
+        .setValue("config", json.parseValue("{\"active\":true}")).setValue("trust proxy", JsonValue::Integer(2))
+    let _ = app.setValue("explicitNull", JsonValue::Null)
+    io.print(json.stringifyValue(JsonValue::Array([
+        JsonValue::Bool(app.settingValue("absent") == null),
+        JsonValue::Bool(app.settingValue("explicitNull") != null)
+    ])))
+    io.print(json.stringifyValue(JsonValue::Array([
+        app.settingValue("x-powered-by") ?? JsonValue::Null, app.settingValue("subdomain offset") ?? JsonValue::Null,
+        app.settingValue("label") ?? JsonValue::Null, JsonValue::Bool(app.enabled("label")),
+        app.settingValue("config") ?? JsonValue::Null
+    ])))
+    io.print(await app.render("hello", empty))
+    let _ = app.local("common", JsonValue::String("application")).setValue("count", JsonValue::Integer(8))
+    io.print(await app.render("hello", json.parseValue("{\"cache\":false}")))
+    io.print(await app.render("hello", json.parseValue("{\"cache\":null}")))
+    let _ = app.disable("view cache")
+    io.print(await app.render("hello", empty))
+    io.print(await app.render("hello", json.parseValue("{\"cache\":true}")))
+    let child = boot.createApp()
+    let explicitChild = boot.createApp().disable("trust proxy")
+    let _ = app.mount("/child", child).mount("/explicit", explicitChild)
+    io.print(json.stringifyValue(JsonValue::Array([
+        child.settingValue("count") ?? JsonValue::Null, child.settingValue("subdomain offset") ?? JsonValue::Null,
+        child.settingValue("trust proxy") ?? JsonValue::Null,
+        json.objectGet(json.objectGet(child.locals(), "settings"), "count"),
+        json.objectGet(json.objectGet(child.locals(), "settings"), "trust proxy"),
+        explicitChild.settingValue("trust proxy") ?? JsonValue::Null
+    ])))
+    let _ = app.local("settings", json.parseValue("{\"label\":\"override\"}")).set("label", "updated")
+    io.print(await app.render("hello", empty))
+    return 0
+}
+
+async func rendered(context: Context, _next: Next) -> Outcome {
+    context.state.writeLocals(json.parseValue("{\"common\":\"request\",\"requestOnly\":true}"))
+    let text = await views.renderContext(context, "hello", json.parseValue("{\"common\":\"explicit\",\"explicitOnly\":2}"))
+    return Outcome::Respond(Response { bodyBytes: null, status: 200, body: text, headers: [], filePath: "", removeFileAfterOpen: false })
+}
+async func renderedDefault(context: Context, _next: Next) -> Outcome {
+    context.state.writeLocals(json.parseValue("{\"common\":\"request\",\"requestOnly\":true}"))
+    try { return await response(context).render("hello", JsonValue::Object([])); }
+    catch (reason: FrameworkError) { return response(context).status(reason.status).send("FAILED:" + reason.message); }
+}
+async func main() -> int {
+    let root = env.get("BOOT_VIEWS_ROOT")
+    let app = boot.createApp().set("views", root).set("view engine", "txt").engine(".txt", engine)
+        .local("common", JsonValue::String("application")).local("appOnly", JsonValue::Integer(1))
+    let child = boot.createApp().set("views", root).get("/", rendered).get("/default", renderedDefault)
+    let _ = app.mount("/child", child)
+    let explicit = json.parseValue("{\"common\":\"explicit\"}")
+    io.print(await app.render("hello", explicit))
+    io.print(await app.render("hello"))
+    io.print(await app.render("hello.txt", explicit))
+    io.print(await app.render("nested", explicit))
+    io.print(await app.render(`${root}/hello.txt`, explicit))
+    let request = Request { method: "GET", path: "/child", query: "", headers: [], body: "", bodyBytes: bytes.fromString(""),
+        multipartParts: [], multipartError: null, remoteAddress: "127.0.0.1", isSecure: false, url: "/child",
+        rawHeaders: [], rawTrailers: [], httpVersion: "1.1", httpVersionMajor: 1, httpVersionMinor: 1 }
+    let reply = await app.handle(request)
+    io.print(reply.body)
+    let defaultRequest = Request { method: "GET", path: "/child/default", query: "", headers: [], body: "", bodyBytes: bytes.fromString(""),
+        multipartParts: [], multipartError: null, remoteAddress: "127.0.0.1", isSecure: false, url: "/child/default",
+        rawHeaders: [], rawTrailers: [], httpVersion: "1.1", httpVersionMajor: 1, httpVersionMinor: 1 }
+    let defaultReply = await app.handle(defaultRequest)
+    io.print(defaultReply.body)
+    let cached = boot.createApp().set("views", root).set("view engine", "txt").enable("view cache").engine("txt", engine)
+    io.print(await cached.render("hello", JsonValue::Object([])))
+    let _ = cached.engine("txt", replacement)
+    io.print(await cached.render("hello", JsonValue::Object([])))
+    let _ = cached.clearViewCache()
+    io.print(await cached.render("hello", JsonValue::Object([])))
+    let rootApp = boot.createApp().named("root").set("custom", "root-value").set("views", root).set("query parser", "extended")
+    let branch = boot.createApp().named("branch")
+    let leaf = boot.createApp().named("leaf")
+    io.print(`root:${rootApp.path()}:${parentName(rootApp)}`)
+    let _ = leaf.onMount((parent: Application) => {
+        io.print(`mount-leaf:${parent.name()}:${leaf.path()}:${parentName(leaf)}`)
+    })
+    let _ = branch.onMount((parent: Application) => {
+        io.print(`mount-branch:${parent.name()}:${branch.path()}:${parentName(branch)}`)
+    })
+    let _ = branch.mount("/leaf", leaf)
+    let _ = rootApp.mount("/branch", branch)
+    io.print(`nested:${leaf.path()}:${leaf.setting("custom") ?? ""}`)
+    io.print(`defaults:${leaf.setting("query parser") ?? ""}:${(leaf.setting("views") ?? "") == (rootApp.setting("views") ?? "")}`)
+    let other = boot.createApp().named("other").set("custom", "other-value")
+    let _ = other.mount("/moved", branch)
+    io.print(`remount:${leaf.path()}:${leaf.setting("custom") ?? ""}`)
+    let _ = other.mountPath(Path::Alternatives([Path::Pattern("/a"), Path::Pattern("/b")]), leaf)
+    io.print(`alternatives:${leaf.path()}`)
+
+    let multi = boot.createApp().setViewRoots([`${root}/first`, `${root}/second`])
+        .set("view engine", ".txt").engine("txt", engine)
+    let empty = JsonValue::Object([])
+    io.print(await multi.render("shared", empty))
+    io.print(await multi.render("nested/card.txt", empty))
+    io.print(await multi.render(`${root}/second/nested/card.txt`, empty))
+    let _ = multi.set("views", `${root}/second`)
+    io.print(await multi.render("shared", empty))
+
+    let production = boot.createApp().set("views", root).set("view engine", "txt").engine("txt", engine)
+    io.print(`production:${production.enabled("view cache")}`)
+    io.print(await production.render("hello", empty))
+    let _ = production.engine("txt", replacement)
+    io.print(await production.render("hello", json.parseValue("{\"cache\":false}")))
+    io.print(await production.render("hello", empty))
+    await showError(production, "missing")
+    await showError(boot.createApp(), "hello")
+    await showError(boot.createApp(), "hello.definitely-missing-view-engine")
+    let _ = await typedSettings(root)
+    return 0
+}
+async func replacement(path: string, _locals: JsonValue) -> string { return "replacement:" + fs.readText(path); }
+
+
+func parentName(app: Router) -> string {
+    match app.parent() {
+        ParentApplication::Root => { return ""; },
+        ParentApplication::Mounted(parent) => { return parent.name(); },
+    }
+}
+async func showError(app: Router, name: string) -> void {
+    try {
+        let _ = await app.render(name, JsonValue::Object([]))
+        throw "Unexpected successful view render"
+    } catch (reason: FrameworkError) {
+        if reason.status != 500 { throw "Incorrect view error status"; }
+        if strings.startsWith(reason.message, "Failed to lookup view") { io.print("missing-view"); return; }
+        if strings.startsWith(reason.message, "No default engine") { io.print("no-default-engine"); return; }
+        if strings.startsWith(reason.message, "No registered view engine") { io.print("no-registered-engine"); return; }
+        throw reason
+    }
+}

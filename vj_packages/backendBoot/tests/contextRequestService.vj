@@ -71,6 +71,14 @@ async func observeRoute(context: Context, next: Next, _value: ParameterValue, _n
 }
 async func skipRoute(context: Context, next: Next) -> Outcome { return await next(Action::SkipRoute(context)); }
 
+async func waitForChunkedBody(context: Context, next: Next) -> Outcome {
+    let request = requests.request(context)
+    if (request.header("transfer-encoding") ?? "") == "chunked" {
+        let _ = await request.readBodyBytes()
+    }
+    return await next(Action::Continue(context))
+}
+
 async func probe(context: Context, next: Next) -> Outcome {
     let request = requests.request(context)
     let draft = response(context).set("ETag", "W/\"context\"")
@@ -119,12 +127,16 @@ async func probe(context: Context, next: Next) -> Outcome {
         field("xhr", JsonValue::Bool(request.xhr())),
         field("isSingle", contentMatch(request.is("json"))),
         field("accept", text(request.accepts(["html", "json"]))),
+        field("acceptMultiple", text(request.accepts("html", "json", "text/plain"))),
         field("acceptSingle", text(request.accepts("html"))),
         field("acceptedTypes", list(request.accepts())),
+        field("acceptCharsetMultiple", text(request.acceptsCharsets("utf-8", "iso-8859-1"))),
         field("acceptCharsetSingle", text(request.acceptsCharsets("utf-8"))),
         field("acceptedCharsets", list(request.acceptsCharsets())),
+        field("acceptEncodingMultiple", text(request.acceptsEncodings("gzip", "br"))),
         field("acceptEncodingSingle", text(request.acceptsEncodings("gzip"))),
         field("acceptedEncodings", list(request.acceptsEncodings())),
+        field("acceptLanguageMultiple", text(request.acceptsLanguages("en", "fr"))),
         field("acceptLanguageSingle", text(request.acceptsLanguages("en"))),
         field("acceptedLanguages", list(request.acceptsLanguages())),
         field("rangeDefault", rangeValue(request.range(100))),
@@ -138,12 +150,25 @@ async func probe(context: Context, next: Next) -> Outcome {
     return Outcome::Respond(Response { bodyBytes: null, status: 200, headers: [], body: report, filePath: "", removeFileAfterOpen: false })
 }
 
+async func invalidAccept(context: Context, _next: Next) -> Outcome {
+    let accepted = requests.request(context).accepts("html", 1)
+    return response(context).send(accepted ?? "unexpected")
+}
+
+async func invalidAcceptJsonString(context: Context, _next: Next) -> Outcome {
+    let candidate = JsonValue::String("html")
+    let accepted = requests.request(context).accepts("html", candidate)
+    return response(context).send(accepted ?? "unexpected")
+}
+
 async func main() -> void {
-    let app = createApp().disable("x-powered-by").set("owner", "root")
+    let app = createApp().disable("x-powered-by").set("owner", "root").useMiddleware(waitForChunkedBody)
     if json.stringifyValue(app.get("owner") ?? JsonValue::Null) != "\"root\"" {
         throw "Router get setting lookup failed";
     }
     let _ = app.get("/", probe)
+    let _ = app.get("/invalid-accept", invalidAccept)
+    let _ = app.get("/invalid-accept-json-string", invalidAcceptJsonString)
     let trustTrue = createApp().set("owner", "trustTrue").enable("trust proxy").set("subdomain offset", "1").disable("query parser")
     let _ = trustTrue.get("/", probe)
     let inherited = createApp().set("owner", "inherited")

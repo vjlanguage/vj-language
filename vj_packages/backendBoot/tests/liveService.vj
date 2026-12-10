@@ -1,5 +1,5 @@
 import boot from "backendBoot"
-import { Action, Context, FrameworkError, Next, Outcome } from "backendBoot"
+import { Action, Body, Context, FrameworkError, Next, Outcome } from "backendBoot"
 import { request } from "backendBoot/contextRequest"
 import { response } from "backendBoot/response"
 import { downloadLive, fileOptions, FileTransferResult, sendFileLive, TransferCallback } from "backendBoot/files"
@@ -175,14 +175,18 @@ async func fixed(context: Context, _next: Next) -> Outcome {
 }
 async func binary(context: Context, _next: Next) -> Outcome {
     let draft = response(context)
+    let bodyBytes = match context.state.readBody() {
+        Body::Raw(bytes) => bytes,
+        _ => context.request.bodyBytes,
+    }
     if context.request.path == "/binary-chunk" {
-        let _ = draft.writeBytes(context.request.bodyBytes)
-        return draft.endBytes(context.request.bodyBytes)
+        let _ = draft.writeBytes(bodyBytes)
+        return draft.endBytes(bodyBytes)
     }
     if context.request.path == "/binary-send" {
-        return draft.send(context.request.bodyBytes)
+        return draft.send(bodyBytes)
     }
-    return draft.set("Content-Length", "1").sendBytes(context.request.bodyBytes)
+    return draft.set("Content-Length", "1").sendBytes(bodyBytes)
 }
 async func invalidLength(context: Context, _next: Next) -> Outcome {
     return response(context).set("Content-Length", "1").endBody("too long")
@@ -214,7 +218,8 @@ async func main() -> void {
         .get("/trailers-content-length", trailersContentLength)
         .get("/early-hints-without-link", earlyHintsWithoutLink)
         .get("/early-hints-uppercase-link", earlyHintsUppercaseLink).get("/fixed", fixed)
-    let _ = app.post("/binary", binary).post("/binary-send", binary).post("/binary-chunk", binary)
+    let _ = app.post("/binary", boot.raw(), binary)
+        .post("/binary-send", boot.raw(), binary).post("/binary-chunk", boot.raw(), binary)
     let source = env.get("VJ_LIVE_TEST_FILE")
     let large = env.get("VJ_LIVE_TEST_LARGE_FILE")
     let small = env.get("VJ_LIVE_TEST_SMALL_FILE")

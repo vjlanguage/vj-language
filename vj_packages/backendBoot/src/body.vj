@@ -185,7 +185,8 @@ async func parse(options: ParserOptions, context: Context, next: Next) -> Outcom
     if !options.inflate && contentEncoding != "identity" {
         throw FrameworkError { status: 415, message: "content encoding unsupported" }
     }
-    let entity = compression.inflate(context.request.bodyBytes, contentEncoding, options.limitBytes)
+    let requestBody = await requests.readBodyBytes(context.request)
+    let entity = compression.inflate(requestBody, contentEncoding, options.limitBytes)
     if entity.status == 413 { throw FrameworkError { status: 413, message: "request entity too large" }; }
     if entity.status == 415 { throw FrameworkError { status: 415, message: "content encoding unsupported" }; }
     if entity.status != 0 { throw FrameworkError { status: 400, message: "invalid compressed body" }; }

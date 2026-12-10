@@ -1,4 +1,4 @@
-import { Request, Response, Server, ServerConfig } from "std.http"
+import { Request, Response, Server, ServerConfig, LiveHandler } from "std.http"
 import routes from "./routes"
 import dispatch from "./dispatch"
 import matcher from "./matcher"
@@ -8,15 +8,15 @@ import { JsonValue } from "std.jsonValue"
 import views from "./views"
 import body from "./body"
 import files from "./files"
-import { ViewEngine } from "./types"
+import { RenderCallback, RenderErrorCallback, ViewEngine } from "./types"
 import { JsonReviver, ParserKind, ParserOptions, Reviver, RevivedValue, TypePredicate, TypeSelector, Verify, VerifyCharset } from "./body"
 import { Dotfiles, FileOptions, FileTransferHandler, FileTransferResult, StaticHeaders, StaticOptions, TransferCallback } from "./files"
 import { TrustProxy, QueryParser, ValueQueryParser } from "./requestTypes"
 import proxy from "./proxy"
 import { JsonReplacer, JsonTransformFunction } from "./jsonTransform"
-import { Action, Application, Context, DispatchNext, ErrorResponseMetadata, EtagEncoding, EtagFunction, EtagFunctionWithEncoding, EtagLookup, ErrorMiddleware, Handler, HandlerGroup, HandlerRegistration, Layer, MethodHandler, Middleware, Next, Outcome, ParameterHandler, ParameterMiddleware, ParentApplication, Path, RouteInfo, RouteMethods, RouteRegistration, RouteState, RouterOptions, RouterState, SettingValue } from "./types"
-export { Request, Response, Header, Server, ServerAddress, ServerConfig, ShutdownResult } from "std.http"
-export { Action, Application, Body, Context, ErrorCause, ErrorMiddleware, ErrorResponseMetadata, FrameworkError, HandlerGroup, HeaderValues, Middleware, Next, Outcome, ParameterLookup, ParameterMiddleware, ParameterValue, ParentApplication, Path, PathParameter, RequestState, ResponseHeaderValue, RouteHandler, RouteInfo, RouteLookup, RouteMethods, RouterOptions, RouterState } from "./types"
+import { Action, Application, Context, DispatchNext, ErrorResponseMetadata, EtagEncoding, EtagFunction, EtagFunctionWithEncoding, EtagLookup, ErrorMiddleware, Handler, HandlerGroup, HandlerRegistration, Layer, MethodHandler, Middleware, Next, Outcome, ParameterHandler, ParameterMiddleware, ParentApplication, Path, PathMatcher, RouteInfo, RouteMethods, RouteRegistration, RouteState, RouterOptions, RouterState, SettingValue, TypeError } from "./types"
+export { Request, Response, Header, Server, ServerAddress, ServerConfig, ShutdownResult, LiveHandler, ResponseHandle } from "std.http"
+export { Action, Application, Body, Context, ErrorCause, ErrorMiddleware, ErrorResponseMetadata, FrameworkError, HandlerGroup, HeaderValues, Middleware, Next, Outcome, ParameterLookup, ParameterMiddleware, ParameterValue, ParentApplication, Path, PathParameter, RenderCallback, RenderErrorCallback, RequestState, ResponseHeaderValue, RouteHandler, RouteInfo, RouteLookup, RouteMethods, RouterOptions, RouterState, TypeError } from "./types"
 export { ViewEngine } from "./viewTypes"
 export { JsonReplacer, JsonTransform, JsonTransformFunction } from "./jsonTransform"
 export { EtagEncoding, EtagFunction, EtagFunctionWithEncoding, EtagLookup } from "./types"
@@ -78,13 +78,71 @@ func trustNetworksText(items: [JsonValue]) -> string {
 }
 
 export struct Route { state: RouteState }
+
+func groupMiddlewareArray(handlers: [Middleware]) -> HandlerGroup {
+    mut grouped: [HandlerGroup] = []
+    for handler in handlers { grouped.append(HandlerGroup::Normal(handler)); }
+    return HandlerGroup::Group(grouped)
+}
+
 impl Route {
     func on(method: string, handler: Middleware) -> Route {
         return self.onGroup(method, HandlerGroup::Normal(handler))
     }
+    func on(method: string, handler: any, rest: any...) -> Route {
+        return self.onMiddlewareValues(method, handlerValues(handler, rest as [any]))
+    }
+    func on(method: string, handler: Middleware, child: Router) -> Route {
+        return self.onGroup(method, HandlerGroup::Group([
+            HandlerGroup::Normal(handler), child.asHandler()
+        ]))
+    }
+    func on(method: string, handler: Middleware, child: Router, last: Middleware) -> Route {
+        return self.onGroup(method, HandlerGroup::Group([
+            HandlerGroup::Normal(handler), child.asHandler(), HandlerGroup::Normal(last)
+        ]))
+    }
+    func on(method: string, handler: Middleware, second: Middleware, child: Router) -> Route {
+        return self.onGroup(method, HandlerGroup::Group([
+            HandlerGroup::Normal(handler), HandlerGroup::Normal(second), child.asHandler()
+        ]))
+    }
+    func on(method: string, handlers: [Middleware], child: Router) -> Route {
+        return self.onGroup(method, HandlerGroup::Group([groupMiddlewareArray(handlers), child.asHandler()]))
+    }
+    func on(method: string, child: Router, handlers: [Middleware]) -> Route {
+        return self.onGroup(method, HandlerGroup::Group([child.asHandler(), groupMiddlewareArray(handlers)]))
+    }
+    func on(method: string, handler: Middleware, handlers: HandlerGroup) -> Route {
+        return self.onGroup(method, HandlerGroup::Group([HandlerGroup::Normal(handler), handlers]))
+    }
+    func on(method: string, handlers: HandlerGroup, handler: Middleware) -> Route {
+        return self.onGroup(method, HandlerGroup::Group([handlers, HandlerGroup::Normal(handler)]))
+    }
+    func on(method: string, handlers: [Middleware]) -> Route {
+        return self.onStack(method, middlewareRegistrations(handlers))
+    }
+    func onMiddlewareValues(method: string, values: [any]) -> Route {
+        if values.length == 0 { throw TypeError { name: "TypeError", message: "argument handler is required" }; }
+        let verb = strings.toUpper(method)
+        let append: func(HandlerRegistration) -> void = (registration: HandlerRegistration) => {
+            self.state.add(MethodHandler { method: verb, handler: resolvedHandler(registration, false), registersMethod: true })
+        }
+        let count = appendMiddlewareRegistrations(values, "argument handler must be a function", append)
+        if count == 0 { throw TypeError { name: "TypeError", message: "argument handler is required" }; }
+        return self
+    }
+    func onStack(method: string, stack: [HandlerRegistration]) -> Route {
+        if stack.length == 0 { throw TypeError { name: "TypeError", message: "argument handler is required" }; }
+        let verb = strings.toUpper(method)
+        for handler in stack {
+            self.state.add(MethodHandler { method: verb, handler: resolvedHandler(handler, false), registersMethod: true })
+        }
+        return self
+    }
     func onGroup(method: string, handlers: HandlerGroup) -> Route {
         let stack = routes.flattenHandlers(handlers, [])
-        if stack.length == 0 { throw "Route handler is required"; }
+        if stack.length == 0 { throw TypeError { name: "TypeError", message: "argument handler is required" }; }
         let verb = strings.toUpper(method)
         for handler in stack {
             self.state.add(MethodHandler { method: verb, handler: resolvedHandler(handler, false), registersMethod: true })
@@ -92,41 +150,93 @@ impl Route {
         return self
     }
     func get(handler: Middleware) -> Route { return self.on("GET", handler); }
+    func get(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("GET", handlerValues(handler, rest as [any])); }
+    func get(handler: Middleware, child: Router) -> Route { return self.on("GET", handler, child); }
+    func get(handler: Middleware, child: Router, last: Middleware) -> Route { return self.on("GET", handler, child, last); }
+    func get(handler: Middleware, second: Middleware, child: Router) -> Route { return self.on("GET", handler, second, child); }
+    func get(handlers: [Middleware], child: Router) -> Route { return self.on("GET", handlers, child); }
+    func get(child: Router, handlers: [Middleware]) -> Route { return self.on("GET", child, handlers); }
+    func get(handlers: [Middleware]) -> Route { return self.on("GET", handlers); }
+    func get(handler: Middleware, handlers: HandlerGroup) -> Route { return self.on("GET", handler, handlers); }
+    func get(handlers: HandlerGroup, handler: Middleware) -> Route { return self.on("GET", handlers, handler); }
     func delete(handler: Middleware) -> Route { return self.on("DELETE", handler); }
+    func delete(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("DELETE", handlerValues(handler, rest as [any])); }
     func post(handler: Middleware) -> Route { return self.on("POST", handler); }
+    func post(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("POST", handlerValues(handler, rest as [any])); }
+    func post(handler: Middleware, child: Router) -> Route { return self.on("POST", handler, child); }
+    func post(handler: Middleware, child: Router, last: Middleware) -> Route { return self.on("POST", handler, child, last); }
+    func post(handler: Middleware, second: Middleware, child: Router) -> Route { return self.on("POST", handler, second, child); }
+    func post(handlers: [Middleware], child: Router) -> Route { return self.on("POST", handlers, child); }
+    func post(child: Router, handlers: [Middleware]) -> Route { return self.on("POST", child, handlers); }
+    func post(handlers: [Middleware]) -> Route { return self.on("POST", handlers); }
+    func post(handler: Middleware, handlers: HandlerGroup) -> Route { return self.on("POST", handler, handlers); }
+    func post(handlers: HandlerGroup, handler: Middleware) -> Route { return self.on("POST", handlers, handler); }
     func put(handler: Middleware) -> Route { return self.on("PUT", handler); }
+    func put(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("PUT", handlerValues(handler, rest as [any])); }
     func patch(handler: Middleware) -> Route { return self.on("PATCH", handler); }
+    func patch(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("PATCH", handlerValues(handler, rest as [any])); }
     func head(handler: Middleware) -> Route { return self.on("HEAD", handler); }
+    func head(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("HEAD", handlerValues(handler, rest as [any])); }
     func options(handler: Middleware) -> Route { return self.on("OPTIONS", handler); }
+    func options(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("OPTIONS", handlerValues(handler, rest as [any])); }
     func query(handler: Middleware) -> Route { return self.on("QUERY", handler); }
+    func query(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("QUERY", handlerValues(handler, rest as [any])); }
     func acl(handler: Middleware) -> Route { return self.on("ACL", handler); }
+    func acl(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("ACL", handlerValues(handler, rest as [any])); }
     func bind(handler: Middleware) -> Route { return self.on("BIND", handler); }
+    func bind(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("BIND", handlerValues(handler, rest as [any])); }
     func checkout(handler: Middleware) -> Route { return self.on("CHECKOUT", handler); }
+    func checkout(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("CHECKOUT", handlerValues(handler, rest as [any])); }
     func connect(handler: Middleware) -> Route { return self.on("CONNECT", handler); }
+    func connect(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("CONNECT", handlerValues(handler, rest as [any])); }
     func copy(handler: Middleware) -> Route { return self.on("COPY", handler); }
+    func copy(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("COPY", handlerValues(handler, rest as [any])); }
     func link(handler: Middleware) -> Route { return self.on("LINK", handler); }
+    func link(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("LINK", handlerValues(handler, rest as [any])); }
     func lock(handler: Middleware) -> Route { return self.on("LOCK", handler); }
+    func lock(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("LOCK", handlerValues(handler, rest as [any])); }
     func mSearch(handler: Middleware) -> Route { return self.on("M-SEARCH", handler); }
+    func mSearch(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("M-SEARCH", handlerValues(handler, rest as [any])); }
     func merge(handler: Middleware) -> Route { return self.on("MERGE", handler); }
+    func merge(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("MERGE", handlerValues(handler, rest as [any])); }
     func mkActivity(handler: Middleware) -> Route { return self.on("MKACTIVITY", handler); }
+    func mkActivity(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("MKACTIVITY", handlerValues(handler, rest as [any])); }
     func mkCalendar(handler: Middleware) -> Route { return self.on("MKCALENDAR", handler); }
+    func mkCalendar(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("MKCALENDAR", handlerValues(handler, rest as [any])); }
     func mkCol(handler: Middleware) -> Route { return self.on("MKCOL", handler); }
+    func mkCol(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("MKCOL", handlerValues(handler, rest as [any])); }
     func move(handler: Middleware) -> Route { return self.on("MOVE", handler); }
+    func move(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("MOVE", handlerValues(handler, rest as [any])); }
     func notify(handler: Middleware) -> Route { return self.on("NOTIFY", handler); }
+    func notify(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("NOTIFY", handlerValues(handler, rest as [any])); }
     func propfind(handler: Middleware) -> Route { return self.on("PROPFIND", handler); }
+    func propfind(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("PROPFIND", handlerValues(handler, rest as [any])); }
     func proppatch(handler: Middleware) -> Route { return self.on("PROPPATCH", handler); }
+    func proppatch(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("PROPPATCH", handlerValues(handler, rest as [any])); }
     func purge(handler: Middleware) -> Route { return self.on("PURGE", handler); }
+    func purge(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("PURGE", handlerValues(handler, rest as [any])); }
     func rebind(handler: Middleware) -> Route { return self.on("REBIND", handler); }
+    func rebind(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("REBIND", handlerValues(handler, rest as [any])); }
     func report(handler: Middleware) -> Route { return self.on("REPORT", handler); }
+    func report(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("REPORT", handlerValues(handler, rest as [any])); }
     func search(handler: Middleware) -> Route { return self.on("SEARCH", handler); }
+    func search(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("SEARCH", handlerValues(handler, rest as [any])); }
     func source(handler: Middleware) -> Route { return self.on("SOURCE", handler); }
+    func source(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("SOURCE", handlerValues(handler, rest as [any])); }
     func subscribe(handler: Middleware) -> Route { return self.on("SUBSCRIBE", handler); }
+    func subscribe(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("SUBSCRIBE", handlerValues(handler, rest as [any])); }
     func trace(handler: Middleware) -> Route { return self.on("TRACE", handler); }
+    func trace(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("TRACE", handlerValues(handler, rest as [any])); }
     func unbind(handler: Middleware) -> Route { return self.on("UNBIND", handler); }
+    func unbind(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("UNBIND", handlerValues(handler, rest as [any])); }
     func unlink(handler: Middleware) -> Route { return self.on("UNLINK", handler); }
+    func unlink(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("UNLINK", handlerValues(handler, rest as [any])); }
     func unlock(handler: Middleware) -> Route { return self.on("UNLOCK", handler); }
+    func unlock(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("UNLOCK", handlerValues(handler, rest as [any])); }
     func unsubscribe(handler: Middleware) -> Route { return self.on("UNSUBSCRIBE", handler); }
+    func unsubscribe(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("UNSUBSCRIBE", handlerValues(handler, rest as [any])); }
     func all(handler: Middleware) -> Route { return self.on("*", handler); }
+    func all(handler: any, rest: any...) -> Route { return self.onMiddlewareValues("*", handlerValues(handler, rest as [any])); }
     func onError(handler: ErrorMiddleware) -> Route {
         self.state.add(MethodHandler { method: "*", handler: Handler::Error(handler), registersMethod: false })
         return self
@@ -161,6 +271,63 @@ func routeMethods(route: RouteState) -> [string] {
 }
 
 export struct Router { state: RouterState }
+
+func handlerValues(first: any, rest: [any]) -> [any] {
+    mut values: [any] = [first]
+    for handler in rest { values.append(handler); }
+    return values
+}
+
+func middlewareRegistrations(handlers: [Middleware]) -> [HandlerRegistration] {
+    mut result: [HandlerRegistration] = []
+    for handler in handlers {
+        result.append(HandlerRegistration::Callback(Handler::Normal(handler)))
+    }
+    return result
+}
+
+func appendMiddlewareRegistration(value: any, invalidMessage: string,
+    append: func(HandlerRegistration) -> void) -> int {
+    try { throw value; }
+    catch (handler: Middleware) {
+        append(HandlerRegistration::Callback(Handler::Normal(handler)))
+        return 1
+    }
+    catch (handler: ErrorMiddleware) {
+        append(HandlerRegistration::Callback(Handler::Error(handler)))
+        return 1
+    }
+    catch (child: Router) {
+        mut count = 0
+        for registration in routes.flattenHandlers(child.asHandler(), []) { append(registration); count = count + 1; }
+        return count
+    }
+    catch (group: HandlerGroup) {
+        mut count = 0
+        for registration in routes.flattenHandlers(group, []) { append(registration); count = count + 1; }
+        return count
+    }
+    catch (children: [any]) {
+        mut count = 0
+        for child in children {
+            count = count + appendMiddlewareRegistration(child, invalidMessage, append)
+        }
+        return count
+    }
+    catch (_invalid) {
+        throw TypeError { name: "TypeError", message: invalidMessage }
+    }
+}
+
+func appendMiddlewareRegistrations(values: [any], invalidMessage: string,
+    append: func(HandlerRegistration) -> void) -> int {
+    mut count = 0
+    for value in values {
+        count = count + appendMiddlewareRegistration(value, invalidMessage, append)
+    }
+    return count
+}
+
 impl Router {
     func route(path: string) -> Route {
         return self.routePath(Path::Pattern(path))
@@ -175,8 +342,89 @@ impl Router {
     func on(method: string, path: string, handler: Middleware) -> Router {
         return self.onPath(method, Path::Pattern(path), handler)
     }
+    func on(method: string, path: string, handler: any, rest: any...) -> Router {
+        return self.onMiddlewareValues(method, Path::Pattern(path), handlerValues(handler, rest as [any]))
+    }
+    func on(method: string, path: string, handler: Middleware, child: Router) -> Router {
+        return self.onGroup(method, Path::Pattern(path), HandlerGroup::Group([
+            HandlerGroup::Normal(handler), child.asHandler()
+        ]))
+    }
+    func on(method: string, path: string, handler: Middleware, second: Middleware, child: Router) -> Router {
+        return self.onGroup(method, Path::Pattern(path), HandlerGroup::Group([
+            HandlerGroup::Normal(handler), HandlerGroup::Normal(second), child.asHandler()
+        ]))
+    }
+    func on(method: string, path: string, handler: Middleware, child: Router, last: Middleware) -> Router {
+        return self.onGroup(method, Path::Pattern(path), HandlerGroup::Group([
+            HandlerGroup::Normal(handler), child.asHandler(), HandlerGroup::Normal(last)
+        ]))
+    }
+    func on(method: string, path: string, handlers: [Middleware], child: Router) -> Router {
+        return self.onGroup(method, Path::Pattern(path), HandlerGroup::Group([
+            groupMiddlewareArray(handlers), child.asHandler()
+        ]))
+    }
+    func on(method: string, path: string, child: Router, handlers: [Middleware]) -> Router {
+        return self.onGroup(method, Path::Pattern(path), HandlerGroup::Group([
+            child.asHandler(), groupMiddlewareArray(handlers)
+        ]))
+    }
+    func on(method: string, path: string, handler: Middleware, handlers: HandlerGroup) -> Router {
+        return self.onGroup(method, Path::Pattern(path), HandlerGroup::Group([
+            HandlerGroup::Normal(handler), handlers
+        ]))
+    }
+    func on(method: string, path: string, handlers: HandlerGroup, handler: Middleware) -> Router {
+        return self.onGroup(method, Path::Pattern(path), HandlerGroup::Group([
+            handlers, HandlerGroup::Normal(handler)
+        ]))
+    }
+    func on(method: string, path: string, handlers: [Middleware]) -> Router {
+        let route = self.routePath(Path::Pattern(path))
+        let _ = route.on(method, handlers)
+        return self
+    }
     func onPath(method: string, path: Path, handler: Middleware) -> Router {
         return self.onGroup(method, path, HandlerGroup::Normal(handler))
+    }
+    func onPath(method: string, path: Path, handler: any, rest: any...) -> Router {
+        return self.onMiddlewareValues(method, path, handlerValues(handler, rest as [any]))
+    }
+    func onPath(method: string, path: Path, handler: Middleware, child: Router) -> Router {
+        return self.onGroup(method, path, HandlerGroup::Group([
+            HandlerGroup::Normal(handler), child.asHandler()
+        ]))
+    }
+    func onPath(method: string, path: Path, handler: Middleware, second: Middleware, child: Router) -> Router {
+        return self.onGroup(method, path, HandlerGroup::Group([
+            HandlerGroup::Normal(handler), HandlerGroup::Normal(second), child.asHandler()
+        ]))
+    }
+    func onPath(method: string, path: Path, handlers: [Middleware], child: Router) -> Router {
+        return self.onGroup(method, path, HandlerGroup::Group([
+            groupMiddlewareArray(handlers), child.asHandler()
+        ]))
+    }
+    func onPath(method: string, path: Path, handler: Middleware, handlers: HandlerGroup) -> Router {
+        return self.onGroup(method, path, HandlerGroup::Group([
+            HandlerGroup::Normal(handler), handlers
+        ]))
+    }
+    func onPath(method: string, path: Path, handlers: HandlerGroup, handler: Middleware) -> Router {
+        return self.onGroup(method, path, HandlerGroup::Group([
+            handlers, HandlerGroup::Normal(handler)
+        ]))
+    }
+    func onPath(method: string, path: Path, handlers: [Middleware]) -> Router {
+        let route = self.routePath(path)
+        let _ = route.on(method, handlers)
+        return self
+    }
+    func onMiddlewareValues(method: string, path: Path, values: [any]) -> Router {
+        let route = self.routePath(path)
+        let _ = route.onMiddlewareValues(method, values)
+        return self
     }
     func onGroup(method: string, path: Path, handlers: HandlerGroup) -> Router {
         let route = self.routePath(path)
@@ -184,77 +432,281 @@ impl Router {
         return self
     }
     func get(path: string, handler: Middleware) -> Router { return self.on("GET", path, handler); }
+    func get(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("GET", Path::Pattern(path), handlerValues(handler, rest as [any])); }
+    func get(path: string, handler: Middleware, child: Router) -> Router { return self.on("GET", path, handler, child); }
+    func get(path: string, handler: Middleware, second: Middleware, child: Router) -> Router { return self.on("GET", path, handler, second, child); }
+    func get(path: string, handler: Middleware, child: Router, last: Middleware) -> Router { return self.on("GET", path, handler, child, last); }
+    func get(path: string, handlers: [Middleware], child: Router) -> Router { return self.on("GET", path, handlers, child); }
+    func get(path: string, child: Router, handlers: [Middleware]) -> Router { return self.on("GET", path, child, handlers); }
+    func get(path: string, handler: Middleware, handlers: HandlerGroup) -> Router { return self.on("GET", path, handler, handlers); }
+    func get(path: string, handlers: HandlerGroup, handler: Middleware) -> Router { return self.on("GET", path, handlers, handler); }
+    func get(path: string, handlers: [Middleware]) -> Router { return self.on("GET", path, handlers); }
     func delete(path: string, handler: Middleware) -> Router { return self.on("DELETE", path, handler); }
+    func delete(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("DELETE", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func get(name: string) -> JsonValue? { return self.state.application.settingValue(name); }
     func post(path: string, handler: Middleware) -> Router { return self.on("POST", path, handler); }
+    func post(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("POST", Path::Pattern(path), handlerValues(handler, rest as [any])); }
+    func post(path: string, handler: Middleware, child: Router) -> Router { return self.on("POST", path, handler, child); }
+    func post(path: string, handler: Middleware, second: Middleware, child: Router) -> Router { return self.on("POST", path, handler, second, child); }
+    func post(path: string, handler: Middleware, child: Router, last: Middleware) -> Router { return self.on("POST", path, handler, child, last); }
+    func post(path: string, handlers: [Middleware], child: Router) -> Router { return self.on("POST", path, handlers, child); }
+    func post(path: string, child: Router, handlers: [Middleware]) -> Router { return self.on("POST", path, child, handlers); }
+    func post(path: string, handler: Middleware, handlers: HandlerGroup) -> Router { return self.on("POST", path, handler, handlers); }
+    func post(path: string, handlers: HandlerGroup, handler: Middleware) -> Router { return self.on("POST", path, handlers, handler); }
+    func post(path: string, handlers: [Middleware]) -> Router { return self.on("POST", path, handlers); }
     func put(path: string, handler: Middleware) -> Router { return self.on("PUT", path, handler); }
+    func put(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("PUT", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func patch(path: string, handler: Middleware) -> Router { return self.on("PATCH", path, handler); }
+    func patch(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("PATCH", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func head(path: string, handler: Middleware) -> Router { return self.on("HEAD", path, handler); }
+    func head(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("HEAD", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func options(path: string, handler: Middleware) -> Router { return self.on("OPTIONS", path, handler); }
+    func options(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("OPTIONS", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func query(path: string, handler: Middleware) -> Router { return self.on("QUERY", path, handler); }
+    func query(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("QUERY", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func acl(path: string, handler: Middleware) -> Router { return self.on("ACL", path, handler); }
+    func acl(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("ACL", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func bind(path: string, handler: Middleware) -> Router { return self.on("BIND", path, handler); }
+    func bind(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("BIND", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func checkout(path: string, handler: Middleware) -> Router { return self.on("CHECKOUT", path, handler); }
+    func checkout(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("CHECKOUT", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func connect(path: string, handler: Middleware) -> Router { return self.on("CONNECT", path, handler); }
+    func connect(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("CONNECT", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func copy(path: string, handler: Middleware) -> Router { return self.on("COPY", path, handler); }
+    func copy(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("COPY", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func link(path: string, handler: Middleware) -> Router { return self.on("LINK", path, handler); }
+    func link(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("LINK", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func lock(path: string, handler: Middleware) -> Router { return self.on("LOCK", path, handler); }
+    func lock(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("LOCK", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func mSearch(path: string, handler: Middleware) -> Router { return self.on("M-SEARCH", path, handler); }
+    func mSearch(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("M-SEARCH", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func merge(path: string, handler: Middleware) -> Router { return self.on("MERGE", path, handler); }
+    func merge(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("MERGE", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func mkActivity(path: string, handler: Middleware) -> Router { return self.on("MKACTIVITY", path, handler); }
+    func mkActivity(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("MKACTIVITY", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func mkCalendar(path: string, handler: Middleware) -> Router { return self.on("MKCALENDAR", path, handler); }
+    func mkCalendar(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("MKCALENDAR", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func mkCol(path: string, handler: Middleware) -> Router { return self.on("MKCOL", path, handler); }
+    func mkCol(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("MKCOL", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func move(path: string, handler: Middleware) -> Router { return self.on("MOVE", path, handler); }
+    func move(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("MOVE", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func notify(path: string, handler: Middleware) -> Router { return self.on("NOTIFY", path, handler); }
+    func notify(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("NOTIFY", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func propfind(path: string, handler: Middleware) -> Router { return self.on("PROPFIND", path, handler); }
+    func propfind(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("PROPFIND", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func proppatch(path: string, handler: Middleware) -> Router { return self.on("PROPPATCH", path, handler); }
+    func proppatch(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("PROPPATCH", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func purge(path: string, handler: Middleware) -> Router { return self.on("PURGE", path, handler); }
+    func purge(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("PURGE", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func rebind(path: string, handler: Middleware) -> Router { return self.on("REBIND", path, handler); }
+    func rebind(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("REBIND", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func report(path: string, handler: Middleware) -> Router { return self.on("REPORT", path, handler); }
+    func report(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("REPORT", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func search(path: string, handler: Middleware) -> Router { return self.on("SEARCH", path, handler); }
+    func search(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("SEARCH", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func source(path: string, handler: Middleware) -> Router { return self.on("SOURCE", path, handler); }
+    func source(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("SOURCE", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func subscribe(path: string, handler: Middleware) -> Router { return self.on("SUBSCRIBE", path, handler); }
+    func subscribe(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("SUBSCRIBE", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func trace(path: string, handler: Middleware) -> Router { return self.on("TRACE", path, handler); }
+    func trace(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("TRACE", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func unbind(path: string, handler: Middleware) -> Router { return self.on("UNBIND", path, handler); }
+    func unbind(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("UNBIND", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func unlink(path: string, handler: Middleware) -> Router { return self.on("UNLINK", path, handler); }
+    func unlink(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("UNLINK", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func unlock(path: string, handler: Middleware) -> Router { return self.on("UNLOCK", path, handler); }
+    func unlock(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("UNLOCK", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func unsubscribe(path: string, handler: Middleware) -> Router { return self.on("UNSUBSCRIBE", path, handler); }
+    func unsubscribe(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("UNSUBSCRIBE", Path::Pattern(path), handlerValues(handler, rest as [any])); }
+    func all(path: string, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("*", Path::Pattern(path), handlerValues(handler, rest as [any])); }
     func all(path: string, handler: Middleware) -> Router { return self.on("*", path, handler); }
+    func get(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("GET", path, handlerValues(handler, rest as [any])); }
+    func delete(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("DELETE", path, handlerValues(handler, rest as [any])); }
+    func post(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("POST", path, handlerValues(handler, rest as [any])); }
+    func put(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("PUT", path, handlerValues(handler, rest as [any])); }
+    func patch(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("PATCH", path, handlerValues(handler, rest as [any])); }
+    func head(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("HEAD", path, handlerValues(handler, rest as [any])); }
+    func options(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("OPTIONS", path, handlerValues(handler, rest as [any])); }
+    func query(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("QUERY", path, handlerValues(handler, rest as [any])); }
+    func acl(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("ACL", path, handlerValues(handler, rest as [any])); }
+    func bind(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("BIND", path, handlerValues(handler, rest as [any])); }
+    func checkout(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("CHECKOUT", path, handlerValues(handler, rest as [any])); }
+    func connect(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("CONNECT", path, handlerValues(handler, rest as [any])); }
+    func copy(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("COPY", path, handlerValues(handler, rest as [any])); }
+    func link(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("LINK", path, handlerValues(handler, rest as [any])); }
+    func lock(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("LOCK", path, handlerValues(handler, rest as [any])); }
+    func mSearch(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("M-SEARCH", path, handlerValues(handler, rest as [any])); }
+    func merge(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("MERGE", path, handlerValues(handler, rest as [any])); }
+    func mkActivity(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("MKACTIVITY", path, handlerValues(handler, rest as [any])); }
+    func mkCalendar(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("MKCALENDAR", path, handlerValues(handler, rest as [any])); }
+    func mkCol(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("MKCOL", path, handlerValues(handler, rest as [any])); }
+    func move(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("MOVE", path, handlerValues(handler, rest as [any])); }
+    func notify(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("NOTIFY", path, handlerValues(handler, rest as [any])); }
+    func propfind(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("PROPFIND", path, handlerValues(handler, rest as [any])); }
+    func proppatch(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("PROPPATCH", path, handlerValues(handler, rest as [any])); }
+    func purge(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("PURGE", path, handlerValues(handler, rest as [any])); }
+    func rebind(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("REBIND", path, handlerValues(handler, rest as [any])); }
+    func report(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("REPORT", path, handlerValues(handler, rest as [any])); }
+    func search(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("SEARCH", path, handlerValues(handler, rest as [any])); }
+    func source(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("SOURCE", path, handlerValues(handler, rest as [any])); }
+    func subscribe(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("SUBSCRIBE", path, handlerValues(handler, rest as [any])); }
+    func trace(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("TRACE", path, handlerValues(handler, rest as [any])); }
+    func unbind(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("UNBIND", path, handlerValues(handler, rest as [any])); }
+    func unlink(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("UNLINK", path, handlerValues(handler, rest as [any])); }
+    func unlock(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("UNLOCK", path, handlerValues(handler, rest as [any])); }
+    func unsubscribe(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("UNSUBSCRIBE", path, handlerValues(handler, rest as [any])); }
+    func all(path: Path, handler: any, rest: any...) -> Router { return self.onMiddlewareValues("*", path, handlerValues(handler, rest as [any])); }
     func at(path: string, handler: Middleware) -> Router {
         return self.atPath(Path::Pattern(path), handler)
+    }
+    func at(path: string, handler: any, rest: any...) -> Router {
+        return self.atMiddlewareValues(Path::Pattern(path), handlerValues(handler, rest as [any]))
+    }
+    func at(path: string, handler: Middleware, child: Router) -> Router {
+        return self.atGroup(Path::Pattern(path), HandlerGroup::Group([
+            HandlerGroup::Normal(handler), child.asHandler()
+        ]))
+    }
+    func at(path: string, handler: Middleware, second: Middleware, child: Router) -> Router {
+        return self.atGroup(Path::Pattern(path), HandlerGroup::Group([
+            HandlerGroup::Normal(handler), HandlerGroup::Normal(second), child.asHandler()
+        ]))
+    }
+    func at(path: string, handler: Middleware, child: Router, last: Middleware) -> Router {
+        return self.atGroup(Path::Pattern(path), HandlerGroup::Group([
+            HandlerGroup::Normal(handler), child.asHandler(), HandlerGroup::Normal(last)
+        ]))
+    }
+    func at(path: string, handlers: [Middleware], child: Router) -> Router {
+        return self.atGroup(Path::Pattern(path), HandlerGroup::Group([groupMiddlewareArray(handlers), child.asHandler()]))
+    }
+    func at(path: string, child: Router, handlers: [Middleware]) -> Router {
+        return self.atGroup(Path::Pattern(path), HandlerGroup::Group([child.asHandler(), groupMiddlewareArray(handlers)]))
+    }
+    func at(path: string, handler: Middleware, handlers: HandlerGroup) -> Router {
+        return self.atGroup(Path::Pattern(path), HandlerGroup::Group([HandlerGroup::Normal(handler), handlers]))
+    }
+    func at(path: string, handlers: HandlerGroup, handler: Middleware) -> Router {
+        return self.atGroup(Path::Pattern(path), HandlerGroup::Group([handlers, HandlerGroup::Normal(handler)]))
+    }
+    func at(path: string, child: Router, handler: Middleware) -> Router {
+        return self.atGroup(Path::Pattern(path), HandlerGroup::Group([
+            child.asHandler(), HandlerGroup::Normal(handler)
+        ]))
+    }
+    func at(path: string, handlers: [Middleware]) -> Router {
+        return self.atRegistrations(Path::Pattern(path), middlewareRegistrations(handlers))
     }
     func atPath(path: Path, handler: Middleware) -> Router {
         return self.atGroup(path, HandlerGroup::Normal(handler))
     }
-    func atGroup(path: Path, handlers: HandlerGroup) -> Router {
-        let stack = routes.flattenHandlers(handlers, [])
-        if stack.length == 0 { throw "Middleware is required"; }
-        let matches = matcher.compile(path, true, self.state.options())
-        for registration in stack {
-            let layer = Layer::Use(matches, resolvedHandler(registration, self.state.isApplication))
-            self.state.add(layer)
-            match registration {
-                HandlerRegistration::Mount(child) => {
-                    self.state.addRouteRegistration(RouteRegistration::Mounted(path, () => child))
-                    if self.state.isApplication && child.isApplication {
-                        child.application.attach(path, self.state.application)
-                        child.application.notifyMount(self.state.application)
-                    }
-                },
-                _ => {},
-            }
+    func atPath(path: Path, handler: any, rest: any...) -> Router {
+        return self.atMiddlewareValues(path, handlerValues(handler, rest as [any]))
+    }
+    func atPath(path: Path, handler: Middleware, child: Router) -> Router {
+        return self.atGroup(path, HandlerGroup::Group([
+            HandlerGroup::Normal(handler), child.asHandler()
+        ]))
+    }
+    func atPath(path: Path, handler: Middleware, second: Middleware, child: Router) -> Router {
+        return self.atGroup(path, HandlerGroup::Group([
+            HandlerGroup::Normal(handler), HandlerGroup::Normal(second), child.asHandler()
+        ]))
+    }
+    func atPath(path: Path, handlers: [Middleware], child: Router) -> Router {
+        return self.atGroup(path, HandlerGroup::Group([groupMiddlewareArray(handlers), child.asHandler()]))
+    }
+    func atPath(path: Path, handler: Middleware, handlers: HandlerGroup) -> Router {
+        return self.atGroup(path, HandlerGroup::Group([HandlerGroup::Normal(handler), handlers]))
+    }
+    func atPath(path: Path, handlers: HandlerGroup, handler: Middleware) -> Router {
+        return self.atGroup(path, HandlerGroup::Group([handlers, HandlerGroup::Normal(handler)]))
+    }
+    func atPath(path: Path, child: Router, handler: Middleware) -> Router {
+        return self.atGroup(path, HandlerGroup::Group([
+            child.asHandler(), HandlerGroup::Normal(handler)
+        ]))
+    }
+    func atPath(path: Path, handlers: [Middleware]) -> Router {
+        return self.atRegistrations(path, middlewareRegistrations(handlers))
+    }
+    func atMiddlewareValues(path: Path, values: [any]) -> Router {
+        let append: func(HandlerRegistration) -> void = (registration: HandlerRegistration) => {
+            let matches = matcher.compile(path, true, self.state.options())
+            self.appendUseRegistration(path, matches, registration)
+        }
+        let count = appendMiddlewareRegistrations(values, "argument handler must be a function", append)
+        if count == 0 {
+            if self.state.isApplication { throw TypeError { name: "TypeError", message: "app.use() requires a middleware function" }; }
+            throw TypeError { name: "TypeError", message: "argument handler is required" }
         }
         return self
     }
+    func atGroup(path: Path, handlers: HandlerGroup) -> Router {
+        return self.atRegistrations(path, routes.flattenHandlers(handlers, []))
+    }
+    func atRegistrations(path: Path, stack: [HandlerRegistration]) -> Router {
+        if stack.length == 0 {
+            if self.state.isApplication { throw TypeError { name: "TypeError", message: "app.use() requires a middleware function" }; }
+            throw TypeError { name: "TypeError", message: "argument handler is required" };
+        }
+        let matches = matcher.compile(path, true, self.state.options())
+        for registration in stack {
+            self.appendUseRegistration(path, matches, registration)
+        }
+        return self
+    }
+
+    func appendUseRegistration(path: Path, matches: PathMatcher, registration: HandlerRegistration) -> void {
+        self.state.add(Layer::Use(matches, resolvedHandler(registration, self.state.isApplication)))
+        match registration {
+            HandlerRegistration::Mount(child) => {
+                self.state.addRouteRegistration(RouteRegistration::Mounted(path, () => child))
+                if self.state.isApplication && child.isApplication {
+                    child.application.attach(path, self.state.application)
+                    child.application.notifyMount(self.state.application)
+                }
+            },
+            _ => {},
+        }
+    }
     func use(handler: Middleware) -> Router { return self.at("/", handler); }
+    func use(handler: any, rest: any...) -> Router { return self.atMiddlewareValues(Path::Pattern("/"), handlerValues(handler, rest as [any])); }
+    func use(handler: Middleware, child: Router) -> Router { return self.at("/", handler, child); }
+    func use(handler: Middleware, second: Middleware, child: Router) -> Router { return self.at("/", handler, second, child); }
+    func use(handler: Middleware, child: Router, last: Middleware) -> Router { return self.at("/", handler, child, last); }
+    func use(handlers: [Middleware], child: Router) -> Router { return self.at("/", handlers, child); }
+    func use(child: Router, handlers: [Middleware]) -> Router { return self.at("/", child, handlers); }
+    func use(handler: Middleware, handlers: HandlerGroup) -> Router { return self.at("/", handler, handlers); }
+    func use(handlers: HandlerGroup, handler: Middleware) -> Router { return self.atGroup(Path::Pattern("/"), HandlerGroup::Group([handlers, HandlerGroup::Normal(handler)])); }
+    func use(child: Router, handler: Middleware) -> Router { return self.at("/", child, handler); }
+    func use(handlers: [Middleware]) -> Router { return self.atRegistrations(Path::Pattern("/"), middlewareRegistrations(handlers)); }
     func use(child: Router) -> Router { return self.mount("/", child); }
     func use(handlers: HandlerGroup) -> Router { return self.atGroup(Path::Pattern("/"), handlers); }
     func use(path: string, handler: Middleware) -> Router { return self.at(path, handler); }
+    func use(path: string, handler: any, rest: any...) -> Router { return self.atMiddlewareValues(Path::Pattern(path), handlerValues(handler, rest as [any])); }
+    func use(path: string, handler: Middleware, child: Router) -> Router { return self.at(path, handler, child); }
+    func use(path: string, handler: Middleware, second: Middleware, child: Router) -> Router { return self.at(path, handler, second, child); }
+    func use(path: string, handler: Middleware, child: Router, last: Middleware) -> Router { return self.at(path, handler, child, last); }
+    func use(path: string, handlers: [Middleware], child: Router) -> Router { return self.at(path, handlers, child); }
+    func use(path: string, child: Router, handlers: [Middleware]) -> Router { return self.at(path, child, handlers); }
+    func use(path: string, handler: Middleware, handlers: HandlerGroup) -> Router { return self.at(path, handler, handlers); }
+    func use(path: string, handlers: HandlerGroup, handler: Middleware) -> Router { return self.at(path, handlers, handler); }
+    func use(path: string, child: Router, handler: Middleware) -> Router { return self.at(path, child, handler); }
+    func use(path: string, handlers: [Middleware]) -> Router { return self.atRegistrations(Path::Pattern(path), middlewareRegistrations(handlers)); }
     func use(path: string, child: Router) -> Router { return self.mount(path, child); }
     func use(path: string, handlers: HandlerGroup) -> Router {
         return self.atGroup(Path::Pattern(path), handlers)
     }
     func use(path: Path, handler: Middleware) -> Router { return self.atPath(path, handler); }
+    func use(path: Path, handler: any, rest: any...) -> Router { return self.atMiddlewareValues(path, handlerValues(handler, rest as [any])); }
+    func use(path: Path, handler: Middleware, child: Router) -> Router { return self.atPath(path, handler, child); }
+    func use(path: Path, handler: Middleware, second: Middleware, child: Router) -> Router { return self.atPath(path, handler, second, child); }
+    func use(path: Path, handlers: [Middleware], child: Router) -> Router { return self.atPath(path, handlers, child); }
+    func use(path: Path, handler: Middleware, handlers: HandlerGroup) -> Router { return self.atPath(path, handler, handlers); }
+    func use(path: Path, handlers: HandlerGroup, handler: Middleware) -> Router { return self.atPath(path, handlers, handler); }
+    func use(path: Path, child: Router, handler: Middleware) -> Router { return self.atPath(path, child, handler); }
+    func use(path: Path, handlers: [Middleware]) -> Router { return self.atRegistrations(path, middlewareRegistrations(handlers)); }
     func use(path: Path, child: Router) -> Router { return self.mountPath(path, child); }
     func use(path: Path, handlers: HandlerGroup) -> Router { return self.atGroup(path, handlers); }
     func useMiddleware(handler: Middleware) -> Router { return self.at("/", handler); }
@@ -397,8 +849,25 @@ impl Router {
     }
     func render(name: string, locals: JsonValue) -> Task<string> { return views.render(self.state.application, name, locals); }
     func render(name: string) -> Task<string> { return self.render(name, JsonValue::Object([])); }
+    func render(name: string, callback: RenderCallback) -> void {
+        views.validateCallbackRender(self.state.application, name)
+        let _ = views.renderWithCallback(self.state.application, name, JsonValue::Object([]), callback)
+    }
+    func render(name: string, locals: JsonValue, callback: RenderCallback) -> void {
+        views.validateCallbackRender(self.state.application, name)
+        let _ = views.renderWithCallback(self.state.application, name, locals, callback)
+    }
+    func render(name: string, callback: RenderErrorCallback) -> void {
+        views.validateCallbackRender(self.state.application, name)
+        let _ = views.renderWithErrorCallback(self.state.application, name, JsonValue::Object([]), callback)
+    }
+    func render(name: string, locals: JsonValue, callback: RenderErrorCallback) -> void {
+        views.validateCallbackRender(self.state.application, name)
+        let _ = views.renderWithErrorCallback(self.state.application, name, locals, callback)
+    }
     func clearViewCache() -> Router { self.state.application.clearViews(); return self; }
     func handle(request: Request) -> Task<Response> { return dispatch.handle(self.state, request); }
+    func liveHandler() -> LiveHandler { return dispatch.liveHandler(self.state); }
     func listenOn(config: ServerConfig) -> Task<Server> { return dispatch.listen(self.state, config); }
     func listen(config: ServerConfig) -> Task<Server> { return self.listenOn(config); }
     func listen(port: int) -> Task<Server> {
