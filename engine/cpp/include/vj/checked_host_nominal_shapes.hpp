@@ -91,7 +91,7 @@ template<class NominalMap>
             {"remoteAddress", T::String}, {"isSecure", T::Bool}, {"url", T::String},
             {"rawHeaders", T::String, true}, {"rawTrailers", T::String, true},
             {"httpVersion", T::String}, {"httpVersionMajor", T::Int}, {"httpVersionMinor", T::Int},
-            {"bodyStreamToken", T::Int}}); break;
+            {"bodyStreamToken", T::Int}, {"nodeRequest", T::NodeValue, false, true}}); break;
         case T::HttpMultipartPart: valid = record(node, {{"fieldName", T::String}, {"fileName", T::NullableString},
             {"contentType", T::NullableString}, {"text", T::NullableString}, {"bytes", T::Bytes}}); break;
         case T::HttpResponse: valid = record(node, {{"status", T::Int}, {"headers", T::HttpHeader, true}, {"body", T::String}, {"filePath", T::String}, {"removeFileAfterOpen", T::Bool}, {"bodyBytes", T::Bytes, false, true}}); break;

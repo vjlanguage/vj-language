@@ -11,6 +11,20 @@ pub const Result = struct {
 };
 
 pub fn addNetworkBackend(context: *const Context) Result {
+    return addNetworkBackendImpl(context, null);
+}
+
+pub fn addNodeHostNetworkBackend(
+    context: *const Context,
+    libuv: *std.Build.Step.Compile,
+) Result {
+    return addNetworkBackendImpl(context, libuv);
+}
+
+fn addNetworkBackendImpl(
+    context: *const Context,
+    node_host_libuv: ?*std.Build.Step.Compile,
+) Result {
     const b = context.base.build;
     const target = context.base.target;
     const optimize = context.base.optimize;
@@ -24,7 +38,9 @@ pub fn addNetworkBackend(context: *const Context) Result {
     // Network backend static library (libuv + uSockets + uWebSockets adapters)
     // Vendored transport primitives used by the checked C++ HTTP owner.
     // =========================================================================
-    const net_backend_name = if (use_asan and use_ubsan)
+    const net_backend_name = if (node_host_libuv != null)
+        "node_host_net_backend"
+    else if (use_asan and use_ubsan)
         "net_backend_asan_ubsan"
     else if (use_asan)
         "net_backend_asan"
@@ -202,7 +218,23 @@ pub fn addNetworkBackend(context: *const Context) Result {
     });
     // uSockets/uWebSockets owns WebSocket transport on every shipped target;
     // its Windows eventing path is backed by the same vendored libuv archive.
-    if (target.result.os.tag == .macos) {
+    if (node_host_libuv) |libuv| {
+        if (target.result.os.tag != .macos and target.result.os.tag != .linux) {
+            @panic("Node host libuv networking is supported only on macOS and Linux");
+        }
+        net_backend_lib.root_module.addCSourceFiles(.{
+            .files = &.{
+                "src/vendor/uSockets/src/bsd.c",
+                "src/vendor/uSockets/src/context.c",
+                "src/vendor/uSockets/src/loop.c",
+                "src/vendor/uSockets/src/socket.c",
+                "src/vendor/uSockets/src/udp.c",
+                "src/vendor/uSockets/src/eventing/libuv.c",
+            },
+            .flags = &.{ "-std=c11", "-Wall", "-Wno-unused-parameter", "-Wno-sign-compare", "-DLIBUS_USE_LIBUV", "-DLIBUS_NO_SSL", "-fno-sanitize=all" },
+        });
+        net_backend_lib.root_module.linkLibrary(libuv);
+    } else if (target.result.os.tag == .macos) {
         net_backend_lib.root_module.addCSourceFiles(.{
             .files = &.{
                 "src/vendor/uSockets/src/bsd.c",

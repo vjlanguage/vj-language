@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vj/component_job_runtime.hpp"
+#include <string_view>
 
 namespace vj::engine::cpp {
 
@@ -265,6 +266,29 @@ public:
             value={*graph.identity(child),value.words.subspan(offset,count)};
         }
         return value;
+    }
+    std::optional<ComponentProductResult> record_field(std::string_view name,std::string& error) const {
+        if(!valid(error))return {};
+        if(failed_){error="product record field access requires a successful result";return {};}
+        const auto* record=type();
+        const auto shape=type_word_-1;
+        if(!record || layouts()->layouts()[shape].kind!=ValueLayoutKind::Record ||
+            record->field_names.size()!=record->children.size()){
+            error="product result field access requires an inline record";return {};
+        }
+        const auto found=std::find_if(record->field_names.begin(),record->field_names.end(),
+            [&](const auto& field){return std::string_view(field.data(),field.size())==name;});
+        if(found==record->field_names.end()){
+            error="product record has no field named "+std::string(name);return {};
+        }
+        if(std::find(std::next(found),record->field_names.end(),*found)!=record->field_names.end()){
+            error="product record field name is ambiguous";return {};
+        }
+        const Segment field{Segment::Kind::Field,
+            static_cast<std::uint64_t>(found-record->field_names.begin())};
+        auto selected=view(std::span<const Segment>(&field,1),error);
+        if(!selected)return {};
+        return admit_job(job_runtime_,selected->type_word,selected->words,error);
     }
     std::optional<Scalar> scalar_at(std::span<const Segment> path,std::string& error) const {
         auto selected=view(path,error);if(!selected)return {};

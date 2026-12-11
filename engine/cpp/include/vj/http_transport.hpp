@@ -15,15 +15,21 @@
 #include <utility>
 #include <vector>
 namespace vj::engine::cpp {
+class NativeResource;
+
 class HttpTransportRequestBodyStream final {
 public:
     enum class ReadState { Chunk, End, Aborted, Pending };
-    explicit HttpTransportRequestBodyStream(std::function<void()> wake = {})
-        : wake_(std::move(wake)) {}
+    explicit HttpTransportRequestBodyStream(std::function<void()> wake = {},
+        std::function<void()> input_demand = {})
+        : wake_(std::move(wake)), input_demand_(std::move(input_demand)) {}
 
     void receive(std::string_view bytes, bool last);
-    void abort() noexcept;
-    ReadState read(std::string& bytes, std::string& reason);
+    void abort(std::shared_ptr<NativeResource> rejection_value = {}) noexcept;
+    ReadState read(std::string& bytes, std::string& reason,
+        std::shared_ptr<NativeResource>* rejection_value = nullptr);
+    bool has_buffered_data() const;
+    bool needs_input() const;
     bool set_trailers(const std::vector<std::pair<std::string, std::string>>& trailers) noexcept;
     std::vector<std::pair<std::string, std::string>> trailers() const;
 
@@ -31,9 +37,12 @@ private:
     mutable std::mutex mutex_;
     std::deque<std::string> chunks_;
     std::vector<std::pair<std::string, std::string>> trailers_;
+    std::shared_ptr<NativeResource> rejection_value_;
     std::function<void()> wake_;
+    std::function<void()> input_demand_;
     bool complete_ = false;
     bool aborted_ = false;
+    bool waiting_for_input_ = false;
 };
 
 struct HttpTransportRequest {
@@ -138,6 +147,9 @@ public:
     // False with an empty error means the chunk was accepted under backpressure.
     bool write(std::uint64_t request, HttpTransportResponseHead head, HttpTransportText chunk,
                std::string& error);
+    // Complete when a previously backpressured response can accept more output.
+    bool wait_writable(std::uint64_t request, std::function<void(bool)> callback,
+                       std::string& error);
     bool end(std::uint64_t request, HttpTransportResponseHead head, HttpTransportText chunk,
              std::string& error);
     bool write_information(std::uint64_t request, std::int64_t status,

@@ -104,6 +104,53 @@ public:
         REQUIRE_UNARY(code.publish_version(4, version, &retryable) && !retryable);
     }
 };
+struct ComponentHttpJobCoordinatorTestAccess {
+    static void register_live_drain(ComponentHttpJobCoordinator& coordinator,
+        std::uint64_t token, std::uint64_t task_id, ComponentTaskStore::Scope scope,
+        std::unique_ptr<ComponentServiceTask> task,
+        std::shared_ptr<ComponentHttpLiveResponseExchange> exchange = {}) {
+        const auto index = coordinator.requests_.size();
+        coordinator.requests_.emplace_back();
+        auto& slot = coordinator.requests_.back();
+        slot.entry.emplace();
+        auto& request = *slot.entry;
+        request.scope = std::move(scope);
+        request.live_token = token;
+        request.live_response = std::move(exchange);
+        request.drain_tasks.push_back({task_id, std::move(task)});
+        coordinator.live_requests_.emplace(token, index);
+        ++coordinator.request_count_;
+    }
+    static void complete_live_drain(ComponentHttpJobCoordinator& coordinator,
+        std::uint64_t token, std::uint64_t task_id, bool drained) {
+        coordinator.complete_live_drain(token, task_id, drained);
+    }
+    static bool wait_live_drain(ComponentHttpJobCoordinator& coordinator,
+        std::uint64_t token, std::uint64_t task_id, std::string& error,
+        std::function<void(bool)> observed = {}) {
+        auto* request = coordinator.live_request(token);
+        if (!request || !request->live_response) {
+            error = "test live response exchange is missing";
+            return false;
+        }
+        const std::weak_ptr<int> life = coordinator.callback_lifetime_;
+        return request->live_response->wait_drain(
+            [&coordinator, life, token, task_id,
+                observed = std::move(observed)](bool drained) mutable {
+                if (!life.expired()) {
+                    coordinator.complete_live_drain(token, task_id, drained);
+                    if (observed) observed(drained);
+                }
+            }, error);
+    }
+    static std::size_t drain_task_count(ComponentHttpJobCoordinator& coordinator,
+        std::uint64_t token) {
+        const auto found = coordinator.live_requests_.find(token);
+        if (found == coordinator.live_requests_.end()) return 0;
+        const auto* request = coordinator.request_at(found->second);
+        return request ? request->drain_tasks.size() : 0;
+    }
+};
 }
 extern "C" char** environ;
 static std::string g_test_executable;
@@ -12366,6 +12413,164 @@ static void async_clock_deadlines_resume_and_cancel() {
         REQUIRE_UNARY(!loop.wakeup_armed(&coordinator));
     }
 }
+static void native_live_http_close_settles_drain_task_once() {
+    std::string error;
+    auto runtime = ComponentJobRuntime::create(test::component_http_program(), 32, 65536, error);
+    REQUIRE_UNARY(runtime && error.empty());
+    HostLoop loop;
+    ComponentHttpJobCoordinator coordinator(*runtime, loop, error);
+    REQUIRE_UNARY(error.empty());
+
+    auto scope = runtime->tasks()->detached_execution_scope(error);
+    REQUIRE_UNARY(scope && error.empty());
+    const auto task_word = runtime->program()->shapes()->graph().identity(13);
+    REQUIRE_UNARY(task_word);
+    std::unique_ptr<ComponentServiceTask> drain_task;
+    {
+        ComponentTaskStore::ScopeLease lease(*runtime->tasks(), scope);
+        drain_task = ComponentServiceTask::create(runtime->program()->shapes(),
+            runtime->references(), runtime->roots(), runtime->tasks(), *task_word, error);
+    }
+    REQUIRE_UNARY(drain_task && error.empty() && drain_task->pending());
+    const auto task_value = drain_task->task();
+    const std::uint64_t live_token = 11;
+    const std::uint64_t task_id = 7;
+    HttpTransport* owner = nullptr;
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool waiter_registered = false;
+    bool setup_failed = false;
+    bool request_seen = false;
+    bool request_aborted = false;
+    bool write_backpressured = false;
+    bool task_pending_before_close = false;
+    bool drain_result = true;
+    unsigned drain_callbacks = 0;
+    unsigned response_completions = 0;
+    HttpTransportTerminal response_terminal = HttpTransportTerminal::completed;
+    const auto fail_setup = [&] {
+        {
+            std::lock_guard lock(mutex);
+            setup_failed = true;
+        }
+        changed.notify_all();
+        owner->close();
+    };
+    HttpTransport transport(loop, [&](auto id, auto request) {
+        request_seen = request.path == "/drain";
+        if (!request_seen || !owner->on_response_complete(id, [&](HttpTransportTerminal result) {
+                response_terminal = result;
+                ++response_completions;
+                owner->close();
+            })) {
+            fail_setup();
+            return;
+        }
+        auto exchange = std::make_shared<ComponentNativeHttpLiveResponseExchange>(*owner, id);
+        ComponentHttpJobCoordinatorTestAccess::register_live_drain(coordinator,
+            live_token, task_id, scope, std::move(drain_task), std::move(exchange));
+        write_backpressured = !owner->write(id,
+            {200, {{"content-type", "application/octet-stream"}}, std::nullopt},
+            std::string(8 * 1024 * 1024, 'x'), error);
+        if (!error.empty() || !write_backpressured ||
+            !ComponentHttpJobCoordinatorTestAccess::wait_live_drain(coordinator,
+                live_token, task_id, error, [&](bool drained) {
+                    ++drain_callbacks;
+                    drain_result = drained;
+                })) {
+            fail_setup();
+            return;
+        }
+        const auto state = runtime->tasks()->state(task_value, error);
+        task_pending_before_close = state &&
+            *state == ComponentTaskStore::State::Pending && error.empty() &&
+            ComponentHttpJobCoordinatorTestAccess::drain_task_count(
+                coordinator, live_token) == 1;
+        if (!task_pending_before_close) {
+            fail_setup();
+            return;
+        }
+        {
+            std::lock_guard lock(mutex);
+            waiter_registered = true;
+        }
+        changed.notify_all();
+    }, [&](auto) {
+        request_aborted = runtime->tasks()->cancel_execution(scope, error);
+    });
+    owner = &transport;
+    REQUIRE_UNARY(transport.listen("127.0.0.1", 0, 1024, error) && error.empty());
+    const auto port = transport.port();
+    bool client_connected = false;
+    bool client_closed_after_registration = false;
+    std::thread client([&] {
+        const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (fd < 0) {
+            loop.post(fail_setup);
+            return;
+        }
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_port = htons(port);
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
+            ::close(fd);
+            loop.post(fail_setup);
+            return;
+        }
+        client_connected = true;
+        const std::string request = "GET /drain HTTP/1.1\r\nHost: localhost\r\n\r\n";
+        std::size_t offset = 0;
+        while (offset < request.size()) {
+            const auto sent = ::send(fd, request.data() + offset, request.size() - offset, 0);
+            if (sent <= 0) {
+                ::close(fd);
+                loop.post(fail_setup);
+                return;
+            }
+            offset += static_cast<std::size_t>(sent);
+        }
+        {
+            std::unique_lock lock(mutex);
+            if (!changed.wait_for(lock, std::chrono::seconds(5), [&] {
+                    return waiter_registered || setup_failed;
+                })) {
+                lock.unlock();
+                ::shutdown(fd, SHUT_RDWR);
+                ::close(fd);
+                loop.post(fail_setup);
+                return;
+            }
+            client_closed_after_registration = waiter_registered && !setup_failed;
+        }
+        ::shutdown(fd, SHUT_RDWR);
+        ::close(fd);
+    });
+    transport.run();
+    client.join();
+
+    REQUIRE_UNARY(client_connected && client_closed_after_registration);
+    REQUIRE_UNARY(request_seen && !setup_failed && write_backpressured &&
+        task_pending_before_close);
+    REQUIRE_UNARY(request_aborted && drain_callbacks == 1 && !drain_result);
+    REQUIRE_UNARY(response_completions == 1 &&
+        response_terminal == HttpTransportTerminal::aborted);
+    auto state = runtime->tasks()->state(task_value, error);
+    REQUIRE_UNARY(state && error.empty() &&
+        (*state == ComponentTaskStore::State::Rejected ||
+            *state == ComponentTaskStore::State::Cancelled));
+    REQUIRE_UNARY(ComponentHttpJobCoordinatorTestAccess::drain_task_count(
+        coordinator, live_token) == 0);
+
+    const auto settled_state = *state;
+    ComponentHttpJobCoordinatorTestAccess::complete_live_drain(
+        coordinator, live_token, task_id, false);
+    state = runtime->tasks()->state(task_value, error);
+    REQUIRE_UNARY(state && *state == settled_state && error.empty());
+    REQUIRE_UNARY(ComponentHttpJobCoordinatorTestAccess::drain_task_count(
+        coordinator, live_token) == 0);
+    REQUIRE_UNARY(coordinator.state() != ComponentHttpJobCoordinator::State::Failed);
+}
 static void host_wake_during_post_handler_is_replayed() {
     HostLoop loop;
     int wake_deadline = 0;
@@ -18186,6 +18391,10 @@ TEST_CASE("reject_orphan_deferred_body") {
 
 TEST_CASE("async_clock_deadlines_resume_and_cancel") {
     async_clock_deadlines_resume_and_cancel();
+}
+
+TEST_CASE("native_live_http_close_settles_drain_task_once") {
+    native_live_http_close_settles_drain_task_once();
 }
 
 TEST_CASE("host_wake_during_post_handler_is_replayed") {

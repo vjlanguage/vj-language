@@ -22,6 +22,9 @@ class ComponentProductSession final {
     Phase phase_=Phase::New;
     bool busy_=false;
     bool initializers_done_=false;
+    void (*external_live_wakeup_)(void*) noexcept = nullptr;
+    void* external_live_wakeup_context_ = nullptr;
+    bool external_live_wakeup_registered_=false;
 
     ComponentProductSession(std::shared_ptr<const CheckedComponentProgram> program,
         std::shared_ptr<ComponentJobRuntime> runtime)
@@ -31,6 +34,13 @@ class ComponentProductSession final {
         if(thread_!=std::this_thread::get_id() || busy_ || phase_==Phase::Faulted || phase_==Phase::Closed){
             error="product operation requires its idle live owner thread";return false;
         }
+        return true;
+    }
+    bool register_external_live_wakeup(std::string& error){
+        if(!http_ || !external_live_wakeup_ || external_live_wakeup_registered_)return true;
+        if(!http_->set_external_live_wakeup(external_live_wakeup_,
+            external_live_wakeup_context_,error))return false;
+        external_live_wakeup_registered_=true;
         return true;
     }
     static bool result_shape(const CheckedComponentProgram& program,unsigned function,
@@ -106,7 +116,8 @@ class ComponentProductSession final {
     using HttpStart = std::function<bool(ComponentHttpJobCoordinator&, unsigned, std::string&)>;
     std::optional<ComponentProductResult> drive(unsigned function, std::string& error,
         bool standalone, HttpStart start_http = {},
-        std::span<ValueConstruction* const> parameters = {},bool retain_sync_failure=false) {
+        std::span<ValueConstruction* const> parameters = {},bool retain_sync_failure=false,
+        ComponentJobPump::InlineExternalEffect inline_external_effect={}) {
         vj::runtime::startup_trace_process_event("cpp.scheduler-drive.begin", 0.0);
         const auto plan=program_->function_plan(function,error);
         if (!plan) return {};
@@ -131,6 +142,10 @@ class ComponentProductSession final {
         if (asynchronous && !parameters.empty()) { error="asynchronous product arguments are not supported"; return {}; }
         if (start_http && !asynchronous) {
             error = "HTTP worker requires an asynchronous product entry";
+            return {};
+        }
+        if (asynchronous && http_) {
+            error = "asynchronous product submission requires an embedded ready session";
             return {};
         }
         if(asynchronous){
@@ -193,7 +208,7 @@ class ComponentProductSession final {
             http_loop_=std::make_unique<HostLoop>();
             runtime_->attach_candidate_completion_loop(http_loop_.get());
             http_=ComponentHttpJobCoordinator::create(generations_,*http_loop_,error);
-            if(!http_ || !error.empty() ||
+            if(!http_ || !error.empty() || !register_external_live_wakeup(error) ||
                 !(start_http ? start_http(*http_, function, error) : http_->start(function,error))){
                 if(error.empty() && http_)error=http_->failure();
                 if(error.empty())error="asynchronous product coordinator failed before startup";
@@ -210,16 +225,19 @@ class ComponentProductSession final {
         // domain's debt threshold is reached; allocation kernels still force
         // collection when capacity is exhausted before publishing a value.
         if (phase_ == Phase::Ready) {
-            ComponentJobPump collector(*runtime_);
-            if(!collector.collect_if_due(error)){phase_=Phase::Faulted;return {};}
+            if (!http_) {
+                ComponentJobPump collector(*runtime_);
+                if(!collector.collect_if_due(error)){phase_=Phase::Faulted;return {};}
+            }
             if (runtime_->tiers() && runtime_->tiers()->promotion_enabled() && runtime_->tiers()->aot_package()) {
                 std::string promotion_error;
                 (void)runtime_->tiers()->prepare_native_optimized(promotion_error);
             }
         }
-        std::optional<ComponentJobScheduler::Id> completed_id;
         ComponentTaskStore::FailureKind terminal_failure=ComponentTaskStore::FailureKind::None;
         std::shared_ptr<ComponentOwnedValue> terminal_value;
+        std::string terminal_diagnostic;
+        std::shared_ptr<std::vector<std::uint64_t>> synchronous_result;
         std::vector<std::vector<std::uint64_t>> storage(parameters.size());
         std::vector<std::span<const std::uint64_t>> arguments(parameters.size());
         for (std::size_t i=0;i<parameters.size();++i) {
@@ -228,21 +246,45 @@ class ComponentProductSession final {
             },error)) return {};
             arguments[i]=storage[i];
         }
-        auto submission=runtime_->scheduler().submit_synchronous_root(
-            function,arguments,error,runtime_->tiers(),runtime_->operations());
-        if(!submission){phase_=Phase::Faulted;return {};}
-        const auto synchronous_result = submission->synchronous_result;
-        // A product root may spawn scheduler child slots for async function
-        // calls. Only completion of this submission's own slot ends the
-        // product drive; child terminal events merely wake the next pump turn.
-        ComponentJobPump pump(*runtime_,{},[&](auto id,auto failure){
-            if(id==submission->id){ completed_id=id; terminal_failure=failure; }
-        },nullptr,{},[&](auto id,auto failure,const auto& value){
-            if(id==submission->id && failure!=ComponentTaskStore::FailureKind::None)
-                terminal_value=value;
-        });
-        while(!completed_id){
-            if(!pump.pump(ComponentJobRuntime::product_quantum,error)){phase_=Phase::Faulted;return {};}
+        if (http_) {
+            if (!http_->can_submit_embedded_synchronous_root()) {
+                error="HTTP product submissions are served through the admitted transport";
+                return {};
+            }
+            auto completed=http_->submit_embedded_synchronous_root(function,arguments,error,
+                std::move(inline_external_effect));
+            if(!completed){phase_=Phase::Faulted;return {};}
+            terminal_failure=completed->failure;
+            terminal_value=std::move(completed->failure_value);
+            terminal_diagnostic=std::move(completed->diagnostic);
+            synchronous_result=std::move(completed->result);
+        } else {
+            std::optional<ComponentJobScheduler::Id> completed_id;
+            auto submission=runtime_->scheduler().submit_synchronous_root(
+                function,arguments,error,runtime_->tiers(),runtime_->operations());
+            if(!submission){phase_=Phase::Faulted;return {};}
+            synchronous_result=submission->synchronous_result;
+            ComponentJobPump pump(*runtime_,{},[&](auto id,auto failure){
+                if(id==submission->id){ completed_id=id; terminal_failure=failure; }
+            },nullptr,{},[&](auto id,auto failure,const auto& value){
+                if(id==submission->id && failure!=ComponentTaskStore::FailureKind::None)
+                    terminal_value=value;
+            },std::move(inline_external_effect));
+            while(!completed_id){
+                const auto turn=pump.pump(ComponentJobRuntime::product_quantum,error,false,
+                    nullptr,nullptr,nullptr,{}, {},submission->scope);
+                if(!turn){
+                    phase_=Phase::Faulted;return {};
+                }
+                if(!completed_id && *turn==ComponentJobPump::Turn::Waiting){
+                    error="synchronous product root is waiting for external work";
+                    std::string cancel_error;
+                    if(!runtime_->scheduler().cancel(submission->id,cancel_error) && !cancel_error.empty())
+                        error+="; cancellation failed: "+cancel_error;
+                    phase_=Phase::Faulted;return {};
+                }
+            }
+            terminal_diagnostic=pump.terminal_error();
         }
         if(terminal_failure!=ComponentTaskStore::FailureKind::None){
             if(retain_sync_failure && terminal_value){
@@ -255,7 +297,7 @@ class ComponentProductSession final {
                     return failure;
                 }
             }
-            if(error.empty() && !pump.terminal_error().empty()) error=pump.terminal_error();
+            if(error.empty() && !terminal_diagnostic.empty()) error=std::move(terminal_diagnostic);
             if(error.empty()) error="synchronous product root execution failed";
             phase_=Phase::Faulted;
             return {};
@@ -289,6 +331,21 @@ public:
         ComponentRuntimeGenerationOwner::Retired retired;
         if(!session->generations_.publish(session->runtime_,retired,error))return {};
         return session;
+    }
+    bool set_external_live_wakeup(void (*wakeup)(void*) noexcept,void* context,
+        std::string& error){
+        if(!owner(error))return false;
+        if((phase_!=Phase::New && phase_!=Phase::Ready) || external_live_wakeup_ ||
+            !wakeup || !context || (http_ && http_->state()!=ComponentHttpJobCoordinator::State::New)){
+            error="external live wakeup must be registered before its HTTP coordinator starts";
+            return false;
+        }
+        external_live_wakeup_=wakeup;
+        external_live_wakeup_context_=context;
+        if(register_external_live_wakeup(error))return true;
+        external_live_wakeup_=nullptr;
+        external_live_wakeup_context_=nullptr;
+        return false;
     }
     std::optional<ComponentProductResult> execute(std::string& error,bool standalone=false,
         bool listen_on_owner=false){
@@ -326,20 +383,34 @@ public:
     std::optional<ComponentProductResult> submit(unsigned function,std::string& error,bool standalone=false){
         if(!owner(error))return {};
         if(phase_!=Phase::Ready){error="product submission requires a completed entry";return {};}
-        if(http_){error="HTTP product submissions are served through the admitted transport";return {};}
+        if(http_ && !http_->can_submit_embedded_synchronous_root()){
+            error="HTTP product submissions are served through the admitted transport";return {};
+        }
         return drive(function,error,standalone);
+    }
+    std::optional<ComponentProductResult> submit_with_inline_external_effect(unsigned function,
+        ComponentJobPump::InlineExternalEffect inline_external_effect,std::string& error){
+        if(!owner(error))return {};
+        if(phase_!=Phase::Ready){error="product submission requires a completed entry";return {};}
+        if(http_ && !http_->can_submit_embedded_synchronous_root()){
+            error="HTTP product submissions are served through the admitted transport";return {};
+        }
+        return drive(function,error,false,{},std::span<ValueConstruction* const>{},true,
+            std::move(inline_external_effect));
     }
     std::optional<ComponentProductResult> submit(unsigned function,
         std::span<ValueConstruction* const> parameters,std::string& error){
         if(!owner(error))return {};
         if(phase_!=Phase::Ready){error="product submission requires a completed entry";return {};}
-        if(http_){error="HTTP product submissions are served through the admitted transport";return {};}
+        if(http_ && !http_->can_submit_embedded_synchronous_root()){
+            error="HTTP product submissions are served through the admitted transport";return {};
+        }
         return drive(function,error,false,{},parameters,true);
     }
     std::unique_ptr<ValueConstruction> argument_from_result(
         const ComponentProductResult& result,std::string& error){
         if(!owner(error))return {};
-        if(phase_!=Phase::Ready || http_){
+        if(phase_!=Phase::Ready || (http_ && !http_->can_submit_embedded_synchronous_root())){
             error="product result argument requires an embedded ready session";return {};
         }
         if(!result.valid(error))return {};
@@ -352,7 +423,9 @@ public:
     }
     std::optional<bool> function_is_async(unsigned function,std::string& error) const {
         if(!owner(error))return {};
-        if(phase_!=Phase::Ready || http_){error="function inspection requires an embedded ready session";return {};}
+        if(phase_!=Phase::Ready || (http_ && !http_->can_submit_embedded_synchronous_root())){
+            error="function inspection requires an embedded ready session";return {};
+        }
         const auto plan=program_->function_plan(function,error);
         if(!plan)return {};
         if(!plan->target){error="function inspection requires an admitted executable function";return {};}
@@ -397,6 +470,8 @@ public:
         }
         const VjValue callable{VJ_VALUE_FUNCTION_ID,runtime_->references()->value_arena,words[0]};
         const auto signature=handler.type_word();
+        if(http_)
+            return http_->prepare_external_live_handler(callable,signature,error);
         if(phase_==Phase::New && !prepare_embedded(error))return false;
         http_loop_=std::make_unique<HostLoop>();
         runtime_->attach_candidate_completion_loop(http_loop_.get());
@@ -404,7 +479,8 @@ public:
             http_=std::make_unique<ComponentHttpJobCoordinator>(*runtime_,*http_loop_,error);
         }catch(const std::exception& exception){error=exception.what();}
         catch(...){error="embedded HTTP coordinator construction failed";}
-        if(!http_ || !error.empty() || !http_->prepare_external_live_handler(callable,signature,error)){
+        if(!http_ || !error.empty() || !register_external_live_wakeup(error) ||
+            !http_->prepare_external_live_handler(callable,signature,error)){
             if(error.empty())error="embedded HTTP coordinator rejected its live handler";
             phase_=Phase::Faulted;
             return false;
@@ -414,12 +490,34 @@ public:
     std::optional<std::uint64_t> admit_external_live_request(HttpRequestValueInput input,
         std::shared_ptr<HttpTransportRequestBodyStream> body_stream,
         std::shared_ptr<ComponentHttpLiveResponseExchange> response,std::string& error){
+        return admit_external_live_request(std::move(input),std::move(body_stream),
+            std::move(response),nullptr,error);
+    }
+    std::optional<std::uint64_t> admit_external_live_request(HttpRequestValueInput input,
+        std::shared_ptr<HttpTransportRequestBodyStream> body_stream,
+        std::shared_ptr<ComponentHttpLiveResponseExchange> response,
+        const ComponentProductResult* selected_handler,std::string& error){
         if(!owner(error) || phase_!=Phase::Ready || !http_){
             if(error.empty())error="external live request requires a prepared HTTP product session";
             return {};
         }
+        std::optional<std::pair<VjValue,std::uint32_t>> selected_callable;
+        if (selected_handler) {
+            if (selected_handler->job_runtime_.get()!=runtime_.get() || selected_handler->failed() ||
+                !selected_handler->type() || selected_handler->type()->kind!=IR_TYPE_FUNCTION) {
+                error="selected external live handler must be a successful same-session function result";
+                return {};
+            }
+            const auto words=selected_handler->words(error);
+            if(!error.empty() || words.size()!=1){
+                if(error.empty())error="selected external live handler must contain one canonical function word";
+                return {};
+            }
+            selected_callable.emplace(VjValue{VJ_VALUE_FUNCTION_ID,
+                runtime_->references()->value_arena,words[0]},selected_handler->type_word());
+        }
         return http_->admit_external_live_request(std::move(input),std::move(body_stream),
-            std::move(response),error);
+            std::move(response),std::move(selected_callable),error);
     }
     std::optional<ComponentProductResult> begin_async(unsigned function,
         std::span<ValueConstruction* const> parameters,std::string& error){

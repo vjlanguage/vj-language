@@ -45,10 +45,11 @@ inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
         http_node(IR_TYPE_ARRAY, {7}),                              // 6 Header[]
         http_record({3, 3}, {"name", "value"}),                    // 7 Header
         http_node(IR_TYPE_ARRAY, {12}),                             // 8 Part[]
-        http_record({3, 3, 3, 6, 3, 4, 8, 5, 3, 1, 3, 21, 21, 3, 2, 2, 2}, // 9 Request
+        http_record({3, 3, 3, 6, 3, 4, 8, 5, 3, 1, 3, 21, 21, 3, 2, 2, 2, 24}, // 9 Request
             {"method", "path", "query", "headers", "body", "bodyBytes",
              "multipartParts", "multipartError", "remoteAddress", "isSecure", "url", "rawHeaders",
-             "rawTrailers", "httpVersion", "httpVersionMajor", "httpVersionMinor", "bodyStreamToken"}),
+             "rawTrailers", "httpVersion", "httpVersionMajor", "httpVersionMinor", "bodyStreamToken",
+             "nodeRequest"}),
         http_record({2, 6, 3, 3, 1, 22},
             {"status", "headers", "body", "filePath", "removeFileAfterOpen", "bodyBytes"}), // 10 Response
         http_record({3, 2, 2, 2, 2}, {"host", "port", "maxRequestBodyBytes",
@@ -65,9 +66,14 @@ inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
         http_node(IR_TYPE_FUNCTION, {13, 2}),                      // 20 ClockSleep
         http_node(IR_TYPE_ARRAY, {3}),                             // 21 String[]
         http_node(IR_TYPE_NULLABLE, {4}),                          // 22 NullableBytes
+        http_record({2}, {"token"}),                               // 23 NodeValue
+        http_node(IR_TYPE_NULLABLE, {23}),                          // 24 NullableNodeValue
     };
+    nodes[23].name = "Value";
+    nodes[23].defining_module = "std.nodeTypesTypes";
+    nodes[23].has_declaration_offset = true;
     auto graph = CheckedTypeGraph::admit_owned(std::move(nodes),
-        {9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20}, error);
+        {9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 23}, error);
     VJ_TEST_REQUIRE(graph);
 
     CheckedProgramTables tables;
@@ -80,6 +86,7 @@ inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
         {static_cast<unsigned>(VJCompilerHostType::HttpMultipartPart), 12},
         {static_cast<unsigned>(VJCompilerHostType::HttpResponse), 10},
         {static_cast<unsigned>(VJCompilerHostType::HttpServerConfig), 11},
+        {static_cast<unsigned>(VJCompilerHostType::NodeValue), 23},
     };
     tables.host_signatures_ = {
         {static_cast<unsigned>(VJCompilerHostIdentity::HttpServe), 16},

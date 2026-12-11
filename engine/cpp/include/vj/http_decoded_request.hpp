@@ -1,8 +1,10 @@
 #pragma once
 #include "vj/http_multipart_decoding.hpp"
 #include "vj/http_transport.hpp"
+#include <memory>
 #include <optional>
 namespace vj::engine::cpp {
+class NativeResource;
 using HttpMultipartValueInput = HttpDecodedMultipartPart;
 // Protocol decoding owns text conversion and multipart parsing. This input
 // carries their explicit results; binary buffers never pass through String.
@@ -17,6 +19,7 @@ struct HttpRequestValueInput {
     std::vector<std::uint8_t> body_bytes;
     std::vector<HttpMultipartValueInput> multipart_parts;
     std::optional<std::string> multipart_error;
+    std::shared_ptr<NativeResource> node_request;
     bool secure = false;
 };
 // The transport currently accepts plain HTTP only. Decode its owned wire data

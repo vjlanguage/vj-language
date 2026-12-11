@@ -704,6 +704,8 @@ pub fn addSteps(context: *const Context) Result {
         if (target.result.cpu.arch != .aarch64 and target.result.cpu.arch != .x86_64) {
             @panic("the VJ Node-API host supports ARM64 and x86_64 targets only");
         }
+        const node_host_net_backend = dependencies.addNodeHostNetworkBackend(&.{ .base = base }, vj_libuv_lib).net_backend_lib;
+        compiler_core.addMacOSFrameworkSearchPath(b, node_host_net_backend.root_module, target.result);
         const node_host = b.addLibrary(.{
             .name = "vj_backend_boot_node_host",
             .linkage = .dynamic,
@@ -737,7 +739,7 @@ pub fn addSteps(context: *const Context) Result {
         }, .flags = cpp_engine_flags });
         addCheckedExecutionSources(b, node_host, cpp_engine_flags, cpp_http_flags, disableIcelake);
         compiler_core.linkInstalledVjCore(node_host, vj_core);
-        addCheckedHostLibraries(b, node_host, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+        addCheckedHostLibraries(b, node_host, target.result, cpp_flags, c_flags, use_libsodium, node_host_net_backend, vj_libuv_lib);
         node_host.root_module.link_libc = true;
         node_host.root_module.linkSystemLibrary("c++", .{});
         if (component_baseline) {

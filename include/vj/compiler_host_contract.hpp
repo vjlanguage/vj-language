@@ -223,7 +223,10 @@ inline constexpr bool vj_http_live_response_operation(std::uint32_t identity) no
     return (identity >= static_cast<std::uint32_t>(I::HttpLiveWriteHead) &&
         identity <= static_cast<std::uint32_t>(I::HttpLiveSend)) ||
         identity == static_cast<std::uint32_t>(I::HttpLiveWriteInformation) ||
-        identity == static_cast<std::uint32_t>(I::HttpLiveAddTrailers);
+        identity == static_cast<std::uint32_t>(I::HttpLiveAddTrailers) ||
+        identity == static_cast<std::uint32_t>(I::HttpLiveNext) ||
+        identity == static_cast<std::uint32_t>(I::HttpLiveNextWithHeaders) ||
+        identity == static_cast<std::uint32_t>(I::HttpLiveWaitDrain);
 }
 
 inline constexpr bool vj_http_coordinator_operation(std::uint32_t identity) noexcept {
@@ -284,6 +287,16 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
             T::NodeValue, {T::NodeValue, T::NodeValue}, P::SourceIntrinsic},
         {I::NodeValueToString, "_vjNodeValueToString", vj_node_types_host_module,
             T::String, {T::NodeValue}, P::SourceIntrinsic},
+        {I::NodeValueFromJson, "_vjNodeValueFromJson", vj_node_types_host_module,
+            T::NodeValue, {T::String}, P::SourceIntrinsic},
+        {I::NodeValueSetProperty, "_vjNodeValueSetProperty", vj_node_types_host_module,
+            T::NodeValue, {T::NodeValue, T::NodeValue, T::NodeValue}, P::SourceIntrinsic},
+        {I::NodeValueCreateDictionary, "_vjNodeValueCreateDictionary", vj_node_types_host_module,
+            T::NodeValue, {}, P::SourceIntrinsic},
+        {I::NodeValueIsObject, "_vjNodeValueIsObject", vj_node_types_host_module,
+            T::NodeValue, {T::NodeValue}, P::SourceIntrinsic},
+        {I::NodeValueCopyProperties, "_vjNodeValueCopyProperties", vj_node_types_host_module,
+            T::NodeValue, {T::NodeValue, T::NodeValue}, P::SourceIntrinsic},
         {I::StringFloatToString, "@vj.runtime.string.floatToString", 2, T::String, {T::Float}, P::CompilerPrivate},
         {I::WriteStdout, "_vjWriteStdout", vj_stdout_host_module, T::Void, {T::String}, P::SourceIntrinsic},
         {I::StringHostByteLength, "_vjStringByteLength", vj_string_host_module, T::Int, {T::String}, P::SourceIntrinsic},
@@ -342,6 +355,12 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
             {T::HttpResponseHandle, T::Int, T::HttpHeaderArray}, P::SourceIntrinsic},
         {I::HttpLiveAddTrailers, "_vjHttpLiveAddTrailers", vj_http_host_module, T::Bool,
             {T::HttpResponseHandle, T::HttpHeaderArray}, P::SourceIntrinsic},
+        {I::HttpLiveNext, "_vjHttpLiveNext", vj_http_host_module, T::Bool,
+            {T::HttpResponseHandle}, P::SourceIntrinsic},
+        {I::HttpLiveNextWithHeaders, "_vjHttpLiveNextWithHeaders", vj_http_host_module, T::Bool,
+            {T::HttpResponseHandle, T::Int, T::HttpHeaderArray}, P::SourceIntrinsic},
+        {I::HttpLiveWaitDrain, "_vjHttpLiveWaitDrain", vj_http_host_module, T::VoidTask,
+            {T::HttpResponseHandle}, P::SourceIntrinsic},
         {I::HttpRequestBodyRead, "_vjHttpRequestBodyRead", vj_http_host_module, T::TaskBytes,
             {T::HttpRequestBodyStream}, P::SourceIntrinsic},
         {I::HttpRequestBodyCollect, "_vjHttpRequestBodyCollect", vj_http_host_module, T::TaskBytes,

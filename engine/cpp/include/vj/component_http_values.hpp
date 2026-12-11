@@ -26,7 +26,7 @@ class ComponentHttpValues final {
     std::shared_ptr<ComponentHeap> heap_;
     std::shared_ptr<const ComponentReferenceOwner> references_;
     std::shared_ptr<ConstructionRoots> roots_;
-    Record<17> request_;
+    Record<18> request_;
     Record<2> header_;
     Record<5> part_;
     Record<6> response_;
@@ -277,6 +277,17 @@ class ComponentHttpValues final {
         const auto value=heap_->make_string(word(type.children[layout->child]),*input,error);if(!value)return false;
         out[offset+layout->payload_offset]=value->payload;return true;
     }
+    template<std::size_t N> bool optional_resource(const Record<N>& record,unsigned field,
+        const std::shared_ptr<NativeResource>& input,std::span<std::uint64_t> out,std::string& error){
+        const auto& layout=record.optionals[field];
+        if(!layout){error="HTTP optional layout was not frozen";return false;}
+        const auto offset=record.offsets[field];out[offset]=input?layout->present:layout->absent;
+        if(!input)return true;
+        const auto& type=program_->shapes()->graph().nodes()[record.children[field]];
+        const auto value=heap_->make_resource(word(type.children[layout->child]),input,error);
+        if(!value)return false;
+        out[offset+layout->payload_offset]=value->payload;return true;
+    }
     template<std::size_t N> bool freeze_optional(Record<N>& record,unsigned field,IRTypeKind payloadKind,std::string& error){
         auto layout=component_optional_layout(*program_->shapes(),record.children[field],error);
         if(!layout)return false;
@@ -303,12 +314,19 @@ public:
             error="HTTP values require exact admitted program and heap owners";return {};}
         // Source publication owns nominal provenance and complete field schemas.
         auto owner=std::unique_ptr<ComponentHttpValues>(new ComponentHttpValues(std::move(program),std::move(heap),std::move(references),std::move(roots)));
-        if(!owner->select(VJCompilerHostType::HttpRequest,std::array<std::string_view,17>{"method","path","query","headers","body","bodyBytes","multipartParts","multipartError","remoteAddress","isSecure","url","rawHeaders","rawTrailers","httpVersion","httpVersionMajor","httpVersionMinor","bodyStreamToken"},owner->request_,error) ||
+        if(!owner->select(VJCompilerHostType::HttpRequest,std::array<std::string_view,18>{"method","path","query","headers","body","bodyBytes","multipartParts","multipartError","remoteAddress","isSecure","url","rawHeaders","rawTrailers","httpVersion","httpVersionMajor","httpVersionMinor","bodyStreamToken","nodeRequest"},owner->request_,error) ||
             !owner->select(VJCompilerHostType::HttpHeader,std::array<std::string_view,2>{"name","value"},owner->header_,error) ||
             !owner->select(VJCompilerHostType::HttpMultipartPart,std::array<std::string_view,5>{"fieldName","fileName","contentType","text","bytes"},owner->part_,error) ||
             !owner->select(VJCompilerHostType::HttpResponse,std::array<std::string_view,6>{"status","headers","body","filePath","removeFileAfterOpen","bodyBytes"},owner->response_,error) ||
             !owner->select(VJCompilerHostType::HttpServerConfig,std::array<std::string_view,5>{"host","port","maxRequestBodyBytes","keepAliveTimeout","keepAliveTimeoutBuffer"},owner->config_,error))return {};
         if(!owner->freeze_optional(owner->request_,7,IR_TYPE_STRING,error))return {};
+        if(!owner->freeze_optional(owner->request_,17,IR_TYPE_STRUCT,error))return {};
+        const auto& node_value_optional=owner->request_.optionals[17];
+        const auto& node_value_type=owner->program_->shapes()->graph().nodes()[
+            owner->request_.children[17]].children[node_value_optional->child];
+        const auto& node_value_layout=owner->program_->shapes()->layouts()[node_value_type];
+        if(node_value_layout.resource_kind!=static_cast<std::uint32_t>(VJCompilerHostType::NodeValue) ||
+            node_value_layout.words!=1){error="HTTP request NodeValue has an invalid native resource shape";return {};}
         for(unsigned field:{1u,2u,3u})if(!owner->freeze_optional(owner->part_,field,IR_TYPE_STRING,error))return {};
         if(!owner->freeze_optional(owner->response_,5,IR_TYPE_BYTES,error))return {};
         owner->headers_=owner->request_.children[3];owner->parts_=owner->request_.children[6];
@@ -365,7 +383,8 @@ public:
                 !request_field(5,std::span<const std::uint8_t>(input.body_bytes),empty_request_fields_[2],request,error,&ComponentHeap::make_bytes) ||
                 !optional(request_,7,input.multipart_error,request,error) || !request_text(request_,8,std::move(input.remote_address),remote_addresses_,request,error) ||
                 !request_text(request_,10,std::move(input.url),urls_,request,error) ||
-                !request_field(13,std::move(input.http_version),empty_request_fields_[3],request,error,&ComponentHeap::make_string_owned))return {};
+                !request_field(13,std::move(input.http_version),empty_request_fields_[3],request,error,&ComponentHeap::make_string_owned) ||
+                !optional_resource(request_,17,input.node_request,request,error))return {};
             auto value = std::unique_ptr<ComponentOwnedValue>(new ComponentOwnedValue(
                 program_->shapes(), references_, request_.node, std::move(request)));
             if (!value->visit([](VjValue) { return true; }, error)) return {};
@@ -373,6 +392,21 @@ public:
         }catch(const std::bad_alloc&){error="HTTP request component allocation failed";return {};}
     }
     unsigned request_body_bytes_word() const { return word(request_.children[5]); }
+    std::unique_ptr<ValueConstruction> make_node_value(
+        std::shared_ptr<NativeResource> resource,std::string& error){
+        if(!enter(error) || !resource)return {};
+        Busy guard(busy_);
+        const auto& optional=*request_.optionals[17];
+        const auto& type=program_->shapes()->graph().nodes()[request_.children[17]];
+        const auto value_word=word(type.children[optional.child]);
+        auto output=ValueConstruction::create(program_->shapes(),roots_,value_word,error);
+        if(!output)return {};
+        const auto handle=heap_->make_resource(value_word,std::move(resource),error);
+        if(!handle)return {};
+        const std::array<std::uint64_t,1> payload{handle->payload};
+        if(!output->write({},payload,error))return {};
+        return output;
+    }
     bool write_request_body_bytes(ValueConstruction& value,std::span<const std::uint8_t> input,
         std::string& error) {
         if(!enter(error))return false;

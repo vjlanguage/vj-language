@@ -98,6 +98,15 @@ public:
         if(!pending_owner(error) || !publication_.resolver->reject(diagnostic,error))return false;
         settled();return true;
     }
+    bool reject_value(ValueConstruction& value,std::string& error){
+        if(!pending_owner(error) ||
+            !value.belongs_to(*shapes_,*references_,value.type_word(),*roots_)){
+            if(error.empty())error="service Task rejection value crosses its type, authority or construction registry";
+            return false;
+        }
+        if(!publication_.resolver->reject_value(value,error))return false;
+        settled();return true;
+    }
     void cancel() noexcept{
         if(thread_!=current_thread_id())std::terminate();
         if(!pending_)return;

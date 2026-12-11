@@ -1,5 +1,6 @@
-/// HTTP protocol values shared by the public API and transport host.
-/// This module owns their nominal declarations and has no host dependency.
+/// Shared HTTP nominal types used by the public API and transport host.
+/// Request.nodeRequest is an optional Node host capability; non-Node transports leave it null.
+import { Value } from "std.nodeTypesTypes"
 
 /// A host name or IPv4/IPv6 literal and TCP port for an HTTP listener.
 export struct ServerConfig {
@@ -65,6 +66,8 @@ export struct Request {
     httpVersionMajor: int,
     httpVersionMinor: int,
     bodyStreamToken: int = 0,
+    /// Original Node IncomingMessage when the request came from the Node host.
+    nodeRequest: Value? = null,
 }
 
 /// One parsed multipart field. File data remains binary.

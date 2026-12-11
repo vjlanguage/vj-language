@@ -1,6 +1,6 @@
 import { ServerConfig, ServerHandle, ServerAddress, ShutdownResult, RateLimitDecision, Header, Request, RequestBodyStream, MultipartPart, Response, Handler, LiveHandler, ResponseHandle, TransferResult } from "std.httpTypes"
 export { ServerConfig, ServerHandle, ServerAddress, ShutdownResult, RateLimitDecision, Header, Request, RequestBodyStream, MultipartPart, Response, Handler, LiveHandler, ResponseHandle, TransferResult } from "std.httpTypes"
-import { rateLimitConsume as rateLimitConsumeHost, serveHttp, listenHttp, listenHttpNodeTargets, listenHttpLiveNodeTargets, liveWriteHead as writeHeadHost, liveWrite as writeHost, liveEnd as endHost, liveHeadersSent as headersSentHost, liveDestroy as destroyHost, liveSendFile as sendFileHost, liveSend as sendHost, liveWriteInformation as writeInformationHost, liveAddTrailers as addTrailersHost, requestBodyChunk, requestBody, requestBodyTrailers as requestBodyTrailersHost, serverAddress, closeServer, serverClosed } from "intrinsic.http"
+import { rateLimitConsume as rateLimitConsumeHost, serveHttp, listenHttp, listenHttpNodeTargets, listenHttpLiveNodeTargets, liveWriteHead as writeHeadHost, liveWrite as writeHost, liveEnd as endHost, liveHeadersSent as headersSentHost, liveDestroy as destroyHost, liveSendFile as sendFileHost, liveSend as sendHost, liveWriteInformation as writeInformationHost, liveAddTrailers as addTrailersHost, liveNext as liveNextHost, liveNextWithHeaders as liveNextWithHeadersHost, liveWaitDrain as waitDrainHost, requestBodyChunk, requestBody, requestBodyTrailers as requestBodyTrailersHost, serverAddress, closeServer, serverClosed } from "intrinsic.http"
 
 /// A bound listener with an application-owned lifetime.
 export struct Server {
@@ -57,6 +57,11 @@ export func liveWrite(response: ResponseHandle, bytes: Bytes) -> bool {
     return writeHost(response, bytes)
 }
 
+/// Complete after a backpressured live response becomes writable again.
+export func liveWaitDrain(response: ResponseHandle) -> Task<void> {
+    return waitDrainHost(response)
+}
+
 export func liveEnd(response: ResponseHandle, bytes: Bytes) -> bool {
     return endHost(response, bytes)
 }
@@ -85,6 +90,15 @@ export func liveWriteInformation(response: ResponseHandle, status: int, headers:
 
 export func liveAddTrailers(response: ResponseHandle, headers: [Header]) -> bool {
     return addTrailersHost(response, headers)
+}
+
+/// Continue an unmatched Node router request through its supplied middleware callback.
+export func liveNext(response: ResponseHandle) -> bool {
+    return liveNextHost(response)
+}
+
+export func liveNextWithHeaders(response: ResponseHandle, status: int, headers: [Header]) -> bool {
+    return liveNextWithHeadersHost(response, status, headers)
 }
 
 /// Read the next request entity chunk. An empty Bytes value marks the end of the stream.

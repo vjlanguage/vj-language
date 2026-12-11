@@ -236,6 +236,39 @@ private:
                 }
             }
         }
+        std::size_t first_ready_in_scope(QueueClass queue,const ComponentTaskStore::Scope& scope) const noexcept {
+            for(auto index=ready_lanes[lane_index(queue)].first;index!=SIZE_MAX;index=slots[index].newer)
+                if(slots[index].scope==scope)return index;
+            return SIZE_MAX;
+        }
+        std::size_t next_ready_in_scope(const ComponentTaskStore::Scope& scope) noexcept {
+            const auto initial_checkpoint=checkpoint;
+            const auto current_stack=first_ready_in_scope(QueueClass::CurrentStack,scope);
+            if(current_stack!=SIZE_MAX)return current_stack;
+            const auto ticks=[&]{return first_ready_in_scope(QueueClass::NextTick,scope);};
+            const auto microtasks=[&]{return first_ready_in_scope(QueueClass::PromiseMicrotask,scope);};
+            const auto hosts=[&]{return first_ready_in_scope(QueueClass::HostJob,scope);};
+            for(;;){
+                switch(checkpoint){
+                    case Checkpoint::HostJobs:
+                        if(const auto ready=ticks();ready!=SIZE_MAX){checkpoint=Checkpoint::NextTicks;return ready;}
+                        if(const auto ready=microtasks();ready!=SIZE_MAX){checkpoint=Checkpoint::Microtasks;return ready;}
+                        if(const auto ready=hosts();ready!=SIZE_MAX)return ready;
+                        checkpoint=initial_checkpoint;
+                        return SIZE_MAX;
+                    case Checkpoint::NextTicks:
+                        if(const auto ready=ticks();ready!=SIZE_MAX)return ready;
+                        if(const auto ready=microtasks();ready!=SIZE_MAX){checkpoint=Checkpoint::Microtasks;return ready;}
+                        checkpoint=Checkpoint::HostJobs;
+                        break;
+                    case Checkpoint::Microtasks:
+                        if(const auto ready=microtasks();ready!=SIZE_MAX)return ready;
+                        if(const auto ready=ticks();ready!=SIZE_MAX){checkpoint=Checkpoint::NextTicks;return ready;}
+                        checkpoint=Checkpoint::HostJobs;
+                        break;
+                }
+            }
+        }
         bool has_request_jobs(const ComponentCostProfile::RequestTierLedger::Identity& request) const noexcept {
             return std::any_of(slots.begin(), slots.end(), [&](const auto& slot) {
                 return slot.request_identity == request;
@@ -1019,6 +1052,23 @@ public:
         const auto index=state_->next_ready();if(index==SIZE_MAX)return {};
         const auto id=Id(state_->identity.id(),index,state_->slots[index].generation);
         state_->unlink(index,true);state_->slots[index].phase=Phase::Running;return id;
+    }
+    std::optional<Id> pop_next_in_scope(const ComponentTaskStore::Scope& scope,std::string& error){
+        error.clear();if(!state_->enter(error))return {};
+        if(!scope){error="scheduler scoped pump requires a live execution scope";return {};}
+        Busy guard(state_->busy);
+        const auto index=state_->next_ready_in_scope(scope);
+        if(index==SIZE_MAX)return {};
+        auto& slot=state_->slots[index];
+        const auto id=Id(state_->identity.id(),index,slot.generation);
+        state_->unlink(index,true);
+        slot.phase=Phase::Running;
+        return id;
+    }
+    bool scope_has_active_jobs(const ComponentTaskStore::Scope& scope)const noexcept{
+        return scope && std::any_of(state_->slots.begin(),state_->slots.end(),[&](const auto& slot){
+            return slot.scope==scope && slot.phase!=Phase::Free && slot.phase!=Phase::Retired;
+        });
     }
     bool has_current_stack_ready() const noexcept {
         return state_->ready_lanes[State::lane_index(QueueClass::CurrentStack)].count != 0;
@@ -2024,6 +2074,22 @@ public:
     bool complete_effect_in_turn(Id id,Complete&& complete,std::string& error,
         ComponentTaskStore::FailureKind* settled_failure=nullptr){
         return complete_effect(id,std::forward<Complete>(complete),error,settled_failure,true);
+    }
+    bool complete_effect_with_failure_in_turn(Id id,ComponentTaskStore::Failure failure,
+        std::string& error,ComponentTaskStore::FailureKind* settled_failure=nullptr){
+        error.clear();
+        if(settled_failure)*settled_failure=ComponentTaskStore::FailureKind::None;
+        if(!state_->enter(error,true) || !valid(id,Phase::Running,error))return false;
+        auto& slot=state_->slots[id.slot_];
+        ComponentTaskStore::ScopeLease scope(*state_->tasks,slot.scope);
+        const auto kind=failure.kind;
+        if(!slot.job->complete_effect_with_failure(active(slot),std::move(failure),error)){
+            if(!failed(slot))return false;
+            const auto settled=settle_failure(id.slot_,kind,error);
+            if(settled_failure && settled)*settled_failure=*settled;
+            return false;
+        }
+        return true;
     }
     template<class Complete>
     bool resume_parked_effect(Id id,std::uint64_t ticket,Complete&& complete,std::string& error,

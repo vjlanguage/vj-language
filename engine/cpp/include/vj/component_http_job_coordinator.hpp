@@ -27,6 +27,7 @@ public:
     virtual ~ComponentHttpLiveResponseExchange() = default;
     virtual bool write_head(HttpTransportResponseHead head, std::string& error) = 0;
     virtual bool write(HttpTransportText chunk, std::string& error) = 0;
+    virtual bool wait_drain(std::function<void(bool)> callback, std::string& error) = 0;
     virtual bool end(HttpTransportResponseHead head, HttpTransportText chunk, std::string& error) = 0;
     virtual bool write_information(std::int64_t status,
         std::vector<std::pair<HttpTransportText, HttpTransportText>> headers,
@@ -34,6 +35,11 @@ public:
     virtual bool add_trailers(std::vector<std::pair<HttpTransportText, HttpTransportText>> headers,
         std::string& error) = 0;
     virtual bool destroy() = 0;
+    virtual bool next() = 0;
+    virtual bool next_with_headers(
+        std::int64_t status,
+        std::vector<std::pair<HttpTransportText, HttpTransportText>> headers,
+        std::string& error) = 0;
     virtual bool send_file(HttpTransportResponseHead head, std::string path,
         HttpTransport::FileCompletion callback, std::string& error,
         bool remove_file_after_open = false, bool* committed = nullptr) = 0;
@@ -53,6 +59,9 @@ public:
     bool write(HttpTransportText chunk, std::string& error) override {
         return transport_.write(request_, {}, std::move(chunk), error);
     }
+    bool wait_drain(std::function<void(bool)> callback, std::string& error) override {
+        return transport_.wait_writable(request_, std::move(callback), error);
+    }
     bool end(HttpTransportResponseHead head, HttpTransportText chunk, std::string& error) override {
         return transport_.end(request_, std::move(head), std::move(chunk), error);
     }
@@ -67,6 +76,12 @@ public:
         return transport_.add_trailers(request_, std::move(headers), error);
     }
     bool destroy() override { return transport_.destroy(request_); }
+    bool next() override { return false; }
+    bool next_with_headers(
+        std::int64_t,
+        std::vector<std::pair<HttpTransportText, HttpTransportText>>, std::string&) override {
+        return false;
+    }
     bool send_file(HttpTransportResponseHead head, std::string path,
         HttpTransport::FileCompletion callback, std::string& error,
         bool remove_file_after_open = false, bool* committed = nullptr) override {
@@ -103,6 +118,7 @@ struct HttpWorkerListenerBinding {
 // HTTP ownership for the replacement runtime. Transport ids are translated
 // directly to scheduler ids and fulfilled Task values.
 class ComponentHttpJobCoordinator final {
+    friend struct ComponentHttpJobCoordinatorTestAccess;
 public:
     enum class State { New, Open, Draining, Closing, Closed, Failed };
 #ifndef _WIN32
@@ -230,6 +246,10 @@ private:
         std::uint64_t id = 0;
         std::unique_ptr<ComponentServiceTask> task;
     };
+    struct DrainTask {
+        std::uint64_t id = 0;
+        std::unique_ptr<ComponentServiceTask> task;
+    };
     struct Request {
         enum class BodyReadMode { None, Chunks, Collect };
         Listener* listener = nullptr;
@@ -247,6 +267,7 @@ private:
         std::uint64_t live_token = 0;
         std::unique_ptr<ComponentServiceTask> file_task;
         std::vector<InformationTask> information_tasks;
+        std::vector<DrainTask> drain_tasks;
         bool handler_done = false;
         bool transport_done = false;
         bool headers_sent = false;
@@ -270,6 +291,8 @@ private:
     std::shared_ptr<ComponentHttpServerRegistry> server_registry_;
     std::vector<std::unique_ptr<Listener>> listeners_;
     std::unique_ptr<Listener> external_live_listener_;
+    void (*external_live_wakeup_)(void*) noexcept = nullptr;
+    void* external_live_wakeup_context_ = nullptr;
     std::uint64_t next_external_request_id_ = 1;
     ComponentJobPump::Turn last_turn_ = ComponentJobPump::Turn::Complete;
     bool listen_on_owner_ = false;
@@ -300,6 +323,7 @@ private:
     std::uint64_t next_live_token_ = 1;
     std::uint64_t next_body_stream_token_ = 1;
     std::uint64_t next_live_information_task_ = 1;
+    std::uint64_t next_live_drain_task_ = 1;
     std::shared_ptr<int> callback_lifetime_ = std::make_shared<int>(0);
     std::size_t free_request_=no_request_,request_count_=0,completed_count_=0;
     // A transport abort can be delivered while submit() is still moving a
@@ -318,6 +342,17 @@ private:
     std::optional<ComponentJobScheduler::Id> source_id_;
     VjValue source_task_{};
     unsigned source_result_word_=0;
+    struct EmbeddedSynchronousRoot {
+        ComponentJobScheduler::Id id;
+        ComponentTaskStore::Scope scope;
+        VjValue task{};
+        std::shared_ptr<std::vector<std::uint64_t>> result;
+        bool completed=false;
+        ComponentTaskStore::FailureKind failure=ComponentTaskStore::FailureKind::None;
+        std::shared_ptr<ComponentOwnedValue> failure_value;
+        std::string diagnostic;
+    };
+    std::optional<EmbeddedSynchronousRoot> embedded_synchronous_root_;
     State state_=State::New;
     bool pumping_=false,watched_=false,source_finished_=false,source_cancelled_=false,loop_work_=false;
     bool access_log_enabled_=false;
@@ -334,6 +369,9 @@ private:
         const auto& owner=*static_cast<const ComponentHttpJobCoordinator*>(context);
         if (owner.source_task_.tag != VJ_VALUE_INVALID &&
             !sink(sink_context, std::span(&owner.source_task_, 1), error)) return false;
+        if(owner.embedded_synchronous_root_ &&
+            owner.embedded_synchronous_root_->task.tag!=VJ_VALUE_INVALID &&
+            !sink(sink_context,std::span(&owner.embedded_synchronous_root_->task,1),error))return false;
         for (const auto& listener : owner.listeners_) {
             if (!listener) continue;
             const VjValue service = listener->service_task ? listener->service_task->task() : VjValue{};
@@ -609,7 +647,7 @@ private:
 
     void finish_live_request(Request& request) {
         if (request.handler_done && request.transport_done && !request.file_task &&
-            request.information_tasks.empty() &&
+            request.information_tasks.empty() && request.drain_tasks.empty() &&
             !request.scope_abort_pending &&
             (!request.cancellation_started || !runtime_.scheduler().retains_scope(request.scope)))
             mark_completed(request);
@@ -641,7 +679,9 @@ private:
         if (!request || request->transport_done) return;
         request->transport_done = true;
         if (result == HttpTransportTerminal::aborted && !request->file_failed_after_commit) {
-            if (request->file_task || request->terminal_file_completion_delivered) {
+            if (request->listener == external_live_listener_.get()) {
+                // Node owns the exchange lifecycle; a closed socket does not cancel its route task.
+            } else if (request->file_task || request->terminal_file_completion_delivered) {
                 // The transfer result has an awaiting handler continuation.
                 // Invalidate the socket now and cancel the scope after delivery.
                 request->scope_abort_pending = true;
@@ -714,6 +754,39 @@ private:
         loop_.wake();
     }
 
+    void complete_live_drain(std::uint64_t token, std::uint64_t task_id, bool drained,
+        std::string_view failure = "HTTP response closed before drain") {
+        auto* request = live_request(token);
+        if (!request) return;
+        const auto pending = std::find_if(request->drain_tasks.begin(),
+            request->drain_tasks.end(), [task_id](const auto& item) {
+                return item.id == task_id;
+            });
+        if (pending == request->drain_tasks.end()) return;
+        std::string error;
+        if (pending->task->pending()) {
+            const auto cancelled = pending->task->cancellation_requested(error);
+            if (!cancelled) {
+                fail(error.empty() ? "HTTP response drain Task state failed" : error);
+                return;
+            }
+            if (*cancelled) {
+                pending->task->cancel();
+            } else if (drained) {
+                if (!pending->task->fulfill(error)) {
+                    fail(error.empty() ? "HTTP response drain Task fulfillment failed" : error);
+                    return;
+                }
+            } else if (!pending->task->reject(failure, error)) {
+                fail(error.empty() ? "HTTP response drain Task rejection failed" : error);
+                return;
+            }
+        }
+        request->drain_tasks.erase(pending);
+        finish_live_request(*request);
+        loop_.wake();
+    }
+
     template<class Operands>
     bool complete_live_response(VJCompilerHostIdentity identity,unsigned result,unsigned result_word,
         const Operands& operands,ComponentValueAccess& frame,std::string& error) {
@@ -742,11 +815,50 @@ private:
 
         auto* transport = request && !request->transport_done ? request->live_response.get() : nullptr;
         if (identity == I::HttpLiveDestroy) {
-            if (transport) {
+            if (transport && !request->ending) {
                 request->ending = true;
                 transport->destroy();
             }
             return true;
+        }
+        if (identity == I::HttpLiveNext) {
+            if (!transport || request->ending) return publish_bool(false);
+            auto exchange = request->live_response;
+            request->ending = true;
+            const bool advanced = exchange && exchange->next();
+            if (!advanced) {
+                request->ending = false;
+                return publish_bool(false);
+            }
+            request->transport_done = true;
+            request->live_response.reset();
+            finish_live_request(*request);
+            return publish_bool(advanced);
+        }
+        if (identity == I::HttpLiveNextWithHeaders) {
+            std::int64_t status = 0;
+            if (!frame.with_value(operands[1].value,[&](const auto& value) {
+                if (value.words().size() != 1) { error = "HTTP next status is not one integer word"; return false; }
+                status = std::bit_cast<std::int64_t>(value.words()[0]); return true;
+            },error)) return false;
+            const auto headers_word = one(2);
+            if (!headers_word) return false;
+            auto headers = values_->read_headers(*headers_word,error);
+            if (!headers) return false;
+            if (!transport || request->ending) return publish_bool(false);
+            std::string detail;
+            const bool advanced = request->live_response && request->live_response->next_with_headers(
+                status,std::move(*headers),detail);
+            if (!detail.empty()) {
+                error = std::move(detail);
+                return false;
+            }
+            if (!advanced) return publish_bool(false);
+            request->ending = true;
+            request->transport_done = true;
+            request->live_response.reset();
+            finish_live_request(*request);
+            return publish_bool(true);
         }
         if (identity == I::HttpLiveSendFile) {
             if (!values_) { error = "HTTP file transfer requires its admitted listener"; return false; }
@@ -809,6 +921,34 @@ private:
             request->information_tasks.push_back({task_id,std::move(task)});
             return frame.publish(result,std::array<std::uint64_t,1>{task_handle},error);
         }
+        if (identity == I::HttpLiveWaitDrain) {
+            auto task = ComponentServiceTask::create(runtime_.program()->shapes(),
+                runtime_.references(),runtime_.roots(),runtime_.tasks(),result_word,error);
+            if (!task) return false;
+            const auto task_handle = task->task().payload;
+            if (!request || !transport || request->ending || request->file_task) {
+                if (!task->reject("HTTP response is no longer writable", error)) return false;
+                return frame.publish(result,std::array<std::uint64_t,1>{task_handle},error);
+            }
+            if (next_live_drain_task_ == 0 ||
+                next_live_drain_task_ == std::numeric_limits<std::uint64_t>::max()) {
+                error = "HTTP response drain Task identity exhausted";
+                return false;
+            }
+            const auto task_id = next_live_drain_task_++;
+            const auto live_token = request->live_token;
+            request->drain_tasks.push_back({task_id,std::move(task)});
+            std::string detail;
+            const bool registered = transport->wait_drain(
+                [this,life=std::weak_ptr(callback_lifetime_),live_token,task_id](bool drained) {
+                    if (!life.expired()) complete_live_drain(live_token,task_id,drained);
+                }, detail);
+            if (!registered) {
+                complete_live_drain(live_token,task_id,false,
+                    detail.empty() ? "could not wait for HTTP response drain" : detail);
+            }
+            return frame.publish(result,std::array<std::uint64_t,1>{task_handle},error);
+        }
         if (!transport || request->ending || request->file_task) return publish_bool(false);
         if (identity == I::HttpLiveAddTrailers) {
             const auto headers_word = one(1);
@@ -869,6 +1009,13 @@ private:
         return task.fulfill(*value,error);
     }
 
+    bool reject_request_body_task(ComponentServiceTask& task,std::string_view reason,
+        std::shared_ptr<NativeResource> rejection_value,std::string& error){
+        if(!rejection_value)return task.reject(reason,error);
+        auto value=values_->make_node_value(std::move(rejection_value),error);
+        return value && task.reject_value(*value,error);
+    }
+
     bool settle_request_body_reads(std::string& error) {
         bool progressed=false;
         for(auto& slot:requests_){
@@ -883,10 +1030,11 @@ private:
                         if(*cancelled){task.cancel();request.body_chunk_tasks.pop_front();progressed=true;continue;}
                     }
                     std::string chunk,reason;
-                    const auto state=request.body_stream->read(chunk,reason);
+                    std::shared_ptr<NativeResource> rejection_value;
+                    const auto state=request.body_stream->read(chunk,reason,&rejection_value);
                     if(state==HttpTransportRequestBodyStream::ReadState::Pending)break;
                     if(state==HttpTransportRequestBodyStream::ReadState::Aborted){
-                        if(!task.reject(reason,error))return false;
+                        if(!reject_request_body_task(task,reason,std::move(rejection_value),error))return false;
                     }else if(state==HttpTransportRequestBodyStream::ReadState::End){
                         if(!fulfill_request_body_task(task,{},error))return false;
                     }else if(!fulfill_request_body_task(task,chunk,error))return false;
@@ -902,10 +1050,11 @@ private:
                 }
                 for(;;){
                     std::string chunk,reason;
-                    const auto state=request.body_stream->read(chunk,reason);
+                    std::shared_ptr<NativeResource> rejection_value;
+                    const auto state=request.body_stream->read(chunk,reason,&rejection_value);
                     if(state==HttpTransportRequestBodyStream::ReadState::Pending)break;
                     if(state==HttpTransportRequestBodyStream::ReadState::Aborted){
-                        if(!task.reject(reason,error))return false;
+                        if(!reject_request_body_task(task,reason,std::move(rejection_value),error))return false;
                         request.body_collect_task.reset();
                         progressed=true;
                         break;
@@ -1276,46 +1425,43 @@ private:
             vj::runtime::startup_trace_process_metric("cpp.http.request.completed",id);
     }
 
-    void abort(Listener& listener,std::uint64_t id){
-        const TransportIdentity transport_key{listener.server->id, id};
-        if(vj::runtime::startup_trace_process_enabled())
-            vj::runtime::startup_trace_process_metric("cpp.http.request.abort-observed",id);
-        if (const auto pending = pending_admissions_.find(transport_key);
-            pending != pending_admissions_.end()) {
-            const auto scheduler_id = pending->second;
-            // Remove the publication record before invoking cancellation.
-            // Scheduler cancellation may synchronously re-enter the transport
-            // abort callback; the reentrant callback must observe the same
-            // admission as already cancelled rather than cancelling it twice.
-            pending_admissions_.erase(pending);
-            aborted_admissions_.insert(transport_key);
-            std::string error;
-            if (!runtime_.scheduler().cancel(scheduler_id, error)) {
-                fail(error.empty() ? "HTTP request admission cancellation failed" : error);
-                return;
-            }
-            loop_.wake();
-            return;
-        }
-        const auto found=std::find_if(requests_.begin(),requests_.end(),[&](const auto& slot){return slot.entry && slot.entry->listener==&listener && slot.entry->transport_id==id;});
-        if(found==requests_.end())return;
-        auto& request=*found->entry;
-        // Transport abort callbacks can re-enter while scheduler cancellation
-        // is draining cleanup. Keep the request record visible for ownership,
-        // but make the cancellation transition linear so the same producer
-        // cannot be cancelled twice.
-        if(request.cancellation_started)return;
-        request.cancellation_started=true;
-        runtime_.scheduler().capture_http_abort_diagnostic(request.scheduler_id,id);
+    void cancel_admitted_request(Request& request) {
+        if (std::exchange(request.cancellation_started, true)) return;
+        runtime_.scheduler().capture_http_abort_diagnostic(request.scheduler_id,request.transport_id);
         std::string error;
         if(!runtime_.scheduler().cancel_scope(request.scope,error)){fail(error);return;}
         if(request.task_notification && !request.task_notification->cancel(error)){fail(error);return;}
-        runtime_.scheduler().retire_http_request_diagnostic(request.scheduler_id,id);
+        runtime_.scheduler().retire_http_request_diagnostic(request.scheduler_id,request.transport_id);
         request.task_notification.reset();
         if (!request.live_token && !runtime_.scheduler().retains_scope(request.scope)) mark_completed(request);
         if(vj::runtime::startup_trace_process_enabled())
-            vj::runtime::startup_trace_process_metric("cpp.http.request.aborted",id);
+            vj::runtime::startup_trace_process_metric("cpp.http.request.aborted",request.transport_id);
         loop_.wake();
+    }
+
+    void abort(Listener& listener,std::uint64_t id){
+        if(vj::runtime::startup_trace_process_enabled())
+            vj::runtime::startup_trace_process_metric("cpp.http.request.abort-observed",id);
+        if (listener.server) {
+            const TransportIdentity transport_key{listener.server->id, id};
+            if (const auto pending = pending_admissions_.find(transport_key);
+                pending != pending_admissions_.end()) {
+                const auto scheduler_id = pending->second;
+                pending_admissions_.erase(pending);
+                aborted_admissions_.insert(transport_key);
+                std::string error;
+                if (!runtime_.scheduler().cancel(scheduler_id, error)) {
+                    fail(error.empty() ? "HTTP request admission cancellation failed" : error);
+                    return;
+                }
+                loop_.wake();
+                return;
+            }
+        }
+        const auto found = std::find_if(requests_.begin(), requests_.end(), [&](const auto& slot) {
+            return slot.entry && slot.entry->listener == &listener && slot.entry->transport_id == id;
+        });
+        if (found != requests_.end()) cancel_admitted_request(*found->entry);
     }
 
     bool settle_request(std::size_t index,std::string& error,bool* rejected=nullptr){
@@ -1403,6 +1549,24 @@ private:
     }
 
     void terminal(ComponentJobScheduler::Id id,ComponentTaskStore::FailureKind failure){
+        if(embedded_synchronous_root_ && same(embedded_synchronous_root_->id,id)){
+            auto& root=*embedded_synchronous_root_;
+            root.failure=failure;
+            if(failure!=ComponentTaskStore::FailureKind::None){
+                if(root.task.tag!=VJ_VALUE_INVALID){
+                    std::string detail;
+                    const auto rejection=runtime_.tasks()->rejection(root.task,detail);
+                    if(rejection){
+                        root.diagnostic=rejection->diagnostic;
+                        root.failure_value=rejection->value;
+                    }else if(!detail.empty())root.diagnostic=std::move(detail);
+                }else{
+                    root.diagnostic=pump_.terminal_error();
+                }
+            }
+            root.completed=true;
+            return;
+        }
         if(source_id_ && same(*source_id_,id)){
             if(failure!=ComponentTaskStore::FailureKind::None){
                 if (worker_listener_binding_) {
@@ -1485,6 +1649,13 @@ private:
             }
             fail(error);
         }
+    }
+    void terminal_failure(ComponentJobScheduler::Id id,ComponentTaskStore::FailureKind failure,
+        const std::shared_ptr<ComponentOwnedValue>& failure_value){
+        if(!embedded_synchronous_root_ || !same(embedded_synchronous_root_->id,id) ||
+            failure==ComponentTaskStore::FailureKind::None)return;
+        embedded_synchronous_root_->failure=failure;
+        embedded_synchronous_root_->failure_value=failure_value;
     }
 
     bool drain_external_notifications(std::string& error){
@@ -1607,7 +1778,10 @@ private:
 
     bool drain(std::string& error,const HostLoop::DrainContext& loop_drain_context={},
         std::uint64_t quantum=ComponentJobRuntime::product_quantum,
-        ComponentJobPump::ExternalEffect external_effect={}){
+        ComponentJobPump::ExternalEffect external_effect={},
+        ComponentJobPump::InlineExternalEffect inline_external_effect={},
+        std::optional<ComponentTaskStore::Scope> selected_scope={},
+        bool host_loop_drives_pump=true){
         if(!owner(error))return false;
         if(pumping_){error="HTTP job coordinator cannot pump recursively";return false;}
 #ifndef _WIN32
@@ -1653,7 +1827,10 @@ private:
             // turn. Native CFG backedges sample the host wake at a bounded
             // cadence so a long native job can return to the reactor promptly.
             turn=pump_.pump(quantum,error,true,
-                host_wake_pending,&loop_,loop_.native_yield_signal(),std::move(external_effect));
+                selected_scope || !host_loop_drives_pump ? nullptr : host_wake_pending,
+                selected_scope?nullptr:&loop_,
+                selected_scope || !host_loop_drives_pump ? nullptr : loop_.native_yield_signal(),std::move(external_effect),
+                std::move(inline_external_effect),selected_scope);
         } catch(const std::exception& exception) {
             error=std::string("component HTTP pump threw: ")+exception.what();
             return false;
@@ -1665,7 +1842,7 @@ private:
         last_turn_=*turn;
         // Keep readiness in the scheduler, but hand control back to the reactor
         // before resuming it. This wake is asynchronous and allocates no job.
-        if(*turn==ComponentJobPump::Turn::Yielded)loop_.wake();
+        if(*turn==ComponentJobPump::Turn::Yielded && host_loop_drives_pump)loop_.wake();
         if(!drain_external_notifications(error))return false;
         if(!settle_request_body_reads(error))return false;
         reap_completed_requests();
@@ -1728,7 +1905,8 @@ public:
         :runtime_(runtime),loop_(loop),wake_(std::make_shared<Wake>(loop)),pump_(runtime,
             [this](auto id,auto function,const auto& op,const auto& body,auto& frame,std::string& detail){
                 return complete_http(id,function,op,body,frame,detail);
-            },[this](auto id,auto failure){terminal(id,failure);},&collection_root_source_),
+            },[this](auto id,auto failure){terminal(id,failure);},&collection_root_source_,{},
+            [this](auto id,auto failure,const auto& value){terminal_failure(id,failure,value);}),
           access_log_enabled_(access_logging_enabled()){
         collection_root_source_={nullptr,this,enumerate_collection_roots};
         loop_.check_owner();
@@ -1752,6 +1930,10 @@ public:
         if(!runtime_.host().set_native_wakeup(wake_,error))return;
         loop_.watch_with_context(this,[this](const HostLoop::DrainContext& context){
             if(state_==State::Failed)return;
+            if(external_live_listener_){
+                if(external_live_wakeup_)external_live_wakeup_(external_live_wakeup_context_);
+                return;
+            }
             std::string detail;if(!drain(detail,context))fail(detail);
         });watched_=true;
     }
@@ -1762,7 +1944,8 @@ private:
          wake_(std::make_shared<Wake>(loop)),pump_(runtime_,
             [this](auto id,auto function,const auto& op,const auto& body,auto& frame,std::string& detail){
                 return complete_http(id,function,op,body,frame,detail);
-            },[this](auto id,auto failure){terminal(id,failure);},&collection_root_source_),
+            },[this](auto id,auto failure){terminal(id,failure);},&collection_root_source_,{},
+            [this](auto id,auto failure,const auto& value){terminal_failure(id,failure,value);}),
           access_log_enabled_(access_logging_enabled()){
         collection_root_source_={nullptr,this,enumerate_collection_roots};
         loop_.check_owner();
@@ -1784,6 +1967,10 @@ private:
         if(!runtime_.host().set_native_wakeup(wake_,error))return;
         loop_.watch_with_context(this,[this](const HostLoop::DrainContext& context){
             if(state_==State::Failed)return;
+            if(external_live_listener_){
+                if(external_live_wakeup_)external_live_wakeup_(external_live_wakeup_context_);
+                return;
+            }
             std::string detail;if(!drain(detail,context))fail(detail);
         });watched_=true;
     }
@@ -1811,6 +1998,17 @@ public:
         if(wake_)wake_->disconnect();
     }
     State state()const noexcept{return state_;}
+    bool set_external_live_wakeup(void (*wakeup)(void*) noexcept, void* context,
+        std::string& error){
+        if(!owner(error) || state_!=State::New || external_live_listener_ ||
+            !wakeup || !context){
+            if(error.empty())error="external live wakeup must be registered before its handler";
+            return false;
+        }
+        external_live_wakeup_=wakeup;
+        external_live_wakeup_context_=context;
+        return true;
+    }
     void set_request_admitted_hook(std::function<void()> hook) {
         if (state_ != State::New) throw std::logic_error("request admission hook must be set before HTTP start");
         request_admitted_hook_ = std::move(hook);
@@ -1917,21 +2115,73 @@ public:
     }
 #endif
     bool pump(std::string& error){return drain(error);}
+    struct EmbeddedSynchronousResult {
+        std::shared_ptr<std::vector<std::uint64_t>> result;
+        ComponentTaskStore::FailureKind failure=ComponentTaskStore::FailureKind::None;
+        std::shared_ptr<ComponentOwnedValue> failure_value;
+        std::string diagnostic;
+    };
+    bool can_submit_embedded_synchronous_root() const noexcept {
+        return external_live_listener_ && state_==State::New &&
+            !embedded_synchronous_root_ && !pumping_;
+    }
+    std::optional<EmbeddedSynchronousResult> submit_embedded_synchronous_root(
+        unsigned function,std::span<const std::span<const std::uint64_t>> arguments,
+        std::string& error,ComponentJobPump::InlineExternalEffect inline_external_effect={}){
+        if(!owner(error))return {};
+        if(!can_submit_embedded_synchronous_root()){
+            error="embedded synchronous product requires its idle prepared live coordinator";
+            return {};
+        }
+        auto submission=runtime_.scheduler().submit_synchronous_root(
+            function,arguments,error,runtime_.tiers(),runtime_.operations());
+        if(!submission)return {};
+        embedded_synchronous_root_.emplace(EmbeddedSynchronousRoot{
+            submission->id,submission->scope,submission->task,
+            std::move(submission->synchronous_result)});
+        const auto root_id=submission->id;
+        while(!embedded_synchronous_root_->completed){
+            if(!drain(error,{},ComponentJobRuntime::product_quantum,{},inline_external_effect,
+                embedded_synchronous_root_->scope)){
+                embedded_synchronous_root_.reset();
+                return {};
+            }
+            if(!embedded_synchronous_root_->completed && last_turn_==ComponentJobPump::Turn::Waiting){
+                error="embedded synchronous root is waiting for external work";
+                std::string cancel_error;
+                if(!runtime_.scheduler().cancel(root_id,cancel_error) && !cancel_error.empty())
+                    error+="; cancellation failed: "+cancel_error;
+                embedded_synchronous_root_.reset();
+                return {};
+            }
+        }
+        auto completed=std::move(*embedded_synchronous_root_);
+        embedded_synchronous_root_.reset();
+        return EmbeddedSynchronousResult{
+            std::move(completed.result),completed.failure,
+            std::move(completed.failure_value),std::move(completed.diagnostic)};
+    }
     std::optional<ComponentJobPump::Turn> pump_embedded(std::uint64_t quantum,
         ComponentJobPump::ExternalEffect external_effect,std::string& error){
         if(!owner(error))return {};
         if(!external_live_listener_ || state_!=State::New){
             error="embedded HTTP pump requires its prepared external exchange listener";return {};
         }
-        if(!drain(error,{},quantum,std::move(external_effect)))return {};
+        // Node owns this event loop and schedules subsequent pump turns itself.
+        // The VJ HostLoop does not run in external-live mode, so its wake flag
+        // cannot be consumed and must not gate this embedded scheduler pump.
+        if(!drain(error,{},quantum,std::move(external_effect),{}, {},false))return {};
         return last_turn_;
     }
 
     bool prepare_external_live_handler(VjValue handler,std::uint32_t signature,std::string& error){
         if(!owner(error))return false;
-        if(state_!=State::New || external_live_listener_ || !values_ ||
+        if(state_!=State::New || !values_ ||
             handler.tag!=VJ_VALUE_FUNCTION_ID || handler.auxiliary!=runtime_.references()->value_arena){
             error="external live handler requires a new coordinator and an owned function value";return false;
+        }
+        if(!external_live_wakeup_){
+            error="external live handler requires its host event-loop wakeup";return false;
         }
         const auto& graph=runtime_.program()->shapes()->graph();
         if(!signature || signature>graph.nodes().size()){
@@ -1955,6 +2205,14 @@ public:
             graph.nodes()[graph.nodes()[*task_shape-1].children[0]].kind!=IR_TYPE_VOID){
             error="external live handler must have the checked (Request, ResponseHandle) -> Task signature";return false;
         }
+        if(external_live_listener_){
+            if(!graph.structurally_equivalent(signature-1,
+                external_live_listener_->handler_signature-1)){
+                error="external live handler differs from the prepared Request/ResponseHandle signature";
+                return false;
+            }
+            return bool(runtime_.scheduler().prepare_callable(handler,signature,error));
+        }
         auto listener=std::make_unique<Listener>();
         listener->live=true;
         listener->handler=handler;
@@ -1968,7 +2226,9 @@ public:
 
     std::optional<std::uint64_t> admit_external_live_request(HttpRequestValueInput input,
         std::shared_ptr<HttpTransportRequestBodyStream> body_stream,
-        std::shared_ptr<ComponentHttpLiveResponseExchange> response,std::string& error){
+        std::shared_ptr<ComponentHttpLiveResponseExchange> response,
+        std::optional<std::pair<VjValue,std::uint32_t>> selected_handler,
+        std::string& error){
         if(!owner(error))return {};
         if(state_!=State::New || !external_live_listener_ || !values_ || !body_stream || !response ||
             !next_external_request_id_ ||
@@ -1976,6 +2236,22 @@ public:
             !next_live_token_ ||
             next_live_token_>static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())){
             error="external live request requires its prepared coordinator, body stream, response exchange and available identity";return {};
+        }
+        const ComponentJobScheduler::CallablePlan* handler_plan =
+            &*external_live_listener_->handler_plan;
+        std::optional<ComponentJobScheduler::CallablePlan> selected_handler_plan;
+        if (selected_handler) {
+            const auto [handler,signature] = *selected_handler;
+            const auto& graph = runtime_.program()->shapes()->graph();
+            if (!signature || signature > graph.nodes().size() ||
+                !graph.structurally_equivalent(signature - 1,
+                    external_live_listener_->handler_signature - 1)) {
+                error = "external live request handler differs from its admitted Request/ResponseHandle signature";
+                return {};
+            }
+            selected_handler_plan = runtime_.scheduler().prepare_callable(handler,signature,error);
+            if (!selected_handler_plan) return {};
+            handler_plan = &*selected_handler_plan;
         }
         const auto request_method=input.method;
         const auto request_path=input.path;
@@ -1999,7 +2275,7 @@ public:
         if(!retained->borrow([&](auto words,std::string& detail){
             const std::array<std::uint64_t,1> handle{next_live_token_};
             const std::array<std::span<const std::uint64_t>,2> arguments{words,handle};
-            submission=runtime_.scheduler().submit_callable(*external_live_listener_->handler_plan,arguments,
+            submission=runtime_.scheduler().submit_callable(*handler_plan,arguments,
                 detail,runtime_.tiers(),runtime_.operations());
             return bool(submission);
         },error))return {};

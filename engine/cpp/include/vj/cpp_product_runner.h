@@ -34,6 +34,7 @@ struct VjCppProductResultDeleter {
     void operator()(VjCppProductResult* result) const noexcept;
 };
 using VjCppProductResultOwner = std::unique_ptr<VjCppProductResult, VjCppProductResultDeleter>;
+using VjCppProductExternalLiveWakeup = void (*)(void*) noexcept;
 enum VjCppProductTaskState {
     VJ_CPP_PRODUCT_TASK_PENDING = 0,
     VJ_CPP_PRODUCT_TASK_FULFILLED = 1,
@@ -65,6 +66,21 @@ using VjCppProductExternalEffectHandler = VjCppProductExternalEffectDecision (*)
     void* context,
     char* error_buffer,
     std::size_t error_buffer_size);
+enum VjCppProductSynchronousExternalEffectDecision {
+    VJ_CPP_PRODUCT_SYNC_EXTERNAL_EFFECT_DEFAULT = 0,
+    VJ_CPP_PRODUCT_SYNC_EXTERNAL_EFFECT_NODE_VALUE = 1,
+    VJ_CPP_PRODUCT_SYNC_EXTERNAL_EFFECT_STRING = 2,
+    VJ_CPP_PRODUCT_SYNC_EXTERNAL_EFFECT_THROW_NODE_VALUE = 3,
+};
+using VjCppProductSynchronousExternalEffectHandler =
+    VjCppProductSynchronousExternalEffectDecision (*) (
+        const VjCppProductExternalEffectInfo* info,
+        VjCppProductArgument* const* arguments,
+        std::shared_ptr<vj::engine::cpp::NativeResource>* node_value,
+        std::string* string_value,
+        void* context,
+        char* error_buffer,
+        std::size_t error_buffer_size);
 const vj::engine::cpp::ComponentProductResult* vj_cpp_product_result_value(
     const VjCppProductResult* result, char* error_buffer, std::size_t error_buffer_size);
 
@@ -170,6 +186,12 @@ VjCppProductResultOwner vj_cpp_product_session_execute(VjCppProductSession* sess
 VjCppProductResultOwner vj_cpp_product_session_submit(VjCppProductSession* session,
     std::uint32_t function_index,
     char* error_buffer, std::size_t error_buffer_size);
+// Submit a synchronous root while dispatching NodeValue intrinsics inline on the
+// owner thread. Promise-returning calls must be rejected by the handler.
+VjCppProductResultOwner vj_cpp_product_session_submit_with_synchronous_external_effect(
+    VjCppProductSession* session, std::uint32_t function_index,
+    VjCppProductSynchronousExternalEffectHandler handler, void* context,
+    char* error_buffer, std::size_t error_buffer_size);
 
 class VjCppProductArgument;
 struct VjCppProductArgumentDeleter { void operator()(VjCppProductArgument*) const noexcept; };
@@ -183,6 +205,8 @@ VjCppProductArgumentOwner vj_cpp_product_argument_create(VjCppProductSession*, s
 VjCppProductArgumentOwner vj_cpp_product_result_argument_create(VjCppProductSession*,
     const VjCppProductResult*, char* error_buffer, std::size_t error_buffer_size);
 vj::engine::cpp::ValueConstruction* vj_cpp_product_argument_value(VjCppProductArgument*) noexcept;
+bool vj_cpp_product_argument_string(const VjCppProductArgument*, std::string* output,
+    char* error_buffer, std::size_t error_buffer_size);
 // Construct an authenticated std.nodeTypes.Value argument in this session.
 // The resource remains rooted by the argument and subsequent Task/result roots.
 VjCppProductArgumentOwner vj_cpp_product_node_value_argument_create(VjCppProductSession*,
@@ -223,6 +247,9 @@ int vj_cpp_product_session_function_is_async(VjCppProductSession* session,
 // embedded host can then admit async handler roots and pump one bounded turn.
 bool vj_cpp_product_session_prepare_embedded(VjCppProductSession* session,
     char* error_buffer, std::size_t error_buffer_size);
+bool vj_cpp_product_session_set_external_live_wakeup(VjCppProductSession* session,
+    VjCppProductExternalLiveWakeup wakeup, void* context,
+    char* error_buffer, std::size_t error_buffer_size);
 // Prepare the session's shared HTTP coordinator from a retained function
 // result produced by this same session.
 bool vj_cpp_product_session_prepare_embedded_http(VjCppProductSession* session,
@@ -234,11 +261,19 @@ std::optional<std::uint64_t> vj_cpp_product_session_admit_external_live_request(
     std::shared_ptr<vj::engine::cpp::HttpTransportRequestBodyStream> body_stream,
     std::shared_ptr<vj::engine::cpp::ComponentHttpLiveResponseExchange> response,
     char* error_buffer, std::size_t error_buffer_size);
+// Select another same-session live handler prepared by the package consumer.
+std::optional<std::uint64_t> vj_cpp_product_session_admit_external_live_request_with_handler(
+    VjCppProductSession* session, vj::engine::cpp::HttpRequestValueInput input,
+    std::shared_ptr<vj::engine::cpp::HttpTransportRequestBodyStream> body_stream,
+    std::shared_ptr<vj::engine::cpp::ComponentHttpLiveResponseExchange> response,
+    const VjCppProductResult* handler,
+    char* error_buffer, std::size_t error_buffer_size);
 VjCppProductResultOwner vj_cpp_product_session_begin_async_values(VjCppProductSession* session,
     std::uint32_t function_index, std::span<vj::engine::cpp::ValueConstruction* const> arguments,
     char* error_buffer, std::size_t error_buffer_size);
-// Returns 0 for an empty/complete turn, 1 when the scheduler yielded, and -1
-// when pumping failed. `quantum` bounds VM work in this owner-thread call.
+// Returns 0 for an empty/complete turn, 1 when runnable work yielded, 2 when
+// no job is runnable because external effects remain pending, and -1 on error.
+// `quantum` bounds VM work in this owner-thread call.
 int vj_cpp_product_session_pump_async(VjCppProductSession* session, std::uint64_t quantum,
     char* error_buffer, std::size_t error_buffer_size);
 // Dispatch checked host effects to an embedding adapter. DEFAULT delegates to
@@ -287,6 +322,9 @@ std::shared_ptr<vj::engine::cpp::NativeResource>
 vj_cpp_product_result_task_rejection_node_value_resource(const VjCppProductResult* result,
     char* error_buffer, std::size_t error_buffer_size);
 VjCppProductResultOwner vj_cpp_product_result_settled_task_result(const VjCppProductResult* result,
+    char* error_buffer, std::size_t error_buffer_size);
+VjCppProductResultOwner vj_cpp_product_result_record_field(const VjCppProductResult* result,
+    const char* field_name, std::size_t field_name_size,
     char* error_buffer, std::size_t error_buffer_size);
 std::shared_ptr<vj::engine::cpp::NativeResource> vj_cpp_product_result_node_value_resource(
     const VjCppProductResult* result, char* error_buffer, std::size_t error_buffer_size);

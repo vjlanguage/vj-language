@@ -43,7 +43,12 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func getProperty(value: Value, key: Value) -> Value { return _vjNodeValueGetProperty(value, key); }\n"
         "export func callMethod(receiver: Value, key: Value, args: Value) -> Value { return _vjNodeValueCallMethod(receiver, key, args); }\n"
         "export func callFunction(callback: Value, args: Value) -> Value { return _vjNodeValueCallFunction(callback, args); }\n"
-        "export func toString(value: Value) -> string { return _vjNodeValueToString(value); }\n";
+        "export func toString(value: Value) -> string { return _vjNodeValueToString(value); }\n"
+        "export func fromJson(value: string) -> Value { return _vjNodeValueFromJson(value); }\n"
+        "export func setProperty(receiver: Value, key: Value, value: Value) -> Value { return _vjNodeValueSetProperty(receiver, key, value); }\n"
+        "export func createDictionary() -> Value { return _vjNodeValueCreateDictionary(); }\n"
+        "export func isObject(value: Value) -> Value { return _vjNodeValueIsObject(value); }\n"
+        "export func copyProperties(target: Value, source: Value) -> Value { return _vjNodeValueCopyProperties(target, source); }\n";
     static constexpr char env_source[] =
         "export func getEnvironmentVariable(name: string) -> string { return _vjEnvironmentGet(name); }\n"
         "export func lookupEnvironmentVariable(name: string) -> string? { return _vjEnvironmentLookup(name); }\n"
@@ -70,6 +75,9 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func liveSend(response: ResponseHandle, status: int, headers: [Header], bytes: Bytes) -> bool { return _vjHttpLiveSend(response, status, headers, bytes); }\n"
         "export func liveWriteInformation(response: ResponseHandle, status: int, headers: [Header]) -> Task<void> { return _vjHttpLiveWriteInformation(response, status, headers); }\n"
         "export func liveAddTrailers(response: ResponseHandle, headers: [Header]) -> bool { return _vjHttpLiveAddTrailers(response, headers); }\n"
+        "export func liveNext(response: ResponseHandle) -> bool { return _vjHttpLiveNext(response); }\n"
+        "export func liveNextWithHeaders(response: ResponseHandle, status: int, headers: [Header]) -> bool { return _vjHttpLiveNextWithHeaders(response, status, headers); }\n"
+        "export func liveWaitDrain(response: ResponseHandle) -> Task<void> { return _vjHttpLiveWaitDrain(response); }\n"
         "export func requestBodyChunk(stream: RequestBodyStream) -> Task<Bytes> { return _vjHttpRequestBodyRead(stream); }\n"
         "export func requestBody(stream: RequestBodyStream) -> Task<Bytes> { return _vjHttpRequestBodyCollect(stream); }\n"
         "export func requestBodyTrailers(stream: RequestBodyStream) -> [string] { return _vjHttpRequestBodyTrailers(stream); }\n"
@@ -254,6 +262,11 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"callMethod", VJCompilerHostIdentity::NodeValueCallMethod},
         {"callFunction", VJCompilerHostIdentity::NodeValueCallFunction},
         {"toString", VJCompilerHostIdentity::NodeValueToString},
+        {"fromJson", VJCompilerHostIdentity::NodeValueFromJson},
+        {"setProperty", VJCompilerHostIdentity::NodeValueSetProperty},
+        {"createDictionary", VJCompilerHostIdentity::NodeValueCreateDictionary},
+        {"isObject", VJCompilerHostIdentity::NodeValueIsObject},
+        {"copyProperties", VJCompilerHostIdentity::NodeValueCopyProperties},
     };
     static constexpr VJIntrinsicFunction url_functions[] = {
         {"parseQueryPairs", VJCompilerHostIdentity::UrlParseQueryPairs},
@@ -273,6 +286,9 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"liveSend", VJCompilerHostIdentity::HttpLiveSend},
         {"liveWriteInformation", VJCompilerHostIdentity::HttpLiveWriteInformation},
         {"liveAddTrailers", VJCompilerHostIdentity::HttpLiveAddTrailers},
+        {"liveNext", VJCompilerHostIdentity::HttpLiveNext},
+        {"liveNextWithHeaders", VJCompilerHostIdentity::HttpLiveNextWithHeaders},
+        {"liveWaitDrain", VJCompilerHostIdentity::HttpLiveWaitDrain},
         {"requestBodyChunk", VJCompilerHostIdentity::HttpRequestBodyRead},
         {"requestBody", VJCompilerHostIdentity::HttpRequestBodyCollect},
         {"requestBodyTrailers", VJCompilerHostIdentity::HttpRequestBodyTrailers},

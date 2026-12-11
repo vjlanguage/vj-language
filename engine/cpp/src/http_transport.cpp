@@ -141,15 +141,23 @@ void HttpTransportRequestBodyStream::receive(std::string_view bytes, bool last) 
         if (complete_ || aborted_) return;
         if (!bytes.empty()) chunks_.emplace_back(bytes);
         complete_ = last;
+        waiting_for_input_ = false;
     }
     if (wake_) wake_();
 }
 
-void HttpTransportRequestBodyStream::abort() noexcept {
+void HttpTransportRequestBodyStream::abort(std::shared_ptr<NativeResource> rejection_value) noexcept {
     {
         std::lock_guard lock(mutex_);
-        if (complete_ || aborted_) return;
+        if (complete_) return;
+        if (aborted_) {
+            if (!rejection_value_ && rejection_value)
+                rejection_value_ = std::move(rejection_value);
+            return;
+        }
+        rejection_value_ = std::move(rejection_value);
         aborted_ = true;
+        waiting_for_input_ = false;
     }
     try {
         if (wake_) wake_();
@@ -158,18 +166,42 @@ void HttpTransportRequestBodyStream::abort() noexcept {
 }
 
 HttpTransportRequestBodyStream::ReadState HttpTransportRequestBodyStream::read(
-    std::string& bytes, std::string& reason) {
+    std::string& bytes, std::string& reason,
+    std::shared_ptr<NativeResource>* rejection_value) {
+    bool notify_input_demand = false;
+    {
+        std::lock_guard lock(mutex_);
+        if (!chunks_.empty()) {
+            bytes = std::move(chunks_.front());
+            chunks_.pop_front();
+            waiting_for_input_ = false;
+            return ReadState::Chunk;
+        }
+        if (aborted_) {
+            waiting_for_input_ = false;
+            if (rejection_value) *rejection_value = rejection_value_;
+            if (!rejection_value_) reason = "HTTP request was aborted";
+            return ReadState::Aborted;
+        }
+        if (complete_) {
+            waiting_for_input_ = false;
+            return ReadState::End;
+        }
+        notify_input_demand = !waiting_for_input_;
+        waiting_for_input_ = true;
+    }
+    if (notify_input_demand && input_demand_) input_demand_();
+    return ReadState::Pending;
+}
+
+bool HttpTransportRequestBodyStream::has_buffered_data() const {
     std::lock_guard lock(mutex_);
-    if (!chunks_.empty()) {
-        bytes = std::move(chunks_.front());
-        chunks_.pop_front();
-        return ReadState::Chunk;
-    }
-    if (aborted_) {
-        reason = "HTTP request was aborted";
-        return ReadState::Aborted;
-    }
-    return complete_ ? ReadState::End : ReadState::Pending;
+    return !chunks_.empty();
+}
+
+bool HttpTransportRequestBodyStream::needs_input() const {
+    std::lock_guard lock(mutex_);
+    return waiting_for_input_ && chunks_.empty() && !complete_ && !aborted_;
 }
 
 bool HttpTransportRequestBodyStream::set_trailers(
@@ -362,6 +394,7 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
         ResponseCompletion completed;
         FileCompletion fileCompleted;
         std::vector<HttpTransport::InformationCompletion> informationCompletions;
+        std::vector<std::function<void(bool)>> drainCompletions;
         std::deque<HttpTransportText> chunks;
         std::string trailer_wire;
         std::size_t chunkOffset = 0;
@@ -574,6 +607,9 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
             notify_file(*connection, {complete ? HttpTransportFileResult::State::completed
                                               : HttpTransportFileResult::State::aborted,
                                      0, {}, stream.headersSent});
+            auto drainCompletions = std::exchange(stream.drainCompletions, {});
+            for (auto& callback : drainCompletions)
+                post_stream_callback([callback = std::move(callback)] { callback(false); });
             if (auto callback = std::exchange(stream.completed, {})) {
                 const auto result = complete ? HttpTransportTerminal::completed
                                              : HttpTransportTerminal::aborted;
@@ -831,8 +867,14 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
                     accepted = connection->file || connection->writing
                         ? write(connection, offset) : pump_chunks(connection);
                 });
-                if (!accepted && connection->response)
+                if (accepted) {
+                    auto drainCompletions = std::exchange(connection->stream->drainCompletions, {});
+                    const bool drained = !connection->response_completed;
+                    for (auto& callback : drainCompletions)
+                        if (callback) callback(drained);
+                } else if (connection->response) {
                     wait_stream_writable(connection);
+                }
             });
             return true;
         });
@@ -1902,6 +1944,38 @@ bool HttpTransport::write(std::uint64_t id, HttpTransportResponseHead head,
         writable = impl_->queue_chunk(connection, std::move(chunk), false);
     });
     return writable;
+}
+bool HttpTransport::wait_writable(std::uint64_t id, std::function<void(bool)> callback,
+                                  std::string& error) {
+    if (reactor_) {
+        return reactor_->stream_command(
+            [state = reactor_.get(), id, callback = std::move(callback)](
+                HttpTransport& target, std::string& detail) mutable {
+                return target.wait_writable(id,
+                    [state, callback = std::move(callback)](bool drained) mutable {
+                        try {
+                            state->send_to_worker(Reactor::Completion(
+                                [callback = std::move(callback), drained]() mutable {
+                                    if (callback) callback(drained);
+                                }));
+                        } catch (const std::exception& failure) {
+                            state->report_failure(failure.what());
+                        }
+                    }, detail);
+            }, error);
+    }
+    if (!callback) {
+        error = "HTTP writable completion requires a callback";
+        return false;
+    }
+    auto connection = impl_->find_stream(id, error);
+    if (!connection)
+        return false;
+    if (connection->stream->waitingWritable)
+        connection->stream->drainCompletions.push_back(std::move(callback));
+    else
+        callback(true);
+    return true;
 }
 bool HttpTransport::end(std::uint64_t id, HttpTransportResponseHead head,
                         HttpTransportText chunk, std::string& error) {

@@ -21,15 +21,24 @@ public:
     using ExternalEffect = std::function<bool(Id,const ComponentJobFrames::Boundary&,
         const VjCppScalarCfgInstruction&,const CheckedFunctionTables&,ComponentValueAccess&,
         std::uint64_t&,std::string&)>;
+    struct InlineExternalEffectResult {
+        enum class Action { Unhandled, Publish, Throw };
+        Action action=Action::Unhandled;
+        std::shared_ptr<ComponentOwnedValue> value;
+        std::string diagnostic;
+    };
+    using InlineExternalEffect = std::function<bool(Id,const ComponentJobFrames::Boundary&,
+        const VjCppScalarCfgInstruction&,const CheckedFunctionTables&,ComponentValueAccess&,
+        InlineExternalEffectResult&,std::string&)>;
     using Terminal = std::function<void(Id, ComponentTaskStore::FailureKind)>;
     using TerminalFailure = std::function<void(Id, ComponentTaskStore::FailureKind,
         const std::shared_ptr<ComponentOwnedValue>&)>;
     // A successful call may hand a still-ready root back to its host. Complete
     // describes this pump turn, not terminal completion of a program/service.
-    enum class Turn { Complete, Yielded };
+    enum class Turn { Complete, Yielded, Waiting };
     static Turn parked_effect_turn() noexcept { return Turn::Yielded; }
     static Turn idle_turn(bool parked_effects) noexcept {
-        return parked_effects ? Turn::Yielded : Turn::Complete;
+        return parked_effects ? Turn::Waiting : Turn::Complete;
     }
 private:
     struct CombinedRoots {
@@ -48,6 +57,7 @@ private:
     Terminal terminal_;
     TerminalFailure terminal_failure_;
     ExternalEffect external_effect_;
+    InlineExternalEffect inline_external_effect_;
     const RootSource* supplemental_roots_ = nullptr;
     std::string terminal_error_;
     std::uint64_t gc_heap_trigger_count_ = 0;
@@ -185,7 +195,8 @@ private:
     }
 
     bool complete(Id id,const ComponentJobFrames::Boundary& boundary,std::string& error,
-        bool& settled,bool in_turn=false,bool* retry_turn=nullptr){
+        bool& settled,bool in_turn=false,bool* retry_turn=nullptr,
+        const InlineExternalEffectResult* inline_result=nullptr){
         settled=false;
         if (retry_turn) *retry_turn=false;
         const auto plan=runtime_.scheduler().plan_for_turn(id,error);
@@ -300,6 +311,15 @@ private:
         };
         const bool completed=complete_effect([&](const auto& instruction,const auto& admitted,
             auto& access,std::string& detail){
+            if(inline_result && inline_result->action==InlineExternalEffectResult::Action::Publish){
+                if(!inline_result->value || instruction.result==UINT32_MAX){
+                    detail="synchronous external effect has no publishable result";return false;
+                }
+                return inline_result->value->borrow([&](std::span<const std::uint64_t> words,
+                    std::string& publish_error){
+                    return access.publish(instruction.result,words,publish_error);
+                },detail);
+            }
             if(instruction.opcode==VJ_CPP_OPCODE_CALL_HOST &&
                 instruction.host_module_index==vj_http_host_module &&
                 vj_http_coordinator_operation(instruction.host_function_ordinal)){
@@ -346,9 +366,11 @@ private:
 
 public:
     ComponentJobPump(ComponentJobRuntime& runtime,HttpEffect http_effect={},Terminal terminal={},const RootSource* supplemental_roots=nullptr,
-        ExternalEffect external_effect={},TerminalFailure terminal_failure={})
+        ExternalEffect external_effect={},TerminalFailure terminal_failure={},
+        InlineExternalEffect inline_external_effect={})
         :runtime_(runtime),http_effect_(std::move(http_effect)),terminal_(std::move(terminal)),
-         terminal_failure_(std::move(terminal_failure)),external_effect_(std::move(external_effect)),supplemental_roots_(supplemental_roots){}
+         terminal_failure_(std::move(terminal_failure)),external_effect_(std::move(external_effect)),
+         inline_external_effect_(std::move(inline_external_effect)),supplemental_roots_(supplemental_roots){}
     ComponentJobPump(const ComponentJobPump&)=delete;
     ComponentJobPump& operator=(const ComponentJobPump&)=delete;
     ~ComponentJobPump(){if(thread_!=current_thread_id() || busy_)std::terminate();}
@@ -446,7 +468,9 @@ public:
                              bool(*host_wake_pending)(void*) noexcept=nullptr,
                              void* host_wake_context=nullptr,
                              const std::atomic<bool>* native_yield_signal=nullptr,
-                             ExternalEffect external_effect={}){
+                             ExternalEffect external_effect={},
+                             InlineExternalEffect inline_external_effect={},
+                             std::optional<ComponentTaskStore::Scope> selected_scope={}){
         error.clear();
         if(thread_!=current_thread_id() || busy_ || !quantum){
             error="job pump requires its idle owner thread and positive quantum";return std::nullopt;
@@ -463,6 +487,44 @@ public:
         }
         ComponentJobScheduler::EffectHandler effects=[&](Id effect_id,const ComponentJobFrames::Boundary& boundary,
             std::string& detail,bool& settled,bool& retry){
+            const auto& inline_effect=inline_external_effect ? inline_external_effect : inline_external_effect_;
+            if(inline_effect){
+                InlineExternalEffectResult result;
+                const bool inspected=runtime_.scheduler().inspect_effect_in_turn(effect_id,boundary,
+                    [&](const auto& instruction,const auto& admitted,auto& access,std::string& inspect_error){
+                        return inline_effect(effect_id,boundary,instruction,admitted,access,
+                            result,inspect_error);
+                    },detail);
+                if(!inspected)return false;
+                if(result.action==InlineExternalEffectResult::Action::Publish)
+                    return complete(effect_id,boundary,detail,settled,true,&retry,&result);
+                if(result.action==InlineExternalEffectResult::Action::Throw){
+                    if(!result.value){detail="synchronous external effect rejection has no NodeValue";return false;}
+                    ComponentTaskStore::Failure failure;
+                    failure.kind=ComponentTaskStore::FailureKind::Execution;
+                    failure.diagnostic=result.diagnostic.empty()
+                        ? "synchronous NodeValue external effect threw" : result.diagnostic;
+                    failure.value=result.value;
+                    ComponentTaskStore::FailureKind settled_failure=ComponentTaskStore::FailureKind::None;
+                    const bool completed=runtime_.scheduler().complete_effect_with_failure_in_turn(
+                        effect_id,std::move(failure),detail,&settled_failure);
+                    if(settled_failure!=ComponentTaskStore::FailureKind::None){
+                        publish_terminal(effect_id,settled_failure,detail,result.value);
+                        settled=true;
+                        return false;
+                    }
+                    if(completed){
+                        detail.clear();
+                        return true;
+                    }
+                    if(runtime_.scheduler().cleanup_requeued(effect_id)){
+                        detail.clear();
+                        settled=true;
+                        return false;
+                    }
+                    return false;
+                }
+            }
             const auto& effect=external_effect ? external_effect : external_effect_;
             if(effect){
                 std::uint64_t ticket=0;
@@ -489,8 +551,13 @@ public:
             if(host_wake_pending && host_wake_pending(host_wake_context) &&
                !runtime_.scheduler().has_current_stack_ready())
                 return Turn::Yielded;
-            auto id=runtime_.scheduler().pop(error);if(!id){
+            auto id=selected_scope
+                ?runtime_.scheduler().pop_next_in_scope(*selected_scope,error)
+                :runtime_.scheduler().pop(error);
+            if(!id){
                 if(!error.empty()){error="pop: "+error;return std::nullopt;}
+                if(selected_scope)return runtime_.scheduler().scope_has_active_jobs(*selected_scope)
+                    ?Turn::Waiting:Turn::Complete;
                 return idle_turn(runtime_.scheduler().has_parked_effects());
             }
             for(;;){

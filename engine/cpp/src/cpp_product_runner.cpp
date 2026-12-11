@@ -1,5 +1,6 @@
 #include "vj/cpp_product_runner.h"
 #include "vj/component_aggregate_executor.hpp"
+#include "vj/component_native_callable.hpp"
 #include "vj/component_product_session.hpp"
 #include "vj/compiler_host_contract.hpp"
 #include "cpp_product_diagnostics.hpp"
@@ -80,6 +81,28 @@ void VjCppProductArgumentDeleter::operator()(VjCppProductArgument* argument) con
 vj::engine::cpp::ValueConstruction* vj_cpp_product_argument_value(VjCppProductArgument* argument) noexcept {
     return argument && argument->thread==std::this_thread::get_id() ? argument->value.get() : nullptr;
 }
+bool vj_cpp_product_argument_string(const VjCppProductArgument* argument,std::string* output,
+    char* buffer,std::size_t size){
+    if(!argument || argument->thread!=std::this_thread::get_id() || !argument->runtime ||
+        !argument->value || !output || !argument->type_word){
+        set_error(buffer,size,"String extraction requires its live argument owner thread");return false;
+    }
+    const auto& nodes=argument->runtime->program()->shapes()->graph().nodes();
+    if(argument->type_word>nodes.size() || nodes[argument->type_word-1].kind!=IR_TYPE_STRING){
+        set_error(buffer,size,"product argument is not a String");return false;
+    }
+    std::string error;
+    const bool success=argument->value->borrow([&](std::span<const std::uint64_t> words,std::string& detail){
+        if(words.size()!=1){detail="String product argument must contain one handle";return false;}
+        const auto text=argument->runtime->heap()->string(
+            {VJ_VALUE_HEAP_HANDLE,argument->runtime->heap()->arena_id(),words[0]},detail);
+        if(!text)return false;
+        output->assign(*text);
+        return true;
+    },error);
+    set_error(buffer,size,error);
+    return success;
+}
 std::uint32_t vj_cpp_product_argument_type_word(const VjCppProductArgument* argument) noexcept {
     return argument && argument->thread==std::this_thread::get_id() ? argument->type_word : 0;
 }
@@ -110,6 +133,138 @@ class VjCppProductSession final {
             result->runtime->program()->shapes(),result->runtime->roots(),type_word,error);
         if(!result->value || !result->value->write({},words,error))return {};
         return result;
+    }
+    vj::engine::cpp::ComponentJobPump::InlineExternalEffect synchronous_external_effect(
+        VjCppProductSynchronousExternalEffectHandler handler,void* context){
+        if(!handler)return {};
+        return [this,handler,context](auto,const auto& boundary,const auto& instruction,
+            const auto& body,auto& access,auto& output,std::string& detail){
+            using namespace vj::engine::cpp;
+            std::uint32_t host_module=UINT32_MAX;
+            std::uint32_t ordinal=UINT32_MAX;
+            if(instruction.opcode==VJ_CPP_OPCODE_CALL_HOST){
+                host_module=instruction.host_module_index;
+                ordinal=instruction.host_function_ordinal;
+            }else if(instruction.opcode==VJ_CPP_OPCODE_CALL_INDIRECT){
+                if(instruction.left==UINT32_MAX){
+                    detail="synchronous indirect call has no admitted callable operand";return false;
+                }
+                std::uint64_t payload=0;
+                if(!access.with_value(instruction.left,[&](const auto& borrowed){
+                    const auto words=borrowed.words();
+                    if(words.size()!=1){detail="synchronous indirect call has no scalar callable value";return false;}
+                    payload=words.front();return true;
+                },detail))return false;
+                if(!ComponentNativeCallable::is_native(payload))return true;
+                const auto identity=ComponentNativeCallable::lookup(*execution_->runtime()->program(),payload,detail);
+                if(!identity)return false;
+                host_module=identity->function.module_index;
+                ordinal=identity->function.function_ordinal;
+            }else return true;
+            if(host_module!=vj_node_types_host_module)return true;
+            const auto count=instruction.call_argument_count;
+            const bool get_property=ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueGetProperty)&&count==2;
+            const bool call_method=ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueCallMethod)&&count==3;
+            const bool call_function=ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueCallFunction)&&count==2;
+            const bool to_string=ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueToString)&&count==1;
+            const bool from_json=ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueFromJson)&&count==1;
+            const bool set_property=ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueSetProperty)&&count==3;
+            const bool create_dictionary=ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueCreateDictionary)&&count==0;
+            const bool is_object=ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueIsObject)&&count==1;
+            const bool copy_properties=ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueCopyProperties)&&count==2;
+            if(!get_property&&!call_method&&!call_function&&!to_string&&!from_json&&!set_property&&!create_dictionary&&!is_object&&!copy_properties){
+                detail="synchronous Node host received an unknown std.nodeTypes operation";return false;
+            }
+            VjCppProductExternalEffectInfo info{};
+            info.function_index=boundary.function;
+            info.instruction_index=boundary.instruction;
+            info.host_module_index=host_module;
+            info.host_function_ordinal=ordinal;
+            info.argument_count=count;
+            auto runtime=execution_->runtime();
+            if(instruction.result!=UINT32_MAX){
+                const auto& ranges=access.layout()->ranges().values;
+                if(instruction.result>=ranges.size() || ranges[instruction.result].shape==UINT32_MAX){
+                    detail="synchronous Node host result has no admitted frame shape";return false;
+                }
+                const auto result_type=runtime->program()->shapes()->graph().identity(ranges[instruction.result].shape);
+                if(!result_type){detail="synchronous Node host result shape is not canonical";return false;}
+                info.result_type_word=*result_type;
+            }
+            if(instruction.first_call_argument>body.call_arguments.size() ||
+                count>body.call_arguments.size()-instruction.first_call_argument){
+                detail="synchronous Node host arguments exceed the admitted call table";return false;
+            }
+            std::vector<VjCppProductArgumentOwner> owned_arguments;
+            owned_arguments.reserve(count);
+            for(std::uint32_t index=0;index<count;++index){
+                const auto value=body.call_arguments[instruction.first_call_argument+index].value;
+                const auto& ranges=access.layout()->ranges().values;
+                if(value>=ranges.size() || ranges[value].shape==UINT32_MAX){
+                    detail="synchronous Node host argument has no admitted frame shape";return false;
+                }
+                const auto type_word=runtime->program()->shapes()->graph().identity(ranges[value].shape);
+                if(!type_word){detail="synchronous Node host argument shape is not canonical";return false;}
+                std::vector<std::uint64_t> words;
+                if(!access.with_value(value,[&](const auto& borrowed){
+                    const auto source=borrowed.words();words.assign(source.begin(),source.end());return true;
+                },detail))return false;
+                auto argument=copy_argument(*type_word,words,detail);
+                if(!argument)return false;
+                owned_arguments.push_back(std::move(argument));
+            }
+            std::vector<VjCppProductArgument*> arguments;
+            arguments.reserve(owned_arguments.size());
+            for(auto& argument:owned_arguments)arguments.push_back(argument.get());
+            std::shared_ptr<NativeResource> node_value;
+            std::string string_value;
+            std::array<char,1024> callback_error{};
+            VjCppProductSynchronousExternalEffectDecision decision;
+            try{
+                decision=handler(&info,arguments.data(),&node_value,&string_value,context,
+                    callback_error.data(),callback_error.size());
+            }catch(const std::exception& exception){detail=exception.what();return false;}
+            catch(...){detail="synchronous Node host effect handler threw";return false;}
+            callback_error.back()='\0';
+            if(decision==VJ_CPP_PRODUCT_SYNC_EXTERNAL_EFFECT_DEFAULT)return true;
+            if(decision!=VJ_CPP_PRODUCT_SYNC_EXTERNAL_EFFECT_NODE_VALUE &&
+                decision!=VJ_CPP_PRODUCT_SYNC_EXTERNAL_EFFECT_STRING &&
+                decision!=VJ_CPP_PRODUCT_SYNC_EXTERNAL_EFFECT_THROW_NODE_VALUE){
+                detail=callback_error[0]?callback_error.data():"synchronous Node host effect handler returned an invalid decision";
+                return false;
+            }
+            const auto result_type=info.result_type_word;
+            if(!result_type || result_type>runtime->heap()->shapes()->layouts().size()){
+                detail="synchronous Node host effect result has no checked type";return false;
+            }
+            auto construction=ValueConstruction::create(runtime->heap()->shapes(),runtime->roots(),result_type,detail);
+            if(!construction)return false;
+            if(decision==VJ_CPP_PRODUCT_SYNC_EXTERNAL_EFFECT_STRING){
+                if(!to_string || runtime->program()->shapes()->graph().nodes()[result_type-1].kind!=IR_TYPE_STRING){
+                    detail="synchronous Node string conversion returned a non-String result";return false;
+                }
+                const auto value=runtime->heap()->make_string(result_type,string_value,detail);
+                if(!value)return false;
+                const std::uint64_t words[]{value->payload};
+                if(!construction->write({},words,detail))return false;
+            }else{
+                if(!node_value || runtime->heap()->shapes()->layouts()[result_type-1].resource_kind!=
+                    static_cast<std::uint32_t>(VJCompilerHostType::NodeValue)){
+                    detail="synchronous Node host returned a non-NodeValue resource";return false;
+                }
+                const auto value=runtime->heap()->make_resource(result_type,std::move(node_value),detail);
+                if(!value)return false;
+                const std::uint64_t words[]{value->payload};
+                if(!construction->write({},words,detail))return false;
+            }
+            output.value=construction->seal_shared(detail);
+            if(!output.value)return false;
+            output.action=decision==VJ_CPP_PRODUCT_SYNC_EXTERNAL_EFFECT_THROW_NODE_VALUE
+                ?ComponentJobPump::InlineExternalEffectResult::Action::Throw
+                :ComponentJobPump::InlineExternalEffectResult::Action::Publish;
+            output.diagnostic="synchronous Node host effect threw a JavaScript value";
+            return true;
+        };
     }
 public:
     VjCppProductSession(VjCppStartupTraceEventFn trace, void* context)
@@ -274,6 +429,17 @@ public:
         if(!completed){set_error(buffer,size,error);return {};}
         result->value.emplace(std::move(*completed));set_error(buffer,size,{});return result;
     }
+    VjCppProductResultOwner submit_with_synchronous_external_effect(unsigned function,
+        VjCppProductSynchronousExternalEffectHandler handler,void* context,char* buffer,std::size_t size){
+        if(!owner(buffer,size))return {};
+        Busy guard(busy_);
+        VjCppProductResultOwner result(new VjCppProductResult);
+        std::string error;
+        auto completed=execution_->submit_with_inline_external_effect(
+            function,synchronous_external_effect(handler,context),error);
+        if(!completed){set_error(buffer,size,error);return {};}
+        result->value.emplace(std::move(*completed));set_error(buffer,size,{});return result;
+    }
     int function_is_async(unsigned function,char* buffer,std::size_t size){
         if(!owner(buffer,size))return -1;
         Busy guard(busy_);std::string error;
@@ -286,6 +452,13 @@ public:
         Busy guard(busy_);std::string error;
         const bool prepared=execution_->prepare_embedded(error);
         set_error(buffer,size,error);return prepared;
+    }
+    bool set_external_live_wakeup(VjCppProductExternalLiveWakeup wakeup,void* context,
+        char* buffer,std::size_t size){
+        if(!owner(buffer,size))return false;
+        Busy guard(busy_);std::string error;
+        const bool registered=execution_->set_external_live_wakeup(wakeup,context,error);
+        set_error(buffer,size,error);return registered;
     }
     bool prepare_embedded_http(const VjCppProductResult* handler,char* buffer,std::size_t size){
         if(!owner(buffer,size))return false;
@@ -305,6 +478,21 @@ public:
         Busy guard(busy_);std::string error;
         auto request=execution_->admit_external_live_request(std::move(input),
             std::move(body_stream),std::move(response),error);
+        set_error(buffer,size,error);return request;
+    }
+    std::optional<std::uint64_t> admit_external_live_request_with_handler(
+        vj::engine::cpp::HttpRequestValueInput input,
+        std::shared_ptr<vj::engine::cpp::HttpTransportRequestBodyStream> body_stream,
+        std::shared_ptr<vj::engine::cpp::ComponentHttpLiveResponseExchange> response,
+        const VjCppProductResult* handler,char* buffer,std::size_t size){
+        if(!owner(buffer,size))return {};
+        if(!handler || handler->thread!=std::this_thread::get_id() || !handler->value){
+            set_error(buffer,size,"selected external live handler requires a live owner-thread result");
+            return {};
+        }
+        Busy guard(busy_);std::string error;
+        auto request=execution_->admit_external_live_request(std::move(input),
+            std::move(body_stream),std::move(response),&*handler->value,error);
         set_error(buffer,size,error);return request;
     }
     VjCppProductResultOwner begin_async_values(unsigned function,
@@ -328,17 +516,38 @@ public:
         if(handler){
             external_effect=[&](auto id,const auto& boundary,const auto& instruction,
                 const auto& body,auto& access,auto& ticket,std::string& detail){
-                if(instruction.opcode!=VJ_CPP_OPCODE_CALL_HOST)return true;
+                if(instruction.opcode!=VJ_CPP_OPCODE_CALL_HOST &&
+                    instruction.opcode!=VJ_CPP_OPCODE_CALL_INDIRECT)return true;
+                auto host_module=instruction.host_module_index;
+                auto host_function=instruction.host_function_ordinal;
+                auto& runtime=*execution_->runtime();
+                if(instruction.opcode==VJ_CPP_OPCODE_CALL_INDIRECT){
+                    if(instruction.left==UINT32_MAX){
+                        detail="external native call has no admitted callable operand";return false;
+                    }
+                    std::uint64_t payload=0;
+                    if(!access.with_value(instruction.left,[&](const auto& borrowed){
+                        const auto words=borrowed.words();
+                        if(words.size()!=1){detail="external native call has no scalar callable value";return false;}
+                        payload=words.front();return true;
+                    },detail))return false;
+                    if(!vj::engine::cpp::ComponentNativeCallable::is_native(payload))return true;
+                    const auto identity=vj::engine::cpp::ComponentNativeCallable::lookup(
+                        *runtime.program(),payload,detail);
+                    if(!identity)return false;
+                    host_module=identity->function.module_index;
+                    host_function=identity->function.function_ordinal;
+                    if(host_module!=vj_node_types_host_module)return true;
+                }
                 if(!next_external_effect_ticket_){
                     detail="external effect ticket space is exhausted";return false;
                 }
                 PendingExternalEffect pending;
-                auto& runtime=*execution_->runtime();
                 pending.info.ticket=next_external_effect_ticket_++;
                 pending.info.function_index=boundary.function;
                 pending.info.instruction_index=boundary.instruction;
-                pending.info.host_module_index=instruction.host_module_index;
-                pending.info.host_function_ordinal=instruction.host_function_ordinal;
+                pending.info.host_module_index=host_module;
+                pending.info.host_function_ordinal=host_function;
                 pending.info.argument_count=instruction.call_argument_count;
                 pending.id=id;
                 pending.boundary=boundary;
@@ -435,7 +644,9 @@ public:
             pending_external_effects_.erase(candidate_ticket);
         if(!turn){set_error(buffer,size,error);return -1;}
         set_error(buffer,size,{});
-        return *turn==vj::engine::cpp::ComponentJobPump::Turn::Yielded?1:0;
+        if(*turn==vj::engine::cpp::ComponentJobPump::Turn::Yielded)return 1;
+        if(*turn==vj::engine::cpp::ComponentJobPump::Turn::Waiting)return 2;
+        return 0;
     }
     bool external_effect_info(std::uint64_t ticket,VjCppProductExternalEffectInfo* info,
         char* buffer,std::size_t size) const {
@@ -478,9 +689,34 @@ public:
             vj::engine::cpp::ComponentTaskStore::FailureKind::None;
         const bool resumed=runtime->scheduler().resume_parked_effect(found->second.id,ticket,
             [&](const auto& instruction,const auto&,auto& access,std::string& detail){
-                if(instruction.opcode!=VJ_CPP_OPCODE_CALL_HOST ||
-                    instruction.host_module_index!=pending.host_module_index ||
-                    instruction.host_function_ordinal!=pending.host_function_ordinal ||
+                std::uint32_t host_module=UINT32_MAX;
+                std::uint32_t host_function=UINT32_MAX;
+                if(instruction.opcode==VJ_CPP_OPCODE_CALL_HOST){
+                    host_module=instruction.host_module_index;
+                    host_function=instruction.host_function_ordinal;
+                }else if(instruction.opcode==VJ_CPP_OPCODE_CALL_INDIRECT){
+                    if(instruction.left==UINT32_MAX){
+                        detail="resumed indirect call has no admitted callable operand";return false;
+                    }
+                    std::uint64_t payload=0;
+                    if(!access.with_value(instruction.left,[&](const auto& borrowed){
+                        const auto words=borrowed.words();
+                        if(words.size()!=1){detail="resumed indirect call has no scalar callable value";return false;}
+                        payload=words.front();return true;
+                    },detail))return false;
+                    if(!vj::engine::cpp::ComponentNativeCallable::is_native(payload)){
+                        detail="resumed indirect call is no longer a native host operation";return false;
+                    }
+                    const auto identity=vj::engine::cpp::ComponentNativeCallable::lookup(
+                        *runtime->program(),payload,detail);
+                    if(!identity)return false;
+                    host_module=identity->function.module_index;
+                    host_function=identity->function.function_ordinal;
+                }
+                if((instruction.opcode!=VJ_CPP_OPCODE_CALL_HOST &&
+                    instruction.opcode!=VJ_CPP_OPCODE_CALL_INDIRECT) ||
+                    host_module!=pending.host_module_index ||
+                    host_function!=pending.host_function_ordinal ||
                     (instruction.result==UINT32_MAX)!=(pending.result_type_word==0)){
                     detail="external effect resume differs from its checked host operation";return false;
                 }
@@ -679,6 +915,21 @@ VjCppProductResultOwner vj_cpp_product_result_settled_task_result(const VjCppPro
     catch(...){set_error(buffer,size,"unexpected C++ Task result access exception");}
     return {};
 }
+VjCppProductResultOwner vj_cpp_product_result_record_field(const VjCppProductResult* result,
+    const char* field_name,std::size_t field_name_size,char* buffer,std::size_t size) try {
+    if(!result || result->thread!=std::this_thread::get_id() || !result->value ||
+        !field_name || !field_name_size){
+        set_error(buffer,size,"C++ record field access requires its retained owner and a field name");return {};
+    }
+    std::string error;
+    auto field=result->value->record_field(std::string_view(field_name,field_name_size),error);
+    if(!field){set_error(buffer,size,error);return {};}
+    VjCppProductResultOwner owner(new VjCppProductResult);
+    owner->value.emplace(std::move(*field));
+    set_error(buffer,size,{});return owner;
+}catch(const std::bad_alloc&){set_error(buffer,size,"C++ record field result allocation failed");return {};}
+catch(const std::exception& exception){set_error(buffer,size,exception.what());return {};}
+catch(...){set_error(buffer,size,"unexpected C++ record field access exception");return {};}
 
 #ifndef VJ_CHECKED_ARTIFACT_RUNNER
 VjCppProductSessionOwner vj_cpp_product_session_create(
@@ -728,6 +979,13 @@ VjCppProductResultOwner vj_cpp_product_session_submit_values(VjCppProductSession
     unsigned function,std::span<vj::engine::cpp::ValueConstruction* const> arguments,char* buffer,std::size_t size){
     return result_operation(session,buffer,size,[&](auto& owner){return owner.submit_values(function,arguments,buffer,size);});
 }
+VjCppProductResultOwner vj_cpp_product_session_submit_with_synchronous_external_effect(
+    VjCppProductSession* session,unsigned function,VjCppProductSynchronousExternalEffectHandler handler,
+    void* context,char* buffer,std::size_t size){
+    return result_operation(session,buffer,size,[&](auto& owner){
+        return owner.submit_with_synchronous_external_effect(function,handler,context,buffer,size);
+    });
+}
 int vj_cpp_product_session_function_is_async(VjCppProductSession* session,unsigned function,char* buffer,std::size_t size){
     if(!session){set_error(buffer,size,"C++ session owner is null");return -1;}
     try{return session->function_is_async(function,buffer,size);}
@@ -742,6 +1000,13 @@ bool vj_cpp_product_session_prepare_embedded(VjCppProductSession* session,char* 
 }catch(const std::bad_alloc&){set_error(buffer,size,"C++ session allocation failed");return false;}
 catch(const std::exception& exception){set_error(buffer,size,exception.what());return false;}
 catch(...){set_error(buffer,size,"unexpected C++ embedded preparation exception");return false;}
+bool vj_cpp_product_session_set_external_live_wakeup(VjCppProductSession* session,
+    VjCppProductExternalLiveWakeup wakeup,void* context,char* buffer,std::size_t size) try {
+    if(!session){set_error(buffer,size,"C++ session owner is null");return false;}
+    return session->set_external_live_wakeup(wakeup,context,buffer,size);
+}catch(const std::bad_alloc&){set_error(buffer,size,"C++ session allocation failed");return false;}
+catch(const std::exception& exception){set_error(buffer,size,exception.what());return false;}
+catch(...){set_error(buffer,size,"unexpected C++ external live wakeup registration exception");return false;}
 bool vj_cpp_product_session_prepare_embedded_http(VjCppProductSession* session,
     const VjCppProductResult* handler,char* buffer,std::size_t size) try {
     if(!session){set_error(buffer,size,"C++ session owner is null");return false;}
@@ -760,6 +1025,17 @@ std::optional<std::uint64_t> vj_cpp_product_session_admit_external_live_request(
 }catch(const std::bad_alloc&){set_error(buffer,size,"C++ session allocation failed");return {};}
 catch(const std::exception& exception){set_error(buffer,size,exception.what());return {};}
 catch(...){set_error(buffer,size,"unexpected C++ live request admission exception");return {};}
+std::optional<std::uint64_t> vj_cpp_product_session_admit_external_live_request_with_handler(
+    VjCppProductSession* session,vj::engine::cpp::HttpRequestValueInput input,
+    std::shared_ptr<vj::engine::cpp::HttpTransportRequestBodyStream> body_stream,
+    std::shared_ptr<vj::engine::cpp::ComponentHttpLiveResponseExchange> response,
+    const VjCppProductResult* handler,char* buffer,std::size_t size) try {
+    if(!session){set_error(buffer,size,"C++ session owner is null");return {};}
+    return session->admit_external_live_request_with_handler(std::move(input),
+        std::move(body_stream),std::move(response),handler,buffer,size);
+}catch(const std::bad_alloc&){set_error(buffer,size,"C++ session allocation failed");return {};}
+catch(const std::exception& exception){set_error(buffer,size,exception.what());return {};}
+catch(...){set_error(buffer,size,"unexpected C++ selected live request admission exception");return {};}
 VjCppProductResultOwner vj_cpp_product_session_begin_async_values(VjCppProductSession* session,
     unsigned function,std::span<vj::engine::cpp::ValueConstruction* const> arguments,char* buffer,std::size_t size){
     return result_operation(session,buffer,size,[&](auto& owner){return owner.begin_async_values(function,arguments,buffer,size);});
