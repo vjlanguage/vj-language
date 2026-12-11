@@ -1,0 +1,53 @@
+import { Context, FrameworkError, Header, Next, NodeApplicationHandlers, Outcome, Response, createApp } from "backendBoot"
+import { readBodyBytes } from "backendBoot/request"
+import { Value } from "std.nodeTypes"
+
+mut requestTimeoutTaskOutcome = "idle"
+mut requestTimeoutTaskReason = ""
+mut requestTimeoutTaskError: Value? = null
+
+async func readIncompleteRequestBody(context: Context, _next: Next) -> Outcome {
+    requestTimeoutTaskOutcome = "reading"
+    requestTimeoutTaskReason = ""
+    try {
+        let body = await readBodyBytes(context.request)
+        requestTimeoutTaskOutcome = "fulfilled"
+        return Outcome::Respond(Response {
+            status: 200,
+            headers: [Header { name: "content-type", value: "application/octet-stream" }],
+            body: "",
+            bodyBytes: body,
+            filePath: "",
+            removeFileAfterOpen: false,
+        })
+    } catch (reason: string) {
+        requestTimeoutTaskOutcome = "rejected:string"
+        requestTimeoutTaskReason = reason
+        return Outcome::Failed(FrameworkError { status: 500, message: "request body read failed" }, context)
+    } catch (reason: Value) {
+      requestTimeoutTaskOutcome = "rejected:node-value"
+      requestTimeoutTaskReason = "Node error retained"
+      requestTimeoutTaskError = reason
+      return Outcome::Failed(FrameworkError { status: 500, message: "request body read failed" }, context)
+    } catch (_reason: any) {
+        requestTimeoutTaskOutcome = "rejected:other"
+        requestTimeoutTaskReason = "non-string rejection"
+        return Outcome::Failed(FrameworkError { status: 500, message: "request body read failed" }, context)
+    }
+}
+
+export func requestTimeoutApplication() -> NodeApplicationHandlers {
+    requestTimeoutTaskOutcome = "idle"
+    requestTimeoutTaskReason = ""
+    return createApp().post("/request-timeout", readIncompleteRequestBody).nodeApplicationHandlers()
+}
+
+export func requestTimeoutTaskState() -> string {
+    return `${requestTimeoutTaskOutcome}|${requestTimeoutTaskReason}`
+}
+
+export func requestTimeoutTaskErrorValue(fallback: Value) -> Value {
+    return requestTimeoutTaskError ?? fallback
+}
+
+async func main() -> void {}

@@ -362,14 +362,14 @@ func matchExpression(expression: RegExp, keys: [CaptureKey], path: string, expli
             }
         }
     }
-    return PathMatch::Found(result.text, parameters)
+    return PathMatch::Found(result.text, parameters, !explicit)
 }
 
 export func compile(path: Path, prefix: bool, options: RouterOptions) -> PathMatcher {
     if prefix {
         match path {
             Path::Pattern(pattern) => {
-                if pattern == "/" { return (_incoming: string) => PathMatch::Found("", []); }
+                if pattern == "/" { return (_incoming: string) => PathMatch::Found("", [], false); }
             },
             _ => {},
         }

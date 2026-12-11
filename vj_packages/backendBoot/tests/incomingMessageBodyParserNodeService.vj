@@ -1,0 +1,29 @@
+import boot from "backendBoot"
+import body from "backendBoot/body"
+import { Body, Context, Next, NodeApplicationHandlers, Outcome } from "backendBoot"
+import { ParserKind, ParserOptions, VerifyCharset } from "backendBoot/body"
+import io from "std.io"
+import { response } from "backendBoot/response"
+
+func verifyBody(context: Context, _body: Bytes, _charset: VerifyCharset) -> void {
+    io.print(`EVENT|vj|${context.request.query}|parser:verify`)
+}
+
+async func parsedBody(context: Context, _next: Next) -> Outcome {
+    io.print(`EVENT|vj|${context.request.query}|route:handler`)
+    return match context.state.readBody() {
+        Body::Json(value) => response(context).json(value),
+        _ => response(context).status(500).send("body was not parsed"),
+    }
+}
+
+export func incomingMessageBodyParserNodeFactory() -> NodeApplicationHandlers {
+    mut options: ParserOptions = body.options(ParserKind::Json)
+    options.verify = verifyBody
+    return boot.createApp()
+        .useMiddleware(boot.json(options))
+        .post("/upload", parsedBody)
+        .nodeApplicationHandlers()
+}
+
+async func main() -> void {}

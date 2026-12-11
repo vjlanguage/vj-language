@@ -1,9 +1,17 @@
 import bytes from "std.bytes"
-import { createApp, Context, Header, Next, Outcome, Request, Response, Router, LiveHandler } from "backendBoot"
+import clock from "std.clock"
+import http from "std.http"
+import strings from "std.string"
+import { createApp, createRouter, Context, Header, Next, NodeApplicationHandlers, Outcome, Request, Response, Router, LiveHandler } from "backendBoot"
+import { response as responseDraft } from "backendBoot/response"
+import { readBodyBytes, rawTrailers } from "backendBoot/request"
+import { RequestBodyStream, readRequestBodyChunk } from "std.http"
 
 type NodeCallableProbeHandler = func(Request) -> Task<Response>
 type NodeCallableStringHandler = func() -> string
 struct NodeCallableCapture { value: string }
+mut callableAppBackpressureCloseOutcome = "not-started"
+mut sequentialHoldState = "idle"
 
 async func health(_context: Context, _next: Next) -> Outcome {
     return Outcome::Respond(Response {
@@ -16,8 +24,307 @@ async func health(_context: Context, _next: Next) -> Outcome {
     })
 }
 
+func mountedRequestResponse(context: Context, owner: string) -> Response {
+    return Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "text/plain; charset=utf-8" }],
+        body: `${owner}|${context.baseUrl}|${context.originalUrl}|${context.request.url}|${context.request.path}`,
+        bodyBytes: null,
+        filePath: "",
+        removeFileAfterOpen: false,
+    }
+}
+
+async func mountedRouterChild(context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(mountedRequestResponse(context, "router"))
+}
+
+async func mountedAppChild(context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(mountedRequestResponse(context, "app"))
+}
+
+async func mountedParentFallback(context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(mountedRequestResponse(context, "parent"))
+}
+
+async func nodeSocketAddress(context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "text/plain" }],
+        body: `${context.request.remoteAddress}|${context.request.isSecure}`,
+        bodyBytes: null,
+        filePath: "",
+        removeFileAfterOpen: false,
+    })
+}
+
+async func nodeEmptyResponse(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "text/plain" }],
+        body: "",
+        bodyBytes: null,
+        filePath: "",
+        removeFileAfterOpen: false,
+    })
+}
+
+async func nodeExplicitLengthResponse(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response {
+        status: 200,
+        headers: [
+            Header { name: "content-type", value: "text/plain" },
+            Header { name: "Content-Length", value: "3" },
+        ],
+        body: "abc",
+        bodyBytes: null,
+        filePath: "",
+        removeFileAfterOpen: false,
+    })
+}
+
+async func nodeTransferEncodingResponse(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response {
+        status: 200,
+        headers: [
+            Header { name: "content-type", value: "text/plain" },
+            Header { name: "Transfer-Encoding", value: "chunked" },
+        ],
+        body: "abc",
+        bodyBytes: null,
+        filePath: "",
+        removeFileAfterOpen: false,
+    })
+}
+
+async func nodeDuplicateCookieResponse(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response {
+        status: 200,
+        headers: [
+            Header { name: "content-type", value: "text/plain" },
+            Header { name: "Set-Cookie", value: "first=1; Path=/" },
+            Header { name: "Set-Cookie", value: "second=2; Path=/" },
+        ],
+        body: "cookies",
+        bodyBytes: null,
+        filePath: "",
+        removeFileAfterOpen: false,
+    })
+}
+
+async func nodeNoContentResponse(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response {
+        status: 204,
+        headers: [Header { name: "content-type", value: "text/plain" }],
+        body: "ignored",
+        bodyBytes: null,
+        filePath: "",
+        removeFileAfterOpen: false,
+    })
+}
+
+async func nodeNotModifiedResponse(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response {
+        status: 304,
+        headers: [Header { name: "content-type", value: "text/plain" }],
+        body: "ignored",
+        bodyBytes: null,
+        filePath: "",
+        removeFileAfterOpen: false,
+    })
+}
+
+async func nodeWriteThenEndResponse(context: Context, _next: Next) -> Outcome {
+    let draft = responseDraft(context).set("Content-Type", "text/plain")
+    let _ = draft.write("a")
+    return draft.endBody("bc")
+}
+
+async func nodeAcceptedWriteResponse(context: Context, _next: Next) -> Outcome {
+    let draft = responseDraft(context).set("Content-Type", "application/octet-stream")
+    if draft.write("a") { return draft.endBody("true") }
+    return draft.endBody("false")
+}
+
+async func nodeWriteHeadersSentResponse(context: Context, _next: Next) -> Outcome {
+    let draft = responseDraft(context).set("Content-Type", "application/octet-stream")
+    let sentBeforeWrite = draft.headersSent()
+    let writeAccepted = draft.write("a")
+    let sentAfterWrite = draft.headersSent()
+    if !sentBeforeWrite && writeAccepted && sentAfterWrite {
+        return draft.endBody("false|true|true")
+    }
+    return draft.endBody("mismatch")
+}
+
+async func sequentialNodeSocketAddress(context: Context, _next: Next) -> Outcome {
+    let body = `${context.request.remoteAddress}|${context.request.isSecure}`
+    return responseDraft(context).set("Content-Type", "text/plain").send(body)
+}
+
+async func precommitFallthrough(context: Context, _next: Next) -> Outcome {
+    let handle = context.state.responseHandle
+    if handle != null {
+        let _ = http.liveWriteHead(handle, 200, [
+            Header { name: "content-type", value: "text/plain" },
+            Header { name: "x-router-precommit", value: "yes" },
+        ])
+    }
+    return Outcome::Fallthrough(context)
+}
+
+async func echoBody(context: Context, _next: Next) -> Outcome {
+    let body = await readBodyBytes(context.request)
+    let trailers = rawTrailers(context.request)
+    mut trailer = ""
+    if trailers.length >= 4 {
+        trailer = `${trailers[0]}=${trailers[1]}|${trailers[2]}=${trailers[3]}`
+    }
+    return Outcome::Respond(Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "application/octet-stream" },
+            Header { name: "x-request-trailers", value: trailer },
+            Header { name: "x-request-body-bytes", value: `${bytes.len(body)}` }],
+        body: "",
+        bodyBytes: body,
+        filePath: "",
+        removeFileAfterOpen: false,
+    })
+}
+
+async func sequentialEchoBody(context: Context, _next: Next) -> Outcome {
+    let bodyTask = readBodyBytes(context.request)
+    sequentialHoldState = "reading"
+    let body = await bodyTask
+    sequentialHoldState = "complete"
+    let trailers = rawTrailers(context.request)
+    mut trailer = ""
+    if trailers.length >= 4 {
+        trailer = `${trailers[0]}=${trailers[1]}|${trailers[2]}=${trailers[3]}`
+    }
+    return responseDraft(context)
+        .set("x-request-trailers", trailer)
+        .set("x-request-body-bytes", `${bytes.len(body)}`)
+        .set("Content-Type", "application/octet-stream")
+        .sendBytes(body)
+}
+
+async func delayedEchoBody(context: Context, next: Next) -> Outcome {
+    await clock.sleep(35)
+    return await echoBody(context, next)
+}
+
+async func earlyResponse(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response {
+        status: 202,
+        headers: [Header { name: "content-type", value: "text/plain" },
+            Header { name: "x-early-response", value: "yes" }],
+        body: "early-response",
+        bodyBytes: null,
+        filePath: "",
+        removeFileAfterOpen: false,
+    })
+}
+
+async func partialReadResponse(context: Context, _next: Next) -> Outcome {
+    let firstChunk = await readRequestBodyChunk(RequestBodyStream {
+        token: context.request.bodyStreamToken,
+    })
+    return Outcome::Respond(Response {
+        status: 202,
+        headers: [Header { name: "content-type", value: "text/plain" },
+            Header { name: "x-partial-bytes", value: `${bytes.len(firstChunk)}` }],
+        body: "partial-response",
+        bodyBytes: null,
+        filePath: "",
+        removeFileAfterOpen: false,
+    })
+}
+
+async func nodeBackpressureResponse(context: Context, _next: Next) -> Outcome {
+    mut bodyText = "0123456789abcdef"
+    for _ in 0..18 { bodyText = strings.concat(bodyText, bodyText); }
+    let draft = responseDraft(context).writeHead(200, [
+        Header { name: "content-type", value: "application/octet-stream" },
+    ])
+    if !draft.writeBytes(bytes.fromString(bodyText)) {
+        await draft.waitForDrain()
+        return draft.endBody("drained")
+    }
+    return draft.endBody("write-accepted")
+}
+
+async func nodeBackpressureCloseResponse(context: Context, _next: Next) -> Outcome {
+    mut bodyText = "0123456789abcdef"
+    for _ in 0..18 { bodyText = strings.concat(bodyText, bodyText); }
+    let draft = responseDraft(context).writeHead(200, [
+        Header { name: "content-type", value: "application/octet-stream" },
+    ])
+    if !draft.writeBytes(bytes.fromString(bodyText)) {
+        callableAppBackpressureCloseOutcome = "waiting"
+        await draft.waitForDrain()
+        callableAppBackpressureCloseOutcome = "resolved"
+        return draft.endBody("unexpected-drain")
+    }
+    callableAppBackpressureCloseOutcome = "write-accepted"
+    return draft.endBody("write-accepted")
+}
+
+async func backpressureCloseState(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "text/plain" }],
+        body: callableAppBackpressureCloseOutcome,
+        bodyBytes: null,
+        filePath: "",
+        removeFileAfterOpen: false,
+    })
+}
+
 export func callableAppProbe() -> Router {
-    return createApp().get("/health", health)
+    return createApp().get("/health", health).get("/precommit", precommitFallthrough)
+        .post("/body", echoBody).post("/delayed-body", delayedEchoBody)
+        .post("/body-abort", echoBody).post("/early-response", earlyResponse)
+        .post("/partial-response", partialReadResponse).get("/backpressure", nodeBackpressureResponse)
+        .get("/backpressure-close", nodeBackpressureCloseResponse)
+        .get("/backpressure-close-state", backpressureCloseState)
+        .post("/hold", echoBody).post("/sequential-hold", sequentialEchoBody)
+}
+
+export func callableAppNodeFactoryProbe() -> NodeApplicationHandlers {
+    return callableAppProbe().nodeApplicationHandlers()
+}
+
+export func callableAppMountedProbe() -> Router {
+    let childRouter = createRouter().get("/child", mountedRouterChild)
+    let childApp = createApp().get("/child", mountedAppChild)
+    return createApp()
+        .use("/mounted-router", childRouter)
+        .use("/mounted-app", childApp)
+        .get("/mounted-router/fallback", mountedParentFallback)
+        .get("/mounted-app/fallback", mountedParentFallback)
+}
+
+export func callableAppListenProbe() -> Router {
+    return createApp()
+        .get("/address", nodeSocketAddress)
+        .get("/empty", nodeEmptyResponse)
+        .get("/explicit-length", nodeExplicitLengthResponse)
+        .get("/explicit-transfer-encoding", nodeTransferEncodingResponse)
+        .get("/duplicate-cookie", nodeDuplicateCookieResponse)
+        .get("/no-content", nodeNoContentResponse)
+        .get("/not-modified", nodeNotModifiedResponse)
+        .get("/write-then-end", nodeWriteThenEndResponse)
+        .get("/accepted-write", nodeAcceptedWriteResponse)
+        .get("/headers-sent", nodeWriteHeadersSentResponse)
+}
+
+export func callableAppSequentialListenProbe() -> Router {
+    return createApp().get("/address", sequentialNodeSocketAddress)
+}
+
+export func callableAppSequentialHoldState() -> string {
+    return sequentialHoldState
 }
 
 export func callableAppLiveHandlerProbe() -> LiveHandler {
@@ -26,6 +333,10 @@ export func callableAppLiveHandlerProbe() -> LiveHandler {
 
 export func callableAppLiveHandlerFrom(app: Router) -> LiveHandler {
     return app.liveHandler()
+}
+
+export func callableAppLiveRouterHandlerFrom(app: Router) -> LiveHandler {
+    return app.routerHandler()
 }
 
 export func callableAppRetainedHandlerFrom(app: Router) -> NodeCallableProbeHandler {

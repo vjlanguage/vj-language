@@ -1,8 +1,7 @@
 # backendBoot HTTP application API
 
 backendBoot exposes Express-style application composition through typed VJ APIs.
-The service runs on the native VJ runtime. Node is used for differential tests,
-not for serving application requests.
+The documented package runtime runs services on the native VJ runtime. The maintained Node host adapter loads VJ source or a compiled VJP and exposes `host.createApplication(factoryFunctionName)` to turn a named VJ application factory into a callable app with stable lazy `app.router`. This is a method on a loaded host; the package does not export a zero-argument `express()` function at its root.
 
 ## Applications and routers
 
@@ -163,6 +162,11 @@ commitment; subsequent header changes fail. Errors after commitment close the
 connection instead of replacing bytes already sent.
 
 `writeHead`, `flushHeaders`, and `write` / `writeBytes` stream on live listeners.
+Both write methods preserve the underlying writable boolean. When a write returns
+`false`, `await waitForDrain()` waits for the next writable notification; on a
+Node listener this is the original `ServerResponse` `drain` event. If the
+response closes first, the request-scoped wait is cancelled and the handler
+continuation does not run.
 `endBody` / `endBytes` and `send(Bytes)` / `sendBytes` work in buffered and live
 dispatch. `send(Bytes)` uses the same octet-stream default, length, and validator
 behavior as Express `send(Buffer)`. `app.handle(Request)` returns text, optional

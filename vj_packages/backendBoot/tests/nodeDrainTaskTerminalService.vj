@@ -1,0 +1,49 @@
+import bytes from "std.bytes"
+import clock from "std.clock"
+import http from "std.http"
+import task from "std.task"
+import strings from "std.string"
+import { Header, LiveHandler, NodeApplicationHandlers, Request, ResponseHandle } from "backendBoot"
+
+mut drainTaskTerminalState = "not-started"
+
+async func drainTaskTerminalHandler(request: Request, response: ResponseHandle) -> void {
+    if request.path == "/state" {
+        let _ = http.liveSend(response, 200, [Header { name: "content-type", value: "text/plain" }],
+            bytes.fromString(drainTaskTerminalState))
+        return
+    }
+    if request.path != "/probe" {
+        let _ = http.liveSend(response, 404, [Header { name: "content-type", value: "text/plain" }],
+            bytes.fromString("not-found"))
+        return
+    }
+
+    mut bodyText = "0123456789abcdef"
+    for _ in 0..18 { bodyText = strings.concat(bodyText, bodyText); }
+    let _ = http.liveWriteHead(response, 200, [Header { name: "content-type", value: "application/octet-stream" }])
+    if http.liveWrite(response, bytes.fromString(bodyText)) {
+        drainTaskTerminalState = "write-accepted"
+        return
+    }
+
+    let pending = http.liveWaitDrain(response)
+    if task.isReady(pending) {
+        drainTaskTerminalState = "unexpected-ready"
+    } else {
+        drainTaskTerminalState = "pending"
+    }
+    await clock.sleep(300)
+    if task.isReady(pending) {
+        drainTaskTerminalState = "terminal"
+    } else {
+        drainTaskTerminalState = "pending"
+    }
+}
+
+export func nodeDrainTaskTerminalFactoryProbe() -> NodeApplicationHandlers {
+    let handler: LiveHandler = drainTaskTerminalHandler
+    return NodeApplicationHandlers { handler: handler, routerHandler: handler }
+}
+
+async func main() -> void {}

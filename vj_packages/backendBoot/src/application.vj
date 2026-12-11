@@ -16,7 +16,7 @@ import proxy from "./proxy"
 import { JsonReplacer, JsonTransformFunction } from "./jsonTransform"
 import { Action, Application, Context, DispatchNext, ErrorResponseMetadata, EtagEncoding, EtagFunction, EtagFunctionWithEncoding, EtagLookup, ErrorMiddleware, Handler, HandlerGroup, HandlerRegistration, Layer, MethodHandler, Middleware, Next, Outcome, ParameterHandler, ParameterMiddleware, ParentApplication, Path, PathMatcher, RouteInfo, RouteMethods, RouteRegistration, RouteState, RouterOptions, RouterState, SettingValue, TypeError } from "./types"
 export { Request, Response, Header, Server, ServerAddress, ServerConfig, ShutdownResult, LiveHandler, ResponseHandle } from "std.http"
-export { Action, Application, Body, Context, ErrorCause, ErrorMiddleware, ErrorResponseMetadata, FrameworkError, HandlerGroup, HeaderValues, Middleware, Next, Outcome, ParameterLookup, ParameterMiddleware, ParameterValue, ParentApplication, Path, PathParameter, RenderCallback, RenderErrorCallback, RequestState, ResponseHeaderValue, RouteHandler, RouteInfo, RouteLookup, RouteMethods, RouterOptions, RouterState, TypeError } from "./types"
+export { Action, Application, Body, Context, ErrorCause, ErrorMiddleware, ErrorResponseMetadata, FrameworkError, Handler, HandlerGroup, HeaderValues, MethodHandler, Middleware, Next, Outcome, ParameterLookup, ParameterMiddleware, ParameterValue, ParentApplication, Path, PathParameter, RenderCallback, RenderErrorCallback, RequestState, ResponseHeaderValue, RouteHandler, RouteInfo, RouteLookup, RouteMethods, RouteState, RouterOptions, RouterState, TypeError } from "./types"
 export { ViewEngine } from "./viewTypes"
 export { JsonReplacer, JsonTransform, JsonTransformFunction } from "./jsonTransform"
 export { EtagEncoding, EtagFunction, EtagFunctionWithEncoding, EtagLookup } from "./types"
@@ -268,6 +268,11 @@ func routeMethods(route: RouteState) -> [string] {
     }
     if hasGet && !hasHead { methods.append("HEAD"); }
     return methods
+}
+
+export struct NodeApplicationHandlers {
+    handler: LiveHandler,
+    routerHandler: LiveHandler,
 }
 
 export struct Router { state: RouterState }
@@ -868,6 +873,13 @@ impl Router {
     func clearViewCache() -> Router { self.state.application.clearViews(); return self; }
     func handle(request: Request) -> Task<Response> { return dispatch.handle(self.state, request); }
     func liveHandler() -> LiveHandler { return dispatch.liveHandler(self.state); }
+    func routerHandler() -> LiveHandler { return dispatch.routerOnlyLiveHandler(self.state); }
+    func nodeApplicationHandlers() -> NodeApplicationHandlers {
+        return NodeApplicationHandlers {
+            handler: self.liveHandler(),
+            routerHandler: self.routerHandler(),
+        }
+    }
     func listenOn(config: ServerConfig) -> Task<Server> { return dispatch.listen(self.state, config); }
     func listen(config: ServerConfig) -> Task<Server> { return self.listenOn(config); }
     func listen(port: int) -> Task<Server> {

@@ -1,0 +1,192 @@
+import { Value, callFunction, callMethod, getProperty, toString } from "std.nodeTypes"
+import { Context, Header, NodeApplicationHandlers, Next, Outcome, Response, createApp } from "backendBoot"
+
+struct NodeFactoryProbeSettings {
+    subject: Value,
+    propertyKey: Value,
+    methodKey: Value,
+    methodArguments: Value,
+    callback: Value,
+    callbackArguments: Value,
+    promiseCallback: Value,
+    promiseCallbackArguments: Value,
+    promiseReceiver: Value,
+    promiseMethodKey: Value,
+    promiseArguments: Value,
+    thenableReceiver: Value,
+    thenableMethodKey: Value,
+    thenableArguments: Value,
+    errorReceiver: Value,
+    errorKey: Value,
+    asyncReceiver: Value,
+    asyncMethodKey: Value,
+    asyncArguments: Value,
+    waitReceiver: Value,
+    waitMethodKey: Value,
+    waitArguments: Value,
+    neverSettleReceiver: Value,
+    neverSettleMethodKey: Value,
+    neverSettleArguments: Value,
+}
+
+mut nodeFactorySettings: NodeFactoryProbeSettings? = null
+mut nodeFactoryResponseBody: string = "unconfigured"
+
+export func configureNodeFactoryProbe(subject: Value, propertyKey: Value, methodKey: Value,
+    methodArguments: Value, callback: Value, callbackArguments: Value,
+    promiseCallback: Value, promiseCallbackArguments: Value,
+    promiseReceiver: Value, promiseMethodKey: Value, promiseArguments: Value,
+    thenableReceiver: Value, thenableMethodKey: Value, thenableArguments: Value,
+    errorReceiver: Value, errorKey: Value, asyncReceiver: Value,
+    asyncMethodKey: Value, asyncArguments: Value,
+    waitReceiver: Value, waitMethodKey: Value, waitArguments: Value,
+    neverSettleReceiver: Value, neverSettleMethodKey: Value,
+    neverSettleArguments: Value) -> void {
+    nodeFactorySettings = NodeFactoryProbeSettings {
+        subject: subject,
+        propertyKey: propertyKey,
+        methodKey: methodKey,
+        methodArguments: methodArguments,
+        callback: callback,
+        callbackArguments: callbackArguments,
+        promiseCallback: promiseCallback,
+        promiseCallbackArguments: promiseCallbackArguments,
+        promiseReceiver: promiseReceiver,
+        promiseMethodKey: promiseMethodKey,
+        promiseArguments: promiseArguments,
+        thenableReceiver: thenableReceiver,
+        thenableMethodKey: thenableMethodKey,
+        thenableArguments: thenableArguments,
+        errorReceiver: errorReceiver,
+        errorKey: errorKey,
+        asyncReceiver: asyncReceiver,
+        asyncMethodKey: asyncMethodKey,
+        asyncArguments: asyncArguments,
+        waitReceiver: waitReceiver,
+        waitMethodKey: waitMethodKey,
+        waitArguments: waitArguments,
+        neverSettleReceiver: neverSettleReceiver,
+        neverSettleMethodKey: neverSettleMethodKey,
+        neverSettleArguments: neverSettleArguments,
+    }
+}
+
+async func factoryRoute(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "text/plain; charset=utf-8" }],
+        body: nodeFactoryResponseBody,
+        bodyBytes: null,
+        filePath: "",
+        removeFileAfterOpen: false,
+    })
+}
+
+func factoryHandlers() -> NodeApplicationHandlers {
+    return createApp()
+        .get("/factory", factoryRoute)
+        .get("/parked", parkedRequestRoute)
+        .nodeApplicationHandlers()
+}
+
+async func parkedRequestRoute(_context: Context, _next: Next) -> Outcome {
+    let settingsMaybe = nodeFactorySettings
+    mut body = "missing-node-factory-settings"
+    if settingsMaybe != null {
+        let settings: NodeFactoryProbeSettings = settingsMaybe
+        let result = callMethod(settings.waitReceiver, settings.waitMethodKey, settings.waitArguments)
+        body = `parked:${toString(result)}`
+    }
+    return Outcome::Respond(Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "text/plain; charset=utf-8" }],
+        body: body,
+        bodyBytes: null,
+        filePath: "",
+        removeFileAfterOpen: false,
+    })
+}
+
+export func syncNodeFactory() -> NodeApplicationHandlers {
+    let settingsMaybe = nodeFactorySettings
+    if settingsMaybe != null {
+        let settings: NodeFactoryProbeSettings = settingsMaybe
+        let selected = getProperty(settings.subject, settings.propertyKey)
+        let methodResult = callMethod(selected, settings.methodKey, settings.methodArguments)
+        let functionResult = callFunction(settings.callback, settings.callbackArguments)
+        nodeFactoryResponseBody = `sync:${toString(methodResult)}:${toString(functionResult)}`
+    }
+    return factoryHandlers()
+}
+
+export func promiseNodeFactory() -> NodeApplicationHandlers {
+    let settingsMaybe = nodeFactorySettings
+    if settingsMaybe != null {
+        let settings: NodeFactoryProbeSettings = settingsMaybe
+        let _ = callMethod(settings.promiseReceiver, settings.promiseMethodKey, settings.promiseArguments)
+    }
+    return factoryHandlers()
+}
+
+export func promiseFunctionNodeFactory() -> NodeApplicationHandlers {
+    let settingsMaybe = nodeFactorySettings
+    if settingsMaybe != null {
+        let settings: NodeFactoryProbeSettings = settingsMaybe
+        let _ = callFunction(settings.promiseCallback, settings.promiseCallbackArguments)
+    }
+    return factoryHandlers()
+}
+
+export func thenableNodeFactory() -> NodeApplicationHandlers {
+    let settingsMaybe = nodeFactorySettings
+    if settingsMaybe != null {
+        let settings: NodeFactoryProbeSettings = settingsMaybe
+        let _ = callMethod(settings.thenableReceiver, settings.thenableMethodKey,
+            settings.thenableArguments)
+    }
+    return factoryHandlers()
+}
+
+export func throwingNodeFactory() -> NodeApplicationHandlers {
+    let settingsMaybe = nodeFactorySettings
+    if settingsMaybe != null {
+        let settings: NodeFactoryProbeSettings = settingsMaybe
+        let _ = getProperty(settings.errorReceiver, settings.errorKey)
+    }
+    return factoryHandlers()
+}
+
+export func caughtNodeFactory() -> NodeApplicationHandlers {
+    let settingsMaybe = nodeFactorySettings
+    if settingsMaybe != null {
+        let settings: NodeFactoryProbeSettings = settingsMaybe
+        try {
+            let _ = getProperty(settings.errorReceiver, settings.errorKey)
+        } catch (_reason: any) {
+            nodeFactoryResponseBody = "caught-nodevalue-error"
+        }
+    }
+    return factoryHandlers()
+}
+
+export async func asyncNodeFactory() -> NodeApplicationHandlers {
+    let settingsMaybe = nodeFactorySettings
+    if settingsMaybe != null {
+        let settings: NodeFactoryProbeSettings = settingsMaybe
+        let result = callMethod(settings.asyncReceiver, settings.asyncMethodKey, settings.asyncArguments)
+        nodeFactoryResponseBody = `async:${toString(result)}`
+    }
+    return factoryHandlers()
+}
+
+export async func neverSettleNodeFactory() -> NodeApplicationHandlers {
+    let settingsMaybe = nodeFactorySettings
+    if settingsMaybe != null {
+        let settings: NodeFactoryProbeSettings = settingsMaybe
+        let _ = callMethod(settings.neverSettleReceiver, settings.neverSettleMethodKey,
+            settings.neverSettleArguments)
+    }
+    return factoryHandlers()
+}
+
+func main() -> void {}

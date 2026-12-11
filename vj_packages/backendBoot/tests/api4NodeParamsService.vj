@@ -1,0 +1,82 @@
+import { Action, Context, Header, Next, NodeApplicationHandlers, Outcome, Path, Response, RouterOptions, createApp, createRouterWithOptions } from "backendBoot"
+import { response } from "backendBoot/response"
+import regexp from "std.regexp"
+import { Value, fromJson, getProperty, setProperty, toString } from "std.nodeTypes"
+
+func plain(body: string) -> Response {
+    return Response { status: 200, headers: [Header { name: "content-type", value: "text/plain; charset=utf-8" }],
+        body: body, bodyBytes: null, filePath: "", removeFileAfterOpen: false }
+}
+func parameterKey(name: string) -> Value {
+    return fromJson("\"" + name + "\"")
+}
+func requestParams(context: Context) -> Value {
+    if (let request = context.request.nodeRequest) {
+        return getProperty(request, parameterKey("params"))
+    }
+    throw "Node IncomingMessage is required for this probe"
+}
+func nodeParameter(params: Value, name: string) -> string {
+    return toString(getProperty(params, parameterKey(name)))
+}
+func paramsPrototype(params: Value) -> string {
+    if nodeParameter(params, "toString") == "undefined" { return "null"; }
+    return "ordinary"
+}
+
+async func userParamsFirst(context: Context, next: Next) -> Outcome {
+    let params = requestParams(context)
+    setProperty(params, parameterKey("userId"), fromJson("\"mutated\""))
+    setProperty(params, parameterKey("handoff"), fromJson("\"same-object\""))
+    return await next(Action::Continue(context))
+}
+async func userParamsLast(context: Context, _next: Next) -> Outcome {
+    let params = requestParams(context)
+    return Outcome::Respond(plain(`${nodeParameter(params, "userId")}|${nodeParameter(params, "handoff")}|${paramsPrototype(params)}`))
+}
+async func resetParamsFirst(context: Context, next: Next) -> Outcome {
+    setProperty(requestParams(context), parameterKey("stale"), fromJson("\"previous-layer\""))
+    return await next(Action::Continue(context))
+}
+async func resetParamsLast(context: Context, _next: Next) -> Outcome {
+    let params = requestParams(context)
+    return Outcome::Respond(plain(`${nodeParameter(params, "second")}|${nodeParameter(params, "stale")}|${paramsPrototype(params)}`))
+}
+async func regexParams(context: Context, _next: Next) -> Outcome {
+    let params = requestParams(context)
+    return Outcome::Respond(plain(`${nodeParameter(params, "slug")}|${nodeParameter(params, "0")}|${paramsPrototype(params)}`))
+}
+async func wildcardParams(context: Context, _next: Next) -> Outcome {
+    let params = requestParams(context)
+    return Outcome::Respond(plain(`${nodeParameter(params, "file")}|${paramsPrototype(params)}`))
+}
+async func optionalParams(context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(plain(nodeParameter(requestParams(context), "page")))
+}
+async func mergedParams(context: Context, _next: Next) -> Outcome {
+    let params = requestParams(context)
+    return Outcome::Respond(plain(`${nodeParameter(params, "tenant")}|${nodeParameter(params, "itemId")}|${paramsPrototype(params)}`))
+}
+
+async func stageParentNext(context: Context, next: Next) -> Outcome {
+    let _ = response(context).status(202).set("X-VJ-Staged", "before-next")
+    return await next(Action::Continue(context))
+}
+
+export func api4NodeParamsFactory() -> NodeApplicationHandlers {
+    let mergeOptions = RouterOptions { caseSensitive: false, strict: false, mergeParams: true }
+    let mergedChild = createRouterWithOptions(mergeOptions).get("/:tenant/:itemId", mergedParams)
+    let regex = regexp.compile("^/regex/(?<slug>[^/]+)/([A-Za-z0-9_]+)$", "")
+    return createApp()
+        .get("/users/:userId", userParamsFirst, userParamsLast)
+        .use("/reset/:first", resetParamsFirst)
+        .get("/reset/:second", resetParamsLast)
+        .get(Path::Regex(regex), regexParams)
+        .get("/files/*file", wildcardParams)
+        .get("/optional{/:page}", optionalParams)
+        .mount("/org/:tenant", mergedChild)
+        .use("/parent-next", stageParentNext)
+        .nodeApplicationHandlers()
+}
+
+func main() -> void {}

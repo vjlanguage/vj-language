@@ -27,7 +27,7 @@ request timeout methods remain outside this contract.
 
 ## Public operations
 
-`std.http` exposes `liveWriteHead`, `liveWrite`, `liveEnd`, `liveHeadersSent`,
+`std.http` exposes `liveWriteHead`, `liveWrite`, `liveWaitDrain`, `liveEnd`, `liveHeadersSent`,
 `liveDestroy`, `liveSendFile`, known-length `liveSend`, and
 `liveWriteInformation` and `liveAddTrailers`. Informational responses do not commit
 final response headers or prevent a later final response. Response trailers are
@@ -40,13 +40,16 @@ present; the declared header selects chunked framing. An explicit
 204/304, or a HEAD response without explicit chunked framing. Node leaves 205
 body-capable for direct `end()` calls; Express `send()` applies its 205 empty-body
 rule before reaching the transport. A false write result indicates
-backpressure and does not mean queued bytes were discarded. Bytes carry binary
+backpressure and does not mean queued bytes were discarded. `waitForDrain()`
+returns a `Task<void>` for the next writable notification after that false
+result. A premature response close cancels the request-scoped wait; the handler
+does not continue after the await. Bytes carry binary
 payloads. Invalid host input returns an error so uncommitted failures reach error
 middleware.
 
 `ResponseDraft` provides staged status and headers, immediate send helpers,
 `writeInformation`, `writeContinue`, `writeProcessing`, `writeEarlyHints`,
-`writeHead`, `flushHeaders`, `write`, `writeBytes`, `endBody`, `endBytes`,
+`writeHead`, `flushHeaders`, `write`, `writeBytes`, `waitForDrain`, `endBody`, `endBytes`,
 `sendBytes`, `headersSent`, and `destroy`. After commitment an error closes the
 response instead of replacing its status or headers. An explicit
 `Outcome::Respond(Response)` remains a buffered descriptor.
@@ -61,7 +64,8 @@ Callbacks observe actual transfer completion rather than descriptor creation.
 Host operation 127 is the live listener; 128–133 cover header commitment,
 write/end, commitment state, destruction, and file transfer. Operation 134 sends
 a known-length byte response. Operation 135 computes byte-oriented SHA1 base64
-for entity tags. Operation 136 sends an informational response. Typed nominal contracts are declared in
+for entity tags. Operation 136 sends an informational response, and operation
+190 waits for the next live-response writable notification. Typed nominal contracts are declared in
 `include/vj/compiler_host_contract.hpp` and implemented by the component HTTP
 coordinator and transport. Operations 182 and 183 read one body chunk or collect
 the remaining request body.

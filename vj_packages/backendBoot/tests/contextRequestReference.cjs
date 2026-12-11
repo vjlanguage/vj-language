@@ -9,7 +9,11 @@ function probe(req, res) {
     res.json({
         fresh, stale,
         poweredBy:res.get('X-Powered-By')??null,
-        route: req.route ? {path:req.route.path,methods:Object.keys(req.route.methods).map(method=>method==='_all'?'*':method.toUpperCase())} : null,
+        route: req.route ? {
+            path:req.route.path,
+            methods:Object.keys(req.route.methods).map(method=>method==='_all'?'*':method.toUpperCase()),
+            stackMethods:req.route.stack.map(layer=>layer.method ? layer.method.toUpperCase() : '*')
+        } : null,
         parameterRoute: res.locals.parameterRoute ?? null,
         owner: req.app.get('owner'),
         path: req.path,
@@ -92,7 +96,7 @@ app.use('/named', named);
 const custom = express().set('owner', 'custom')
     .set('trust proxy', (address, hop) => hop === 0 || address === '198.51.100.8')
     .set('query parser', raw => ({ raw }));
-custom.param('id',(req,res,next)=>{res.locals.parameterRoute={path:req.route.path,methods:Object.keys(req.route.methods).map(method=>method.toUpperCase())};next()});
+custom.param('id',(req,res,next)=>{res.locals.parameterRoute={path:req.route.path,methods:Object.keys(req.route.methods).map(method=>method.toUpperCase()),stackMethods:req.route.stack.map(layer=>layer.method?layer.method.toUpperCase():'*')};next()});
 custom.use(express.json()).post('/:id', probe);
 const customChild = express().set('owner', 'customChild');
 customChild.get('/', probe);

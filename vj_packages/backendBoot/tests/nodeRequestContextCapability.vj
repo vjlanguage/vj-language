@@ -1,0 +1,146 @@
+import { Value, callFunction, callMethod, getProperty, toString } from "std.nodeTypes"
+import strings from "std.string"
+import { Context, Header, NodeApplicationHandlers, Next, Outcome, Response, createApp, createRouter } from "backendBoot"
+
+struct NodeRequestProbeSettings {
+    socketKey: Value,
+    completeKey: Value,
+    abortedKey: Value,
+    timeoutKey: Value,
+    setTimeoutMethodKey: Value,
+    onceMethodKey: Value,
+    onMethodKey: Value,
+    resumeMethodKey: Value,
+    setTimeoutArguments: Value,
+    resumeArguments: Value,
+    dataEventArguments: Value,
+    endEventArguments: Value,
+    abortedEventArguments: Value,
+    routeEnteredCallback: Value,
+    routeEnteredArguments: Value,
+    waitForEndCallback: Value,
+    waitForEndArguments: Value,
+    waitForAbortedCallback: Value,
+    waitForAbortedArguments: Value,
+    afterAbortedCallback: Value,
+    afterAbortedArguments: Value,
+}
+
+mut probeSettings: NodeRequestProbeSettings? = null
+mut capturedRequest: Value? = null
+mut capturedSocket: Value? = null
+mut capturedSetTimeoutReturn: Value? = null
+mut capturedSocketTimeout: Value? = null
+
+export func configureNodeRequestProbe(socket: Value, complete: Value, aborted: Value,
+    timeout: Value, setTimeoutMethod: Value, onceMethod: Value, onMethod: Value,
+    resumeMethod: Value, setTimeoutArgs: Value, resumeArgs: Value, dataArgs: Value, endArgs: Value,
+    abortedArgs: Value, enteredCallback: Value, enteredArgs: Value,
+    waitForEnd: Value, waitForEndArgs: Value, waitForAborted: Value,
+    waitForAbortedArgs: Value, afterAborted: Value, afterAbortedArgs: Value) -> void {
+    probeSettings = NodeRequestProbeSettings {
+        socketKey: socket,
+        completeKey: complete,
+        abortedKey: aborted,
+        timeoutKey: timeout,
+        setTimeoutMethodKey: setTimeoutMethod,
+        onceMethodKey: onceMethod,
+        onMethodKey: onMethod,
+        resumeMethodKey: resumeMethod,
+        setTimeoutArguments: setTimeoutArgs,
+        resumeArguments: resumeArgs,
+        dataEventArguments: dataArgs,
+        endEventArguments: endArgs,
+        abortedEventArguments: abortedArgs,
+        routeEnteredCallback: enteredCallback,
+        routeEnteredArguments: enteredArgs,
+        waitForEndCallback: waitForEnd,
+        waitForEndArguments: waitForEndArgs,
+        waitForAbortedCallback: waitForAborted,
+        waitForAbortedArguments: waitForAbortedArgs,
+        afterAbortedCallback: afterAborted,
+        afterAbortedArguments: afterAbortedArgs,
+    }
+}
+
+async func observeNodeRequest(context: Context, consumeBody: bool, waitForAbort: bool) -> string {
+    let requestMaybe = context.request.nodeRequest
+    let settingsMaybe = probeSettings
+    if requestMaybe != null {
+        let request: Value = requestMaybe
+        if settingsMaybe != null {
+            let settings: NodeRequestProbeSettings = settingsMaybe
+            capturedRequest = request
+            let socket = getProperty(request, settings.socketKey)
+            capturedSocket = socket
+            capturedSetTimeoutReturn = callMethod(request, settings.setTimeoutMethodKey,
+                settings.setTimeoutArguments)
+            let socketTimeout = getProperty(socket, settings.timeoutKey)
+            capturedSocketTimeout = socketTimeout
+            let completeBefore = toString(getProperty(request, settings.completeKey))
+            let abortedBefore = toString(getProperty(request, settings.abortedKey))
+            let _ = callMethod(request, settings.onceMethodKey, settings.abortedEventArguments)
+
+            if consumeBody {
+                let _ = callMethod(request, settings.onMethodKey, settings.dataEventArguments)
+                let _ = callMethod(request, settings.onceMethodKey, settings.endEventArguments)
+                let _ = callMethod(request, settings.resumeMethodKey, settings.resumeArguments)
+            }
+            let _ = callFunction(settings.routeEnteredCallback, settings.routeEnteredArguments)
+            if consumeBody {
+                let _ = callFunction(settings.waitForEndCallback, settings.waitForEndArguments)
+            }
+            if waitForAbort {
+                let _ = callFunction(settings.waitForAbortedCallback, settings.waitForAbortedArguments)
+                let _ = callFunction(settings.afterAbortedCallback, settings.afterAbortedArguments)
+            }
+
+            let completeAfter = toString(getProperty(request, settings.completeKey))
+            let abortedAfter = toString(getProperty(request, settings.abortedKey))
+            return `${completeBefore}|${completeAfter}|${abortedBefore}|${abortedAfter}|${toString(socketTimeout)}`
+        }
+    }
+    return "missing-node-request-capability"
+}
+
+func requestResponse(body: string) -> Response {
+    return Response {
+        status: 200,
+        headers: [
+            Header { name: "content-type", value: "text/plain; charset=utf-8" },
+            Header { name: "x-node-request-contract", value: "incoming-message" },
+            Header { name: "content-length", value: strings.fromInt(strings.byteLen(body)) },
+        ],
+        body: body,
+        bodyBytes: null,
+        filePath: "",
+        removeFileAfterOpen: false,
+    }
+}
+
+async func nodeRequestContext(context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(requestResponse(await observeNodeRequest(context, false, false)))
+}
+
+async func nodeRequestStream(context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(requestResponse(await observeNodeRequest(context, true, false)))
+}
+
+async func nodeRequestAbort(context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(requestResponse(await observeNodeRequest(context, false, true)))
+}
+
+export func capturedNodeRequest(fallback: Value) -> Value { return capturedRequest ?? fallback }
+export func capturedNodeSocket(fallback: Value) -> Value { return capturedSocket ?? fallback }
+export func capturedSetTimeoutRequest(fallback: Value) -> Value { return capturedSetTimeoutReturn ?? fallback }
+export func capturedSocketTimeoutValue(fallback: Value) -> Value { return capturedSocketTimeout ?? fallback }
+
+export func nodeRequestContextFactory() -> NodeApplicationHandlers {
+    let child = createRouter()
+        .get("/context", nodeRequestContext)
+        .post("/stream", nodeRequestStream)
+        .post("/aborted", nodeRequestAbort)
+    return createApp().disable("x-powered-by").use("/mounted", child).nodeApplicationHandlers()
+}
+
+func main() -> void {}

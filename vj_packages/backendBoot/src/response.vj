@@ -690,6 +690,10 @@ impl ResponseDraft {
         return http.liveWrite(handle, chunk)
     }
 
+    func waitForDrain() -> Task<void> {
+        return http.liveWaitDrain(liveHandle(self))
+    }
+
     func write(chunk: string) -> bool {
         return self.writeBytes(bytes.fromString(chunk))
     }

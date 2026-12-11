@@ -1,0 +1,92 @@
+import { Action, Context, ErrorMiddleware, FrameworkError, Header, Next, NodeApplicationHandlers, Outcome, Response, Router, createApp, createRouter } from "backendBoot"
+import { Value, fromJson, getProperty, setProperty, toString } from "std.nodeTypes"
+import { response } from "backendBoot/response"
+
+func propertyKey(name: string) -> Value {
+    return fromJson("\"" + name + "\"")
+}
+
+func setRouteTrace(context: Context, trace: string) -> void {
+    if (let request = context.request.nodeRequest) {
+        setProperty(request, propertyKey("routeTrace"), fromJson("\"" + trace + "\""))
+    }
+}
+
+func routeTrace(context: Context) -> string {
+    if (let request = context.request.nodeRequest) {
+        return toString(getProperty(request, propertyKey("routeTrace")))
+    }
+    return ""
+}
+
+func plainStatus(status: int, body: string) -> Response {
+    return Response { status: status, headers: [Header { name: "content-type", value: "text/plain; charset=utf-8" }],
+        body: body, bodyBytes: null, filePath: "", removeFileAfterOpen: false }
+}
+
+async func skipFirst(context: Context, next: Next) -> Outcome {
+    setRouteTrace(context, "skip-first>")
+    return await next(Action::SkipRoute(context))
+}
+
+async func unreachable(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(plainStatus(200, "unreachable"))
+}
+
+async func skipFallback(context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(plainStatus(200, routeTrace(context) + "skip-next"))
+}
+
+async func continueFirst(context: Context, next: Next) -> Outcome {
+    setRouteTrace(context, "continue-first>")
+    return await next(Action::Continue(context))
+}
+
+async func continueSecond(context: Context, next: Next) -> Outcome {
+    setRouteTrace(context, "continue-first>continue-second>")
+    return await next(Action::Continue(context))
+}
+
+async func parentAfterChildContinue(context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(plainStatus(200, routeTrace(context) + "parent-after-child"))
+}
+
+async func failInRoute(context: Context, next: Next) -> Outcome {
+    setRouteTrace(context, "error-first>")
+    return await next(Action::Fail(FrameworkError { status: 422, message: "inner-route-error" }, context))
+}
+
+async func recoverInChild(error: FrameworkError, context: Context, _next: Next) -> Outcome {
+    return response(context).status(error.status).send(routeTrace(context) + "error-handler:" + `${error.status}`)
+}
+
+async func exitChildRouter(context: Context, next: Next) -> Outcome {
+    setRouteTrace(context, "child-exit>")
+    return await next(Action::ExitRouter(context))
+}
+
+async func parentAfterRouterExit(context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(plainStatus(200, routeTrace(context) + "parent-route"))
+}
+
+func routeControlChild() -> Router {
+    let child = createRouter()
+    let _ = child.get("/skip/:id", skipFirst, unreachable)
+    let _ = child.get("/skip/:id", skipFallback)
+    let _ = child.get("/continue/:id", continueFirst, continueSecond)
+    let _ = child.get("/error/:id", failInRoute)
+    let recover: ErrorMiddleware = recoverInChild
+    let _ = child.use("/error", recover)
+    let _ = child.get("/exit/:id", exitChildRouter)
+    return child
+}
+
+export func api4NodeRouteControlFactory() -> NodeApplicationHandlers {
+    let app = createApp()
+    let _ = app.mount("/nested", routeControlChild())
+    let _ = app.get("/nested/continue/:id", parentAfterChildContinue)
+    let _ = app.get("/nested/exit/:id", parentAfterRouterExit)
+    return app.nodeApplicationHandlers()
+}
+
+func main() -> void {}

@@ -1,0 +1,81 @@
+import bytes from "std.bytes"
+import io from "std.io"
+import strings from "std.string"
+import boot from "backendBoot"
+import { Context, FrameworkError, Header, Next, Outcome, Response, ServerAddress } from "backendBoot"
+import { response as responseDraft } from "backendBoot/response"
+
+mut nativeCloseDrainState = "not-started"
+
+async func backpressure(context: Context, _next: Next) -> Outcome {
+    mut bodyText = "0123456789abcdef"
+    for _ in 0..18 { bodyText = strings.concat(bodyText, bodyText); }
+    let draft = responseDraft(context).writeHead(200, [
+        Header { name: "content-type", value: "application/octet-stream" },
+    ])
+    if !draft.writeBytes(bytes.fromString(bodyText)) {
+        io.print("NATIVE_WAITING_FOR_DRAIN")
+        await draft.waitForDrain()
+        io.print("NATIVE_DRAIN_TASK_RESOLVED")
+        return draft.endBody("drained")
+    }
+    io.print("NATIVE_WRITE_ACCEPTED")
+    return draft.endBody("write-accepted")
+}
+
+async func backpressureClose(context: Context, _next: Next) -> Outcome {
+    mut bodyText = "0123456789abcdef"
+    for _ in 0..18 { bodyText = strings.concat(bodyText, bodyText); }
+    let draft = responseDraft(context).writeHead(200, [
+        Header { name: "content-type", value: "application/octet-stream" },
+    ])
+    if !draft.writeBytes(bytes.fromString(bodyText)) {
+        io.print("NATIVE_CLOSE_WAITING_FOR_DRAIN")
+        nativeCloseDrainState = "waiting"
+        await draft.waitForDrain()
+        nativeCloseDrainState = "resolved"
+        io.print("NATIVE_CLOSE_UNEXPECTED_DRAIN")
+        return draft.endBody("unexpected-drain")
+    }
+    nativeCloseDrainState = "write-accepted"
+    io.print("NATIVE_CLOSE_WRITE_ACCEPTED")
+    return draft.endBody("write-accepted")
+}
+
+async func closeDrainState(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "text/plain" }],
+        body: nativeCloseDrainState,
+        bodyBytes: null,
+        filePath: "",
+        removeFileAfterOpen: false,
+    })
+}
+
+async func health(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "text/plain" }],
+        body: "native-healthy",
+        bodyBytes: null,
+        filePath: "",
+        removeFileAfterOpen: false,
+    })
+}
+
+async func observeError(_error: FrameworkError, _context: Context, _next: Next) -> Outcome {
+    return Outcome::Fallthrough(_context)
+}
+
+async func main() -> void {
+    let app = boot.createApp().get("/backpressure", backpressure)
+        .get("/backpressure-close", backpressureClose)
+        .get("/backpressure-close-state", closeDrainState).get("/health", health)
+        .useError(observeError)
+    let server = await app.listen(0, "127.0.0.1")
+    let address = server.address() ?? ServerAddress { address: "", family: "", port: 0 }
+    if address.port == 0 { throw "native HTTP listener did not report its bound port"; }
+    io.print(`READY ${address.port}`)
+    let _ = await server.closed()
+}

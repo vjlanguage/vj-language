@@ -2,6 +2,8 @@
 
 Backend boot is an experimental VJ source package for backend server applications. It follows Express's ordered middleware and mountable router model. It requires a VJ compiler and runtime with public `std.http.Server`, nullable records, Task rejection handling, joined asynchronous cleanup, live HTTP response handles, std.compression/std.encoding, and SHA1 entity-tag primitives.
 
+The maintained Node host adapter in `node/index.cjs` loads VJ source or a compiled VJP. After loading, call `host.createApplication(factoryFunctionName)` with an exported VJ factory returning `NodeApplicationHandlers`; it creates a callable app with stable lazy `app.router`. The package does not yet export a zero-argument `express()` function at its root.
+
 Create an app without opening a listener. Compose routers in modules, then let a separate server entrypoint own listening and resources.
 
 ```vj
@@ -40,7 +42,7 @@ Router copies share registration identity. Registering a child route after mount
 | `param(name, handler)`, `params(names, handler)` | Register callbacks for named captures |
 | `withErrorResponseMetadata(context, metadata)` | Project typed statusCode, headers, and development stack data into the final error response |
 | `named(name)`, `set(name, value)`, `setting(name)` | Configure identity and string settings; setValue/settingValue support typed JSON settings |
-| `response(context)` | Build buffered or live responses; `set`, `header`, and `append` accept typed string arrays |
+| `response(context)` | Build buffered or live responses; live `write()` returns a writable boolean, and `await waitForDrain()` waits for the next writable event after `false`; `set`, `header`, and `append` accept typed string arrays |
 | `RequestView.accepts*()` | Accept one string candidate, a candidate array, multiple positional candidates, or no arguments for the ordered accepted list; non-string dynamic positional values enter the error path |
 | `handle(request)` | Dispatch without opening a socket |
 | `listenOn(config)`, `listen(port)`, `listen(port, host)` | Acquire a bound Server |

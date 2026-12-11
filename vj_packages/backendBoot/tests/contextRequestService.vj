@@ -59,9 +59,23 @@ func field(key: string, value: JsonValue) -> JsonField { return JsonField { key:
 func routeJson(context: Context) -> JsonValue {
     match requests.request(context).route() {
         RouteLookup::Missing => { return JsonValue::Null; },
-        RouteLookup::Found(path, methods) => {
-            let pattern = match path { Path::Pattern(value) => value, _ => "" }
-            return JsonValue::Object([field("path", text(pattern)), field("methods", list(methods))])
+        RouteLookup::Found(route) => {
+            let pattern = match route.path { Path::Pattern(value) => value, _ => "" }
+            mut methods: [string] = []
+            mut stackMethods: [string] = []
+            for entry in route.read() {
+                if !entry.registersMethod { continue; }
+                let method = entry.method
+                stackMethods.append(method)
+                mut known = false
+                for selected in methods { if selected == method { known = true; } }
+                if !known { methods.append(method); }
+            }
+            return JsonValue::Object([
+                field("path", text(pattern)),
+                field("methods", list(methods)),
+                field("stackMethods", list(stackMethods)),
+            ])
         },
     }
 }

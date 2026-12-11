@@ -4,6 +4,7 @@ import { JsonValue } from "std.jsonValue"
 import { TrustProxy, QueryParser, ValueQueryParser, TrustProxyLookup, QueryParserLookup } from "./requestTypes"
 import { JsonReplacer } from "./jsonTransform"
 import { ViewEngine, EngineLookup, ViewLookup } from "./viewTypes"
+import { Value } from "std.nodeTypes"
 export { ViewEngine, EngineLookup, ViewLookup } from "./viewTypes"
 export { TrustProxy, QueryParser, ValueQueryParser, TrustProxyLookup, QueryParserLookup } from "./requestTypes"
 
@@ -19,7 +20,7 @@ export struct PathParameter { name: string, value: ParameterValue }
 export struct HeaderValues { name: string, values: [string] }
 export enum PathMatch {
     None,
-    Found(string, [PathParameter]),
+    Found(string, [PathParameter], bool),
     Invalid(int, string),
 }
 export type PathMatcher = func(string) -> PathMatch
@@ -73,9 +74,14 @@ impl Application {
 }
 export enum Body { Unparsed, Undefined, Json(JsonValue), Text(string), Raw(Bytes), Form(JsonValue) }
 export enum ResponseHeaderValue { Missing, StringValue(string), ArrayValue([string]) }
-export enum RouteLookup { Missing, Found(Path, [string]) }
+export enum RouteLookup { Missing, Found(RouteState) }
+export enum NodeParamsState { Unavailable, Current(Value) }
 export struct RequestState {
     responseHandle: ResponseHandle?,
+    readNodeParams: func() -> NodeParamsState,
+    writeNodeParams: func(NodeParamsState) -> void,
+    publishNodeParams: func([PathParameter], bool, bool, NodeParamsState) -> void,
+    writeNodeParameter: func(string, ParameterLookup) -> void,
     readRoute: func() -> RouteLookup,
     writeRoute: func(RouteLookup) -> void,
     readBody: func() -> Body,

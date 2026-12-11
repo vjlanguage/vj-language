@@ -1,0 +1,56 @@
+import { Value, copyProperties, createDictionary, fromJson, getProperty, isObject, setProperty, toString } from "std.nodeTypes"
+
+export func nodeValueJsonPropertyProbe() -> void {
+    let dictionary = createDictionary()
+    let inheritedKey = fromJson("\"toString\"")
+    if toString(getProperty(dictionary, inheritedKey)) != "undefined" {
+        throw "Node dictionary inherited a property"
+    }
+    if !isObject(dictionary) || isObject(fromJson("null")) || isObject(fromJson("42")) {
+        throw "Node object type check returned the wrong result"
+    }
+    let copyTarget = fromJson("{}")
+    let copySource = fromJson("{\"copied\":true}")
+    let copied = copyProperties(copyTarget, copySource)
+    if toString(getProperty(copied, fromJson("\"copied\""))) != "true" {
+        throw "Node Object.assign bridge did not copy the source property"
+    }
+    let target = fromJson("{\"value\":\"before\",\"nested\":[1,true,null]}")
+    let key = fromJson("\"value\"")
+    let replacement = fromJson("\"after\"")
+    setProperty(target, key, replacement)
+    if toString(getProperty(target, key)) != "after" {
+        throw "synchronous NodeValue property assignment did not publish the assigned value"
+    }
+}
+
+export async func nodeValueAsyncJsonPropertyProbe() -> string {
+    let target = fromJson("{\"value\":\"before\"}")
+    let key = fromJson("\"value\"")
+    let replacement = fromJson("\"after-async\"")
+    setProperty(target, key, replacement)
+    return toString(getProperty(target, key))
+}
+
+export async func nodeValueAsyncDictionaryProbe() -> Value {
+    let dictionary = createDictionary()
+    let key = fromJson("\"value\"")
+    let value = fromJson("\"dictionary\"")
+    setProperty(dictionary, key, value)
+    return dictionary
+}
+
+export async func nodeValueAsyncJsonObjectProbe() -> Value {
+    return fromJson("{\"value\":\"json\",\"nested\":[1,true,null]}")
+}
+
+export async func nodeValueAsyncSetPropertyProbe(receiver: Value, key: Value, value: Value) -> Value {
+    setProperty(receiver, key, value)
+    return getProperty(receiver, key)
+}
+
+export async func nodeValueAsyncCopyPropertiesProbe(target: Value, source: Value) -> Value {
+    return copyProperties(target, source)
+}
+
+func main() -> void {}
