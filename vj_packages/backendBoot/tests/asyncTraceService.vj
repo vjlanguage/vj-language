@@ -1,0 +1,25 @@
+import { Context, Next, Outcome, Response, createApp, NodeApplicationHandlers } from "backendBoot"
+import { callFunction, callMethod, fromJson, getProperty, setProperty } from "std.nodeTypes"
+import clock from "std.clock"
+
+async func delayed(context: Context, _next: Next) -> Outcome {
+    if (let request = context.request.nodeRequest) {
+        let _ = callMethod(request, fromJson("\"observe\""), fromJson("[\"enter\"]"))
+        let res = getProperty(request, fromJson("\"res\""))
+        let _ = getProperty(res, fromJson("\"traceRead\""))
+        let observe = getProperty(request, fromJson("\"observe\""))
+        let socket = getProperty(request, fromJson("\"socket\""))
+        let _ = callFunction(observe, fromJson("[\"detached-before\"]"))
+        await clock.sleep(25)
+        let _ = callFunction(observe, fromJson("[\"detached-after\"]"))
+        let _ = callMethod(socket, fromJson("\"observe\""), fromJson("[\"socket\"]"))
+        setProperty(res, fromJson("\"traceWrite\""), fromJson("true"))
+        let _ = callMethod(request, fromJson("\"observe\""), fromJson("[\"resume\"]"))
+    }
+    return Outcome::Respond(Response { status: 200, headers: [], body: "ok", bodyBytes: null, filePath: "", removeFileAfterOpen: false })
+}
+
+export func application() -> NodeApplicationHandlers {
+    return createApp().get("/trace", delayed).nodeApplicationHandlers()
+}
+func main() -> void {}

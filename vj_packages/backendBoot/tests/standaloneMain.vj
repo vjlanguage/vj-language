@@ -1,0 +1,18 @@
+import { createApp, Context, Next, Outcome, ServerAddress } from "backendBoot"
+import { response } from "backendBoot/response"
+import io from "std.io"
+
+async func health(context: Context, _next: Next) -> Outcome {
+    return response(context).send("standalone")
+}
+
+func main() -> void {
+    let app = createApp().get("/health", health)
+    let server = app.listen(0)
+    server.once("listening", () => {
+        let address = server.address() ?? ServerAddress { address: "", family: "", port: 0 }
+        io.print(`READY ${address.port}`)
+    })
+    server.once("close", () => { io.print("closed") })
+    io.print("returned")
+}

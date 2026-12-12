@@ -1,0 +1,32 @@
+import { createApp, Context, Next, Outcome, Request, ResponseHandle, ServerAddress } from "backendBoot"
+import { response } from "backendBoot/response"
+import io from "std.io"
+import clock from "std.clock"
+
+mut handled = 0
+
+async func reply(context: Context, _next: Next) -> Outcome {
+    io.print("OBS handler")
+    await clock.sleep(15)
+    io.print("OBS resumed")
+    handled = handled + 1
+    return response(context).send("ok")
+}
+
+async func main() -> void {
+    let server = createApp().get("/probe", reply).listen(0, "127.0.0.1")
+    server.on("request", () => { io.print("OBS tail") })
+    server.once("request", () => { io.print("OBS once") })
+    server.prependListener("request", (request: Request, handle: ResponseHandle) => {
+        io.print(`OBS head ${request.url}`)
+    })
+    server.prependOnceListener("request", () => {
+        io.print("OBS first")
+        server.on("request", () => { io.print("OBS added") })
+    })
+    let bound = await server.ready()
+    let address = bound.address() ?? ServerAddress { address: "", family: "", port: 0 }
+    io.print(`READY ${address.port}`)
+    while handled < 2 { await clock.sleep(10); }
+    let _ = await server.close()
+}

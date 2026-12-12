@@ -1,0 +1,11 @@
+{
+  "name": "backendboot",
+  "version": "0.1.0",
+  "main": "node/index.cjs",
+  "files": ["node", "src", "vj.json"],
+  "dependencies": {
+    "express": "5.3.0",
+    "router": "2.3.0",
+    "finalhandler": "2.1.1"
+  }
+}

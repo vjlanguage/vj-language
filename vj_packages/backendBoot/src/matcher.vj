@@ -362,19 +362,30 @@ func matchExpression(expression: RegExp, keys: [CaptureKey], path: string, expli
             }
         }
     }
-    return PathMatch::Found(result.text, parameters, !explicit)
+    return PathMatch::Found(result.text, parameters, !explicit, 0)
 }
 
 export func compile(path: Path, prefix: bool, options: RouterOptions) -> PathMatcher {
     if prefix {
         match path {
             Path::Pattern(pattern) => {
-                if pattern == "/" { return (_incoming: string) => PathMatch::Found("", [], false); }
+                if pattern == "/" { return (_incoming: string) => PathMatch::Found("", [], false, 0); }
             },
             _ => {},
         }
     }
     return compileAlternative(path, prefix, options)
+}
+
+func appendMatchers(path: Path, prefix: bool, options: RouterOptions, existing: [PathMatcher]) -> [PathMatcher] {
+    mut result = existing
+    match path {
+        Path::Alternatives(paths) => {
+            for child in paths { result = appendMatchers(child, prefix, options, result); }
+        },
+        _ => { result.append(compileAlternative(path, prefix, options)); },
+    }
+    return result
 }
 
 func compileAlternative(path: Path, prefix: bool, options: RouterOptions) -> PathMatcher {
@@ -386,12 +397,16 @@ func compileAlternative(path: Path, prefix: bool, options: RouterOptions) -> Pat
         },
         Path::Alternatives(paths) => {
             mut matchers: [PathMatcher] = []
-            for alternative in paths { matchers.append(compileAlternative(alternative, prefix, options)); }
+            for alternative in paths { matchers = appendMatchers(alternative, prefix, options, matchers); }
             return (incoming: string) => {
+                mut index = 0
                 for matcher in matchers {
                     let found = matcher(incoming)
                     match found {
-                        PathMatch::None => {},
+                        PathMatch::None => { index = index + 1; },
+                        PathMatch::Found(text, parameters, plain, _index) => {
+                            return PathMatch::Found(text, parameters, plain, index)
+                        },
                         _ => { return found; },
                     }
                 }

@@ -1,0 +1,136 @@
+import boot from "backendBoot"
+import eventLoop from "std.eventLoop"
+import { Context, LiveHandler, Next, Outcome, Router, TypeError } from "backendBoot"
+import { response } from "backendBoot/response"
+import bytes from "std.bytes"
+import strings from "std.string"
+import { Value, callMethod, fromJson, getProperty, setProperty, toString } from "std.nodeTypes"
+import { onUncaughtException } from "std.process"
+
+mut endCallbackResult = "not-called"
+mut endCallbackUncaught = "none"
+mut endCallbackCalls = 0
+mut endCallbackThrownValue: Value? = null
+mut endCallbackSiblingProbe: Value? = null
+mut endCallbackListenerProbe: Value? = null
+
+func recordEndCallback(error: Value?) -> void {
+    endCallbackCalls += 1
+    if error == null {
+        endCallbackResult = "success:null"
+        return
+    }
+    let errorValue = error ?? fromJson("null")
+    let code = toString(getProperty(errorValue, fromJson("\"code\"")))
+    let message = toString(getProperty(errorValue, fromJson("\"message\"")))
+    endCallbackResult = `error:${code}:${message}`
+}
+
+func throwEndCallback(_error: Value?) -> void {
+    endCallbackCalls += 1
+    throw endCallbackThrownValue ?? fromJson("null")
+}
+
+func throwStringEndCallback(_error: Value?) -> void {
+    endCallbackCalls += 1
+    throw "end callback failed"
+}
+
+func markEndCallbackSibling() -> void {
+    let probe = endCallbackSiblingProbe ?? fromJson("null")
+    setProperty(probe, fromJson("\"siblingRan\""), fromJson("true"))
+}
+
+func throwVjTypeErrorEndCallback(_error: Value?) -> void {
+    endCallbackCalls += 1
+    if !eventLoop.nextTick(markEndCallbackSibling) {
+        throw "Could not schedule the sibling callback"
+    }
+    throw TypeError { name: "TypeError", message: "VJ callback failed" }
+}
+
+func throwVjCustomTypeErrorEndCallback(_error: Value?) -> void {
+    endCallbackCalls += 1
+    if !eventLoop.nextTick(markEndCallbackSibling) {
+        throw "Could not schedule the sibling callback"
+    }
+    throw TypeError { name: "BackendBootError", message: "VJ custom callback failed" }
+}
+
+func observeUncaught(reason: any, origin: string) -> void {
+    let _ = reason
+    endCallbackUncaught = origin
+    let probe = endCallbackListenerProbe ?? fromJson("null")
+    let _ = callMethod(probe, fromJson("\"waitForUncaughtListener\""), fromJson("[]"))
+    let _ = setProperty(probe, fromJson("\"listenerVjCompleted\""), fromJson("true"))
+}
+
+async func writeThenEnd(context: Context, _next: Next) -> Outcome {
+    let draft = response(context).set("Content-Type", "text/plain")
+    let _ = draft.write("a")
+    return await draft.endBody("bc", recordEndCallback)
+}
+
+async func callbackThrows(context: Context, _next: Next) -> Outcome {
+    let draft = response(context).set("Content-Type", "text/plain")
+    return await draft.endBody("throw", throwEndCallback)
+}
+
+async func callbackThrowsAfterWrite(context: Context, _next: Next) -> Outcome {
+    let draft = response(context).set("Content-Type", "text/plain")
+    let _ = draft.write("a")
+    return await draft.endBody("throw", throwEndCallback)
+}
+
+async func callbackThrowsString(context: Context, _next: Next) -> Outcome {
+    let draft = response(context).set("Content-Type", "text/plain")
+    return await draft.endBody("throw", throwStringEndCallback)
+}
+
+async func callbackThrowsVjTypeError(context: Context, _next: Next) -> Outcome {
+    let draft = response(context).set("Content-Type", "text/plain")
+    return await draft.endBody("throw", throwVjTypeErrorEndCallback)
+}
+
+async func callbackThrowsVjCustomTypeError(context: Context, _next: Next) -> Outcome {
+    let draft = response(context).set("Content-Type", "text/plain")
+    return await draft.endBody("throw", throwVjCustomTypeErrorEndCallback)
+}
+
+async func implicitLength(context: Context, _next: Next) -> Outcome {
+    let draft = response(context).set("Content-Type", "text/plain")
+    return await draft.endBody("tail", recordEndCallback)
+}
+
+async func flushFailure(context: Context, _next: Next) -> Outcome {
+    mut body = "a"
+    for _ in 0..25 { body = strings.concat(body, body); }
+    return await response(context).endBytes(bytes.fromString(body), recordEndCallback)
+}
+
+export func endCallbackProbe() -> Router {
+    if !onUncaughtException(observeUncaught) {
+        throw "Could not register end callback uncaughtException listener"
+    }
+    return boot.createApp()
+        .get("/success", writeThenEnd)
+        .get("/throw", callbackThrows)
+        .get("/throw-after-write", callbackThrowsAfterWrite)
+        .get("/throw-string", callbackThrowsString)
+        .get("/throw-vj-typeerror", callbackThrowsVjTypeError)
+        .get("/throw-vj-typeerror-sync", callbackThrowsVjTypeError)
+        .get("/throw-vj-custom-typeerror", callbackThrowsVjCustomTypeError)
+        .get("/implicit-length", implicitLength)
+        .get("/flush-failure", flushFailure)
+}
+
+export func callableAppLiveHandlerFrom(app: Router) -> LiveHandler { return app.liveHandler() }
+export func callableAppLiveRouterHandlerFrom(app: Router) -> LiveHandler { return app.routerHandler() }
+export func endCallbackState() -> string { return endCallbackResult }
+export func endCallbackUncaughtState() -> string { return endCallbackUncaught }
+export func endCallbackCallCount() -> int { return endCallbackCalls }
+export func setEndCallbackThrownValue(value: Value) -> void { endCallbackThrownValue = value }
+export func setEndCallbackSiblingProbe(value: Value) -> void { endCallbackSiblingProbe = value }
+export func setEndCallbackListenerProbe(value: Value) -> void { endCallbackListenerProbe = value }
+
+async func main() -> void {}

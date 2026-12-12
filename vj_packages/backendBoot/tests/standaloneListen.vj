@@ -1,0 +1,43 @@
+import { createApp, Context, Next, Outcome, Response, Header, ServerAddress } from "backendBoot"
+import io from "std.io"
+import clock from "std.clock"
+
+mut stopping = false
+
+async func reply(context: Context, _next: Next) -> Outcome {
+    io.print(`handler:${context.request.path}`)
+    if context.request.path == "/health" {
+        await clock.sleep(25)
+        io.print("resumed")
+    }
+    if context.request.path == "/stop" { stopping = true; }
+    return Outcome::Respond(Response {
+        status: 200, headers: [Header { name: "content-type", value: "text/plain" }],
+        body: "standalone", bodyBytes: null, filePath: "", removeFileAfterOpen: false,
+    })
+}
+
+async func main() -> void {
+    let app = createApp().get("/health", reply).get("/stop", reply)
+    let server = app.listen(0)
+    io.print("returned")
+    server.on("listening", () => { io.print("listening") })
+    server.on("connection", () => { io.print("connection") })
+    server.once("request", () => { io.print("request-once") })
+    server.on("request", () => { io.print("request") })
+    server.on("close", () => { io.print("close") })
+    server.setTimeout(3000)
+    server.setKeepAliveTimeout(2000)
+    server.setKeepAliveTimeoutBuffer(100)
+    server.setRequestTimeout(120000)
+    server.setHeadersTimeout(60000)
+    let bound = await server.ready()
+    let address = bound.address() ?? ServerAddress { address: "", family: "", port: 0 }
+    if address.port == 0 || !bound.listening() { throw "listener did not bind"; }
+    io.print(`READY ${address.port}`)
+    while !stopping { await clock.sleep(10); }
+    let _ = await server.close()
+    let _ = await server.closed()
+    if bound.listening() { throw "listener is still bound after shutdown"; }
+    io.print("closed")
+}

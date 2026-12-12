@@ -1,0 +1,45 @@
+import { Action, Context, ErrorCause, FrameworkError, Next, Outcome, Response, createApp, NodeApplicationHandlers } from "backendBoot"
+import { Value, getProperty, fromJson, callMethod, setProperty } from "std.nodeTypes"
+
+async func origin(context: Context, _next: Next) -> Outcome {
+    if (let request = context.request.nodeRequest) {
+        throw getProperty(request, fromJson("\"original\""))
+    }
+    throw "missing request"
+}
+async func relay(error: FrameworkError, context: Context, next: Next) -> Outcome {
+    return await next(Action::Fail(error, context))
+}
+async func recover(_error: FrameworkError, context: Context, _next: Next) -> Outcome {
+    match context.errorCause {
+        ErrorCause::Original(value) => {
+            if (let request = context.request.nodeRequest) {
+                let args = fromJson("[]")
+                setProperty(args, fromJson("0"), value as Value)
+                let _ = callMethod(request, fromJson("\"observe\""), args)
+            }
+        },
+        _ => {},
+    }
+    return Outcome::Respond(Response { status: 200, headers: [], body: "ok", bodyBytes: null, filePath: "", removeFileAfterOpen: false })
+}
+async func replace(_error: FrameworkError, context: Context, _next: Next) -> Outcome {
+    if (let request = context.request.nodeRequest) {
+        throw getProperty(request, fromJson("\"replacement\""))
+    }
+    throw "missing request"
+}
+async func clear(_error: FrameworkError, context: Context, next: Next) -> Outcome {
+    return await next(Action::Continue(context))
+}
+export func application() -> NodeApplicationHandlers {
+    let app = createApp()
+    let _ = app.route("/trace").get(origin).onError(relay).onError(recover)
+    let _ = app.route("/replace").get(origin).onError(replace).onError(recover)
+    let _ = app.route("/repeat").get(origin).onError(clear).get(origin).onError(recover)
+    let _ = app.get("/escape", origin)
+    let _ = app.route("/forward").get(origin).onError(relay)
+    let _ = app.route("/replace-out").get(origin).onError(replace)
+    return app.nodeApplicationHandlers()
+}
+func main() -> void {}

@@ -1,8 +1,9 @@
+import { Value } from "std.nodeTypes"
 import bytes from "std.bytes"
 import clock from "std.clock"
 import http from "std.http"
 import strings from "std.string"
-import { createApp, createRouter, Context, Header, Next, NodeApplicationHandlers, Outcome, Request, Response, Router, LiveHandler } from "backendBoot"
+import { createApp, createRouter, Context, Header, Next, NodeApplicationHandlers, Outcome, Request, Response, Router, LiveHandler, TypeError as BackendBootTypeError } from "backendBoot"
 import { response as responseDraft } from "backendBoot/response"
 import { readBodyBytes, rawTrailers } from "backendBoot/request"
 import { RequestBodyStream, readRequestBodyChunk } from "std.http"
@@ -10,6 +11,7 @@ import { RequestBodyStream, readRequestBodyChunk } from "std.http"
 type NodeCallableProbeHandler = func(Request) -> Task<Response>
 type NodeCallableStringHandler = func() -> string
 struct NodeCallableCapture { value: string }
+struct TypeError { name: string, message: string }
 mut callableAppBackpressureCloseOutcome = "not-started"
 mut sequentialHoldState = "idle"
 
@@ -295,6 +297,21 @@ export func callableAppNodeFactoryProbe() -> NodeApplicationHandlers {
     return callableAppProbe().nodeApplicationHandlers()
 }
 
+export func callableAppInvalidRegistrationProbe() -> NodeApplicationHandlers {
+    let app = createApp()
+    let invalid: any = 42
+    let _ = app.use("/invalid", invalid)
+    return app.nodeApplicationHandlers()
+}
+
+export func callableAppCustomTypeErrorProbe() -> NodeApplicationHandlers {
+    throw TypeError { name: "TypeError", message: "consumer-defined record" }
+}
+
+export func callableAppCustomNamedTypeErrorProbe() -> NodeApplicationHandlers {
+    throw BackendBootTypeError { name: "BackendBootError", message: "consumer-defined custom name" }
+}
+
 export func callableAppMountedProbe() -> Router {
     let childRouter = createRouter().get("/child", mountedRouterChild)
     let childApp = createApp().get("/child", mountedAppChild)
@@ -333,6 +350,10 @@ export func callableAppLiveHandlerProbe() -> LiveHandler {
 
 export func callableAppLiveHandlerFrom(app: Router) -> LiveHandler {
     return app.liveHandler()
+}
+
+export func callableAppFirstRouteHandlerFromNodeHandlers(handlers: NodeApplicationHandlers) -> LiveHandler {
+    return handlers.routeHandlers[0]
 }
 
 export func callableAppLiveRouterHandlerFrom(app: Router) -> LiveHandler {
@@ -406,3 +427,16 @@ export async func callableAppDispatchProbe(app: Router) -> string {
 }
 
 async func main() -> void {}
+
+mut listenRouter: Router? = null
+
+export func typedListenApplication() -> NodeApplicationHandlers {
+    let router = callableAppListenProbe()
+    listenRouter = router
+    return router.nodeApplicationHandlers()
+}
+
+export func typedListen(arguments: Value) -> Value {
+    if (let router = listenRouter) { return router.listen(arguments); }
+    throw "Create the application before listening"
+}

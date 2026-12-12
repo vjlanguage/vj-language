@@ -3,8 +3,10 @@ import env from "std.env"
 import json from "std.json"
 import strings from "std.string"
 import { JsonValue } from "std.jsonValue"
+import { Value } from "std.nodeTypes"
 import { Application, Context, ErrorCause, FrameworkError } from "./types"
-import { encode, escapeHtml, statusMessage } from "./response"
+import { encode, escapeHtml, statusMessage, response } from "./response"
+import nodeTypes from "std.nodeTypes"
 
 const urlCharacters = "!#$&'()*+,-./0123456789:;=?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_abcdefghijklmnopqrstuvwxyz|~"
 
@@ -45,7 +47,9 @@ func render(status: int, message: string, context: Context, rangeError: bool, er
     headers.append(Header { name: "Content-Security-Policy", value: "default-src 'none'" })
     headers.append(Header { name: "X-Content-Type-Options", value: "nosniff" })
     headers.append(Header { name: "Content-Type", value: "text/html; charset=utf-8" })
-    return Response { bodyBytes: null, status: status, headers: headers, body: document(message),
+    let body = document(message)
+    headers.append(Header { name: "Content-Length", value: strings.fromInt(strings.byteLen(body)) })
+    return Response { bodyBytes: null, status: status, headers: headers, body: body,
         filePath: "", removeFileAfterOpen: false }
 }
 
@@ -57,7 +61,33 @@ func errorStatus(code: int) -> bool {
     return code >= 400 && code < 600
 }
 
-func originalField(value: any, name: string) -> JsonValue? {
+func nodeValueOrNull(nodeHost: bool, value: any) -> Value? {
+    if !nodeHost { return null; }
+    try {
+        return value as Value
+    } catch (_error) {
+        return null
+    }
+}
+
+async func nodeOriginalField(value: Value, name: string) -> JsonValue? {
+    let key = nodeTypes.fromJson(json.stringifyValue(JsonValue::String(name)))
+    mut selected = nodeTypes.getProperty(value, key)
+    if (name == "status" || name == "statusCode") && nodeTypes.typeOf(selected) != "number" { return null; }
+    if name == "stack" && nodeTypes.typeOf(selected) != "string" { return null; }
+    if name == "headers" {
+        if nodeTypes.typeOf(selected) != "object" { return null; }
+        selected = nodeTypes.copyProperties(nodeTypes.createDictionary(), selected)
+    }
+    return json.parseValue(nodeTypes.stringify(selected))
+}
+
+async func originalField(nodeHost: bool, value: any, name: string) -> JsonValue? {
+    let nodeValue = nodeValueOrNull(nodeHost, value)
+    if nodeValue != null {
+        let node: Value = nodeValue
+        return await nodeOriginalField(node, name)
+    }
     try {
         let decoded = json.parseValue(json.stringify(value))
         match decoded {
@@ -69,17 +99,27 @@ func originalField(value: any, name: string) -> JsonValue? {
     }
 }
 
-func originalInteger(value: any, name: string) -> int? {
-    let field = originalField(value, name)
-    if field == null { return null; }
+async func originalNumber(nodeHost: bool, value: any, name: string) -> int {
+    let field = await originalField(nodeHost, value, name)
+    if field == null { return 0; }
     match field ?? JsonValue::Null {
-        JsonValue::Integer(number) => { return number; },
-        _ => { return null; },
+        JsonValue::Integer(code) => { return code; },
+        JsonValue::Float(number) => {
+            if number < 400.0 || number >= 600.0 { return 0; }
+            mut code = 400
+            mut next = 401.0
+            while number >= next {
+                code = code + 1
+                next = next + 1.0
+            }
+            return code
+        },
+        _ => { return 0; },
     }
 }
 
-func originalString(value: any, name: string) -> string? {
-    let field = originalField(value, name)
+async func originalString(nodeHost: bool, value: any, name: string) -> string? {
+    let field = await originalField(nodeHost, value, name)
     if field == null { return null; }
     match field ?? JsonValue::Null {
         JsonValue::String(text) => { return text; },
@@ -87,13 +127,11 @@ func originalString(value: any, name: string) -> string? {
     }
 }
 
-func originalStatus(value: any) -> int {
-    let status = originalInteger(value, "status")
-    let statusValue = status ?? 0
-    if errorStatus(statusValue) { return statusValue; }
-    let statusCode = originalInteger(value, "statusCode")
-    let statusCodeValue = statusCode ?? 0
-    if errorStatus(statusCodeValue) { return statusCodeValue; }
+async func originalStatus(nodeHost: bool, value: any) -> int {
+    let status = await originalNumber(nodeHost, value, "status")
+    if errorStatus(status) { return status; }
+    let statusCode = await originalNumber(nodeHost, value, "statusCode")
+    if errorStatus(statusCode) { return statusCode; }
     return 0
 }
 
@@ -103,12 +141,24 @@ func jsonHeaderValues(name: string, value: JsonValue) -> [Header] {
         JsonValue::String(text) => { headers.append(Header { name: name, value: text }); },
         JsonValue::Integer(number) => { headers.append(Header { name: name, value: strings.fromInt(number) }); },
         JsonValue::Float(number) => { headers.append(Header { name: name, value: `${number}` }); },
+        JsonValue::Bool(flag) => {
+            if flag { headers.append(Header { name: name, value: "true" }); }
+            else { headers.append(Header { name: name, value: "false" }); }
+        },
+        JsonValue::Null => { headers.append(Header { name: name, value: "null" }); },
+        JsonValue::Object(_) => { headers.append(Header { name: name, value: "[object Object]" }); },
         JsonValue::Array(values) => {
             for item in values {
                 match item {
                     JsonValue::String(text) => { headers.append(Header { name: name, value: text }); },
                     JsonValue::Integer(number) => { headers.append(Header { name: name, value: strings.fromInt(number) }); },
                     JsonValue::Float(number) => { headers.append(Header { name: name, value: `${number}` }); },
+                    JsonValue::Bool(flag) => {
+                        if flag { headers.append(Header { name: name, value: "true" }); }
+                        else { headers.append(Header { name: name, value: "false" }); }
+                    },
+                    JsonValue::Null => { headers.append(Header { name: name, value: "null" }); },
+                    JsonValue::Object(_) => { headers.append(Header { name: name, value: "[object Object]" }); },
                     _ => {},
                 }
             }
@@ -118,8 +168,43 @@ func jsonHeaderValues(name: string, value: JsonValue) -> [Header] {
     return headers
 }
 
-func originalHeaders(value: any) -> [Header] {
-    let field = originalField(value, "headers")
+func stageNodeHeaders(context: Context, target: Value, fields: Value) -> void {
+    let setMethod = nodeTypes.fromJson("\"setHeader\"")
+    mut seen: [string] = []
+    for field in context.state.readResponseHeaders() {
+        let name = strings.toLower(field.name)
+        if name == "content-encoding" || name == "content-language" || name == "content-range" { continue }
+        mut method = setMethod
+        for prior in seen {
+            if prior == name { method = nodeTypes.fromJson("\"appendHeader\"") }
+        }
+        seen.append(name)
+        let args = nodeTypes.fromJson(json.stringifyValue(JsonValue::Array([
+            JsonValue::String(field.name), JsonValue::String(field.value)
+        ])))
+        let _ = nodeTypes.callMethod(target, method, args)
+    }
+    context.state.writeResponseHeaders([])
+    let objectType = nodeTypes.getProperty(nodeTypes.fromJson("{}"), nodeTypes.fromJson("\"constructor\""))
+    let args = nodeTypes.fromJson("[]")
+    nodeTypes.setProperty(args, nodeTypes.fromJson("0"), fields)
+    let keys = nodeTypes.callMethod(objectType, nodeTypes.fromJson("\"keys\""), args)
+    match json.parseValue(nodeTypes.stringify(keys)) {
+        JsonValue::Array(items) => {
+            for item in items {
+                let key = nodeTypes.fromJson(json.stringifyValue(item))
+                let pair = nodeTypes.fromJson("[]")
+                nodeTypes.setProperty(pair, nodeTypes.fromJson("0"), key)
+                nodeTypes.setProperty(pair, nodeTypes.fromJson("1"), nodeTypes.getProperty(fields, key))
+                let _ = nodeTypes.callMethod(target, setMethod, pair)
+            }
+        },
+        _ => {},
+    }
+}
+
+async func originalHeaders(value: any) -> [Header] {
+    let field = await originalField(false, value, "headers")
     if field == null { return []; }
     mut headers: [Header] = []
     match field ?? JsonValue::Null {
@@ -145,10 +230,19 @@ func originalHeaders(value: any) -> [Header] {
     return headers
 }
 
-func originalDetail(value: any, error: FrameworkError) -> string {
-    let stack = originalString(value, "stack")
+async func originalDetail(nodeHost: bool, value: any, error: FrameworkError) -> string {
+    let stack = await originalString(nodeHost, value, "stack")
     if stack != null && (stack ?? "") != "" { return stack ?? ""; }
     if value == null { return error.message; }
+    let nodeValue = nodeValueOrNull(nodeHost, value)
+    if nodeValue != null {
+        let nodeError: Value = nodeValue
+        let key = nodeTypes.fromJson("\"toString\"")
+        let method = nodeTypes.getProperty(nodeError, key)
+        if nodeTypes.typeOf(method) != "function" { return ""; }
+        let rendered = nodeTypes.callMethod(nodeError, key, nodeTypes.fromJson("[]"))
+        return nodeTypes.toString(rendered)
+    }
     try {
         let text = value as string
         if text != "" { return text; }
@@ -172,10 +266,12 @@ func originalDetail(value: any, error: FrameworkError) -> string {
     return "[object Object]"
 }
 
-export func failure(error: FrameworkError, context: Context, application: Application) -> Response { let staged = context.state.readResponseStatus()
+export async func failure(error: FrameworkError, context: Context, application: Application) -> Response {
+    let nodeHost = context.request.nodeRequest != null
+    let staged = context.state.readResponseStatus()
     mut errorCode = 0
     match context.errorCause {
-        ErrorCause::Original(reason) => { errorCode = originalStatus(reason); },
+        ErrorCause::Original(reason) => { errorCode = await originalStatus(nodeHost, reason); },
         ErrorCause::Response(metadata) => {
             if errorStatus(error.status) { errorCode = error.status; }
             else {
@@ -189,12 +285,22 @@ export func failure(error: FrameworkError, context: Context, application: Applic
     if errorStatus(errorCode) { status = errorCode; }
     else if errorStatus(staged) { status = staged; }
     mut errorHeaders: [Header] = []
+    mut nativeHeaders: Value? = null
     match context.errorCause {
         ErrorCause::Response(metadata) => {
             if errorStatus(errorCode) { errorHeaders = metadata.headers; }
         },
         ErrorCause::Original(reason) => {
-            if errorStatus(errorCode) { errorHeaders = originalHeaders(reason); }
+            if errorStatus(errorCode) {
+                if response(context).nodeResponse() == null {
+                    errorHeaders = await originalHeaders(reason)
+                } else if (let native = nodeValueOrNull(nodeHost, reason)) {
+                    let fields = nodeTypes.getProperty(native, nodeTypes.fromJson("\"headers\""))
+                    if nodeTypes.isObject(fields) {
+                        nativeHeaders = nodeTypes.copyProperties(nodeTypes.createDictionary(), fields)
+                    }
+                } else { errorHeaders = await originalHeaders(reason) }
+            }
         },
         _ => {},
     }
@@ -209,10 +315,27 @@ export func failure(error: FrameworkError, context: Context, application: Applic
                 let stack = metadata.stack ?? ""
                 if stack != "" { detail = stack; }
             },
-            ErrorCause::Original(reason) => { detail = originalDetail(reason, error); },
+            ErrorCause::Original(reason) => { detail = await originalDetail(nodeHost, reason, error); },
             _ => {},
         }
         if detail != "" { message = detail; }
+    }
+    if environment != "test" {
+        match context.errorCause {
+            ErrorCause::Original(reason) => {
+                let nodeValue = nodeValueOrNull(nodeHost, reason)
+                if nodeValue != null {
+                    let nodeError: Value = nodeValue
+                    nodeTypes.logError(nodeError)
+                }
+            },
+            _ => {},
+        }
+    }
+    if (let fields = nativeHeaders) {
+        if (let target = response(context).nodeResponse()) {
+            stageNodeHeaders(context, target, fields)
+        }
     }
     return render(status, message, context, status == 416 && error.message == "Range Not Satisfiable", errorHeaders)
 }

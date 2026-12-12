@@ -3,9 +3,9 @@ import { RegExp } from "std.regexpTypes"
 import { JsonValue } from "std.jsonValue"
 import { TrustProxy, QueryParser, ValueQueryParser, TrustProxyLookup, QueryParserLookup } from "./requestTypes"
 import { JsonReplacer } from "./jsonTransform"
-import { ViewEngine, EngineLookup, ViewLookup } from "./viewTypes"
+import { ViewEngine, ResolvedViewEngine, EngineLookup, ViewLookup } from "./viewTypes"
 import { Value } from "std.nodeTypes"
-export { ViewEngine, EngineLookup, ViewLookup } from "./viewTypes"
+export { ViewEngine, ResolvedViewEngine, EngineLookup, ViewLookup } from "./viewTypes"
 export { TrustProxy, QueryParser, ValueQueryParser, TrustProxyLookup, QueryParserLookup } from "./requestTypes"
 
 export enum Path {
@@ -20,7 +20,7 @@ export struct PathParameter { name: string, value: ParameterValue }
 export struct HeaderValues { name: string, values: [string] }
 export enum PathMatch {
     None,
-    Found(string, [PathParameter], bool),
+    Found(string, [PathParameter], bool, int),
     Invalid(int, string),
 }
 export type PathMatcher = func(string) -> PathMatch
@@ -53,7 +53,9 @@ export struct Application {
     writeLocal: func(string, JsonValue) -> void,
     readViewRoots: func() -> [string],
     writeViewRoots: func([string]) -> void,
-    registerEngine: func(string, ViewEngine) -> void,
+    enableNodeViewEngines: func() -> void,
+    nodeViewEnginesEnabled: func() -> bool,
+    registerEngine: func(string, ResolvedViewEngine) -> void,
     findEngine: func(string) -> EngineLookup,
     findTrustProxy: func() -> TrustProxyLookup,
     writeTrustProxy: func(TrustProxy, SettingValue) -> void,
@@ -66,7 +68,7 @@ export struct Application {
     findJsonReplacer: func() -> JsonReplacer,
     writeJsonReplacer: func(JsonReplacer) -> void,
     findView: func(string) -> ViewLookup,
-    writeView: func(string, string, ViewEngine) -> void,
+    writeView: func(string, string, ResolvedViewEngine) -> void,
     clearViews: func() -> void,
 }
 impl Application {
@@ -108,6 +110,7 @@ export struct Context {
 export struct FrameworkError { status: int, message: string }
 export type RenderCallback = func(any, any) -> void
 export type RenderErrorCallback = func(any) -> void
+export type EndCallback = func(Value?) -> void
 export struct TypeError { name: string, message: string }
 /// Typed projections of Node error.statusCode, error.headers, and error.stack.
 export struct ErrorResponseMetadata { statusCode: int?, headers: [Header], stack: string? }
@@ -144,12 +147,16 @@ export struct RouteState {
     path: Path,
     add: func(MethodHandler) -> void,
     read: func() -> [MethodHandler],
+    readNodeRouteObject: func() -> Value?,
+    writeNodeRouteObject: func(Value) -> void,
 }
 export enum Layer {
-    Use(PathMatcher, Handler),
+    Use(PathMatcher, Handler, Path),
     Endpoint(PathMatcher, RouteState),
 }
 export struct RouterState {
+    readNodeLayers: func() -> Value?,
+    writeNodeLayers: func(Value) -> void,
     add: func(Layer) -> void,
     read: func() -> [Layer],
     addRouteRegistration: func(RouteRegistration) -> void,

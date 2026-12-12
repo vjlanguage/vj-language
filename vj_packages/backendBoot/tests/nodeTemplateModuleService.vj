@@ -1,0 +1,103 @@
+import boot from "backendBoot"
+import env from "std.env"
+import { TypeError, FrameworkError, Context, Next, NodeApplicationHandlers, Outcome } from "backendBoot"
+import { JsonField, JsonValue } from "std.jsonValue"
+import { response } from "backendBoot/response"
+import eventLoop from "std.eventLoop"
+import clock from "std.clock"
+import { Value, callMethod, fromJson, getProperty, toString, stringify } from "std.nodeTypes"
+
+async func renderFirst(context: Context, _next: Next) -> Outcome {
+    return await response(context).render("first", JsonValue::Object([
+        JsonField { key: "name", value: JsonValue::String("Ada") }
+    ]))
+}
+
+async func renderSecond(context: Context, _next: Next) -> Outcome {
+    return await response(context).render("second", JsonValue::Object([
+        JsonField { key: "name", value: JsonValue::String("Grace") }
+    ]))
+}
+
+async func renderFailure(context: Context, _next: Next) -> Outcome {
+    return await response(context).set("X-Before", "first").set("X-Custom", "old").render("failure", JsonValue::Object([
+        JsonField { key: "name", value: JsonValue::String("Lin") }
+    ]))
+}
+
+async func renderFailureFraction(context: Context, _next: Next) -> Outcome {
+    return await response(context).render("failure-fraction", JsonValue::Object([
+        JsonField { key: "name", value: JsonValue::String("Lin") }
+    ]))
+}
+
+async func renderFailureCallback(context: Context, _next: Next) -> Outcome {
+    let draft = response(context)
+    mut callbackCompleted = false
+    mut callbackReceivedError = false
+    mut callbackError: any = null
+    draft.render("failure", JsonValue::Object([
+        JsonField { key: "name", value: JsonValue::String("Lin") }
+    ]), (error: any, _html: any) => {
+        callbackReceivedError = error != null
+        callbackError = error
+        callbackCompleted = true
+    })
+    while !callbackCompleted {
+        await clock.sleep(1)
+    }
+    if callbackReceivedError {
+        let nodeError = callbackError as Value
+        let name = toString(getProperty(nodeError, fromJson("\"name\"")))
+        let message = toString(getProperty(nodeError, fromJson("\"message\"")))
+        let rendered = toString(callMethod(nodeError, fromJson("\"toString\""), fromJson("[]")))
+        let statusCode = stringify(getProperty(nodeError, fromJson("\"statusCode\"")))
+        let headers = stringify(getProperty(nodeError, fromJson("\"headers\"")))
+        return draft.status(201).send(`${name}|${message}|${rendered}|${statusCode}|${headers}`)
+    }
+    return draft.status(201).send("callback-missing-error")
+}
+
+export func nodeTemplateModuleFactory() -> NodeApplicationHandlers {
+    let app = boot.createApp()
+        .set("views", env.get("VJ_NODE_TEMPLATE_VIEW_ROOT"))
+        .set("view engine", "vj-template-fixture")
+        .set("env", "development")
+        .local("name", JsonValue::String("application-local"))
+    let _ = app.get("/first", renderFirst)
+        .get("/second", renderSecond)
+        .get("/failure-callback", renderFailureCallback)
+        .get("/failure", renderFailure)
+        .get("/failure-fraction", renderFailureFraction)
+    return app.nodeApplicationHandlers()
+}
+
+func main() -> int {
+    return 0
+}
+
+async func typedEngine(_path: string, locals: JsonValue) -> string {
+    match locals {
+        JsonValue::Object(fields) => {
+            for field in fields {
+                if field.key == "invalid" {
+                    throw TypeError { name: "TypeError", message: "invalid locals" }
+                }
+                if field.key == "custom" {
+                    throw TypeError { name: "ViewError", message: "custom locals" }
+                }
+                if field.key == "fail" {
+                    throw FrameworkError { status: 422, message: "typed engine failure" }
+                }
+            }
+        },
+        _ => {},
+    }
+    return "typed success"
+}
+
+export func typedEngineFactory() -> NodeApplicationHandlers {
+    return boot.createApp().set("views", env.get("VJ_NODE_TEMPLATE_VIEW_ROOT"))
+        .set("view engine", "vj-template-fixture").engine("vj-template-fixture", typedEngine)
+        .nodeApplicationHandlers()
+}

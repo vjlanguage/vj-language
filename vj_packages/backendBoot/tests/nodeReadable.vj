@@ -1,0 +1,35 @@
+import { Context, Next, Outcome, NodeApplicationHandlers, createApp } from "backendBoot"
+import { response } from "backendBoot/response"
+import { Value, callMethod, callFunction, fromJson, getProperty, isObject, setProperty } from "std.nodeTypes"
+
+mut operations: Value? = null
+export func configure(steps: Value) -> void { operations = steps }
+
+async func observe(context: Context, _next: Next) -> Outcome {
+    if (let request = context.request.nodeRequest) {
+        if (let steps = operations) {
+            mut index = 0
+            while true {
+                let step = getProperty(steps, fromJson(`${index}`))
+                if !isObject(step) { break }
+                let key = getProperty(step, fromJson("\"key\""))
+                let args = getProperty(step, fromJson("\"args\""))
+                mut value = getProperty(request, key)
+                if isObject(args) { value = callMethod(request, key, args) }
+                let report = getProperty(step, fromJson("\"report\""))
+                let values = fromJson("[]")
+                setProperty(values, fromJson("0"), value)
+                let _ = callFunction(report, values)
+                index = index + 1
+            }
+            return response(context).send("done")
+        }
+    }
+    throw "missing Node request or operations"
+}
+
+export func application() -> NodeApplicationHandlers {
+    return createApp().post("/read", observe).nodeApplicationHandlers()
+}
+
+func main() -> void {}

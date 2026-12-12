@@ -4,8 +4,13 @@ import http from "std.http"
 import task from "std.task"
 import strings from "std.string"
 import { Header, LiveHandler, NodeApplicationHandlers, Request, ResponseHandle } from "backendBoot"
+import { Value, fromJson } from "std.nodeTypes"
 
 mut drainTaskTerminalState = "not-started"
+
+async func drainTaskTerminalRender(_name: string, _options: Value) -> Value {
+    return fromJson("null")
+}
 
 async func drainTaskTerminalHandler(request: Request, response: ResponseHandle) -> void {
     if request.path == "/state" {
@@ -43,7 +48,13 @@ async func drainTaskTerminalHandler(request: Request, response: ResponseHandle) 
 
 export func nodeDrainTaskTerminalFactoryProbe() -> NodeApplicationHandlers {
     let handler: LiveHandler = drainTaskTerminalHandler
-    return NodeApplicationHandlers { handler: handler, routerHandler: handler }
+    return NodeApplicationHandlers {
+        handler: handler,
+        routerHandler: handler,
+        routeManifest: fromJson("[]"),
+        routeHandlers: [],
+        renderHandler: drainTaskTerminalRender,
+    }
 }
 
 async func main() -> void {}

@@ -12,8 +12,11 @@ import strings from "std.string"
 import requests from "./request"
 import views from "./views"
 import { charset, mimeType } from "./mime"
-import { Application, Body, Context, EtagEncoding, EtagLookup, FrameworkError, HeaderValues, Outcome, ParameterLookup, PathParameter, QueryParserLookup, RenderCallback, RenderErrorCallback, ResponseHeaderValue, RouteLookup, TrustProxyLookup } from "./types"
+import { Application, Body, Context, EndCallback, EtagEncoding, EtagLookup, FrameworkError, HeaderValues, Outcome, ParameterLookup, PathParameter, QueryParserLookup, RenderCallback, RenderErrorCallback, ResponseHeaderValue, RouteLookup, TrustProxyLookup } from "./types"
 import { Request } from "std.http"
+import { Value } from "std.nodeTypesTypes"
+import nodeTypes from "std.nodeTypes"
+import eventLoop from "std.eventLoop"
 import transforms from "./jsonTransform"
 import jsonNormalize from "./jsonNormalize"
 import { JsonReplacer, JsonTransform } from "./jsonTransform"
@@ -186,6 +189,36 @@ func resultBytes(draft: ResponseDraft, body: Bytes) -> Outcome {
     return Outcome::Respond(raw)
 }
 
+async func finishLiveWithCallback(handle: ResponseHandle, status: int, headers: [Header],
+    body: Bytes) -> Value? {
+    return await http.liveEndWithHeadAndCallback(handle, status, headers, body)
+}
+
+async func resultWithCallback(draft: ResponseDraft, body: string, callback: EndCallback) -> Outcome {
+    let raw = Response { bodyBytes: null,
+        status: draft.statusCode(), headers: draft.context.state.readResponseHeaders(), body: body,
+        filePath: "", removeFileAfterOpen: false,
+    }
+    let completion = await finishLiveWithCallback(liveHandle(draft), raw.status, raw.headers,
+        bytes.fromString(body))
+    if !eventLoop.externalCallback(() => callback(completion)) {
+        throw "Could not enqueue response end callback"
+    }
+    return Outcome::Respond(raw)
+}
+
+async func resultBytesWithCallback(draft: ResponseDraft, body: Bytes, callback: EndCallback) -> Outcome {
+    let raw = Response {
+        status: draft.statusCode(), headers: draft.context.state.readResponseHeaders(), body: "",
+        bodyBytes: body, filePath: "", removeFileAfterOpen: false,
+    }
+    let completion = await finishLiveWithCallback(liveHandle(draft), raw.status, raw.headers, body)
+    if !eventLoop.externalCallback(() => callback(completion)) {
+        throw "Could not enqueue response end callback"
+    }
+    return Outcome::Respond(raw)
+}
+
 func prepareSend(draft: ResponseDraft, body: Bytes, digest: func() -> string) -> ResponseDraft {
     checkHeaders(draft)
     let live = draft.context.state.responseHandle != null
@@ -335,6 +368,34 @@ func jsonBody(context: Context, value: JsonValue) -> string {
 }
 
 impl ResponseDraft {
+    /// The live ServerResponse retains Node's listener registry and socket identity.
+    func nodeResponse() -> Value? {
+        if (let request = self.context.request.nodeRequest) {
+            let native = nodeTypes.getProperty(request, nodeTypes.fromJson("\"res\""))
+            if nodeTypes.isObject(native) { return native }
+        }
+        return null
+    }
+    func nodeSocket() -> Value? {
+        if (let native = self.nodeResponse()) {
+            let socket = nodeTypes.getProperty(native, nodeTypes.fromJson("\"socket\""))
+            if nodeTypes.isObject(socket) { return socket }
+        }
+        return null
+    }
+    func setNodeTimeout(milliseconds: int) -> Value? {
+        return self.setNodeTimeout(milliseconds, null)
+    }
+    func setNodeTimeout(milliseconds: int, callback: Value?) -> Value? {
+        if (let native = self.nodeResponse()) {
+            let args = nodeTypes.fromJson(`[${milliseconds}]`)
+            if (let listener = callback) {
+                nodeTypes.setProperty(args, nodeTypes.fromJson("1"), listener)
+            }
+            return nodeTypes.callMethod(native, nodeTypes.fromJson("\"setTimeout\""), args)
+        }
+        return null
+    }
     func app() -> Application { return self.context.application; }
     func req() -> RequestView { return RequestView { context: self.context }; }
     func request() -> Request { return self.context.request; }
@@ -702,12 +763,24 @@ impl ResponseDraft {
         return self.endBody("")
     }
 
+    func end(callback: EndCallback) -> Task<Outcome> {
+        return self.endBody("", callback)
+    }
+
     func endBody(body: string) -> Outcome {
         return result(self, body)
     }
 
+    func endBody(body: string, callback: EndCallback) -> Task<Outcome> {
+        return resultWithCallback(self, body, callback)
+    }
+
     func endBytes(body: Bytes) -> Outcome {
         return resultBytes(self, body)
+    }
+
+    func endBytes(body: Bytes, callback: EndCallback) -> Task<Outcome> {
+        return resultBytesWithCallback(self, body, callback)
     }
 
     func sendBytes(body: Bytes) -> Outcome {

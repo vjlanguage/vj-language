@@ -1,0 +1,51 @@
+import { Context, Next, Outcome, NodeApplicationHandlers, createApp } from "backendBoot"
+import { response, ResponseDraft } from "backendBoot/response"
+import { Value, callMethod, callFunction, fromJson, getProperty, isObject, setProperty, toString } from "std.nodeTypes"
+
+mut operations: Value? = null
+export func configure(steps: Value) -> void { operations = steps }
+
+func perform(draft: ResponseDraft, native: Value, method: Value, args: Value) -> Value {
+    let name = toString(method)
+    if name == "field" { return getProperty(native, getProperty(args, fromJson("0"))) }
+    if name == "socket" { return draft.nodeSocket() ?? fromJson("null") }
+    if name == "timeout" {
+        return draft.setNodeTimeout(120, getProperty(args, fromJson("0"))) ?? fromJson("null")
+    }
+    if name == "cancelTimeout" { return draft.setNodeTimeout(0) ?? fromJson("null") }
+    return callMethod(native, method, args)
+}
+
+async func observe(context: Context, _next: Next) -> Outcome {
+    let draft = response(context)
+    if (let native = draft.nodeResponse()) {
+        if (let steps = operations) {
+            mut index = 0
+            while true {
+                let step = getProperty(steps, fromJson(`${index}`))
+                if !isObject(step) { break }
+                let method = getProperty(step, fromJson("\"method\""))
+                let args = getProperty(step, fromJson("\"args\""))
+                let result = perform(draft, native, method, args)
+                let report = getProperty(step, fromJson("\"report\""))
+                let values = fromJson("[]")
+                setProperty(values, fromJson("0"), result)
+                let _ = callFunction(report, values)
+                index = index + 1
+            }
+            if context.request.url == "/events?cork" { return Outcome::Fallthrough(context) }
+            if context.request.url == "/events?flow" { return draft.endBody("done") }
+            if context.request.url == "/events?timeout" {
+                return draft.status(202).set("Content-Length", "4").endBody("done")
+            }
+            return draft.send("done")
+        }
+    }
+    throw "missing Node response or operations"
+}
+
+export func application() -> NodeApplicationHandlers {
+    return createApp().get("/events", observe).nodeApplicationHandlers()
+}
+
+func main() -> void {}

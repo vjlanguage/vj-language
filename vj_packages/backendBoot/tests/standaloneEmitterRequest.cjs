@@ -1,0 +1,22 @@
+const path = require('node:path')
+const assert = require('node:assert/strict')
+const root = path.resolve(process.argv[2])
+assert.equal(process.versions.node, '26.13.0')
+assert.equal(require(path.join(root, 'package.json')).version, '5.3.0')
+const app = require(root)()
+let handled = 0
+app.get('/probe', async (_, res) => {
+  console.log('OBS handler')
+  await new Promise(resolve => setTimeout(resolve, 15))
+  console.log('OBS resumed')
+  res.send('ok')
+  if (++handled === 2) server.close()
+})
+const server = app.listen(0, '127.0.0.1', () => console.log('READY', server.address().port))
+server.on('request', () => console.log('OBS tail'))
+server.once('request', () => console.log('OBS once'))
+server.prependListener('request', req => console.log('OBS head', req.url))
+server.prependOnceListener('request', () => {
+  console.log('OBS first')
+  server.on('request', () => console.log('OBS added'))
+})

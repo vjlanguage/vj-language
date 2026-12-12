@@ -1,0 +1,22 @@
+import { Context, Header, Next, NodeApplicationHandlers, Outcome, Response, createApp } from "backendBoot"
+import { callMethod, fromJson, getProperty, toString } from "std.nodeTypes"
+
+async func probe(context: Context, _next: Next) -> Outcome {
+    if (let request = context.request.nodeRequest) {
+        let label = toString(getProperty(request, fromJson("\"label\"")))
+        let value = toString(callMethod(request, fromJson("\"describeRequest\""), fromJson("[]")))
+        let response = getProperty(request, fromJson("\"res\""))
+        let reply = toString(callMethod(response, fromJson("\"describeResponse\""), fromJson("[]")))
+        return Outcome::Respond(Response {
+            status: 200, headers: [Header { name: "content-type", value: "text/plain" }],
+            body: `${label}|${value}|${reply}`, bodyBytes: null, filePath: "", removeFileAfterOpen: false
+        })
+    }
+    throw "Node request missing"
+}
+
+export func application() -> NodeApplicationHandlers {
+    return createApp().get("/probe", probe).nodeApplicationHandlers()
+}
+
+func main() -> void {}

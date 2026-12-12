@@ -80,6 +80,11 @@ function createLane(label) {
     ['/mounted/stream', deferred()],
     ['/mounted/aborted', deferred()],
   ])
+  const timeoutEvent = deferred()
+  function onTimeout() {
+    timeoutEvent.resolve({ request: this, complete: this.complete, aborted: this.aborted })
+    this.setTimeout(0)
+  }
   const abortedEvent = deferred()
   const afterAborted = deferred()
   const requests = new WeakMap()
@@ -135,7 +140,7 @@ function createLane(label) {
   }
   return {
     entries,
-    abortedEvent,
+    abortedEvent, timeoutEvent, onTimeout,
     afterAborted,
     observation,
     routeEntered,
@@ -162,7 +167,8 @@ function responseFor(response, body) {
 
 function expressHandler(lane, mode) {
   return async (request, response) => {
-    request.setTimeout(3456)
+    if (mode === 'stream' || mode === 'aborted') request.setTimeout(3456, lane.onTimeout)
+    else request.setTimeout(3456)
     const completeBefore = request.complete
     const abortedBefore = request.aborted
     request.once('aborted', lane.onAborted)
@@ -273,8 +279,8 @@ async function main() {
 
   try {
     await host.invoke('configureNodeRequestProbe',
-      'socket', 'complete', 'aborted', 'timeout', 'setTimeout', 'once', 'on', 'resume',
-      [3456], [], ['data', vjLane.onData], ['end', vjLane.onEnd],
+      'socket', 'timeout', 'once', 'on', 'resume',
+      vjLane.onTimeout, [], ['data', vjLane.onData], ['end', vjLane.onEnd],
       ['aborted', vjLane.onAborted], vjLane.routeEntered, vjLane.enteredArguments,
       vjLane.waitForEnd, vjLane.waitForEndArguments,
       vjLane.waitForAborted, vjLane.waitForAbortedArguments,
@@ -355,6 +361,15 @@ async function main() {
     ]), 'aborted route entry')
     assert.equal(vjAbortedRequest.complete, false)
     assert.equal(expressAbortedRequest.complete, false)
+    const timeouts = await withTimeout(Promise.all([
+      vjLane.timeoutEvent.promise, expressLane.timeoutEvent.promise,
+    ]), 'idle upload timeout')
+    for (const [index, event] of timeouts.entries()) {
+      assert.strictEqual(event.request, [vjAbortedRequest, expressAbortedRequest][index])
+      assert.equal(event.complete, false)
+      assert.equal(event.aborted, false)
+      assert.equal(event.request.socket.timeout, 0)
+    }
     vjAbort.request.destroy()
     expressAbort.request.destroy()
     const [vjAbortedEvent, expressAbortedEvent] = await withTimeout(Promise.all([
@@ -383,6 +398,7 @@ async function main() {
     process.stdout.write(`${JSON.stringify({
       mode,
       status: 'passed',
+      timeouts: timeouts.map(({complete, aborted}) => ({complete, aborted, sameReceiver: true})),
       reference: { express: expressVersion, router: routerVersion, node: process.versions.node },
       context: {
         vj: responseLog(getResponses[0]),

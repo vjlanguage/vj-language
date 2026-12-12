@@ -30,7 +30,7 @@ func withDelete(methods: [string]) -> [string] {
 }
 
 func listenWithConfiguration(application: Router, config: ServerConfig) -> Task<Server> {
-    return application.listen(config)
+    return application.listenOn(config)
 }
 
 async func main() -> int {

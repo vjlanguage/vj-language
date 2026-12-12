@@ -1,0 +1,46 @@
+import { createApp, Context, Next, Outcome, ServerAddress } from "backendBoot"
+import { response } from "backendBoot/response"
+import { readBodyBytes } from "backendBoot/request"
+import io from "std.io"
+import clock from "std.clock"
+
+mut stopping = false
+
+async func readIncomplete(context: Context, _next: Next) -> Outcome {
+    try {
+        let _ = await readBodyBytes(context.request)
+        return response(context).send("complete")
+    } catch (_reason) {
+        io.print("body-aborted")
+        return Outcome::Fallthrough(context)
+    }
+}
+
+async func main() -> void {
+    let app = createApp().post("/body", readIncomplete)
+    let server = app.listen(0, "127.0.0.1")
+    if server.headersTimeout() != 60000 || server.requestTimeout() != 300000 || server.timeout() != 0 {
+        throw "unexpected timeout defaults"
+    }
+    if server.connectionsCheckingInterval != 30000 { throw "unexpected interval"; }
+    server.connectionsCheckingInterval = 20
+    server.setHeadersTimeout(300)
+    server.setRequestTimeout(950)
+    let _ = app.get("/arm", async (context: Context, _next: Next) => {
+        server.setHeadersTimeout(3000)
+        server.setRequestTimeout(4000)
+        server.setTimeout(150, () => { io.print("timeout") })
+        return response(context).send("armed")
+    })
+    let _ = app.get("/stop", async (context: Context, _next: Next) => {
+        stopping = true
+        return response(context).send("recovered")
+    })
+    let bound = await server.ready()
+    let address = bound.address() ?? ServerAddress { address: "", family: "", port: 0 }
+    if address.port == 0 { throw "missing listener port"; }
+    io.print(`READY ${address.port}`)
+    while !stopping { await clock.sleep(10); }
+    let _ = await server.close()
+    io.print("closed")
+}

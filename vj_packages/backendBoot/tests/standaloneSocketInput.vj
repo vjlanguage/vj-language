@@ -1,0 +1,46 @@
+import bytes from "std.bytes"
+import { createApp, ServerAddress, ServerSocket, Context, Next, Outcome } from "backendBoot"
+import { response } from "backendBoot/response"
+import io from "std.io"
+import clock from "std.clock"
+
+mut done = false
+async func main() -> void {
+    let app = createApp()
+    let _ = app.get("/probe", async (context: Context, _next: Next) => {
+        io.print("OBS handler")
+        return response(context).send("ok")
+    })
+    let server = app.listen(0, "127.0.0.1")
+    server.on("connection", (s: ServerSocket) => {
+        s.on("data", (chunk: Bytes) => {
+            if bytes.len(chunk) == 12 && bytes.startsWith(chunk, bytes.fromString("GET /partial")) {
+                let _ = s.setTimeout(0)
+            }
+            mut data = ""
+            mut index = 0
+            while index < bytes.len(chunk) {
+                let value = bytes.at(chunk, index) ?? -1
+                data = `${data},${value}`
+                index = index + 1
+            }
+            io.print(`OBS data ${data}`)
+        })
+        s.on("error", (code: string) => { io.print(`OBS error ${code} ${s.destroyed}`); })
+        io.print("OBS connected")
+        s.on("end", () => { io.print(`OBS end ${s.bytesRead} ${s.bytesWritten} ${s.timeout}`); })
+        s.on("close", (error: bool) => {
+            if (let timeout = s.timeout) {
+                io.print(`OBS close ${error} ${s.bytesRead} ${s.bytesWritten} ${timeout}`)
+            } else {
+                io.print(`OBS close ${error} ${s.bytesRead} ${s.bytesWritten} undefined`)
+            }
+            done = true
+        })
+    })
+    let _ = await server.ready()
+    let address = server.address() ?? ServerAddress { address: "", family: "", port: 0 }
+    io.print(`READY ${address.port}`)
+    while !done { await clock.sleep(10); }
+    let _ = await server.close()
+}

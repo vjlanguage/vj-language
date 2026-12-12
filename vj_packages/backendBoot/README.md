@@ -2,7 +2,17 @@
 
 Backend boot is an experimental VJ source package for backend server applications. It follows Express's ordered middleware and mountable router model. It requires a VJ compiler and runtime with public `std.http.Server`, nullable records, Task rejection handling, joined asynchronous cleanup, live HTTP response handles, std.compression/std.encoding, and SHA1 entity-tag primitives.
 
-The maintained Node host adapter in `node/index.cjs` loads VJ source or a compiled VJP. After loading, call `host.createApplication(factoryFunctionName)` with an exported VJ factory returning `NodeApplicationHandlers`; it creates a callable app with stable lazy `app.router`. The package does not yet export a zero-argument `express()` function at its root.
+The maintained Node host adapter in `node/index.cjs` loads VJ source or a compiled VJP. After loading, call `host.createApplication(factoryFunctionName)` with an exported VJ factory returning `NodeApplicationHandlers`; it creates a callable app with stable lazy `app.router`. The adapter resolves `router` from the consuming Node application's module tree and uses its public `Router().route(path)` API to expose real `Route` and `Layer` objects through `req.route`; when app middleware composition is used, that Router owns the ordered Node middleware stack after the VJ app handler. The adapter also resolves `finalhandler` for the default Node completion path. Install the versions used by the consumer's Express application (Router 2.3.0 and finalhandler 2.1.1 for the compatibility qualification). `app.use()` accepts path, array, variadic middleware, and same-host VJ child apps; Express-only request/response prototype methods and consumer Express child-app mount inheritance are not provided. The Node package also exports a zero-argument application factory, `Router` and `Route`. Mount a loaded VJ application anywhere in the Node routing stack.
+
+```js
+const backendBoot = require('backendboot')
+const app = backendBoot()
+const host = backendBoot.load(addonPath, artifactPath, producerPath)
+app.use('/api', host.createApplication('application'))
+app.get('/health', (req, res) => res.end('ok'))
+const server = app.listen(3000)
+server.once('close', () => host.close())
+```
 
 Create an app without opening a listener. Compose routers in modules, then let a separate server entrypoint own listening and resources.
 
@@ -23,7 +33,27 @@ export func application() -> Router {
 }
 ```
 
-The server entrypoint acquires a Server with `let server = await app.listen(3000)` and keeps application resources alive with `let _ = await server.closed()`. Use `listen(port, host)` to choose a host with the default body limit, or `listenOn(ServerConfig)` to choose the host and body limit. The example under `examples/serverApp` separates the application, server, and health router.
+A standalone VJ entrypoint can return after starting the listener. The native HTTP loop owns its lifetime. No Node process or adapter is required.
+
+```vj
+import io from "std.io"
+import { application } from "./app"
+
+func main() -> void {
+    let app = application()
+    let server = app.listen(3000)
+    server.once("listening", () => { io.print("ready") })
+    server.setKeepAliveTimeout(5000)
+}
+```
+
+The port overloads return a Server immediately. Use `await server.ready()` for a bound address or to catch a bind failure. Existing `await app.listen(port)` calls use the same readiness operation. A resource-owning async scope should await `server.closed()` before releasing its resources. The configuration form `app.listen(config)` also returns a Server immediately. Use `app.listenOn(config)` when a Task is required. The example under `examples/serverApp` separates the application, server, and health router.
+
+`on` and `once` support zero-argument notifications and typed callbacks. Connection and timeout listeners receive a `ServerSocket` with a stable listener-local `id`, endpoint addresses, byte counters and timeout state. Use `pause()` and `resume()` to control input. The socket emits `data` as `Bytes`. Its `timeout` is null until configured. An explicit `setTimeout(0)` disables the timer and reports zero. A peer reset emits `error` with `ECONNRESET` followed by `close(true)`. When `write()` returns false under backpressure, wait for `drain` before writing more. Use `end()` for a half-close, `destroySoon()` to close after flushing, `destroy()` to disconnect or `resetAndDestroy()` for a TCP reset. Request listeners receive `Request` and `ResponseHandle`. Error listeners receive `ServerError` with code, message, address, port and syscall. A final `func(ServerError?) -> void` callback on port-based listen receives null on success or the bind error.
+
+Use `typedListeners(name)` and `rawTypedListeners(name)` to inspect callbacks with different argument types. Removing the built-in `request` listener lets a replacement handler own the response. Removing the server's `connection` listener or the socket's `data` listeners detaches HTTP parsing. A replacement socket data listener receives raw bytes. Exceeding the listener limit writes a `MaxListenersExceededWarning` to stderr. Set the limit to zero to disable this warning.
+
+Read `server.listening` and assign millisecond values to `server.timeout`, `server.headersTimeout`, `server.requestTimeout`, `server.keepAliveTimeout`, `server.keepAliveTimeoutBuffer` and `server.connectionsCheckingInterval`. A timeout listener takes responsibility for the socket. Use `closeIdleConnections()` to retire idle keep-alive connections, or `closeAllConnections()` to terminate active connections too. Both leave the listener open. Use `server.close(callback)` for callback shutdown or `await server.close()` to wait for shutdown. Both forms return a server sharing the same state. Use `await server.closed()` for the shutdown result.
 
 Router copies share registration identity. Registering a child route after mounting the child remains visible. `route(path)` creates a shared Route at the current stack position. Later `.get(handler)` or `.post(handler)` calls add handlers without moving it.
 
@@ -45,7 +75,7 @@ Router copies share registration identity. Registering a child route after mount
 | `response(context)` | Build buffered or live responses; live `write()` returns a writable boolean, and `await waitForDrain()` waits for the next writable event after `false`; `set`, `header`, and `append` accept typed string arrays |
 | `RequestView.accepts*()` | Accept one string candidate, a candidate array, multiple positional candidates, or no arguments for the ordered accepted list; non-string dynamic positional values enter the error path |
 | `handle(request)` | Dispatch without opening a socket |
-| `listenOn(config)`, `listen(port)`, `listen(port, host)` | Acquire a bound Server |
+| `listenOn(config)`, `listen(port)`, `listen(port, host)` | `listen` returns Server immediately. `listenOn` resolves after binding. |
 
 VJ reserves `use` and `delete`, so the package uses the names above. `createApp` and `createRouter` return the same Router composition handle. An application factory marks an application scope. An ordinary Router does not create an application scope. Direct App-to-App mounts establish child identity and custom-setting fallback, then restore the parent on continuation. An App passed through an ordinary Router follows Express middleware behavior: it does not receive the App-to-App settings hook, and subsequent handlers retain the child application identity.
 

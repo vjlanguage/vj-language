@@ -146,9 +146,11 @@ lifetimes.
 ## Commitment and streaming
 
 `listen(port)` starts a default listener on `0.0.0.0`. `listen(port, host)`
-selects the bind host while retaining the default body limit.
-`listen(ServerConfig)` accepts the typed listener configuration and is
-equivalent to `listenOn(config)`. The host may be an IP literal or a resolvable
+selects the bind host while retaining the default body limit. Both return a Server
+synchronously and support a final listening callback. A synchronous main may
+return with the server open. In asynchronous code, await server.ready() for
+binding or use the equivalent await app.listen(port).
+`listen(ServerConfig)` returns a Server immediately. `listenOn(config)` returns its readiness Task. The host may be an IP literal or a resolvable
 host name such as `localhost`.
 
 The returned `Server` exposes `listening()`, `address()`, `close()`,

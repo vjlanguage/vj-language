@@ -1,0 +1,31 @@
+import { createApp, ServerAddress, ServerSocket } from "backendBoot"
+import io from "std.io"
+import clock from "std.clock"
+
+mut done = false
+
+async func main() -> void {
+    let server = createApp().listen(0, "127.0.0.1")
+    let callback = () => { io.print("OBS invoked"); }
+    server.setMaxListeners(1)
+    server.on("alpha", callback).once("alpha", callback).prependListener("alpha", callback)
+    server.off("alpha", callback).off("alpha", callback)
+    server.on("alpha", callback)
+    server.on("beta", callback).prependOnceListener("beta", callback)
+    server.removeAllListeners("beta")
+    server.on("beta", callback).on("beta", callback)
+    server.setMaxListeners(0).on("silent", callback).on("silent", callback)
+    io.print(`OBS counts ${server.listenerCount("alpha")} ${server.listenerCount("beta")} ${server.listenerCount("silent")}`)
+    server.once("connection", (socket: ServerSocket) => {
+        socket.setMaxListeners(2)
+        socket.on("probe", callback).on("probe", callback).prependListener("probe", callback)
+        io.print(`OBS socket ${socket.listenerCount("probe")}`)
+        let _ = socket.destroy()
+        done = true
+    })
+    let _ = await server.ready()
+    let address = server.address() ?? ServerAddress { address: "", family: "", port: 0 }
+    io.print(`READY ${address.port}`)
+    while !done { await clock.sleep(10); }
+    let _ = await server.close()
+}

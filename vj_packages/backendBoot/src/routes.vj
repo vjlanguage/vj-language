@@ -1,16 +1,17 @@
 import { Application, EtagFunction, EtagFunctionWithEncoding, EtagLookup, Handler, HandlerGroup, HandlerRegistration, Layer, MethodHandler, ParameterHandler, ParentApplication, Path, RouteRegistration, RouteState, RouterState, RouterOptions, Setting, SettingValue, SettingValueLookup } from "./types"
 import json from "std.json"
 import { JsonField, JsonValue } from "std.jsonValue"
-import { EngineLookup, ViewEngine } from "./types"
+import { EngineLookup, ResolvedViewEngine } from "./types"
 import { TrustProxy, QueryParser, ValueQueryParser, TrustProxyLookup, QueryParserLookup } from "./requestTypes"
+import { Value } from "std.nodeTypes"
 import env from "std.env"
 import fs from "std.fs"
 import regexp from "std.regexp"
 import { JsonReplacer } from "./jsonTransform"
 import { ViewLookup } from "./viewTypes"
 
-struct EngineEntry { extension: string, render: ViewEngine }
-struct ViewEntry { name: string, path: string, render: ViewEngine }
+struct EngineEntry { extension: string, render: ResolvedViewEngine }
+struct ViewEntry { name: string, path: string, render: ResolvedViewEngine }
 
 func mountPathText(target: Path) -> string {
     match target {
@@ -120,6 +121,7 @@ func createApplication(isApplication: bool) -> Application {
     mut settingsLocalOverridden = false
     mut engines: [EngineEntry] = []
     mut cachedViews: [ViewEntry] = []
+    mut nodeViewEnginesEnabled = false
     mut parent = ParentApplication::Root
     mut mountListeners: [func(Application) -> void] = []
     mut trustProxy = TrustProxyLookup::Default
@@ -246,6 +248,14 @@ func createApplication(isApplication: bool) -> Application {
             for root in roots { values.append(JsonValue::String(root)); }
             settings.append(Setting { name: "views", value: JsonValue::Array(values) })
         },
+        enableNodeViewEngines: () => { nodeViewEnginesEnabled = true },
+        nodeViewEnginesEnabled: () => {
+            if nodeViewEnginesEnabled { return true; }
+            match parent {
+                ParentApplication::Mounted(owner) => { return owner.nodeViewEnginesEnabled(); },
+                _ => { return false; },
+            }
+        },
         findTrustProxy: () => {
             if ownTrust { return trustProxy; }
             match parent {
@@ -288,11 +298,11 @@ func createApplication(isApplication: bool) -> Application {
             for entry in cachedViews { if entry.name == view { return ViewLookup::Found(entry.path, entry.render); } }
             return ViewLookup::Missing
         },
-        writeView: (view: string, path: string, render: ViewEngine) => {
+        writeView: (view: string, path: string, render: ResolvedViewEngine) => {
             cachedViews.append(ViewEntry { name: view, path: path, render: render })
         },
         clearViews: () => { cachedViews = [] },
-        registerEngine: (extension: string, render: ViewEngine) => { engines.append(EngineEntry { extension: extension, render: render }) },
+        registerEngine: (extension: string, render: ResolvedViewEngine) => { engines.append(EngineEntry { extension: extension, render: render }) },
         findEngine: (extension: string) => {
             mut index = engines.length
             while index > 0 {
@@ -318,7 +328,10 @@ export func createRouterState(options: RouterOptions, isApplication: bool, inher
         application.writeSetting("case sensitive routing", JsonValue::Bool(options.caseSensitive))
         application.writeSetting("strict routing", JsonValue::Bool(options.strict))
     }
+    mut nodeLayers: Value? = null
     return RouterState {
+        readNodeLayers: () => nodeLayers,
+        writeNodeLayers: (value: Value) => { nodeLayers = value },
         add: (layer: Layer) => { layers.append(layer) },
         read: () => layers,
         addRouteRegistration: (registration: RouteRegistration) => { routeRegistrations.append(registration) },
@@ -356,9 +369,12 @@ export func flattenHandlers(group: HandlerGroup, stack: [HandlerRegistration]) -
 
 export func createRouteState(path: Path) -> RouteState {
     mut handlers: [MethodHandler] = []
+    mut nodeRouteObject: Value? = null
     return RouteState {
         path: path,
         add: (handler: MethodHandler) => { handlers.append(handler) },
         read: () => handlers,
+        readNodeRouteObject: () => nodeRouteObject,
+        writeNodeRouteObject: (value: Value) => { nodeRouteObject = value },
     }
 }

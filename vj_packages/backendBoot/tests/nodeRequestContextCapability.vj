@@ -1,17 +1,15 @@
+import { incomingComplete, incomingAborted, setIncomingTimeout } from "backendBoot/request"
 import { Value, callFunction, callMethod, getProperty, toString } from "std.nodeTypes"
 import strings from "std.string"
 import { Context, Header, NodeApplicationHandlers, Next, Outcome, Response, createApp, createRouter } from "backendBoot"
 
 struct NodeRequestProbeSettings {
     socketKey: Value,
-    completeKey: Value,
-    abortedKey: Value,
     timeoutKey: Value,
-    setTimeoutMethodKey: Value,
     onceMethodKey: Value,
     onMethodKey: Value,
     resumeMethodKey: Value,
-    setTimeoutArguments: Value,
+    timeoutCallback: Value,
     resumeArguments: Value,
     dataEventArguments: Value,
     endEventArguments: Value,
@@ -32,22 +30,19 @@ mut capturedSocket: Value? = null
 mut capturedSetTimeoutReturn: Value? = null
 mut capturedSocketTimeout: Value? = null
 
-export func configureNodeRequestProbe(socket: Value, complete: Value, aborted: Value,
-    timeout: Value, setTimeoutMethod: Value, onceMethod: Value, onMethod: Value,
-    resumeMethod: Value, setTimeoutArgs: Value, resumeArgs: Value, dataArgs: Value, endArgs: Value,
+export func configureNodeRequestProbe(socket: Value,
+    timeout: Value, onceMethod: Value, onMethod: Value,
+    resumeMethod: Value, timeoutListener: Value, resumeArgs: Value, dataArgs: Value, endArgs: Value,
     abortedArgs: Value, enteredCallback: Value, enteredArgs: Value,
     waitForEnd: Value, waitForEndArgs: Value, waitForAborted: Value,
     waitForAbortedArgs: Value, afterAborted: Value, afterAbortedArgs: Value) -> void {
     probeSettings = NodeRequestProbeSettings {
         socketKey: socket,
-        completeKey: complete,
-        abortedKey: aborted,
         timeoutKey: timeout,
-        setTimeoutMethodKey: setTimeoutMethod,
         onceMethodKey: onceMethod,
         onMethodKey: onMethod,
         resumeMethodKey: resumeMethod,
-        setTimeoutArguments: setTimeoutArgs,
+        timeoutCallback: timeoutListener,
         resumeArguments: resumeArgs,
         dataEventArguments: dataArgs,
         endEventArguments: endArgs,
@@ -73,12 +68,15 @@ async func observeNodeRequest(context: Context, consumeBody: bool, waitForAbort:
             capturedRequest = request
             let socket = getProperty(request, settings.socketKey)
             capturedSocket = socket
-            capturedSetTimeoutReturn = callMethod(request, settings.setTimeoutMethodKey,
-                settings.setTimeoutArguments)
+            if !consumeBody && !waitForAbort {
+                capturedSetTimeoutReturn = setIncomingTimeout(request, 3456)
+            } else {
+                capturedSetTimeoutReturn = setIncomingTimeout(request, 3456, settings.timeoutCallback)
+            }
             let socketTimeout = getProperty(socket, settings.timeoutKey)
             capturedSocketTimeout = socketTimeout
-            let completeBefore = toString(getProperty(request, settings.completeKey))
-            let abortedBefore = toString(getProperty(request, settings.abortedKey))
+            let completeBefore = incomingComplete(request)
+            let abortedBefore = incomingAborted(request)
             let _ = callMethod(request, settings.onceMethodKey, settings.abortedEventArguments)
 
             if consumeBody {
@@ -92,11 +90,12 @@ async func observeNodeRequest(context: Context, consumeBody: bool, waitForAbort:
             }
             if waitForAbort {
                 let _ = callFunction(settings.waitForAbortedCallback, settings.waitForAbortedArguments)
+                if incomingComplete(request) || !incomingAborted(request) { throw "invalid aborted request state" }
                 let _ = callFunction(settings.afterAbortedCallback, settings.afterAbortedArguments)
             }
 
-            let completeAfter = toString(getProperty(request, settings.completeKey))
-            let abortedAfter = toString(getProperty(request, settings.abortedKey))
+            let completeAfter = incomingComplete(request)
+            let abortedAfter = incomingAborted(request)
             return `${completeBefore}|${completeAfter}|${abortedBefore}|${abortedAfter}|${toString(socketTimeout)}`
         }
     }

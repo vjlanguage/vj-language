@@ -1,0 +1,57 @@
+import boot from "backendBoot"
+import { Context, Next, NodeApplicationHandlers, Outcome, Response, Router } from "backendBoot"
+
+async func serve(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response { status: 200, headers: [], body: "registered", bodyBytes: null, filePath: "", removeFileAfterOpen: false })
+}
+
+func register(app: Router, path: string = "/default") -> Router {
+    return app.get(path, serve)
+}
+
+func registerAlternative(app: Router, path: string = "/alternative") -> Router {
+    return app.get(path, serve)
+}
+
+func selectRoute(app: Router, alternative: bool) -> Router {
+    let select = match alternative { true => registerAlternative, _ => register }
+    return select(app)
+}
+
+func registerGlobal(app: Router, path: string = "/global") -> Router {
+    return app.get(path, serve)
+}
+
+let mut globalInstall = register
+
+func installGlobal(app: Router) -> Router {
+    globalInstall = registerGlobal
+    return globalInstall(app)
+}
+
+func fixedPath(prefix: string, suffix: string) -> string {
+    return prefix + suffix
+}
+
+func variadicPath(prefix: string, values: any...) -> string {
+    let tail: [any] = values as [any]
+    return prefix + (tail[0] as string) + "-rest"
+}
+
+func dynamicPath(callback: any) -> string {
+    return callback("/", "dynamic") as string
+}
+
+export func application() -> NodeApplicationHandlers {
+    let app = selectRoute(boot.createApp(), false)
+    mut install = register
+    install = registerAlternative
+    let _ = install(app)
+    let _ = installGlobal(app)
+    let _ = install(app, "/explicit")
+    let _ = install(app, dynamicPath(fixedPath))
+    let _ = install(app, dynamicPath(variadicPath))
+    return app.nodeApplicationHandlers()
+}
+
+func main() -> void {}

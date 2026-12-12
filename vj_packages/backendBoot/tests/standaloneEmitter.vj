@@ -1,0 +1,125 @@
+import { createApp, ServerListener } from "backendBoot"
+import io from "std.io"
+
+func capture(text: string) -> func() -> void {
+    return () => { io.print(`OBS closure ${text}`); }
+}
+
+async func main() -> void {
+    let server = await createApp().listen(0, "127.0.0.1")
+    server.removeAllListeners()
+    io.print(`OBS empty ${server.emit("alpha")} ${server.eventNames().length} ${server.getMaxListeners()}`)
+    server.setMaxListeners(12).on("alpha", () => { io.print("OBS tail") })
+    server.addListener("beta", () => { io.print("OBS beta") })
+    server.once("alpha", () => { io.print(`OBS once ${server.listenerCount("alpha")}`) })
+    server.prependListener("alpha", () => { io.print("OBS head") })
+    server.prependOnceListener("alpha", () => { io.print(`OBS first ${server.listenerCount("alpha")}`) })
+    io.print(`OBS limits ${server.getMaxListeners()} ${server.listenerCount("alpha")}`)
+    for name in server.eventNames() { io.print(`OBS name ${name}`); }
+    io.print(`OBS first-pass ${server.emit("alpha")} ${server.listenerCount("alpha")}`)
+    io.print(`OBS second-pass ${server.emit("alpha")} ${server.listenerCount("alpha")}`)
+    server.removeAllListeners("alpha")
+    io.print(`OBS cleared ${server.emit("alpha")} ${server.listenerCount("beta")}`)
+    server.once("recursive", () => {
+        io.print(`OBS outer ${server.listenerCount("recursive")}`)
+        let _ = server.emit("recursive")
+    })
+    server.once("recursive", () => { io.print(`OBS nested ${server.listenerCount("recursive")}`) })
+    server.on("recursive", () => { io.print("OBS persistent") })
+    let _ = server.emit("recursive")
+    server.on("snapshot", () => {
+        io.print("OBS replace")
+        server.removeAllListeners("snapshot")
+        server.on("snapshot", () => { io.print("OBS new") })
+    })
+    server.once("snapshot", () => { io.print("OBS removed") })
+    let _ = server.emit("snapshot")
+    let _ = server.emit("snapshot")
+    let first = () => { io.print("OBS one") }
+    let second = () => { io.print("OBS two") }
+    server.once("unique", first).on("unique", second).on("unique", first)
+    io.print(`OBS duplicate ${server.listenerCount("unique", first)} ${server.listenerCount("unique", second)}`)
+    server.off("unique", first)
+    let callbacks = server.listeners("unique")
+    let raw = server.rawListeners("unique")
+    io.print(`OBS callbacks ${callbacks.length} ${callbacks[0] == first} ${callbacks[1] == second}`)
+    io.print(`OBS raw ${raw.length} ${raw[0] != first} ${raw[1] == second} ${raw[0] == server.rawListeners("unique")[0]}`)
+    callbacks[0]()
+    io.print(`OBS retained ${server.listenerCount("unique", first)}`)
+    raw[0]()
+    raw[0]()
+    io.print(`OBS consumed ${server.listenerCount("unique", first)}`)
+    let _ = server.emit("unique")
+    server.removeListener("unique", second)
+    io.print(`OBS removed-all ${server.emit("unique")}`)
+    server.once("unused", first)
+    server.off("unused", server.rawListeners("unused")[0])
+    io.print(`OBS removed-raw ${server.emit("unused")}`)
+    server.removeAllListeners()
+    server.once("early", first)
+    server.on("later", second)
+    server.on("early", second)
+    let _ = server.emit("early")
+    for name in server.eventNames() { io.print(`OBS remaining ${name}`); }
+    server.removeAllListeners()
+    let a = capture("a")
+    let b = capture("b")
+    server.on("closure", a).on("closure", b)
+    server.removeListener("closure", a)
+    let _ = server.emit("closure")
+    server.removeAllListeners()
+    server.on("newListener", (name: string, callback: func() -> void) => {
+        if name == "user" { io.print(`OBS added ${name} ${callback == first} ${server.listenerCount(name)}`); }
+    })
+    server.on("removeListener", (name: string, callback: func() -> void) => {
+        if name == "user" { io.print(`OBS removed ${name} ${callback == first} ${server.listenerCount(name)}`); }
+    })
+    server.on("user", first)
+    server.once("user", second)
+    let _ = server.emit("user")
+    server.off("user", first)
+    server.on("user", first).on("user", second)
+    server.removeAllListeners("user")
+    let accept = (text: string) => { io.print(`OBS typed ${text}`); }
+    server.on("newListener", (name: string, changed: ServerListener) => {
+        if name == "typed" {
+            match changed {
+                ServerListener::Text(invoke) => { io.print(`OBS typed-added ${invoke == accept} ${server.listenerCount(name)}`); },
+                _ => { throw "wrong added listener"; },
+            }
+        }
+    })
+    server.on("removeListener", (name: string, changed: ServerListener) => {
+        if name == "typed" {
+            match changed {
+                ServerListener::Text(invoke) => { io.print(`OBS typed-removed-listener ${invoke == accept} ${server.listenerCount(name)}`); },
+                _ => { throw "wrong removed listener"; },
+            }
+        }
+    })
+    server.once("typed", accept)
+    let typed = server.typedListeners("typed")
+    let rawTyped = server.rawTypedListeners("typed")
+    match typed[0] {
+        ServerListener::Text(invoke) => { invoke("original"); },
+        _ => { throw "wrong typed listener"; },
+    }
+    io.print(`OBS typed-count ${server.listenerCount("typed", accept)}`)
+    match rawTyped[0] {
+        ServerListener::Text(invoke) => { invoke("wrapped"); invoke("ignored"); },
+        _ => { throw "wrong raw listener"; },
+    }
+    io.print(`OBS typed-count ${server.listenerCount("typed", accept)}`)
+    server.on("typed", accept).off("typed", accept)
+    io.print(`OBS typed-removed ${server.emit("typed", "removed")}`)
+    server.on("text", (text: string) => { io.print(`OBS text ${text}`); })
+    let _ = server.emit("text", "typed")
+    server.once("throw", () => { throw "listener threw"; })
+    try { let _ = server.emit("throw"); }
+    catch (error: string) { io.print(`OBS caught ${error} ${server.listenerCount("throw")}`); }
+    try { let _ = server.emit("error", "uncaught"); }
+    catch (error: string) { io.print(`OBS error ${error}`); }
+    server.removeAllListeners()
+    io.print(`OBS end ${server.eventNames().length} ${server.listenerCount("snapshot")}`)
+    let _ = await server.close()
+}

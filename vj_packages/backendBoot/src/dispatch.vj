@@ -1,16 +1,17 @@
 import http from "std.http"
-import { Request, Response, Header, Server, ServerConfig, ResponseHandle, LiveHandler } from "std.http"
+import { Request, Response, Header, ResponseHandle, LiveHandler } from "std.http"
 import bytes from "std.bytes"
 import strings from "std.string"
 import json from "std.json"
 import { JsonValue } from "std.jsonValue"
-import { Value, createDictionary, copyProperties, fromJson, getProperty, isObject, setProperty } from "std.nodeTypes"
+import { Value, callFunction, callMethod, typeOf, createDictionary, copyProperties, fromJson, getProperty, isObject, setProperty } from "std.nodeTypes"
 import { Body, NodeParamsState, RequestState } from "./types"
 import { RouteLookup } from "./types"
 import matcher from "./matcher"
 import finalHandler from "./finalHandler"
 import { response as responseView } from "./response"
-import { Action, Application, Context, DispatchMode, DispatchNext, DispatchView, ErrorCause, ErrorResponseMetadata, FrameworkError, Handler, Layer, Middleware, Next, Outcome, ParameterHandler, ParameterLookup, ParameterValue, PathMatch, PathParameter, RouteState, RouterState } from "./types"
+import { toString as nodeString } from "std.nodeTypes"
+import { Action, Application, Context, DispatchMode, DispatchNext, DispatchView, ErrorCause, ErrorResponseMetadata, FrameworkError, Handler, Layer, MethodHandler, Middleware, Next, Outcome, ParameterHandler, ParameterLookup, ParameterValue, PathMatch, PathParameter, RouteState, RouterState } from "./types"
 
 enum ParameterDecision { Continue, SkipRoute, ExitRouter, Fail(FrameworkError, ErrorCause) }
 struct ParameterMemo { name: string, matched: ParameterValue, value: ParameterLookup, decision: ParameterDecision }
@@ -38,6 +39,7 @@ struct RouterDispatch {
     parentNodeParams: NodeParamsState,
 }
 struct RouteDispatch {
+    alternative: int,
     route: RouteState,
     cursor: Cursor,
     method: string,
@@ -55,6 +57,7 @@ struct ParameterCursor {
     write: func(ActiveParameter) -> void,
 }
 struct ParameterPass {
+    nodeLayers: Value?, layerIndex: int, alternative: int,
     names: [string],
     handlers: [ParameterHandler],
     cache: ParameterCache,
@@ -337,6 +340,15 @@ async func invoke(handler: Handler, mode: DispatchMode, context: Context, next: 
         },
     }
 }
+func leaveNodeRouter(scope: RouterDispatch, context: Context) -> void {
+    if (let manifest = scope.router.readNodeLayers()) {
+        if (let request = context.request.nodeRequest) {
+            let args = fromJson("[]")
+            setProperty(args, fromJson("0"), request)
+            let _ = callMethod(manifest, fromJson("\"leaveRouter\""), args)
+        }
+    }
+}
 async func finishRouter(scope: RouterDispatch, context: Context) -> Outcome {
     context.state.writeNodeParams(scope.parentNodeParams)
     let allowed = scope.allowed()
@@ -361,7 +373,7 @@ async func continueRouter(scope: RouterDispatch, parent: Context,
     consumed: string, prefix: bool, addedSlash: bool, action: Action) -> Outcome {
     let context = restore(actionContext(action), parent, consumed, prefix, addedSlash)
     match action {
-        Action::ExitRouter(_context) => { return await finishRouter(scope, context); },
+        Action::ExitRouter(_context) => { leaveNodeRouter(scope, context); return await finishRouter(scope, context); },
         Action::Fail(error, _context) => { return await advance(scope, context, DispatchMode::Error(error)); },
         _ => { return await advance(scope, context, DispatchMode::Request); },
     }
@@ -453,7 +465,8 @@ async func runParameter(pass: ParameterPass, active: ActiveParameter, callback: 
                 view: pass.finish.view,
             }
             let run: Middleware = (current: Context, proceed: Next) => handler.run(current, proceed, active.matched, active.name)
-            return await invoke(Handler::Normal(run), DispatchMode::Request, active.context, next)
+            return await invokeLayer(pass.nodeLayers, pass.layerIndex, pass.alternative, position, active.name,
+                Handler::Normal(run), DispatchMode::Request, active.context, next)
         }
         position = position + 1
     }
@@ -513,6 +526,9 @@ async func processParameters(pass: ParameterPass, index: int, context: Context) 
     }
 }
 async func advance(scope: RouterDispatch, context: Context, mode: DispatchMode) -> Outcome {
+    return await scanLayers(scope, context, mode, false)
+}
+async func scanLayers(scope: RouterDispatch, context: Context, mode: DispatchMode, scanning: bool) -> Outcome {
     let layers = scope.router.read()
     scope.cursor.update(context)
     let index = scope.cursor.take(layers.length)
@@ -523,21 +539,22 @@ async func advance(scope: RouterDispatch, context: Context, mode: DispatchMode) 
                 if scope.cursor.finished() { return await scope.outer.reject(error, context.errorCause); }
                 return await scope.cursor.finish(Action::Fail(error, context))
             },
-            DispatchMode::Request => { return await finishRouter(scope, context); },
+            DispatchMode::Request => { if !scanning { leaveNodeRouter(scope, context); } return await finishRouter(scope, context); },
         }
     }
     let layer = layers[index]
-    let matches = match layer { Layer::Use(path, _handler) => path, Layer::Endpoint(path, _route) => path }
-    let prefix = match layer { Layer::Use(_path, _handler) => true, _ => false }
+    let matches = match layer { Layer::Use(path, _handler, _pattern) => path, Layer::Endpoint(path, _route) => path }
+    let prefix = match layer { Layer::Use(_path, _handler, _pattern) => true, _ => false }
     mut consumed = ""
     mut parameters: [PathParameter] = []
     mut nullPrototype = false
+    mut alternative = 0
     match matches(context.request.path) {
-        PathMatch::None => { return await advance(scope, context, mode); },
-        PathMatch::Found(path, captures, pathNullPrototype) => { consumed = path; parameters = captures; nullPrototype = pathNullPrototype; },
+        PathMatch::None => { return await scanLayers(scope, context, mode, true); },
+        PathMatch::Found(path, captures, pathNullPrototype, selected) => { alternative = selected; consumed = path; parameters = captures; nullPrototype = pathNullPrototype; },
         PathMatch::Invalid(status, message) => {
             match mode {
-                DispatchMode::Error(_error) => { return await advance(scope, context, mode); },
+                DispatchMode::Error(_error) => { return await scanLayers(scope, context, mode, true); },
                 DispatchMode::Request => {
                     let error = FrameworkError { status: status, message: message }
                     return await advance(scope, withCause(context, ErrorCause::Explicit), DispatchMode::Error(error))
@@ -548,12 +565,12 @@ async func advance(scope: RouterDispatch, context: Context, mode: DispatchMode) 
     match layer {
         Layer::Endpoint(_path, route) => {
             match mode {
-                DispatchMode::Error(_error) => { return await advance(scope, context, mode); },
+                DispatchMode::Error(_error) => { return await scanLayers(scope, context, mode, true); },
                 _ => {},
             }
             if !routeAccepts(route, context.request.method) && context.request.method != "HEAD" {
                 if context.request.method == "OPTIONS" { scope.advertise(route); }
-                return await advance(scope, context, mode)
+                return await scanLayers(scope, context, mode, true)
             }
             context.state.writeRoute(RouteLookup::Found(route))
         },
@@ -565,15 +582,15 @@ async func advance(scope: RouterDispatch, context: Context, mode: DispatchMode) 
     let incoming = updatedParameters(context, parameters)
     let handlers = scope.router.readParameterHandlers()
     if handlers.length == 0 || captures.length == 0 {
-        return await invokeMatchedLayer(scope, context, layer, consumed, mode, incoming)
+        return await invokeMatchedLayer(scope, context, layer, index, consumed, alternative, mode, incoming)
     }
     let finish = DispatchNext {
-        proceed: (action: Action) => afterLayerParameters(scope, context, layer, consumed, mode, action),
+        proceed: (action: Action) => afterLayerParameters(scope, context, layer, index, consumed, alternative, mode, action),
         reject: (error: FrameworkError, cause: ErrorCause) => rejectAfterParameters(scope, context, mode, error, cause),
         update: (updated: Context) => scope.cursor.update(updatedParameters(updated, context.parameters)),
         view: scope.outer.view,
     }
-    let pass = ParameterPass { names: matcher.captureKeys(captures), handlers: handlers,
+    let pass = ParameterPass { nodeLayers: scope.router.readNodeLayers(), layerIndex: index, alternative: alternative, names: matcher.captureKeys(captures), handlers: handlers,
         cache: scope.parameterCache, cursor: createParameterCursor(), finish: finish }
     return await processParameters(pass, 0, incoming)
 }
@@ -584,11 +601,11 @@ async func rejectAfterParameters(scope: RouterDispatch, parent: Context, mode: D
     }
 }
 
-async func afterLayerParameters(scope: RouterDispatch, parent: Context, layer: Layer, consumed: string,
+async func afterLayerParameters(scope: RouterDispatch, parent: Context, layer: Layer, index: int, consumed: string, alternative: int,
     mode: DispatchMode, action: Action) -> Outcome {
     let context = actionContext(action)
     match action {
-        Action::Continue(_context) => { return await invokeMatchedLayer(scope, parent, layer, consumed, mode, context); },
+        Action::Continue(_context) => { return await invokeMatchedLayer(scope, parent, layer, index, consumed, alternative, mode, context); },
         _ => {
             match mode {
                 DispatchMode::Error(error) => {
@@ -600,9 +617,36 @@ async func afterLayerParameters(scope: RouterDispatch, parent: Context, layer: L
     }
 }
 
-async func invokeMatchedLayer(scope: RouterDispatch, parent: Context, layer: Layer, consumed: string,
+async func invokeLayer(layers: Value?, index: int, alternative: int, position: int, name: string,
+    handler: Handler, mode: DispatchMode, context: Context, next: DispatchNext) -> Outcome {
+    if (let manifest = layers) {
+        if (let request = context.request.nodeRequest) {
+            let isError = match handler { Handler::Error(_run) => true, _ => false }
+            let handlingError = match mode { DispatchMode::Error(_error) => true, _ => false }
+            if isError == handlingError {
+                let args = fromJson("[]")
+                setProperty(args, fromJson("0"), request)
+                setProperty(args, fromJson("1"), fromJson(strings.fromInt(index)))
+                setProperty(args, fromJson("2"), fromJson(strings.fromInt(alternative)))
+                if position >= 0 {
+                    setProperty(args, fromJson("3"), fromJson(strings.fromInt(position)))
+                    setProperty(args, fromJson("4"), fromJson(json.stringifyValue(JsonValue::String(name))))
+                }
+                let endTrace = callMethod(manifest, fromJson("\"beginLayer\""), args)
+                if typeOf(endTrace) == "function" {
+                    let outcome = await invoke(handler, mode, context, next)
+                    let _ = callFunction(endTrace, fromJson("[]"))
+                    return outcome
+                }
+            }
+        }
+    }
+    return await invoke(handler, mode, context, next)
+}
+
+async func invokeMatchedLayer(scope: RouterDispatch, parent: Context, layer: Layer, index: int, consumed: string, alternative: int,
     mode: DispatchMode, context: Context) -> Outcome {
-    let prefix = match layer { Layer::Use(_path, _handler) => true, _ => false }
+    let prefix = match layer { Layer::Use(_path, _handler, _pattern) => true, _ => false }
     mut path = context.request.path
     mut baseUrl = context.baseUrl
     mut addedSlash = false
@@ -634,9 +678,12 @@ async func invokeMatchedLayer(scope: RouterDispatch, parent: Context, layer: Lay
         view: scope.outer.view,
     }
     match layer {
-        Layer::Use(_path, handler) => { return await invoke(handler, mode, incoming, next); },
+        Layer::Use(_path, handler, _pattern) => {
+            return await invokeLayer(scope.router.readNodeLayers(), index, alternative, -1, "", handler, mode, incoming, next)
+        },
         Layer::Endpoint(_path, route) => {
-            let current = RouteDispatch { route: route, cursor: layerCursor(incoming, next), method: routeMethod(route, incoming.request.method), outer: next }
+            incoming.state.writeRoute(RouteLookup::Found(route))
+            let current = RouteDispatch { alternative: alternative, route: route, cursor: layerCursor(incoming, next), method: routeMethod(route, incoming.request.method), outer: next }
             return await routeAdvance(current, incoming, DispatchMode::Request)
         },
     }
@@ -674,6 +721,50 @@ async func routeAdvance(scope: RouteDispatch, context: Context, mode: DispatchMo
         reject: (error: FrameworkError, cause: ErrorCause) => rejectRoute(scope, error, cause),
         update: scope.cursor.update,
         view: scope.outer.view,
+    }
+    if (let request = context.request.nodeRequest) {
+        if (let route = scope.route.readNodeRouteObject()) {
+            let args = fromJson("[]")
+            match mode {
+                DispatchMode::Request => {
+                    match entry.handler {
+                        Handler::Normal(_run) => {},
+                        _ => { return await invoke(entry.handler, mode, context, next); },
+                    }
+                },
+                DispatchMode::Error(error) => {
+                    match entry.handler {
+                        Handler::Error(_run) => {},
+                        _ => { return await invoke(entry.handler, mode, context, next); },
+                    }
+                    setProperty(args, fromJson("3"), fromJson(strings.fromInt(error.status)))
+                    setProperty(args, fromJson("4"), fromJson(json.stringifyValue(JsonValue::String(error.message))))
+                    match context.errorCause {
+                        ErrorCause::Original(value) => {
+                            try {
+                                let original = value as Value
+                                setProperty(args, fromJson("5"), original)
+                            } catch (_notNodeValue) {}
+                        },
+                        _ => {},
+                    }
+                },
+            }
+            setProperty(args, fromJson("0"), request)
+            setProperty(args, fromJson("1"), fromJson(strings.fromInt(index)))
+            setProperty(args, fromJson("2"), fromJson(strings.fromInt(scope.alternative)))
+            let endTrace = callMethod(route, fromJson("\"beginVjHandler\""), args)
+            if typeOf(endTrace) == "function" {
+                let outcome = await invoke(entry.handler, mode, context, next)
+                let completion = fromJson("[]")
+                match outcome {
+                    Outcome::Failed(_error, _failed) => { setProperty(completion, fromJson("0"), fromJson("true")); },
+                    _ => {},
+                }
+                let _ = callFunction(endTrace, completion)
+                return outcome
+            }
+        }
     }
     return await invoke(entry.handler, mode, context, next)
 }
@@ -724,14 +815,26 @@ func requestContext(router: RouterState, request: Request, handle: ResponseHandl
     mut locals = JsonValue::Object([])
     mut responseHeaders: [Header] = []
     mut responseHeaderArrays: [string] = []
-    if router.isApplication && router.application.enabled("x-powered-by") {
+    mut poweredBy = router.isApplication && router.application.enabled("x-powered-by")
+    if router.isApplication {
+        if (let incoming = request.nodeRequest) {
+            let app = getProperty(incoming, fromJson("\"app\""))
+            let enabledKey = fromJson("\"enabled\"")
+            if typeOf(app) == "function" && typeOf(getProperty(app, enabledKey)) == "function" {
+                poweredBy = nodeString(callMethod(app, enabledKey, fromJson("[\"x-powered-by\"]"))) == "true"
+            }
+        }
+    }
+    if poweredBy {
         responseHeaders.append(Header { name: "X-Powered-By", value: "Express" })
     }
     mut responseStatus = 200
     mut activeRoute = RouteLookup::Missing
     mut nodeParamsKey: Value? = null
+    mut nodeRouteKey: Value? = null
     if (let _nodeRequest = request.nodeRequest) {
         nodeParamsKey = fromJson("\"params\"")
+        nodeRouteKey = fromJson("\"route\"")
     }
     let state = RequestState {
         responseHandle: handle,
@@ -775,7 +878,19 @@ func requestContext(router: RouterState, request: Request, handle: ResponseHandl
             }
         },
         readRoute: () => activeRoute,
-        writeRoute: (value: RouteLookup) => { activeRoute = value },
+        writeRoute: (value: RouteLookup) => {
+            activeRoute = value
+            if (let nodeRequest = request.nodeRequest) {
+                if (let key = nodeRouteKey) {
+                    match value {
+                        RouteLookup::Found(route) => {
+                            if (let nodeRoute = route.readNodeRouteObject()) { setProperty(nodeRequest, key, nodeRoute); }
+                        },
+                        _ => {},
+                    }
+                }
+            }
+        },
         readBody: () => body, writeBody: (value: Body) => { body = value },
         readLocals: () => locals, writeLocals: (value: JsonValue) => { locals = value },
         readResponseHeaders: () => responseHeaders,
@@ -795,26 +910,61 @@ async func dispatchRequest(router: RouterState, context: Context) -> Outcome {
         update: (_context: Context) => {}, view: view }
     return await dispatch(router, context, outer)
 }
-func materialize(result: Outcome, state: RequestState, application: Application) -> Response { match result {
+async func materialize(result: Outcome, state: RequestState, application: Application) -> Response { match result {
         Outcome::Respond(value) => { return stagedResponse(value, state); },
         Outcome::Fallthrough(_context) => { return stagedResponse(response(404, "not found", []), state); },
         Outcome::Failed(error, failed) => {
             if error.message == "continuation_already_called" {
                 return response(500, "{\"error\":\"continuation_already_called\"}", [Header { name: "content-type", value: "application/json" }])
             }
-            return finalHandler.failure(error, failed, application)
+            return await finalHandler.failure(error, failed, application)
         },
     }
 }
 export async func handle(router: RouterState, request: Request) -> Response { let context = requestContext(router, request, null)
-    return materialize(await dispatchRequest(router, context), context.state, router.application)
+    return await materialize(await dispatchRequest(router, context), context.state, router.application)
+}
+func retainNodeFailure(context: Context) -> void {
+    match context.errorCause {
+        ErrorCause::Original(value) => {
+            if (let request = context.request.nodeRequest) {
+                match context.state.readRoute() {
+                    RouteLookup::Found(route) => {
+                        if (let nodeRoute = route.readNodeRouteObject()) {
+                            let args = fromJson("[]")
+                            setProperty(args, fromJson("0"), request)
+                            try {
+                                let original = value as Value
+                                setProperty(args, fromJson("1"), original)
+                            } catch (_notNodeValue) { return; }
+                            let _ = callMethod(nodeRoute, fromJson("\"retainNodeFailure\""), args)
+                        }
+                    },
+                    _ => {},
+                }
+            }
+        },
+        _ => {},
+    }
+}
+func nodeResponseEnded(context: Context) -> bool {
+    if (let native = responseView(context).nodeResponse()) {
+        return nodeString(getProperty(native, fromJson("\"writableEnded\""))) == "true"
+    }
+    return false
 }
 async func handleLive(router: RouterState, request: Request, handle: ResponseHandle) -> void {
     let context = requestContext(router, request, handle)
     let result = await dispatchRequest(router, context)
+    if nodeResponseEnded(context) { return }
     match result {
         Outcome::Fallthrough(_fallen) => {
             if http.liveNextWithHeaders(handle, context.state.readResponseStatus(), context.state.readResponseHeaders()) { return; }
+        }
+        Outcome::Failed(error, failed) => {
+            retainNodeFailure(failed)
+            if http.liveNextWithError(handle, failed.state.readResponseStatus(), failed.state.readResponseHeaders(),
+                error.status, error.message) { return; }
         }
         _ => {},
     }
@@ -828,7 +978,7 @@ async func handleLive(router: RouterState, request: Request, handle: ResponseHan
     let value = match result {
         Outcome::Respond(response) => stagedResponse(response, context.state),
         Outcome::Fallthrough(fallen) => finalHandler.notFound(request, fallen, router.application),
-        Outcome::Failed(error, failed) => finalHandler.failure(error, failed, router.application),
+        Outcome::Failed(error, failed) => await finalHandler.failure(error, failed, router.application),
     }
     if value.filePath == "" {
         let body = value.bodyBytes ?? bytes.fromString(value.body)
@@ -838,15 +988,92 @@ async func handleLive(router: RouterState, request: Request, handle: ResponseHan
     let transfer = await http.liveSendFile(handle, value)
     if transfer.status == 1 && !transfer.headersSent {
         let error = FrameworkError { status: transfer.httpStatus, message: transfer.error }
-        let failure = finalHandler.failure(error, context, router.application)
+        let failure = await finalHandler.failure(error, context, router.application)
         let _ = http.liveSend(handle, failure.status, failure.headers, bytes.fromString(failure.body))
     }
 }
+
+async func routeStackProceed(view: DispatchView, action: Action) -> Outcome {
+    let outgoing = actionContext(action)
+    view.write(outgoing)
+    match action {
+        Action::Fail(error, failed) => { return Outcome::Failed(error, failed); },
+        _ => { return Outcome::Fallthrough(outgoing); },
+    }
+}
+async func routeStackReject(view: DispatchView, error: FrameworkError, cause: ErrorCause) -> Outcome {
+    return Outcome::Failed(error, withCause(view.read(), cause))
+}
+async func handleRouteStackLive(router: RouterState, application: Application, entry: MethodHandler,
+    request: Request, handle: ResponseHandle) -> void {
+    let initial = requestContext(router, request, handle)
+    let context = scoped(initial, initial.request.path, initial.baseUrl, initial.parameters, application)
+    mut current = context
+    let view = DispatchView { read: () => current, write: (updated: Context) => { current = updated; } }
+    let next = DispatchNext {
+        proceed: (action: Action) => routeStackProceed(view, action),
+        reject: (error: FrameworkError, cause: ErrorCause) => routeStackReject(view, error, cause),
+        update: (updated: Context) => { view.write(updated); },
+        view: view,
+    }
+    let result = await invoke(entry.handler, DispatchMode::Request, context, next)
+    if nodeResponseEnded(context) { return }
+    match result {
+        Outcome::Respond(response) => {
+            if http.liveHeadersSent(handle) { return; }
+            await sendRouteStackResponse(response, context, handle, application)
+            return
+        },
+        Outcome::Fallthrough(_fallen) => {
+            if http.liveHeadersSent(handle) {
+                let _ = http.liveNext(handle)
+                return
+            }
+            if http.liveNextWithHeaders(handle, context.state.readResponseStatus(), context.state.readResponseHeaders()) { return; }
+            let notFound = finalHandler.notFound(request, context, application)
+            await sendRouteStackResponse(notFound, context, handle, application)
+            return
+        },
+        Outcome::Failed(error, failed) => {
+            if http.liveNextWithError(handle, context.state.readResponseStatus(), context.state.readResponseHeaders(),
+                error.status, error.message) { return; }
+            let failure = await finalHandler.failure(error, failed, application)
+            await sendRouteStackResponse(failure, context, handle, application)
+            return
+        },
+    }
+}
+
+async func sendRouteStackResponse(value: Response, context: Context, handle: ResponseHandle,
+    application: Application) -> void {
+    let staged = stagedResponse(value, context.state)
+    if staged.filePath == "" {
+        let body = staged.bodyBytes ?? bytes.fromString(staged.body)
+        let _ = http.liveSend(handle, staged.status, staged.headers, body)
+        return
+    }
+    let transfer = await http.liveSendFile(handle, staged)
+    if transfer.status == 1 && !transfer.headersSent {
+        let error = FrameworkError { status: transfer.httpStatus, message: transfer.error }
+        let failure = await finalHandler.failure(error, context, application)
+        let _ = http.liveSend(handle, failure.status, failure.headers, bytes.fromString(failure.body))
+    }
+}
+
+export func routeStackLiveHandler(router: RouterState, application: Application, route: RouteState,
+    handlerIndex: int) -> LiveHandler {
+    let entries = route.read()
+    if handlerIndex < 0 || handlerIndex >= entries.length { throw "Node route stack handler index is out of range"; }
+    let entry = entries[handlerIndex]
+    return (request: Request, handle: ResponseHandle) => handleRouteStackLive(router, application, entry, request, handle)
+}
+
 export func liveHandler(router: RouterState) -> LiveHandler {
     return (request: Request, handle: ResponseHandle) => handleLive(router, request, handle)
 }
 export func routerOnlyLiveHandler(router: RouterState) -> LiveHandler {
     let routerView = RouterState {
+        readNodeLayers: router.readNodeLayers, writeNodeLayers: router.writeNodeLayers,
         add: router.add,
         read: router.read,
         addRouteRegistration: router.addRouteRegistration,
@@ -858,7 +1085,4 @@ export func routerOnlyLiveHandler(router: RouterState) -> LiveHandler {
         application: router.application,
     }
     return liveHandler(routerView)
-}
-export func listen(router: RouterState, config: ServerConfig) -> Task<Server> {
-    return http.listenLiveNodeTargets(config, liveHandler(router))
 }

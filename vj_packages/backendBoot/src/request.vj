@@ -4,6 +4,7 @@ import url from "std.url"
 import strings from "std.string"
 import time from "std.datetime"
 import mime from "./mime"
+import { Value, getProperty, setProperty, fromJson, callMethod, toString } from "std.nodeTypes"
 
 import { HeaderValues } from "./types"
 import { TrustProxy, QueryParser } from "./requestTypes"
@@ -13,6 +14,23 @@ export { TrustProxy, QueryParser } from "./requestTypes"
 export enum ContentMatch { NoBody, Mismatch, Matched(string) }
 export struct ByteRange { start: int, end: int }
 export enum RangeResult { Missing, Malformed, Unsatisfiable, Ranges(string, [ByteRange]) }
+
+/// Read the live IncomingMessage retained by Request.nodeRequest.
+export func incomingComplete(message: Value) -> bool {
+    return toString(getProperty(message, fromJson("\"complete\""))) == "true"
+}
+
+export func incomingAborted(message: Value) -> bool {
+    return toString(getProperty(message, fromJson("\"aborted\""))) == "true"
+}
+
+export func setIncomingTimeout(message: Value, milliseconds: int, callback: Value? = null) -> Value {
+    let args = fromJson(`[${milliseconds}]`)
+    if (let listener = callback) {
+        setProperty(args, fromJson("1"), listener)
+    }
+    return callMethod(message, fromJson("\"setTimeout\""), args)
+}
 
 func headerField(headers: [Header], name: string) -> string? {
     mut values: [string] = []

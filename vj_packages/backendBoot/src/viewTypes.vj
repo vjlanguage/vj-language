@@ -1,5 +1,11 @@
 import { JsonValue } from "std.jsonValue"
+import { Value } from "std.nodeTypes"
 
 export type ViewEngine = func(string, JsonValue) -> Task<string>
-export enum EngineLookup { Missing, Found(ViewEngine) }
-export enum ViewLookup { Missing, Found(string, ViewEngine) }
+export type NodeApplicationRenderHandler = func(string, Value) -> Task<Value>
+export enum ResolvedViewEngine {
+    Vj(ViewEngine),
+    Node(Value),
+}
+export enum EngineLookup { Missing, Found(ResolvedViewEngine) }
+export enum ViewLookup { Missing, Found(string, ResolvedViewEngine) }

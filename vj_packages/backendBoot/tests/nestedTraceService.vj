@@ -1,0 +1,24 @@
+import { Action, Context, Next, Outcome, Response, ParameterValue, createApp, createRouter, NodeApplicationHandlers } from "backendBoot"
+
+async func prepare(context: Context, next: Next, _value: ParameterValue, _name: string) -> Outcome {
+    return await next(Action::Continue(context))
+}
+async func before(context: Context, next: Next) -> Outcome {
+    return await next(Action::Continue(context))
+}
+async func skip(context: Context, next: Next) -> Outcome {
+    return await next(Action::SkipRoute(context))
+}
+async func leave(context: Context, next: Next) -> Outcome {
+    return await next(Action::ExitRouter(context))
+}
+async func finish(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response { status: 200, headers: [], body: "ok", bodyBytes: null, filePath: "", removeFileAfterOpen: false })
+}
+export func application() -> NodeApplicationHandlers {
+    let child = createRouter().param("id", prepare).useMiddleware(before)
+        .get("/skip/:id", skip).get("/skip/:id", finish)
+        .get("/leave/:id", leave).get("/normal/:id", finish)
+    return createApp().mount("/child", child).get("/child/miss", finish).get("/child/leave/:id", finish).nodeApplicationHandlers()
+}
+func main() -> void {}

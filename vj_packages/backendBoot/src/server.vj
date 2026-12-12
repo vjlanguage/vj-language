@@ -1,0 +1,1337 @@
+import { readSocketBytes, writeSocketBytes } from "std.http"
+import io from "std.io"
+import http from "std.http"
+import { Server as Listener, ServerHandle, ServerConfig, ServerAddress, ShutdownResult, LiveHandler, Request, ResponseHandle } from "std.http"
+import eventLoop from "std.eventLoop"
+
+import strings from "std.string"
+import bytes from "std.bytes"
+
+func socketAddress(listener: Listener, id: int, key: int) -> string {
+    let length = listener.socketControl(id, key, -1)
+    let alphabet = "0123456789abcdef:."
+    mut result = ""
+    mut index = 0
+    while index < length {
+        let ascii = listener.socketControl(id, key, index)
+        let offset = ascii == 46 ? 17 : ascii == 58 ? 16 : ascii >= 97 ? ascii - 87 : ascii - 48
+        if offset < 0 || offset >= strings.len(alphabet) { return ""; }
+        result = result + strings.substring(alphabet, offset, offset + 1)
+        index = index + 1
+    }
+    return result
+}
+
+enum SocketPhase { Open, Ending, PeerEnd, Destroyed, Failed, Closed }
+
+struct SocketStats {
+    timeout: int,
+    received: int,
+    written: int,
+    ended: bool,
+    finished: bool,
+}
+
+func socketStats(listener: Listener, id: int) -> SocketStats {
+    return SocketStats {
+        timeout: listener.socketControl(id, 8, 0),
+        received: listener.socketControl(id, 9, 0),
+        written: listener.socketControl(id, 10, 0),
+        ended: listener.socketControl(id, 22, 0) != 0,
+        finished: listener.socketControl(id, 23, 0) != 0,
+    }
+}
+
+export struct ServerSocket {
+    phase: func() -> SocketPhase,
+    pendingBytes: func() -> int,
+    setPendingBytes: func(int) -> void,
+    finished: func() -> bool,
+    markFinished: func() -> void,
+    peerEnded: func() -> bool,
+    transition: func(SocketPhase) -> void,
+    id: int,
+    listener: Listener,
+    eventState: func() -> Events,
+    hasUserListener: func(string) -> bool,
+    markHttpListeners: func(int, int) -> void,
+    hasHttpListener: func(string) -> bool,
+    snapshot: func() -> SocketStats?,
+    retain: func(SocketStats) -> void,
+    localAddress: string,
+    remoteAddress: string,
+    localPort: int,
+    remotePort: int,
+}
+
+impl ServerSocket {
+    func destroy() -> ServerSocket {
+        if !self.getPropertyDestroyed() {
+            self.transition(SocketPhase::Destroyed)
+            self.listener.destroySocket(self.id)
+        }
+        return self
+    }
+    func resetAndDestroy() -> ServerSocket {
+        if self.getPropertyDestroyed() { return self; }
+        self.transition(SocketPhase::Destroyed)
+        let _ = self.listener.socketControl(self.id, 17, 0)
+        return self
+    }
+    func destroySoon() -> void {
+        if self.listener.socketControl(self.id, 0, 0) == 0 {
+            self.transition(SocketPhase::Ending)
+            let _ = self.listener.socketControl(self.id, 18, 0)
+        }
+    }
+    func getPropertyDestroyed() -> bool {
+        match self.phase() {
+            SocketPhase::Ending => { return false; },
+            SocketPhase::PeerEnd => { return false; },
+            SocketPhase::Failed => { return true; },
+            SocketPhase::Closed => { return true; },
+            SocketPhase::Destroyed => { return true; },
+            _ => { return false; },
+        }
+    }
+    func getPropertyReadable() -> bool {
+        match self.phase() {
+            SocketPhase::PeerEnd => { return false; },
+            _ => { return !self.getPropertyDestroyed(); },
+        }
+    }
+    func getPropertyWritable() -> bool {
+        match self.phase() {
+            SocketPhase::Open => { return !self.getPropertyDestroyed(); },
+            _ => { return false; },
+        }
+    }
+    func getPropertyTimeout() -> int? {
+        mut value = -1
+        if (let stats = self.snapshot()) { value = stats.timeout; }
+        else { value = self.listener.socketControl(self.id, 8, 0); }
+        if value < 0 { return null; }
+        return value
+    }
+    func getPropertyBytesRead() -> int {
+        if (let stats = self.snapshot()) { return stats.received; }
+        return self.listener.socketControl(self.id, 9, 0)
+    }
+    func getPropertyBytesWritten() -> int {
+        if (let stats = self.snapshot()) { return stats.written; }
+        return self.listener.socketControl(self.id, 10, 0)
+    }
+    func getPropertyReadableEnded() -> bool { return self.peerEnded(); }
+    func getPropertyWritableEnded() -> bool {
+        match self.phase() {
+            SocketPhase::Open => { return false; },
+            SocketPhase::Destroyed => { return self.finished() || self.peerEnded(); },
+            SocketPhase::Closed => { return self.finished() || self.peerEnded(); },
+            _ => { return true; },
+        }
+    }
+    func getPropertyWritableFinished() -> bool { return self.finished(); }
+    func getPropertyWritableNeedDrain() -> bool { return self.pendingBytes() > 0 && self.getPropertyWritable(); }
+    func getPropertyWritableHighWaterMark() -> int { return 65536; }
+    func failed() -> bool {
+        match self.phase() {
+            SocketPhase::Failed => { return true; },
+            _ => { return false; },
+        }
+    }
+    func write(chunk: Bytes) -> bool {
+        if self.getPropertyDestroyed() { return false; }
+        if self.getPropertyWritableEnded() {
+            self.transition(SocketPhase::Failed)
+            self.listener.destroySocket(self.id)
+            return false
+        }
+        let writable = writeSocketBytes(self.listener.handle, self.id, chunk, false)
+        if !writable { self.setPendingBytes(self.pendingBytes() + bytes.len(chunk)); }
+        return writable
+    }
+    func write(text: string) -> bool { return self.write(bytes.fromString(text)); }
+    func end(chunk: Bytes) -> ServerSocket {
+        if !self.getPropertyWritableEnded() && !self.getPropertyDestroyed() {
+            self.transition(SocketPhase::Ending)
+            let _ = writeSocketBytes(self.listener.handle, self.id, chunk, true)
+        }
+        return self
+    }
+    func end(text: string) -> ServerSocket { return self.end(bytes.fromString(text)); }
+    func end() -> ServerSocket { return self.end(bytes.fromString("")); }
+    func getPropertyWritableLength() -> int {
+        if self.getPropertyDestroyed() { return 0; }
+        let pending = self.pendingBytes()
+        if pending > 0 { return pending; }
+        return self.listener.socketControl(self.id, 14, 0)
+    }
+    func getPropertyRemoteFamily() -> string { return strings.contains(self.remoteAddress, ":") ? "IPv6" : "IPv4"; }
+    func getPropertyLocalFamily() -> string { return strings.contains(self.localAddress, ":") ? "IPv6" : "IPv4"; }
+    func address() -> ServerAddress {
+        return ServerAddress { address: self.localAddress, family: self.getPropertyLocalFamily(), port: self.localPort }
+    }
+    func setTimeout(ms: int) -> ServerSocket {
+        if ms < 0 { throw "Socket timeout must be nonnegative"; }
+        let _ = self.listener.socketControl(self.id, 1, ms)
+        return self
+    }
+    func setNoDelay(enabled: bool) -> ServerSocket {
+        let _ = self.listener.socketControl(self.id, 2, enabled ? 1 : 0)
+        return self
+    }
+    func setNoDelay() -> ServerSocket { return self.setNoDelay(true); }
+    func setKeepAlive(enabled: bool, delay: int) -> ServerSocket {
+        let _ = self.listener.socketControl(self.id, 3, enabled ? (delay < 0 ? 0 : delay) : -1)
+        return self
+    }
+    func setKeepAlive(enabled: bool) -> ServerSocket { return self.setKeepAlive(enabled, 0); }
+    func setKeepAlive() -> ServerSocket { return self.setKeepAlive(false, 0); }
+    func pause() -> ServerSocket {
+        if !self.isPaused() && !self.getPropertyDestroyed() {
+            let _ = self.listener.socketControl(self.id, 12, 1)
+            let _ = self.eventState().emit("pause", Payload::Empty)
+        }
+        return self
+    }
+    func resume() -> ServerSocket {
+        if self.isPaused() && !self.getPropertyDestroyed() {
+            let _ = self.listener.socketControl(self.id, 12, 0)
+            let state = self.eventState()
+            let _ = eventLoop.nextTick(() => { let _ = state.emit("resume", Payload::Empty); })
+        }
+        return self
+    }
+    func isPaused() -> bool { return self.listener.socketControl(self.id, 13, 0) != 0; }
+    func subscribe(name: string, once: bool, prepend: bool, callback: Callback) -> ServerSocket {
+        self.eventState().add(name, once, prepend, callback)
+        if name == "timeout" { let _ = self.listener.socketControl(self.id, 11, 1); }
+        if name == "data" { let _ = self.listener.socketControl(self.id, 20, 1); }
+        return self
+    }
+    func unsubscribe(name: string, callback: Callback) -> ServerSocket {
+        self.eventState().remove(name, callback)
+        if name == "data" && !self.hasHttpListener(name) { let _ = self.listener.socketControl(self.id, 26, 0); }
+        if name == "data" && !self.hasUserListener(name) { let _ = self.listener.socketControl(self.id, 20, 0); }
+        if name == "timeout" && !self.hasUserListener(name) { let _ = self.listener.socketControl(self.id, 11, 0); }
+        return self
+    }
+    func on(name: string, callback: func() -> void) -> ServerSocket {
+        return self.subscribe(name, false, false, Callback::Notify(callback))
+    }
+    func once(name: string, callback: func() -> void) -> ServerSocket {
+        return self.subscribe(name, true, false, Callback::Notify(callback))
+    }
+    func addListener(name: string, callback: func() -> void) -> ServerSocket {
+        return self.on(name, callback)
+    }
+    func prependListener(name: string, callback: func() -> void) -> ServerSocket {
+        return self.subscribe(name, false, true, Callback::Notify(callback))
+    }
+    func prependOnceListener(name: string, callback: func() -> void) -> ServerSocket {
+        return self.subscribe(name, true, true, Callback::Notify(callback))
+    }
+    func off(name: string, callback: func() -> void) -> ServerSocket {
+        return self.unsubscribe(name, Callback::Notify(callback))
+    }
+    func removeListener(name: string, callback: func() -> void) -> ServerSocket {
+        return self.off(name, callback)
+    }
+    func listenerCount(name: string, callback: func() -> void) -> int {
+        return self.eventState().countMatching(name, Callback::Notify(callback))
+    }
+    func on(name: string, callback: func(Bytes) -> void) -> ServerSocket {
+        return self.subscribe(name, false, false, Callback::Data(callback))
+    }
+    func once(name: string, callback: func(Bytes) -> void) -> ServerSocket {
+        return self.subscribe(name, true, false, Callback::Data(callback))
+    }
+    func addListener(name: string, callback: func(Bytes) -> void) -> ServerSocket {
+        return self.on(name, callback)
+    }
+    func prependListener(name: string, callback: func(Bytes) -> void) -> ServerSocket {
+        return self.subscribe(name, false, true, Callback::Data(callback))
+    }
+    func prependOnceListener(name: string, callback: func(Bytes) -> void) -> ServerSocket {
+        return self.subscribe(name, true, true, Callback::Data(callback))
+    }
+    func off(name: string, callback: func(Bytes) -> void) -> ServerSocket {
+        return self.unsubscribe(name, Callback::Data(callback))
+    }
+    func removeListener(name: string, callback: func(Bytes) -> void) -> ServerSocket {
+        return self.off(name, callback)
+    }
+    func listenerCount(name: string, callback: func(Bytes) -> void) -> int {
+        return self.eventState().countMatching(name, Callback::Data(callback))
+    }
+    func on(name: string, callback: func(bool) -> void) -> ServerSocket {
+        return self.subscribe(name, false, false, Callback::Closed(callback))
+    }
+    func once(name: string, callback: func(bool) -> void) -> ServerSocket {
+        return self.subscribe(name, true, false, Callback::Closed(callback))
+    }
+    func addListener(name: string, callback: func(bool) -> void) -> ServerSocket {
+        return self.on(name, callback)
+    }
+    func prependListener(name: string, callback: func(bool) -> void) -> ServerSocket {
+        return self.subscribe(name, false, true, Callback::Closed(callback))
+    }
+    func prependOnceListener(name: string, callback: func(bool) -> void) -> ServerSocket {
+        return self.subscribe(name, true, true, Callback::Closed(callback))
+    }
+    func off(name: string, callback: func(bool) -> void) -> ServerSocket {
+        return self.unsubscribe(name, Callback::Closed(callback))
+    }
+    func removeListener(name: string, callback: func(bool) -> void) -> ServerSocket {
+        return self.off(name, callback)
+    }
+    func listenerCount(name: string, callback: func(bool) -> void) -> int {
+        return self.eventState().countMatching(name, Callback::Closed(callback))
+    }
+    func listenerCount(name: string, callback: func(string) -> void) -> int {
+        return self.eventState().countMatching(name, Callback::Text(callback))
+    }
+    func off(name: string, callback: func(string) -> void) -> ServerSocket {
+        return self.unsubscribe(name, Callback::Text(callback))
+    }
+    func removeListener(name: string, callback: func(string) -> void) -> ServerSocket {
+        return self.unsubscribe(name, Callback::Text(callback))
+    }
+    func on(name: string, callback: func(string) -> void) -> ServerSocket {
+        return self.subscribe(name, false, false, Callback::Text(callback))
+    }
+    func once(name: string, callback: func(string) -> void) -> ServerSocket {
+        return self.subscribe(name, true, false, Callback::Text(callback))
+    }
+    func addListener(name: string, callback: func(string) -> void) -> ServerSocket {
+        return self.subscribe(name, false, false, Callback::Text(callback))
+    }
+    func prependListener(name: string, callback: func(string) -> void) -> ServerSocket {
+        return self.subscribe(name, false, true, Callback::Text(callback))
+    }
+    func prependOnceListener(name: string, callback: func(string) -> void) -> ServerSocket {
+        return self.subscribe(name, true, true, Callback::Text(callback))
+    }
+    func listenerCount(name: string, callback: func(string, func() -> void) -> void) -> int {
+        return self.eventState().countMatching(name, Callback::Change(callback))
+    }
+    func off(name: string, callback: func(string, func() -> void) -> void) -> ServerSocket {
+        return self.unsubscribe(name, Callback::Change(callback))
+    }
+    func removeListener(name: string, callback: func(string, func() -> void) -> void) -> ServerSocket {
+        return self.unsubscribe(name, Callback::Change(callback))
+    }
+    func on(name: string, callback: func(string, func() -> void) -> void) -> ServerSocket {
+        return self.subscribe(name, false, false, Callback::Change(callback))
+    }
+    func once(name: string, callback: func(string, func() -> void) -> void) -> ServerSocket {
+        return self.subscribe(name, true, false, Callback::Change(callback))
+    }
+    func addListener(name: string, callback: func(string, func() -> void) -> void) -> ServerSocket {
+        return self.subscribe(name, false, false, Callback::Change(callback))
+    }
+    func prependListener(name: string, callback: func(string, func() -> void) -> void) -> ServerSocket {
+        return self.subscribe(name, false, true, Callback::Change(callback))
+    }
+    func prependOnceListener(name: string, callback: func(string, func() -> void) -> void) -> ServerSocket {
+        return self.subscribe(name, true, true, Callback::Change(callback))
+    }
+    func listenerCount(name: string, callback: func(string, Callback) -> void) -> int {
+        return self.eventState().countMatching(name, Callback::TypedChange(callback))
+    }
+    func off(name: string, callback: func(string, Callback) -> void) -> ServerSocket {
+        return self.unsubscribe(name, Callback::TypedChange(callback))
+    }
+    func removeListener(name: string, callback: func(string, Callback) -> void) -> ServerSocket {
+        return self.unsubscribe(name, Callback::TypedChange(callback))
+    }
+    func on(name: string, callback: func(string, Callback) -> void) -> ServerSocket {
+        return self.subscribe(name, false, false, Callback::TypedChange(callback))
+    }
+    func once(name: string, callback: func(string, Callback) -> void) -> ServerSocket {
+        return self.subscribe(name, true, false, Callback::TypedChange(callback))
+    }
+    func addListener(name: string, callback: func(string, Callback) -> void) -> ServerSocket {
+        return self.subscribe(name, false, false, Callback::TypedChange(callback))
+    }
+    func prependListener(name: string, callback: func(string, Callback) -> void) -> ServerSocket {
+        return self.subscribe(name, false, true, Callback::TypedChange(callback))
+    }
+    func prependOnceListener(name: string, callback: func(string, Callback) -> void) -> ServerSocket {
+        return self.subscribe(name, true, true, Callback::TypedChange(callback))
+    }
+    func listenerCount(name: string) -> int { return self.eventState().count(name); }
+    func getMaxListeners() -> int { return self.eventState().limit(); }
+    func setMaxListeners(limit: int) -> ServerSocket { self.eventState().setLimit(limit); return self; }
+    func removeAllListeners(name: string) -> ServerSocket {
+        self.eventState().clear(name)
+        if name == "data" {
+            let _ = self.listener.socketControl(self.id, 26, 0)
+            let _ = self.listener.socketControl(self.id, 20, 0)
+        }
+        if name == "timeout" { let _ = self.listener.socketControl(self.id, 11, 0); }
+        return self
+    }
+    func removeAllListeners() -> ServerSocket {
+        self.eventState().clear(null)
+        let _ = self.listener.socketControl(self.id, 26, 0)
+        let _ = self.listener.socketControl(self.id, 20, 0)
+        let _ = self.listener.socketControl(self.id, 11, 0)
+        return self
+    }
+    func emit(name: string) -> bool {
+        let called = self.eventState().emit(name, Payload::Empty)
+        if !called && name == "error" { throw "Unhandled error"; }
+        return called
+    }
+    func eventNames() -> [string] { return self.eventState().names(); }
+    func typedListeners(name: string) -> [Callback] { return self.eventState().listeners(name, false); }
+    func rawTypedListeners(name: string) -> [Callback] { return self.eventState().listeners(name, true); }
+    func emit(name: string, text: string) -> bool {
+        let called = self.eventState().emit(name, Payload::Text(text))
+        if !called && name == "error" { throw text; }
+        return called
+    }
+    func emit(name: string, chunk: Bytes) -> bool { return self.eventState().emit(name, Payload::Data(chunk)); }
+    func emit(name: string, value: bool) -> bool { return self.eventState().emit(name, Payload::Closed(value)); }
+    func listeners(name: string) -> [func() -> void] { return notifications(self.eventState(), name, false); }
+    func rawListeners(name: string) -> [func() -> void] { return notifications(self.eventState(), name, true); }
+    func setTimeout(ms: int, callback: func() -> void) -> ServerSocket {
+        return self.setTimeout(ms).once("timeout", callback)
+    }
+}
+
+export struct ServerError {
+    code: string,
+    message: string,
+    address: string,
+    port: int,
+    syscall: string,
+}
+
+enum Payload {
+    Data(Bytes),
+    Closed(bool),
+    Text(string),
+    Change(string, Callback),
+    Empty,
+    Socket(ServerSocket),
+    Http(Request, ResponseHandle),
+    Failure(ServerError),
+}
+
+export enum Callback {
+    Application(LiveHandler),
+    Data(func(Bytes) -> void),
+    Closed(func(bool) -> void),
+    Text(func(string) -> void),
+    Change(func(string, func() -> void) -> void),
+    TypedChange(func(string, Callback) -> void),
+    Notify(func() -> void),
+    Socket(func(ServerSocket) -> void),
+    Http(func(Request, ResponseHandle) -> void),
+    Failure(func(ServerError) -> void),
+}
+
+func dispatchEvent(callback: Callback, payload: Payload) -> void {
+    match callback {
+        Callback::Application(invoke) => {
+            match payload { Payload::Http(request, response) => { let _ = invoke(request, response); }, _ => {}, }
+        },
+        Callback::Data(invoke) => {
+            match payload { Payload::Data(chunk) => { invoke(chunk); }, _ => {}, }
+        },
+        Callback::Closed(invoke) => {
+            match payload { Payload::Closed(hadError) => { invoke(hadError); }, _ => {}, }
+        },
+        Callback::Text(invoke) => {
+            match payload {
+                Payload::Text(text) => { invoke(text); },
+                Payload::Change(name, changed) => { invoke(name); },
+                _ => {},
+            }
+        },
+        Callback::TypedChange(invoke) => {
+            match payload { Payload::Change(name, changed) => { invoke(name, changed); }, _ => {}, }
+        },
+        Callback::Change(invoke) => {
+            match payload {
+                Payload::Change(name, changed) => {
+                    match changed { Callback::Notify(notify) => { invoke(name, notify); }, _ => {}, }
+                },
+                _ => {},
+            }
+        },
+        Callback::Notify(invoke) => { invoke(); },
+        Callback::Socket(invoke) => {
+            match payload { Payload::Socket(socket) => { invoke(socket); }, _ => {}, }
+        },
+        Callback::Http(invoke) => {
+            match payload { Payload::Http(request, response) => { invoke(request, response); }, _ => {}, }
+        },
+        Callback::Failure(invoke) => {
+            match payload { Payload::Failure(error) => { invoke(error); }, _ => {}, }
+        },
+    }
+}
+
+func sameCallback(a: Callback, b: Callback) -> bool {
+    match a {
+        Callback::Application(left) => {
+            match b { Callback::Application(right) => { return left == right; }, _ => { return false; }, }
+        },
+        Callback::Data(left) => {
+            match b { Callback::Data(right) => { return left == right; }, _ => { return false; }, }
+        },
+        Callback::Closed(left) => {
+            match b { Callback::Closed(right) => { return left == right; }, _ => { return false; }, }
+        },
+        Callback::Text(left) => {
+            match b { Callback::Text(right) => { return left == right; }, _ => { return false; }, }
+        },
+        Callback::TypedChange(left) => {
+            match b { Callback::TypedChange(right) => { return left == right; }, _ => { return false; }, }
+        },
+        Callback::Change(left) => {
+            match b { Callback::Change(right) => { return left == right; }, _ => { return false; }, }
+        },
+        Callback::Notify(left) => {
+            match b { Callback::Notify(right) => { return left == right; }, _ => { return false; }, }
+        },
+        Callback::Socket(left) => {
+            match b { Callback::Socket(right) => { return left == right; }, _ => { return false; }, }
+        },
+        Callback::Failure(left) => {
+            match b { Callback::Failure(right) => { return left == right; }, _ => { return false; }, }
+        },
+        Callback::Http(left) => {
+            match b { Callback::Http(right) => { return left == right; }, _ => { return false; }, }
+        },
+    }
+}
+
+struct Subscription {
+    id: int,
+    prepend: bool,
+    name: string,
+    callback: Callback,
+    raw: Callback,
+}
+
+func onceCallback(callback: Callback, remove: func() -> void) -> Callback {
+    mut fired = false
+    let claim = () => {
+        if fired { return false; }
+        fired = true
+        remove()
+        return true
+    }
+    match callback {
+        Callback::Application(invoke) => {
+            return Callback::Http((request: Request, response: ResponseHandle) => {
+                if claim() { let _ = invoke(request, response); }
+            })
+        },
+        Callback::Data(invoke) => {
+            return Callback::Data((chunk: Bytes) => { if claim() { invoke(chunk); } })
+        },
+        Callback::Closed(invoke) => {
+            return Callback::Closed((hadError: bool) => { if claim() { invoke(hadError); } })
+        },
+        Callback::Text(invoke) => {
+            return Callback::Text((text: string) => { if claim() { invoke(text); } })
+        },
+        Callback::TypedChange(invoke) => {
+            return Callback::TypedChange((name: string, changed: Callback) => {
+                if claim() { invoke(name, changed); }
+            })
+        },
+        Callback::Change(invoke) => {
+            return Callback::Change((name: string, changed: func() -> void) => {
+                if claim() { invoke(name, changed); }
+            })
+        },
+        Callback::Notify(invoke) => {
+            return Callback::Notify(() => { if claim() { invoke(); } })
+        },
+        Callback::Socket(invoke) => {
+            return Callback::Socket((socket: ServerSocket) => { if claim() { invoke(socket); } })
+        },
+        Callback::Http(invoke) => {
+            return Callback::Http((request: Request, response: ResponseHandle) => {
+                if claim() { invoke(request, response); }
+            })
+        },
+        Callback::Failure(invoke) => {
+            return Callback::Failure((error: ServerError) => { if claim() { invoke(error); } })
+        },
+    }
+}
+
+struct Events {
+    nextId: func() -> int,
+    add: func(string, bool, bool, Callback) -> void,
+    emit: func(string, Payload) -> bool,
+    close: func() -> void,
+    has: func(string) -> bool,
+    count: func(string) -> int,
+    countMatching: func(string, Callback) -> int,
+    remove: func(string, Callback) -> void,
+    names: func() -> [string],
+    clear: func(string?) -> void,
+    listeners: func(string, bool) -> [Callback],
+    snapshot: func() -> [Subscription],
+    limit: func() -> int,
+    setLimit: func(int) -> void,
+}
+
+func events(owner: string) -> Events {
+    mut listeners: [Subscription] = []
+    mut nextId = 0
+    mut closed = false
+    mut limit = 10
+    mut warned: [string] = []
+    mut streamNames: [string] = []
+    if owner == "Socket" { streamNames = ["close", "error", "drain", "data", "end"]; }
+    let releaseName = (name: string) => {
+        for entry in listeners { if entry.name == name { return; } }
+        mut remaining: [string] = []
+        for key in streamNames { if key != name { remaining.append(key); } }
+        streamNames = remaining
+    }
+    let resetWarning = (name: string) => {
+        if warned.length == 0 { return; }
+        mut remaining: [string] = []
+        for key in warned { if key != name { remaining.append(key); } }
+        warned = remaining
+    }
+    let checkLimit = (name: string, count: int) => {
+        if limit == 0 || count <= limit { return; }
+        for key in warned { if key == name { return; } }
+        warned.append(name)
+        let message = `MaxListenersExceededWarning: Possible EventEmitter memory leak detected. ${count} ${name} listeners added to [${owner}]. MaxListeners is ${limit}. Use emitter.setMaxListeners() to increase limit`
+        let _ = eventLoop.nextTick(() => { io.writeError(message + "\n"); })
+    }
+    let emit = (name: string, payload: Payload) => {
+        let snapshot = listeners
+        mut called = false
+        for entry in snapshot {
+            if entry.name == name {
+                called = true
+                dispatchEvent(entry.raw, payload)
+            }
+        }
+        return called
+    }
+    let drop = (id: int) => {
+        mut remaining: [Subscription] = []
+        mut removed: Subscription? = null
+        for current in listeners {
+            if current.id != id { remaining.append(current); }
+            else { removed = current; }
+        }
+        listeners = remaining
+        if (let entry = removed) {
+            releaseName(entry.name)
+            if warned.length > 0 {
+                mut count = 0
+                for current in remaining { if current.name == entry.name { count = count + 1; } }
+                if count <= 1 { resetWarning(entry.name); }
+            }
+            let _ = emit("removeListener", Payload::Change(entry.name, entry.callback))
+        }
+    }
+    return Events {
+        nextId: () => nextId + 1,
+        add: (name: string, once: bool, prepend: bool, callback: Callback) => {
+            let _ = emit("newListener", Payload::Change(name, callback))
+            nextId = nextId + 1
+            let id = nextId
+            let raw = once ? onceCallback(callback, () => { drop(id) }) : callback
+            let entry = Subscription { id: id, prepend: prepend, name: name, callback: callback, raw: raw }
+            mut count = 1
+            mut insert = listeners.length
+            mut index = 0
+            for current in listeners {
+                if current.name == name {
+                    if !prepend { insert = index + 1; } else if count == 1 { insert = index; }
+                    count = count + 1
+                }
+                index = index + 1
+            }
+            checkLimit(name, count)
+            if insert == listeners.length { listeners.append(entry); return; }
+            mut ordered: [Subscription] = []
+            index = 0
+            for current in listeners {
+                if index == insert { ordered.append(entry); }
+                ordered.append(current)
+                index = index + 1
+            }
+            listeners = ordered
+        },
+        has: (name: string) => {
+            for entry in listeners { if entry.name == name { return true; } }
+            return false
+        },
+        emit: emit,
+        close: () => {
+            if closed { return; }
+            closed = true
+            let _ = emit("close", Payload::Empty)
+        },
+        countMatching: (name: string, callback: Callback) => {
+            mut result = 0
+            for entry in listeners {
+                if entry.name == name && (sameCallback(entry.callback, callback) || sameCallback(entry.raw, callback)) {
+                    result = result + 1
+                }
+            }
+            return result
+        },
+        remove: (name: string, callback: Callback) => {
+            mut index = listeners.length
+            while index > 0 {
+                index = index - 1
+                let entry = listeners[index]
+                if entry.name == name && (sameCallback(entry.callback, callback) || sameCallback(entry.raw, callback)) {
+                    drop(entry.id)
+                    return
+                }
+            }
+        },
+        count: (name: string) => {
+            mut result = 0
+            for entry in listeners { if entry.name == name { result = result + 1; } }
+            return result
+        },
+        names: () => {
+            mut result: [string] = []
+            for key in streamNames {
+                for entry in listeners {
+                    if entry.name == key { result.append(key); break; }
+                }
+            }
+            for entry in listeners {
+                mut reserved = false
+                for key in streamNames { if entry.name == key { reserved = true; break; } }
+                if reserved { continue; }
+                if result.length == 0 || result[result.length - 1] != entry.name { result.append(entry.name); }
+            }
+            return result
+        },
+        clear: (name: string?) => {
+            let snapshot = listeners
+            mut notify = false
+            for listener in snapshot {
+                if listener.name == "removeListener" { notify = true; break; }
+            }
+            if !notify {
+                if (let key = name) { resetWarning(key); } else { warned = []; }
+                mut remaining: [Subscription] = []
+                if (let key = name) {
+                    for entry in snapshot {
+                        if entry.name != key { remaining.append(entry); }
+                    }
+                }
+                listeners = remaining
+                if (let key = name) { releaseName(key); } else { streamNames = []; }
+                return
+            }
+            mut names: [string] = []
+            if (let key = name) {
+                names.append(key)
+            } else {
+                for entry in snapshot {
+                    if entry.name == "removeListener" { continue; }
+                    if names.length == 0 || names[names.length - 1] != entry.name { names.append(entry.name); }
+                }
+                names.append("removeListener")
+            }
+            for key in names {
+                mut index = snapshot.length
+                while index > 0 {
+                    index = index - 1
+                    if snapshot[index].name == key { drop(snapshot[index].id); }
+                }
+            }
+            if name == null { listeners = []; warned = []; streamNames = []; }
+        },
+        snapshot: () => listeners,
+        listeners: (name: string, raw: bool) => {
+            mut result: [Callback] = []
+            for entry in listeners { if entry.name == name { result.append(raw ? entry.raw : entry.callback); } }
+            return result
+        },
+        limit: () => limit,
+        setLimit: (value: int) => {
+            if value < 0 { throw "Listener limit must be nonnegative"; }
+            limit = value
+        },
+    }
+}
+
+func notifications(callbacks: Events, name: string, raw: bool) -> [func() -> void] {
+    mut result: [func() -> void] = []
+    for callback in callbacks.listeners(name, raw) {
+        match callback {
+            Callback::Notify(invoke) => { result.append(invoke); },
+            _ => {},
+        }
+    }
+    return result
+}
+
+async func observe(listener: Listener, callbacks: Events) -> void {
+    mut sockets: [ServerSocket] = []
+    while true {
+        let code = await eventLoop.externalCompletion(listener.nextServerEvent())
+        if code == 0 { return; }
+        let id = code / 8
+        let kind = code % 8
+        if kind == 1 {
+            let state = events("Socket")
+            mut phase = SocketPhase::Open
+            mut peerEnded = false
+            mut pendingBytes = 0
+            mut finished = false
+            mut stats: SocketStats? = null
+            mut firstHttp = 0
+            mut lastHttp = 0
+            let hasHttpListener = (name: string) => {
+                for entry in state.snapshot() {
+                    if entry.id >= firstHttp && entry.id <= lastHttp && entry.name == name { return true; }
+                }
+                return false
+            }
+            let hasUserListener = (name: string) => {
+                for entry in state.snapshot() {
+                    if (entry.id < firstHttp || entry.id > lastHttp) && entry.name == name { return true; }
+                }
+                return false
+            }
+            let socket = ServerSocket {
+                hasUserListener: hasUserListener, hasHttpListener: hasHttpListener,
+                markHttpListeners: (first: int, last: int) => { firstHttp = first; lastHttp = last },
+                phase: () => phase,
+                pendingBytes: () => pendingBytes, setPendingBytes: (value: int) => { pendingBytes = value },
+                finished: () => finished, markFinished: () => { finished = true },
+                peerEnded: () => peerEnded,
+                transition: (next: SocketPhase) => {
+                    match next { SocketPhase::PeerEnd => { peerEnded = true; }, _ => {}, }
+                    phase = next
+                },
+                id: id, listener: listener, eventState: () => state,
+                snapshot: () => stats, retain: (value: SocketStats) => { stats = value },
+                localAddress: socketAddress(listener, id, 16),
+                remoteAddress: socketAddress(listener, id, 15),
+                localPort: listener.socketControl(id, 5, 0),
+                remotePort: listener.socketControl(id, 4, 0),
+            }
+            state.add("end", false, false, Callback::Notify(() => { socket.transition(SocketPhase::PeerEnd); }))
+            let _ = listener.socketControl(id, 26, 0)
+            sockets.append(socket)
+            let _ = callbacks.emit("connection", Payload::Socket(socket))
+            let _ = listener.socketControl(id, 25, hasUserListener("data") ? 1 : 0)
+        } else if kind == 5 {
+            let chunk = readSocketBytes(listener.handle, id)
+            for socket in sockets {
+                if socket.id == id && bytes.len(chunk) > 0 {
+                    let state = socket.eventState()
+                    let _ = state.emit("data", Payload::Data(chunk))
+                    if !socket.hasUserListener("data") { let _ = listener.socketControl(id, 20, 0); }
+                }
+            }
+        } else if kind == 6 || kind == 7 {
+            for socket in sockets {
+                if socket.id == id {
+                    if socket.failed() { continue; }
+                    if kind == 7 { socket.setPendingBytes(0); socket.markFinished(); }
+                    let _ = socket.eventState().emit(kind == 6 ? "drain" : "finish", Payload::Empty)
+                }
+            }
+        } else if kind == 4 {
+            for socket in sockets {
+                if socket.id == id {
+                    if socket.failed() { continue; }
+                    let _ = socket.eventState().emit("end", Payload::Empty)
+                }
+            }
+        } else if kind == 2 {
+            for socket in sockets {
+                if socket.id == id {
+                    let _ = socket.eventState().emit("timeout", Payload::Empty)
+                    if !socket.hasUserListener("timeout") { let _ = listener.socketControl(id, 11, 0); }
+                }
+            }
+            if !callbacks.has("timeout") { let _ = listener.configureTimeout(5, 0); }
+        } else {
+            mut remaining: [ServerSocket] = []
+            for socket in sockets {
+                if socket.id == id {
+                    let writeFailed = socket.failed()
+                    let reset = listener.socketControl(id, 24, 0) != 0
+                    let hadError = writeFailed || reset
+                    socket.transition(SocketPhase::Closed)
+                    if writeFailed {
+                        if !socket.eventState().emit("error", Payload::Text("ERR_STREAM_WRITE_AFTER_END")) {
+                            throw "write after end"
+                        }
+                    } else if reset {
+                        let _ = socket.eventState().emit("error", Payload::Text("ECONNRESET"))
+                    }
+                    let _ = socket.eventState().emit("close", Payload::Closed(hadError))
+                }
+                else { remaining.append(socket); }
+            }
+            let _ = listener.socketControl(id, 19, 0)
+            sockets = remaining
+        }
+    }
+}
+
+async func respond(callbacks: Events, request: Request, handle: ResponseHandle) -> void {
+    let snapshot = callbacks.snapshot()
+    let payload = Payload::Http(request, handle)
+    for entry in snapshot {
+        if entry.name != "request" { continue; }
+        match entry.raw {
+            Callback::Application(handler) => {
+                let _ = eventLoop.nextTick(() => {
+                    for tail in snapshot {
+                        if tail.name == "request" && !tail.prepend && tail.id != entry.id {
+                            dispatchEvent(tail.raw, payload)
+                        }
+                    }
+                })
+                await handler(request, handle)
+                return
+            },
+            _ => { dispatchEvent(entry.raw, payload); },
+        }
+    }
+}
+
+async func observeClose(listener: Listener, callbacks: Events) -> void {
+    let _ = await listener.closed()
+    callbacks.close()
+}
+
+struct Settings {
+    configure: func(int, int) -> void,
+    read: func(int) -> int,
+    bound: func() -> Listener?,
+    closing: func() -> bool,
+    markClosing: func() -> void,
+    attach: func(Listener) -> void,
+    subscribe: func() -> void,
+}
+
+func settings(config: ServerConfig, callbacks: Events) -> Settings {
+    mut active: Listener? = null
+    mut closing = false
+    mut observing = false
+    mut watchingClose = false
+    mut values = [0, 300000, 60000, config.keepAliveTimeout, config.keepAliveTimeoutBuffer, 0, 30000]
+    let subscribe = () => {
+        if (let listener = active) {
+            if !watchingClose && callbacks.has("close") {
+                watchingClose = true
+                let _ = observeClose(listener, callbacks)
+            }
+            let _ = listener.configureTimeout(5, callbacks.has("timeout") ? 1 : 0)
+            if !observing {
+                observing = true
+                let _ = observe(listener, callbacks)
+            }
+        }
+    }
+    return Settings {
+        configure: (key: int, value: int) => {
+            if value < 0 { throw "Server timeout must be nonnegative"; }
+            values[key] = value
+            if (let listener = active) { let _ = listener.configureTimeout(key, value); }
+        },
+        read: (key: int) => values[key],
+        bound: () => active,
+        closing: () => closing,
+        markClosing: () => { closing = true },
+        subscribe: subscribe,
+        attach: (listener: Listener) => {
+            active = listener
+            for key in [0, 1, 2, 3, 4] {
+                let _ = listener.configureTimeout(key, values[key])
+            }
+            subscribe()
+        },
+    }
+}
+
+async func acquire(config: ServerConfig, pending: Task<ServerHandle>, callbacks: Events) -> Listener {
+    try {
+        return Listener { handle: await pending }
+    } catch (reason: string) {
+        mut code = "UNKNOWN"
+        for name in ["EADDRINUSE", "EACCES", "EADDRNOTAVAIL"] {
+            if strings.contains(reason, name) { code = name; }
+        }
+        let _ = callbacks.emit("error", Payload::Failure(ServerError {
+            code: code, message: reason, address: config.host, port: config.port, syscall: "listen",
+        }))
+        throw reason
+    }
+}
+
+async func bind(config: ServerConfig, pending: Task<ServerHandle>, callbacks: Events, options: Settings) -> Listener {
+    let listener = await acquire(config, pending, callbacks)
+    options.attach(listener)
+    await eventLoop.nextTickAndWait(() => { let _ = callbacks.emit("listening", Payload::Empty); })
+    return listener
+}
+
+export struct BackendServer {
+    binding: func() -> Task<Listener>,
+    callbacks: Events,
+    options: Settings,
+}
+
+export func listen(config: ServerConfig, handler: LiveHandler) -> BackendServer {
+    let callbacks = events("Server")
+    let options = settings(config, callbacks)
+    callbacks.add("request", false, false, Callback::Application(handler))
+    callbacks.add("connection", false, false, Callback::Socket((socket: ServerSocket) => {
+        let state = socket.eventState()
+        let listener = socket.listener
+        let id = socket.id
+        let first = state.nextId()
+        state.add("close", false, false, Callback::Closed((hadError: bool) => {
+            socket.retain(socketStats(listener, id))
+        }))
+        state.add("error", false, false, Callback::Text((code: string) => {
+            if !socket.getPropertyDestroyed() { let _ = socket.destroy(); }
+        }))
+        state.add("drain", false, false, Callback::Notify(() => { socket.setPendingBytes(0); }))
+        state.add("data", false, false, Callback::Data((chunk: Bytes) => {
+            if socket.isPaused() { let _ = listener.socketControl(id, 12, 1); }
+        }))
+        state.add("end", false, false, Callback::Notify(() => {
+            if !socket.getPropertyWritableFinished() { let _ = socket.end(); }
+        }))
+        state.add("timeout", false, false, Callback::Notify(() => {
+            if !callbacks.emit("timeout", Payload::Socket(socket)) { let _ = socket.destroy(); }
+        }))
+        state.add("resume", false, false, Callback::Notify(() => {
+            let _ = listener.socketControl(id, 12, 0)
+        }))
+        state.add("pause", false, false, Callback::Notify(() => {
+            let _ = listener.socketControl(id, 12, 1)
+        }))
+        socket.markHttpListeners(first, state.nextId() - 1)
+        let _ = listener.socketControl(id, 26, 1)
+        let timeout = options.read(0)
+        if timeout > 0 { let _ = socket.setTimeout(timeout); }
+    }))
+    callbacks.add("listening", false, false, Callback::Notify(() => {
+        options.configure(6, options.read(6))
+    }))
+    let pending = http.startLiveNodeTargets(config,
+        (request: Request, handle: ResponseHandle) => respond(callbacks, request, handle))
+    let binding = bind(config, pending, callbacks, options)
+    return BackendServer { binding: () => binding, callbacks: callbacks, options: options }
+}
+
+impl BackendServer {
+    func onListen(callback: func() -> void) -> BackendServer {
+        mut called = false
+        let notify = () => {
+            if !called { called = true; callback(); }
+        }
+        self.once("error", notify)
+        return self.once("listening", notify)
+    }
+    async func ready() -> BackendServer {
+        let _ = await self.binding()
+        return self
+    }
+    func subscribe(name: string, once: bool, prepend: bool, callback: Callback) -> BackendServer {
+        self.callbacks.add(name, once, prepend, callback)
+        self.options.subscribe()
+        return self
+    }
+    func typedListeners(name: string) -> [Callback] { return self.callbacks.listeners(name, false); }
+    func rawTypedListeners(name: string) -> [Callback] { return self.callbacks.listeners(name, true); }
+    func listeners(name: string) -> [func() -> void] { return notifications(self.callbacks, name, false); }
+    func rawListeners(name: string) -> [func() -> void] { return notifications(self.callbacks, name, true); }
+    func unsubscribe(name: string, callback: Callback) -> BackendServer {
+        self.callbacks.remove(name, callback)
+        self.options.subscribe()
+        return self
+    }
+    func emit(name: string, text: string) -> bool {
+        let called = self.callbacks.emit(name, Payload::Text(text))
+        if !called && name == "error" { throw text; }
+        return called
+    }
+    func listenerCount(name: string, callback: func(string) -> void) -> int {
+        return self.callbacks.countMatching(name, Callback::Text(callback))
+    }
+    func off(name: string, callback: func(string) -> void) -> BackendServer {
+        return self.unsubscribe(name, Callback::Text(callback))
+    }
+    func removeListener(name: string, callback: func(string) -> void) -> BackendServer {
+        return self.unsubscribe(name, Callback::Text(callback))
+    }
+    func on(name: string, callback: func(string) -> void) -> BackendServer {
+        return self.subscribe(name, false, false, Callback::Text(callback))
+    }
+    func once(name: string, callback: func(string) -> void) -> BackendServer {
+        return self.subscribe(name, true, false, Callback::Text(callback))
+    }
+    func addListener(name: string, callback: func(string) -> void) -> BackendServer {
+        return self.subscribe(name, false, false, Callback::Text(callback))
+    }
+    func prependListener(name: string, callback: func(string) -> void) -> BackendServer {
+        return self.subscribe(name, false, true, Callback::Text(callback))
+    }
+    func prependOnceListener(name: string, callback: func(string) -> void) -> BackendServer {
+        return self.subscribe(name, true, true, Callback::Text(callback))
+    }
+    func listenerCount(name: string, callback: func(string, func() -> void) -> void) -> int {
+        return self.callbacks.countMatching(name, Callback::Change(callback))
+    }
+    func off(name: string, callback: func(string, func() -> void) -> void) -> BackendServer {
+        return self.unsubscribe(name, Callback::Change(callback))
+    }
+    func removeListener(name: string, callback: func(string, func() -> void) -> void) -> BackendServer {
+        return self.unsubscribe(name, Callback::Change(callback))
+    }
+    func on(name: string, callback: func(string, func() -> void) -> void) -> BackendServer {
+        return self.subscribe(name, false, false, Callback::Change(callback))
+    }
+    func once(name: string, callback: func(string, func() -> void) -> void) -> BackendServer {
+        return self.subscribe(name, true, false, Callback::Change(callback))
+    }
+    func addListener(name: string, callback: func(string, func() -> void) -> void) -> BackendServer {
+        return self.subscribe(name, false, false, Callback::Change(callback))
+    }
+    func prependListener(name: string, callback: func(string, func() -> void) -> void) -> BackendServer {
+        return self.subscribe(name, false, true, Callback::Change(callback))
+    }
+    func prependOnceListener(name: string, callback: func(string, func() -> void) -> void) -> BackendServer {
+        return self.subscribe(name, true, true, Callback::Change(callback))
+    }
+    func listenerCount(name: string, callback: func(string, Callback) -> void) -> int {
+        return self.callbacks.countMatching(name, Callback::TypedChange(callback))
+    }
+    func off(name: string, callback: func(string, Callback) -> void) -> BackendServer {
+        return self.unsubscribe(name, Callback::TypedChange(callback))
+    }
+    func removeListener(name: string, callback: func(string, Callback) -> void) -> BackendServer {
+        return self.unsubscribe(name, Callback::TypedChange(callback))
+    }
+    func on(name: string, callback: func(string, Callback) -> void) -> BackendServer {
+        return self.subscribe(name, false, false, Callback::TypedChange(callback))
+    }
+    func once(name: string, callback: func(string, Callback) -> void) -> BackendServer {
+        return self.subscribe(name, true, false, Callback::TypedChange(callback))
+    }
+    func addListener(name: string, callback: func(string, Callback) -> void) -> BackendServer {
+        return self.subscribe(name, false, false, Callback::TypedChange(callback))
+    }
+    func prependListener(name: string, callback: func(string, Callback) -> void) -> BackendServer {
+        return self.subscribe(name, false, true, Callback::TypedChange(callback))
+    }
+    func prependOnceListener(name: string, callback: func(string, Callback) -> void) -> BackendServer {
+        return self.subscribe(name, true, true, Callback::TypedChange(callback))
+    }
+    func listenerCount(name: string, callback: func() -> void) -> int {
+        return self.callbacks.countMatching(name, Callback::Notify(callback))
+    }
+    func off(name: string, callback: func() -> void) -> BackendServer {
+        return self.unsubscribe(name, Callback::Notify(callback))
+    }
+    func removeListener(name: string, callback: func() -> void) -> BackendServer {
+        return self.unsubscribe(name, Callback::Notify(callback))
+    }
+    func listenerCount(name: string, callback: func(ServerSocket) -> void) -> int {
+        return self.callbacks.countMatching(name, Callback::Socket(callback))
+    }
+    func off(name: string, callback: func(ServerSocket) -> void) -> BackendServer {
+        return self.unsubscribe(name, Callback::Socket(callback))
+    }
+    func removeListener(name: string, callback: func(ServerSocket) -> void) -> BackendServer {
+        return self.unsubscribe(name, Callback::Socket(callback))
+    }
+    func listenerCount(name: string, callback: func(ServerError) -> void) -> int {
+        return self.callbacks.countMatching(name, Callback::Failure(callback))
+    }
+    func off(name: string, callback: func(ServerError) -> void) -> BackendServer {
+        return self.unsubscribe(name, Callback::Failure(callback))
+    }
+    func removeListener(name: string, callback: func(ServerError) -> void) -> BackendServer {
+        return self.unsubscribe(name, Callback::Failure(callback))
+    }
+    func listenerCount(name: string, callback: func(Request, ResponseHandle) -> void) -> int {
+        return self.callbacks.countMatching(name, Callback::Http(callback))
+    }
+    func off(name: string, callback: func(Request, ResponseHandle) -> void) -> BackendServer {
+        return self.unsubscribe(name, Callback::Http(callback))
+    }
+    func removeListener(name: string, callback: func(Request, ResponseHandle) -> void) -> BackendServer {
+        return self.unsubscribe(name, Callback::Http(callback))
+    }
+    func listenerCount(name: string) -> int { return self.callbacks.count(name); }
+    func eventNames() -> [string] { return self.callbacks.names(); }
+    func getMaxListeners() -> int { return self.callbacks.limit(); }
+    func setMaxListeners(limit: int) -> BackendServer { self.callbacks.setLimit(limit); return self; }
+    func removeAllListeners(name: string) -> BackendServer {
+        self.callbacks.clear(name)
+        self.options.subscribe()
+        return self
+    }
+    func removeAllListeners() -> BackendServer {
+        self.callbacks.clear(null)
+        self.options.subscribe()
+        return self
+    }
+    func emit(name: string) -> bool {
+        let called = self.callbacks.emit(name, Payload::Empty)
+        if !called && name == "error" { throw "Unhandled error"; }
+        return called
+    }
+    func emit(name: string, socket: ServerSocket) -> bool { return self.callbacks.emit(name, Payload::Socket(socket)); }
+    func emit(name: string, error: ServerError) -> bool {
+        let called = self.callbacks.emit(name, Payload::Failure(error))
+        if !called && name == "error" { throw error; }
+        return called
+    }
+    func emit(name: string, request: Request, response: ResponseHandle) -> bool {
+        return self.callbacks.emit(name, Payload::Http(request, response))
+    }
+    func on(name: string, callback: func() -> void) -> BackendServer {
+        return self.subscribe(name, false, false, Callback::Notify(callback))
+    }
+    func on(name: string, callback: func(ServerSocket) -> void) -> BackendServer {
+        return self.subscribe(name, false, false, Callback::Socket(callback))
+    }
+    func on(name: string, callback: func(ServerError) -> void) -> BackendServer {
+        return self.subscribe(name, false, false, Callback::Failure(callback))
+    }
+    func on(name: string, callback: func(Request, ResponseHandle) -> void) -> BackendServer {
+        return self.subscribe(name, false, false, Callback::Http(callback))
+    }
+    func once(name: string, callback: func() -> void) -> BackendServer {
+        return self.subscribe(name, true, false, Callback::Notify(callback))
+    }
+    func once(name: string, callback: func(ServerSocket) -> void) -> BackendServer {
+        return self.subscribe(name, true, false, Callback::Socket(callback))
+    }
+    func once(name: string, callback: func(ServerError) -> void) -> BackendServer {
+        return self.subscribe(name, true, false, Callback::Failure(callback))
+    }
+    func once(name: string, callback: func(Request, ResponseHandle) -> void) -> BackendServer {
+        return self.subscribe(name, true, false, Callback::Http(callback))
+    }
+    func addListener(name: string, callback: func() -> void) -> BackendServer {
+        return self.subscribe(name, false, false, Callback::Notify(callback))
+    }
+    func addListener(name: string, callback: func(ServerSocket) -> void) -> BackendServer {
+        return self.subscribe(name, false, false, Callback::Socket(callback))
+    }
+    func addListener(name: string, callback: func(ServerError) -> void) -> BackendServer {
+        return self.subscribe(name, false, false, Callback::Failure(callback))
+    }
+    func addListener(name: string, callback: func(Request, ResponseHandle) -> void) -> BackendServer {
+        return self.subscribe(name, false, false, Callback::Http(callback))
+    }
+    func prependListener(name: string, callback: func() -> void) -> BackendServer {
+        return self.subscribe(name, false, true, Callback::Notify(callback))
+    }
+    func prependListener(name: string, callback: func(ServerSocket) -> void) -> BackendServer {
+        return self.subscribe(name, false, true, Callback::Socket(callback))
+    }
+    func prependListener(name: string, callback: func(ServerError) -> void) -> BackendServer {
+        return self.subscribe(name, false, true, Callback::Failure(callback))
+    }
+    func prependListener(name: string, callback: func(Request, ResponseHandle) -> void) -> BackendServer {
+        return self.subscribe(name, false, true, Callback::Http(callback))
+    }
+    func prependOnceListener(name: string, callback: func() -> void) -> BackendServer {
+        return self.subscribe(name, true, true, Callback::Notify(callback))
+    }
+    func prependOnceListener(name: string, callback: func(ServerSocket) -> void) -> BackendServer {
+        return self.subscribe(name, true, true, Callback::Socket(callback))
+    }
+    func prependOnceListener(name: string, callback: func(ServerError) -> void) -> BackendServer {
+        return self.subscribe(name, true, true, Callback::Failure(callback))
+    }
+    func prependOnceListener(name: string, callback: func(Request, ResponseHandle) -> void) -> BackendServer {
+        return self.subscribe(name, true, true, Callback::Http(callback))
+    }
+    func closeAllConnections() -> void {
+        if (let listener = self.options.bound()) { listener.closeAllConnections(); }
+    }
+    func closeIdleConnections() -> void {
+        if (let listener = self.options.bound()) { listener.closeIdleConnections(); }
+    }
+    func setTimeout(ms: int, callback: func(ServerSocket) -> void) -> BackendServer {
+        return self.setTimeout(ms).on("timeout", callback)
+    }
+    func address() -> ServerAddress? {
+        if self.options.closing() { return null; }
+        if (let listener = self.options.bound()) { return listener.address(); }
+        return null
+    }
+    func listening() -> bool { return self.address() != null; }
+    func setTimeout(ms: int) -> BackendServer { self.options.configure(0, ms); return self; }
+    func setTimeout(ms: int, callback: func() -> void) -> BackendServer { return self.setTimeout(ms).on("timeout", callback); }
+    func setRequestTimeout(ms: int) -> BackendServer { self.options.configure(1, ms); return self; }
+    func setHeadersTimeout(ms: int) -> BackendServer { self.options.configure(2, ms); return self; }
+    func setKeepAliveTimeout(ms: int) -> BackendServer { self.options.configure(3, ms); return self; }
+    func setKeepAliveTimeoutBuffer(ms: int) -> BackendServer { self.options.configure(4, ms); return self; }
+    func timeout() -> int { return self.options.read(0); }
+    func requestTimeout() -> int { return self.options.read(1); }
+    func headersTimeout() -> int { return self.options.read(2); }
+    func keepAliveTimeout() -> int { return self.options.read(3); }
+    func keepAliveTimeoutBuffer() -> int { return self.options.read(4); }
+    func getPropertyTimeout() -> int { return self.timeout(); }
+    func setPropertyTimeout(ms: int) -> int { let _ = self.setTimeout(ms); return ms; }
+    func getPropertyRequestTimeout() -> int { return self.requestTimeout(); }
+    func setPropertyRequestTimeout(ms: int) -> int { let _ = self.setRequestTimeout(ms); return ms; }
+    func getPropertyHeadersTimeout() -> int { return self.headersTimeout(); }
+    func setPropertyHeadersTimeout(ms: int) -> int { let _ = self.setHeadersTimeout(ms); return ms; }
+    func getPropertyKeepAliveTimeout() -> int { return self.keepAliveTimeout(); }
+    func setPropertyKeepAliveTimeout(ms: int) -> int { let _ = self.setKeepAliveTimeout(ms); return ms; }
+    func getPropertyKeepAliveTimeoutBuffer() -> int { return self.keepAliveTimeoutBuffer(); }
+    func setPropertyKeepAliveTimeoutBuffer(ms: int) -> int { let _ = self.setKeepAliveTimeoutBuffer(ms); return ms; }
+    func getPropertyListening() -> bool { return self.listening(); }
+    func getPropertyConnectionsCheckingInterval() -> int { return self.options.read(6); }
+    func setPropertyConnectionsCheckingInterval(ms: int) -> int { self.options.configure(6, ms); return ms; }
+    async func beginClose() -> Listener {
+        let listener = await self.binding()
+        let _ = await listener.close()
+        self.callbacks.close()
+        return listener
+    }
+    func close() -> BackendServer {
+        self.options.markClosing()
+        let pending = self.beginClose()
+        return BackendServer { binding: () => pending, callbacks: self.callbacks, options: self.options }
+    }
+    func close(callback: func() -> void) -> BackendServer {
+        let _ = self.once("close", callback)
+        return self.close()
+    }
+    async func closeWithin(ms: int) -> ShutdownResult {
+        let listener = await self.binding()
+        let result = await listener.closeWithin(ms)
+        self.callbacks.close()
+        return result
+    }
+    async func closed() -> ShutdownResult {
+        let listener = await self.binding()
+        let result = await listener.closed()
+        self.callbacks.close()
+        return result
+    }
+}

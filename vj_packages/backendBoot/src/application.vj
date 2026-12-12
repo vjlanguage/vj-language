@@ -1,21 +1,27 @@
-import { Request, Response, Server, ServerConfig, LiveHandler } from "std.http"
+import server from "./server"
+import { BackendServer as Server, ServerError } from "./server"
+export { BackendServer as Server, ServerSocket, ServerError, Callback as ServerListener } from "./server"
+import { Request, Response, ServerConfig, LiveHandler } from "std.http"
 import routes from "./routes"
 import dispatch from "./dispatch"
 import matcher from "./matcher"
 import strings from "std.string"
 import jsonRuntime from "std.json"
 import { JsonValue } from "std.jsonValue"
+import { Value, callFunction, getProperty, createDictionary, fromJson, setProperty, toString as nodeValueToString } from "std.nodeTypes"
+import regexp from "std.regexp"
 import views from "./views"
+import { NodeApplicationRenderHandler } from "./viewTypes"
 import body from "./body"
 import files from "./files"
-import { RenderCallback, RenderErrorCallback, ViewEngine } from "./types"
+import { FrameworkError, RenderCallback, RenderErrorCallback, ViewEngine, ResolvedViewEngine } from "./types"
 import { JsonReviver, ParserKind, ParserOptions, Reviver, RevivedValue, TypePredicate, TypeSelector, Verify, VerifyCharset } from "./body"
 import { Dotfiles, FileOptions, FileTransferHandler, FileTransferResult, StaticHeaders, StaticOptions, TransferCallback } from "./files"
 import { TrustProxy, QueryParser, ValueQueryParser } from "./requestTypes"
 import proxy from "./proxy"
 import { JsonReplacer, JsonTransformFunction } from "./jsonTransform"
 import { Action, Application, Context, DispatchNext, ErrorResponseMetadata, EtagEncoding, EtagFunction, EtagFunctionWithEncoding, EtagLookup, ErrorMiddleware, Handler, HandlerGroup, HandlerRegistration, Layer, MethodHandler, Middleware, Next, Outcome, ParameterHandler, ParameterMiddleware, ParentApplication, Path, PathMatcher, RouteInfo, RouteMethods, RouteRegistration, RouteState, RouterOptions, RouterState, SettingValue, TypeError } from "./types"
-export { Request, Response, Header, Server, ServerAddress, ServerConfig, ShutdownResult, LiveHandler, ResponseHandle } from "std.http"
+export { Request, Response, Header, ServerAddress, ServerConfig, ShutdownResult, LiveHandler, ResponseHandle } from "std.http"
 export { Action, Application, Body, Context, ErrorCause, ErrorMiddleware, ErrorResponseMetadata, FrameworkError, Handler, HandlerGroup, HeaderValues, MethodHandler, Middleware, Next, Outcome, ParameterLookup, ParameterMiddleware, ParameterValue, ParentApplication, Path, PathParameter, RenderCallback, RenderErrorCallback, RequestState, ResponseHeaderValue, RouteHandler, RouteInfo, RouteLookup, RouteMethods, RouteState, RouterOptions, RouterState, TypeError } from "./types"
 export { ViewEngine } from "./viewTypes"
 export { JsonReplacer, JsonTransform, JsonTransformFunction } from "./jsonTransform"
@@ -273,6 +279,186 @@ func routeMethods(route: RouteState) -> [string] {
 export struct NodeApplicationHandlers {
     handler: LiveHandler,
     routerHandler: LiveHandler,
+    routeManifest: Value,
+    poweredBy: Value,
+    routeHandlers: [LiveHandler],
+    renderHandler: NodeApplicationRenderHandler,
+}
+
+export async func nodeApplicationRenderFrom(handlers: NodeApplicationHandlers, name: Value,
+    options: Value, makeError: Value) -> Value {
+    try {
+        return await handlers.renderHandler(nodeValueToString(name), options)
+    } catch (failure: FrameworkError) {
+        let args = fromJson(jsonRuntime.stringifyValue(JsonValue::Array([
+            JsonValue::String(failure.message), JsonValue::Integer(failure.status)
+        ])))
+        throw callFunction(makeError, args)
+    } catch (failure: TypeError) {
+        let args = fromJson(jsonRuntime.stringifyValue(JsonValue::Array([
+            JsonValue::String(failure.message), JsonValue::Null, JsonValue::String(failure.name)
+        ])))
+        throw callFunction(makeError, args)
+    }
+}
+
+struct NodeRouteBinding {
+    route: RouteState,
+    router: RouterState,
+    application: Application,
+}
+
+func collectNodeRouteBindings(router: RouterState, inheritedApplication: Application,
+    result: [NodeRouteBinding]) -> [NodeRouteBinding] {
+    mut bindings = result
+    mut application = inheritedApplication
+    if router.isApplication { application = router.application; }
+    for registration in router.readRouteRegistrations() {
+        match registration {
+            RouteRegistration::Endpoint(route) => {
+                bindings.append(NodeRouteBinding { route: route, router: router, application: application })
+            },
+            RouteRegistration::Mounted(_path, childFactory) => {
+                if (let child = childFactory()) {
+                    bindings = collectNodeRouteBindings(child, application, bindings)
+                }
+            },
+        }
+    }
+    return bindings
+}
+
+func nodePathValue(path: Path) -> Value {
+    match path {
+        Path::Pattern(pattern) => { return fromJson(jsonRuntime.stringifyValue(JsonValue::String(pattern))); },
+        Path::Regex(expression) => {
+            let value = fromJson("{}")
+            setProperty(value, fromJson("\"__vjBackendBootPathKind\""), fromJson("\"regexp\""))
+            setProperty(value, fromJson("\"source\""), fromJson(jsonRuntime.stringifyValue(JsonValue::String(regexp.source(expression)))))
+            setProperty(value, fromJson("\"flags\""), fromJson(jsonRuntime.stringifyValue(JsonValue::String(regexp.flags(expression)))))
+            return value
+        },
+        Path::Alternatives(paths) => {
+            let array = fromJson("[]")
+            mut index = 0
+            for alternative in paths {
+                let key = fromJson(jsonRuntime.stringifyValue(JsonValue::Integer(index)))
+                setProperty(array, key, nodePathValue(alternative))
+                index = index + 1
+            }
+            return array
+        },
+    }
+}
+
+func nodeRouteHandlerName(handler: Handler) -> string {
+    match handler {
+        Handler::Normal(run) => { return strings.callableName(run); },
+        Handler::Error(run) => { return strings.callableName(run); },
+        Handler::Mounted(run) => { return strings.callableName(run); },
+    }
+}
+
+func nodeRouteObject(route: RouteState) -> Value {
+    if (let existing = route.readNodeRouteObject()) { return existing; }
+    let value = fromJson("{}")
+    setProperty(value, fromJson("\"path\""), nodePathValue(route.path))
+    let stack = fromJson("[]")
+    let methods = createDictionary()
+    mut index = 0
+    for entry in route.read() {
+        let layer = fromJson("{}")
+        if entry.registersMethod && entry.method == "*" {
+            setProperty(layer, fromJson("\"method\""), fromJson("null"))
+            setProperty(methods, fromJson("\"_all\""), fromJson("true"))
+        } else if entry.registersMethod {
+            let method = strings.toLower(entry.method)
+            setProperty(layer, fromJson("\"method\""), fromJson(jsonRuntime.stringifyValue(JsonValue::String(method))))
+            setProperty(methods, fromJson(jsonRuntime.stringifyValue(JsonValue::String(method))), fromJson("true"))
+        } else {
+            setProperty(layer, fromJson("\"method\""), fromJson("null"))
+        }
+        setProperty(layer, fromJson("\"name\""), fromJson(jsonRuntime.stringifyValue(JsonValue::String(nodeRouteHandlerName(entry.handler)))))
+        let key = fromJson(jsonRuntime.stringifyValue(JsonValue::Integer(index)))
+        setProperty(stack, key, layer)
+        index = index + 1
+    }
+    setProperty(value, fromJson("\"stack\""), stack)
+    setProperty(value, fromJson("\"methods\""), methods)
+    route.writeNodeRouteObject(value)
+    return value
+}
+
+func nodeLayerManifest(router: RouterState) -> Value {
+    if (let existing = router.readNodeLayers()) { return existing; }
+    let manifest = fromJson("{}")
+    router.writeNodeLayers(manifest)
+    let layers = fromJson("[]")
+    setProperty(manifest, fromJson("\"layers\""), layers)
+    mut index = 0
+    for layer in router.read() {
+        let item = fromJson("{}")
+        match layer {
+            Layer::Endpoint(_matches, route) => {
+                setProperty(item, fromJson("\"route\""), nodeRouteObject(route))
+            },
+            Layer::Use(_matches, handler, path) => {
+                setProperty(item, fromJson("\"path\""), nodePathValue(path))
+                let name = match handler {
+                    Handler::Mounted(_run) => "router",
+                    _ => nodeRouteHandlerName(handler),
+                }
+                setProperty(item, fromJson("\"name\""), fromJson(jsonRuntime.stringifyValue(JsonValue::String(name))))
+            },
+        }
+        setProperty(layers, fromJson(strings.fromInt(index)), item)
+        index = index + 1
+    }
+    let children = fromJson("[]")
+    setProperty(manifest, fromJson("\"children\""), children)
+    mut childIndex = 0
+    for registration in router.readRouteRegistrations() {
+        match registration {
+            RouteRegistration::Mounted(_path, factory) => {
+                if (let child = factory()) {
+                    setProperty(children, fromJson(strings.fromInt(childIndex)), nodeLayerManifest(child))
+                    childIndex = childIndex + 1
+                }
+            },
+            _ => {},
+        }
+    }
+    let params = fromJson("[]")
+    setProperty(manifest, fromJson("\"params\""), params)
+    mut position = 0
+    for handler in router.readParameterHandlers() {
+        setProperty(params, fromJson(strings.fromInt(position)), fromJson(jsonRuntime.stringifyValue(JsonValue::String(strings.callableName(handler.run)))))
+        position = position + 1
+    }
+    return manifest
+}
+
+func nodeRouteManifest(bindings: [NodeRouteBinding]) -> Value {
+    let manifest = fromJson("[]")
+    mut index = 0
+    for binding in bindings {
+        let key = fromJson(jsonRuntime.stringifyValue(JsonValue::Integer(index)))
+        setProperty(manifest, key, nodeRouteObject(binding.route))
+        index = index + 1
+    }
+    return manifest
+}
+
+func nodeRouteStackHandlers(bindings: [NodeRouteBinding]) -> [LiveHandler] {
+    mut handlers: [LiveHandler] = []
+    for binding in bindings {
+        let routeHandlers = binding.route.read()
+        for index in 0..routeHandlers.length {
+            handlers.append(dispatch.routeStackLiveHandler(binding.router, binding.application,
+                binding.route, index))
+        }
+    }
+    return handlers
 }
 
 export struct Router { state: RouterState }
@@ -663,7 +849,7 @@ impl Router {
     }
 
     func appendUseRegistration(path: Path, matches: PathMatcher, registration: HandlerRegistration) -> void {
-        self.state.add(Layer::Use(matches, resolvedHandler(registration, self.state.isApplication)))
+        self.state.add(Layer::Use(matches, resolvedHandler(registration, self.state.isApplication), path))
         match registration {
             HandlerRegistration::Mount(child) => {
                 self.state.addRouteRegistration(RouteRegistration::Mounted(path, () => child))
@@ -849,7 +1035,7 @@ impl Router {
         mut name = extension
         if strings.startsWith(name, ".") { name = strings.substring(name, 1, strings.len(name)); }
         if name == "" { throw "View engine extension is required"; }
-        self.state.application.registerEngine(name, render)
+        self.state.application.registerEngine(name, ResolvedViewEngine::Vj(render))
         return self
     }
     func render(name: string, locals: JsonValue) -> Task<string> { return views.render(self.state.application, name, locals); }
@@ -875,18 +1061,53 @@ impl Router {
     func liveHandler() -> LiveHandler { return dispatch.liveHandler(self.state); }
     func routerHandler() -> LiveHandler { return dispatch.routerOnlyLiveHandler(self.state); }
     func nodeApplicationHandlers() -> NodeApplicationHandlers {
+        self.state.application.enableNodeViewEngines()
+        let bindings = collectNodeRouteBindings(self.state, self.state.application, [])
+        let manifest = nodeRouteManifest(bindings)
+        setProperty(manifest, fromJson("\"layers\""), nodeLayerManifest(self.state))
         return NodeApplicationHandlers {
             handler: self.liveHandler(),
             routerHandler: self.routerHandler(),
+            routeManifest: manifest,
+            poweredBy: fromJson(`${self.enabled("x-powered-by")}`),
+            routeHandlers: nodeRouteStackHandlers(bindings),
+            renderHandler: views.nodeApplicationRenderer(self.state.application),
         }
     }
-    func listenOn(config: ServerConfig) -> Task<Server> { return dispatch.listen(self.state, config); }
-    func listen(config: ServerConfig) -> Task<Server> { return self.listenOn(config); }
-    func listen(port: int) -> Task<Server> {
-        return self.listenOn(ServerConfig { host: "0.0.0.0", port: port, maxRequestBodyBytes: 1048576 })
+    /// Forward the original Node listen arguments and return the bound http.Server.
+    func listen(arguments: Value) -> Value {
+        if (let layers = self.state.readNodeLayers()) {
+            return callFunction(getProperty(layers, fromJson("\"listen\"")), arguments)
+        }
+        throw "Node listen requires a mounted Node application"
     }
-    func listen(port: int, host: string) -> Task<Server> {
-        return self.listenOn(ServerConfig { host: host, port: port, maxRequestBodyBytes: 1048576 })
+    func listenOn(config: ServerConfig) -> Task<Server> { return server.listen(config, self.liveHandler()).ready(); }
+    func listen(config: ServerConfig) -> Server { return server.listen(config, self.liveHandler()); }
+    func listen(config: ServerConfig, callback: func() -> void) -> Server {
+        return self.listen(config).onListen(callback)
+    }
+    func listen(port: int, callback: func(ServerError?) -> void) -> Server {
+        return self.listen(port, "0.0.0.0", callback)
+    }
+    func listen(port: int, host: string, callback: func(ServerError?) -> void) -> Server {
+        let result = self.listen(port, host)
+        mut called = false
+        result.once("error", (error: ServerError) => {
+            if !called { called = true; callback(error); }
+        })
+        return result.once("listening", () => {
+            if !called { called = true; callback(null); }
+        })
+    }
+    func listen(port: int) -> Server { return self.listen(port, "0.0.0.0"); }
+    func listen(port: int, host: string) -> Server {
+        return server.listen(ServerConfig { host: host, port: port, maxRequestBodyBytes: 1048576 }, self.liveHandler())
+    }
+    func listen(port: int, callback: func() -> void) -> Server {
+        return self.listen(port).onListen(callback)
+    }
+    func listen(port: int, host: string, callback: func() -> void) -> Server {
+        return self.listen(port, host).onListen(callback)
     }
 }
 

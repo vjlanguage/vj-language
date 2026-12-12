@@ -11,9 +11,9 @@ const { load, loadSource } = rootRequire('./vj_packages/backendBoot/node/index.c
 
 const [mode, phase, addonPath, inputPath, executablePath] = process.argv.slice(2)
 assert.ok(mode && phase && addonPath && inputPath && executablePath,
-  'expected source|vjp, baseline|final, addon, VJ input, and compiler')
+  'expected source|vjp, baseline|final|typed, addon, VJ input, and compiler')
 assert.ok(['source', 'vjp'].includes(mode), `unsupported mode: ${mode}`)
-assert.ok(['baseline', 'final'].includes(phase), `unsupported phase: ${phase}`)
+assert.ok(['baseline', 'final', 'typed'].includes(phase), `unsupported phase: ${phase}`)
 
 const addon = path.resolve(addonPath)
 const input = path.resolve(inputPath)
@@ -245,10 +245,17 @@ function assertEqualServerRun(actual, expected, name) {
 }
 
 async function main() {
-  const router = host.invokeResult('callableAppListenProbe')
-  const handler = await host.invokeWithResult('callableAppLiveHandlerFrom', router)
-  const routerHandler = await host.invokeWithResult('callableAppLiveRouterHandlerFrom', router)
-  const app = host.liveApp(handler, routerHandler)
+  let app
+  if (phase === 'typed') {
+    assert.throws(() => host.invokeSync('callableAppAsyncBooleanProbe'), /Expected a synchronous VJ function/)
+    app = host.createApplication('typedListenApplication')
+    app.listen = (...args) => host.invokeSync('typedListen', args)
+  } else {
+    const router = host.invokeResult('callableAppListenProbe')
+    const handler = await host.invokeWithResult('callableAppLiveHandlerFrom', router)
+    const routerHandler = await host.invokeWithResult('callableAppLiveRouterHandlerFrom', router)
+    app = host.liveApp(handler, routerHandler)
+  }
   const expressRoot = path.resolve('zig-out/backendBootExpressReference/node_modules')
   const express = rootRequire(path.join(expressRoot, 'express'))
   const expressVersion = rootRequire(path.join(expressRoot, 'express/package.json')).version
@@ -260,8 +267,7 @@ async function main() {
   const referenceApp = express().get('/address', (request, response) => {
     response.statusCode = 200
     response.setHeader('content-type', 'text/plain')
-    response.write(`${request.socket.remoteAddress ?? ''}|${request.socket.encrypted === true}`)
-    response.end()
+    response.end(`${request.socket.remoteAddress ?? ''}|${request.socket.encrypted === true}`)
   })
   const baseDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'vj-app-listen-'))
   const optionsPath = path.join(baseDirectory, 'options.sock')
@@ -274,7 +280,7 @@ async function main() {
         startTracked(callback => vjListen(app, callback), requestConfig, baseDirectory),
         startTracked(callback => expressListen(referenceApp, callback), requestConfig, baseDirectory),
       ])
-      if (phase === 'final') assertEqualServerRun(vj, expected, name)
+      if (phase !== 'baseline') assertEqualServerRun(vj, expected, name)
       cases.push({ name, equal: JSON.stringify(vj) === JSON.stringify(expected), vj, express: expected })
     }
 
@@ -305,6 +311,36 @@ async function main() {
       (selectedApp, callback) => selectedApp.listen(unixPath, 16, callback),
       address => ({ socketPath: address, path: '/address' }))
 
+    const { BoundSocket } = require('node:net')
+    const tcp = address => ({
+      host: address.family === 'IPv6' ? '::1' : '127.0.0.1', port: address.port, path: '/address',
+    })
+    const bind = () => new BoundSocket({ host: '127.0.0.1', port: 0 })
+    for (const [name, args] of [
+      ['no-args', () => []],
+      ['callback-only', cb => [cb]],
+      ['port-backlog', cb => [0, 16, cb]],
+      ['port-host-backlog', cb => [0, '127.0.0.1', 16, cb]],
+      ['options-no-callback', () => [{ port: 0, host: '127.0.0.1', backlog: 16 }]],
+      ['handle', cb => [bind(), cb]],
+      ['handle-backlog', cb => [bind(), 16, cb]],
+      ['handle-no-callback', () => [bind()]],
+      ['options-handle', cb => [{ handle: bind() }, cb]],
+    ]) {
+      const start = (selected, cb) => selected.listen(...args(cb))
+      await runPair(name, start, start, tcp)
+    }
+    await runPair('options-path',
+      selected => selected.listen({ path: unixPath, backlog: 16 }),
+      selected => selected.listen({ path: optionsPath, backlog: 16 }),
+      address => ({ socketPath: address, path: '/address' }))
+    if (process.argv.length > 7) {
+      const [actualFd, referenceFd] = process.argv.slice(7).map(Number)
+      await runPair('inherited-fd',
+        (selected, cb) => selected.listen({ fd: actualFd }, cb),
+        (selected, cb) => selected.listen({ fd: referenceFd }, cb), tcp)
+    }
+
     const occupied = trackServer(http.createServer((_request, response) => response.end('occupied')))
     await listenOccupied(occupied)
     const occupiedPort = occupied.address().port
@@ -312,7 +348,7 @@ async function main() {
       startTrackedListenError(callback => app.listen(occupiedPort, '127.0.0.1', callback)),
       startTrackedListenError(callback => referenceApp.listen(occupiedPort, '127.0.0.1', callback)),
     ])
-    if (phase === 'final') {
+    if (phase !== 'baseline') {
       assert.equal(expressBusy.errorCode, 'EADDRINUSE')
       assert.equal(expressBusy.callbackCalls, 1)
       assert.equal(expressBusy.callback.errorCode, 'EADDRINUSE')

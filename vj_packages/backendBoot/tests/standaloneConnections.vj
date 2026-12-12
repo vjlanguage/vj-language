@@ -1,0 +1,56 @@
+import { createApp, Context, Next, Outcome, ServerAddress, ServerConfig, ServerSocket, Request, ResponseHandle } from "backendBoot"
+import { response } from "backendBoot/response"
+import io from "std.io"
+import clock from "std.clock"
+
+mut stopping = false
+mut lastId = 0
+
+async func reply(context: Context, _next: Next) -> Outcome {
+    if context.request.path == "/slow" {
+        io.print("OBS active")
+        await clock.sleep(500)
+    }
+    if context.request.path == "/stop" { stopping = true; }
+    return response(context).send("ok")
+}
+
+async func main() -> void {
+    let app = createApp().get("/slow", reply).get("/health", reply).get("/stop", reply)
+    let server = app.listen(ServerConfig { port: 0, host: "127.0.0.1", maxRequestBodyBytes: 1048576 })
+    server.timeout = 1800
+    server.keepAliveTimeout = 4000
+    server.keepAliveTimeoutBuffer = 200
+    server.headersTimeout = 8000
+    server.requestTimeout = 12000
+    io.print(`OBS settings ${server.timeout} ${server.keepAliveTimeout} ${server.keepAliveTimeoutBuffer} ${server.headersTimeout} ${server.requestTimeout}`)
+    server.on("connection", (socket: ServerSocket) => {
+        lastId = socket.id
+        io.print("OBS connection")
+    })
+    server.once("request", (request: Request, handle: ResponseHandle) => {
+        if handle.token <= 0 { throw "missing live response"; }
+        io.print(`OBS request ${request.method} ${request.url}`)
+    })
+    server.on("timeout", (socket: ServerSocket) => {
+        if socket.id != lastId { throw "wrong socket"; }
+        io.print("OBS timeout")
+        socket.destroy()
+    })
+    let _ = app.get("/idle", async (context: Context, _next: Next) => {
+        server.closeIdleConnections()
+        return response(context).send("ok")
+    })
+    let _ = app.get("/all", async (context: Context, _next: Next) => {
+        server.closeAllConnections()
+        return response(context).send("unreachable")
+    })
+    let bound = await server.ready()
+    if !bound.listening { throw "inactive listener"; }
+    let address = bound.address() ?? ServerAddress { address: "", family: "", port: 0 }
+    io.print(`READY ${address.port}`)
+    while !stopping { await clock.sleep(10); }
+    let closing = server.close(() => { io.print("OBS closed") })
+    let _ = await closing.closed()
+    if closing.listening { throw "active listener after close"; }
+}

@@ -1,12 +1,14 @@
 import { Application, Context, EngineLookup, FrameworkError, RenderCallback, RenderErrorCallback } from "./types"
 import routes from "./routes"
-import { ViewLookup } from "./viewTypes"
+import { NodeApplicationRenderHandler, ResolvedViewEngine, ViewLookup } from "./viewTypes"
 import { JsonValue } from "std.jsonValue"
 import json from "std.json"
 import strings from "std.string"
 import fs from "std.fs"
 import eventLoop from "std.eventLoop"
 import task from "std.task"
+import nodeTypes from "std.nodeTypes"
+import { Value } from "std.nodeTypes"
 
 export func merge(base: JsonValue, values: JsonValue) -> JsonValue {
     mut result = base
@@ -35,6 +37,32 @@ func findPath(roots: [string], file: string, suffix: string) -> string {
     }
     return ""
 }
+async func resolveEngine(application: Application, extension: string) -> ResolvedViewEngine {
+    match application.findEngine(extension) {
+        EngineLookup::Found(engine) => { return engine; },
+        EngineLookup::Missing => {
+            if !application.nodeViewEnginesEnabled() {
+                throw FrameworkError { status: 500, message: `No registered view engine for extension "${extension}"` }
+            }
+            let engine = nodeTypes.loadViewEngine(extension)
+            let selected = ResolvedViewEngine::Node(engine)
+            application.registerEngine(extension, selected)
+            return selected
+        },
+    }
+}
+async func renderEngine(engine: ResolvedViewEngine, path: string, values: JsonValue) -> string {
+    match engine {
+        ResolvedViewEngine::Vj(render) => { return await render(path, values); },
+        ResolvedViewEngine::Node(render) => {
+            let arguments = nodeTypes.fromJson(json.stringifyValue(JsonValue::Array([
+                JsonValue::String(path), values
+            ])))
+            let output = nodeTypes.callFunctionWithCallback(render, arguments)
+            return nodeTypes.toString(output)
+        },
+    }
+}
 export func validateCallbackRender(application: Application, name: string) -> void {
     mut suffix = extension(name)
     if suffix == "" {
@@ -48,7 +76,9 @@ export func validateCallbackRender(application: Application, name: string) -> vo
     match application.findEngine(ext) {
         EngineLookup::Found(_) => {},
         EngineLookup::Missing => {
-            throw FrameworkError { status: 500, message: `No registered view engine for extension "${ext}"` }
+            if !application.nodeViewEnginesEnabled() {
+                throw FrameworkError { status: 500, message: `No registered view engine for extension "${ext}"` }
+            }
         },
     }
 }
@@ -67,7 +97,7 @@ async func renderInternal(application: Application, name: string, locals: JsonVa
     if cache {
         match application.findView(name) {
             ViewLookup::Found(path, engine) => {
-                let pending = engine(path, values)
+                let pending = renderEngine(engine, path, values)
                 if callbackCompletion { return await eventLoop.externalCompletion(pending); }
                 return await pending
             },
@@ -83,18 +113,98 @@ async func renderInternal(application: Application, name: string, locals: JsonVa
         file = name + suffix
     }
     let ext = strings.substring(suffix, 1, strings.len(suffix))
-    match application.findEngine(ext) {
-        EngineLookup::Found(engine) => {
-            let path = findPath(application.readViewRoots(), file, suffix)
-            if path == "" { throw FrameworkError { status: 500, message: `Failed to lookup view "${name}"` }; }
-            if cache { application.writeView(name, path, engine); }
-            let pending = engine(path, values)
-            if callbackCompletion { return await eventLoop.externalCompletion(pending); }
-            return await pending
+    let engine = await resolveEngine(application, ext)
+    let path = findPath(application.readViewRoots(), file, suffix)
+    if path == "" { throw FrameworkError { status: 500, message: `Failed to lookup view "${name}"` }; }
+    if cache { application.writeView(name, path, engine); }
+    let pending = renderEngine(engine, path, values)
+    if callbackCompletion { return await eventLoop.externalCompletion(pending); }
+    return await pending
+}
+
+async func renderNodeEngine(engine: ResolvedViewEngine, path: string, values: Value) -> Value {
+    match engine {
+        ResolvedViewEngine::Vj(render) => {
+            let locals = json.parseValue(nodeTypes.stringify(values))
+            let output = await render(path, locals)
+            return nodeTypes.fromJson(json.stringifyValue(JsonValue::String(output)))
         },
-        EngineLookup::Missing => { throw FrameworkError { status: 500, message: `No registered view engine for extension "${ext}"` }; },
+        ResolvedViewEngine::Node(render) => {
+            let arguments = nodeTypes.fromJson("[]")
+            nodeTypes.setProperty(arguments, nodeTypes.fromJson("\"0\""),
+                nodeTypes.fromJson(json.stringifyValue(JsonValue::String(path))))
+            nodeTypes.setProperty(arguments, nodeTypes.fromJson("\"1\""), values)
+            return nodeTypes.callFunctionWithCallback(render, arguments)
+        },
     }
 }
+
+func nodeCacheIsDefault(value: Value) -> bool {
+    let kind = nodeTypes.typeOf(value)
+    return kind == "undefined" || (kind == "object" && !nodeTypes.isObject(value))
+}
+
+func nodeTruthy(value: Value) -> bool {
+    let kind = nodeTypes.typeOf(value)
+    if kind == "undefined" { return false; }
+    if kind == "object" { return nodeTypes.isObject(value); }
+    if kind == "boolean" { return nodeTypes.toString(value) == "true"; }
+    if kind == "number" {
+        let text = nodeTypes.toString(value)
+        return text != "0" && text != "NaN"
+    }
+    if kind == "string" { return nodeTypes.toString(value) != ""; }
+    if kind == "bigint" { return nodeTypes.toString(value) != "0"; }
+    return true
+}
+
+async func renderNodeInternal(application: Application, name: string, options: Value) -> Value {
+    let values = nodeTypes.fromJson(json.stringifyValue(application.readLocals()))
+    let optionLocals = nodeTypes.getProperty(options, nodeTypes.fromJson("\"_locals\""))
+    let _ = nodeTypes.copyProperties(values, optionLocals)
+    let _ = nodeTypes.copyProperties(values, options)
+    let cacheKey = nodeTypes.fromJson("\"cache\"")
+    let cacheValue = nodeTypes.getProperty(values, cacheKey)
+    mut cache = nodeTruthy(cacheValue)
+    if nodeCacheIsDefault(cacheValue) {
+        cache = application.enabled("view cache")
+        if cache {
+            nodeTypes.setProperty(values, cacheKey, nodeTypes.fromJson("true"))
+        } else {
+            nodeTypes.setProperty(values, cacheKey, nodeTypes.fromJson("false"))
+        }
+    }
+    if cache {
+        match application.findView(name) {
+            ViewLookup::Found(path, engine) => {
+                return await renderNodeEngine(engine, path, values)
+            },
+            ViewLookup::Missing => {},
+        }
+    }
+
+    mut file = name
+    mut suffix = extension(file)
+    if suffix == "" {
+        suffix = application.setting("view engine") ?? ""
+        if suffix == "" {
+            throw FrameworkError { status: 500, message: "No default engine was specified and no extension was provided." }
+        }
+        if !strings.startsWith(suffix, ".") { suffix = "." + suffix; }
+        file = name + suffix
+    }
+    let ext = strings.substring(suffix, 1, strings.len(suffix))
+    let engine = await resolveEngine(application, ext)
+    let path = findPath(application.readViewRoots(), file, suffix)
+    if path == "" { throw FrameworkError { status: 500, message: `Failed to lookup view "${name}"` }; }
+    if cache { application.writeView(name, path, engine); }
+    return await renderNodeEngine(engine, path, values)
+}
+
+export func nodeApplicationRenderer(application: Application) -> NodeApplicationRenderHandler {
+    return (name: string, options: Value) => renderNodeInternal(application, name, options)
+}
+
 export async func render(application: Application, name: string, locals: JsonValue) -> string {
     return await renderInternal(application, name, locals, false)
 }

@@ -1,4 +1,4 @@
-import { Action, Context, Header, Next, NodeApplicationHandlers, Outcome, Path, Response, RouterOptions, createApp, createRouterWithOptions } from "backendBoot"
+import { Action, Context, FrameworkError, Header, Next, NodeApplicationHandlers, Outcome, Path, Response, RouterOptions, createApp, createAppWithOptions, createRouterWithOptions } from "backendBoot"
 import { response } from "backendBoot/response"
 import regexp from "std.regexp"
 import { Value, fromJson, getProperty, setProperty, toString } from "std.nodeTypes"
@@ -46,6 +46,10 @@ async func regexParams(context: Context, _next: Next) -> Outcome {
     let params = requestParams(context)
     return Outcome::Respond(plain(`${nodeParameter(params, "slug")}|${nodeParameter(params, "0")}|${paramsPrototype(params)}`))
 }
+async func alternativeParams(context: Context, _next: Next) -> Outcome {
+    let params = requestParams(context)
+    return Outcome::Respond(plain(nodeParameter(params, "id")))
+}
 async func wildcardParams(context: Context, _next: Next) -> Outcome {
     let params = requestParams(context)
     return Outcome::Respond(plain(`${nodeParameter(params, "file")}|${paramsPrototype(params)}`))
@@ -58,6 +62,21 @@ async func mergedParams(context: Context, _next: Next) -> Outcome {
     return Outcome::Respond(plain(`${nodeParameter(params, "tenant")}|${nodeParameter(params, "itemId")}|${paramsPrototype(params)}`))
 }
 
+async func routeAll(context: Context, next: Next) -> Outcome {
+    return await next(Action::Continue(context))
+}
+async func routeGet(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(plain("get"))
+}
+async func routePost(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(plain("post"))
+}
+
+async func routeStackFailure(context: Context, _next: Next) -> Outcome {
+    let _ = response(context).status(202).set("X-VJ-Staged", "before-next-error")
+    return Outcome::Failed(FrameworkError { status: 418, message: "direct failure" }, context)
+}
+
 async func stageParentNext(context: Context, next: Next) -> Outcome {
     let _ = response(context).status(202).set("X-VJ-Staged", "before-next")
     return await next(Action::Continue(context))
@@ -65,18 +84,28 @@ async func stageParentNext(context: Context, next: Next) -> Outcome {
 
 export func api4NodeParamsFactory() -> NodeApplicationHandlers {
     let mergeOptions = RouterOptions { caseSensitive: false, strict: false, mergeParams: true }
+    let application = createApp()
+    let _ = application.route("/route-methods").all(routeAll).get(routeGet).post(routePost)
     let mergedChild = createRouterWithOptions(mergeOptions).get("/:tenant/:itemId", mergedParams)
-    let regex = regexp.compile("^/regex/(?<slug>[^/]+)/([A-Za-z0-9_]+)$", "")
-    return createApp()
+    let regex = regexp.compile("^/regex/(?<slug>[^/]+)/([A-Za-z0-9_]+)$", "mi")
+    let alternativeRegex = regexp.compile("^/alt/(?<id>[A-Za-z]+)$", "i")
+    return application
         .get("/users/:userId", userParamsFirst, userParamsLast)
         .use("/reset/:first", resetParamsFirst)
         .get("/reset/:second", resetParamsLast)
         .get(Path::Regex(regex), regexParams)
+        .get(Path::Alternatives([Path::Pattern("/alias/:id"), Path::Regex(alternativeRegex)]), alternativeParams)
         .get("/files/*file", wildcardParams)
         .get("/optional{/:page}", optionalParams)
+        .get("/route-error", routeStackFailure)
         .mount("/org/:tenant", mergedChild)
         .use("/parent-next", stageParentNext)
         .nodeApplicationHandlers()
 }
 
 func main() -> void {}
+
+export func tracingOptionsFactory() -> NodeApplicationHandlers {
+    let app = createAppWithOptions(RouterOptions { caseSensitive: true, strict: true, mergeParams: false })
+    return app.get(Path::Alternatives([Path::Pattern("/A/:id"), Path::Pattern("/a/:id"), Path::Pattern("/a/:id/")]), alternativeParams).nodeApplicationHandlers()
+}
