@@ -168,6 +168,8 @@ static void semantic_apply_param_arity(Type* function_type, ASTParam* params,
         min_arity++;
     }
     type_function_set_min_arity(function_type, min_arity);
+    if (function_type && function_type->kind == TYPE_FUNCTION && min_arity < param_count)
+        function_type->as.function.default_parameters = params;
 }
 
 // ============================================================================

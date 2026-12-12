@@ -67,7 +67,11 @@ pub fn addModuleWithEnvironment(
     return &full_run.step;
 }
 
-pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) void {
+pub fn addSteps(
+    base: *const build_context.BuildContext,
+    all: *std.Build.Step,
+    simdutf_vendor: *std.Build.Step.Compile,
+) void {
     const b = base.build;
     const isolated_runner = b.addExecutable(.{
         .name = "test_doctest_isolated_runner",
@@ -762,10 +766,7 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, http_text_decoding, base.cpp_flags);
     http_text_decoding.root_module.addIncludePath(b.path("engine/cpp/include"));
     http_text_decoding.root_module.addIncludePath(b.path("third_party/vendor/simdutf"));
-    http_text_decoding.root_module.addCSourceFile(.{
-        .file = b.path("third_party/vendor/simdutf/simdutf.cpp"),
-        .flags = base.cpp_flags,
-    });
+    http_text_decoding.root_module.linkLibrary(simdutf_vendor);
     http_text_decoding.root_module.addCSourceFile(.{
         .file = b.path("tests/doctest/engine/http_text_decoding_test.cpp"),
         .flags = base.cpp_flags,
@@ -951,10 +952,7 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, url_path_segment_decode, base.cpp_flags);
     url_path_segment_decode.root_module.addIncludePath(b.path("engine/cpp/include"));
     url_path_segment_decode.root_module.addIncludePath(b.path("third_party/vendor/simdutf"));
-    url_path_segment_decode.root_module.addCSourceFile(.{
-        .file = b.path("third_party/vendor/simdutf/simdutf.cpp"),
-        .flags = base.cpp_flags,
-    });
+    url_path_segment_decode.root_module.linkLibrary(simdutf_vendor);
     url_path_segment_decode.root_module.addCSourceFile(.{
         .file = b.path("tests/doctest/engine/url_path_segment_decode_test.cpp"),
         .flags = base.cpp_flags,
@@ -979,10 +977,7 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, url_query_pairs, base.cpp_flags);
     url_query_pairs.root_module.addIncludePath(b.path("engine/cpp/include"));
     url_query_pairs.root_module.addIncludePath(b.path("third_party/vendor/simdutf"));
-    url_query_pairs.root_module.addCSourceFile(.{
-        .file = b.path("third_party/vendor/simdutf/simdutf.cpp"),
-        .flags = base.cpp_flags,
-    });
+    url_query_pairs.root_module.linkLibrary(simdutf_vendor);
     url_query_pairs.root_module.addCSourceFile(.{
         .file = b.path("tests/doctest/engine/url_query_pairs_test.cpp"),
         .flags = base.cpp_flags,
@@ -1694,10 +1689,7 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, multipart_decoding, base.cpp_flags);
     multipart_decoding.root_module.addIncludePath(b.path("engine/cpp/include"));
     multipart_decoding.root_module.addIncludePath(b.path("third_party/vendor/simdutf"));
-    multipart_decoding.root_module.addCSourceFile(.{
-        .file = b.path("third_party/vendor/simdutf/simdutf.cpp"),
-        .flags = base.cpp_flags,
-    });
+    multipart_decoding.root_module.linkLibrary(simdutf_vendor);
     multipart_decoding.root_module.addCSourceFile(.{
         .file = b.path("tests/doctest/engine/http_multipart_decoding_test.cpp"),
         .flags = base.cpp_flags,
@@ -1717,10 +1709,7 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     decoded_request.root_module.addIncludePath(b.path("engine/cpp/include"));
     decoded_request.root_module.addIncludePath(b.path("third_party/vendor/libuv/include"));
     decoded_request.root_module.addIncludePath(b.path("third_party/vendor/simdutf"));
-    decoded_request.root_module.addCSourceFile(.{
-        .file = b.path("third_party/vendor/simdutf/simdutf.cpp"),
-        .flags = base.cpp_flags,
-    });
+    decoded_request.root_module.linkLibrary(simdutf_vendor);
     decoded_request.root_module.addCSourceFile(.{
         .file = b.path("tests/doctest/engine/http_decoded_request_test.cpp"),
         .flags = base.cpp_flags,
@@ -1745,10 +1734,7 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, multipart_limits, base.cpp_flags);
     multipart_limits.root_module.addIncludePath(b.path("engine/cpp/include"));
     multipart_limits.root_module.addIncludePath(b.path("third_party/vendor/simdutf"));
-    multipart_limits.root_module.addCSourceFile(.{
-        .file = b.path("third_party/vendor/simdutf/simdutf.cpp"),
-        .flags = base.cpp_flags,
-    });
+    multipart_limits.root_module.linkLibrary(simdutf_vendor);
     multipart_limits.root_module.addCSourceFile(.{
         .file = b.path("tests/doctest/engine/http_multipart_limits_test.cpp"),
         .flags = base.cpp_flags,

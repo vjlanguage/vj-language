@@ -12401,7 +12401,6 @@ static void async_clock_deadlines_resume_and_cancel() {
         HostLoop loop;
         ComponentHttpJobCoordinator coordinator(*runtime,loop,error);
         REQUIRE_UNARY(error.empty() && coordinator.start(0,error));
-        REQUIRE_UNARY(loop.wakeup_armed(&coordinator));
         if(cancel){
             REQUIRE_UNARY(coordinator.close(error));
         }else{
@@ -17618,10 +17617,68 @@ TEST_CASE("component_product_session_prepares_live_http_after_embedded_initializ
     auto handler = vj_cpp_product_session_submit(session.get(),
         static_cast<unsigned>(factory - names.begin()), error, sizeof(error));
     REQUIRE_UNARY(handler && error[0] == '\0');
-    REQUIRE_UNARY(vj_cpp_product_session_prepare_embedded_http(session.get(), handler.get(), error, sizeof(error)) && error[0] == '\0');
+    REQUIRE_UNARY(vj_cpp_product_session_set_external_live_wakeup(session.get(),
+        [](void*) noexcept {}, session.get(), error, sizeof(error)) && error[0] == '\0');
+    const bool prepared = vj_cpp_product_session_prepare_embedded_http(
+        session.get(), handler.get(), error, sizeof(error));
+    INFO("external live HTTP preparation error=" << error);
+    REQUIRE_UNARY(prepared && error[0] == '\0');
     const auto turn = vj_cpp_product_session_pump_async(session.get(), 64, error, sizeof(error));
     REQUIRE_EQ(turn, 0);
     REQUIRE_UNARY(error[0] == '\0');
+    REQUIRE_EQ(vj_cpp_product_session_close(session.get(), error, sizeof(error)), 0);
+    REQUIRE_UNARY(error[0] == '\0');
+}
+
+TEST_CASE("component_product_session_pumps_async_root_with_prepared_live_http") {
+    const auto path = vj::test::module_source_path("tests/fixtures/cppEmbeddedLiveHandler.vj").string();
+    const std::string source = R"vj(
+        import { LiveHandler, Request, ResponseHandle } from "std.http"
+        async func handle(request: Request, response: ResponseHandle) -> void { return; }
+        async func renderAsyncValue() -> int { return 42; }
+        func makeHandler() -> LiveHandler { return handle; }
+        func main() -> int { let _ = renderAsyncValue(); let handler = makeHandler(); return 0; }
+    )vj";
+    const auto program = compile_http_worker_fixture(source, path);
+    char error[512]{};
+    auto session = vj_cpp_product_session_create_component(program, path.c_str(), error, sizeof(error));
+    REQUIRE_UNARY(session && error[0] == '\0');
+    REQUIRE_UNARY(vj_cpp_product_session_prepare_embedded(session.get(), error, sizeof(error)) && error[0] == '\0');
+
+    const auto& names = program->source()->function_names();
+    const auto find_function = [&](std::string_view name) {
+        return std::find_if(names.begin(), names.end(), [&](const auto& candidate) {
+            return candidate == name || candidate.ends_with(std::string("::") + std::string(name));
+        });
+    };
+    const auto factory = find_function("makeHandler");
+    const auto render = find_function("renderAsyncValue");
+    REQUIRE_UNARY(factory != names.end() && render != names.end());
+    auto handler = vj_cpp_product_session_submit(session.get(),
+        static_cast<unsigned>(factory - names.begin()), error, sizeof(error));
+    REQUIRE_UNARY(handler && error[0] == '\0');
+    REQUIRE_UNARY(vj_cpp_product_session_set_external_live_wakeup(session.get(),
+        [](void*) noexcept {}, session.get(), error, sizeof(error)) && error[0] == '\0');
+    const bool prepared = vj_cpp_product_session_prepare_embedded_http(
+        session.get(), handler.get(), error, sizeof(error));
+    INFO("external live HTTP preparation error=" << error);
+    REQUIRE_UNARY(prepared && error[0] == '\0');
+
+    auto task = vj_cpp_product_session_begin_async_values(session.get(),
+        static_cast<unsigned>(render - names.begin()), {}, error, sizeof(error));
+    REQUIRE_UNARY(task && error[0] == '\0');
+    int state = -1;
+    REQUIRE_UNARY(vj_cpp_product_result_task_state(task.get(), &state, error, sizeof(error)) &&
+        state == VJ_CPP_PRODUCT_TASK_PENDING && error[0] == '\0');
+    REQUIRE_EQ(vj_cpp_product_session_pump_async(session.get(), 64, error, sizeof(error)), 0);
+    REQUIRE_UNARY(error[0] == '\0');
+    REQUIRE_UNARY(vj_cpp_product_result_task_state(task.get(), &state, error, sizeof(error)) &&
+        state == VJ_CPP_PRODUCT_TASK_FULFILLED && error[0] == '\0');
+    auto settled = vj_cpp_product_result_settled_task_result(task.get(), error, sizeof(error));
+    REQUIRE_UNARY(settled && error[0] == '\0');
+    const auto* value = vj_cpp_product_result_value(settled.get(), error, sizeof(error));
+    REQUIRE_UNARY(value && error[0] == '\0');
+    CHECK_EQ(scalar(*value), 42);
     REQUIRE_EQ(vj_cpp_product_session_close(session.get(), error, sizeof(error)), 0);
     REQUIRE_UNARY(error[0] == '\0');
 }
@@ -18490,9 +18547,8 @@ static std::shared_ptr<const CheckedComponentProgram> direct_async_result_progra
     return program;
 }
 
-TEST_CASE("component_job_pump_projects_parked_effect_turns") {
-    REQUIRE_UNARY(ComponentJobPump::parked_effect_turn()==ComponentJobPump::Turn::Yielded);
-    REQUIRE_UNARY(ComponentJobPump::idle_turn(true)==ComponentJobPump::Turn::Yielded);
+TEST_CASE("component_job_pump_projects_waiting_effect_turns") {
+    REQUIRE_UNARY(ComponentJobPump::idle_turn(true)==ComponentJobPump::Turn::Waiting);
     REQUIRE_UNARY(ComponentJobPump::idle_turn(false)==ComponentJobPump::Turn::Complete);
 }
 
@@ -18529,9 +18585,9 @@ TEST_CASE("component_product_session_parks_and_resumes_a_host_effect") {
     const auto parked=session->pump_async(16,error,std::move(external_effect));
     INFO("external effect intercepts=" << intercepted);
     INFO("pump returned a turn=" << parked.has_value());
-    INFO("pump returned Yielded=" << (parked && *parked==ComponentJobPump::Turn::Yielded));
+    INFO("pump returned Waiting=" << (parked && *parked==ComponentJobPump::Turn::Waiting));
     INFO("pump error=" << error);
-    REQUIRE_UNARY(parked && *parked==ComponentJobPump::Turn::Yielded && error.empty());
+    REQUIRE_UNARY(parked && *parked==ComponentJobPump::Turn::Waiting && error.empty());
     REQUIRE_UNARY(intercepted==1 && parked_ticket==73 && result_slot!=UINT32_MAX);
     REQUIRE_UNARY(session->runtime()->scheduler().has_parked_effects());
     REQUIRE_UNARY(task->task_state(error)==ComponentTaskStore::State::Pending && error.empty());
@@ -18855,6 +18911,60 @@ public:
         return static_cast<std::uint32_t>(VJCompilerHostType::NodeValue);
     }
 };
+
+TEST_CASE("public_product_runner_keeps_parked_effect_after_waiting_turn") {
+    std::string error;
+    const auto program=direct_async_result_program(error,AsyncResultCall::NodePropertyEffect);
+    const auto& names=program->source()->function_names();
+    const auto function=std::find(names.begin(),names.end(),"fetchProperty");
+    REQUIRE_UNARY(function!=names.end());
+    const auto function_index=static_cast<unsigned>(function-names.begin());
+    char buffer[512]{};
+    auto session=vj_cpp_product_session_create_component(program,"public-node-property-waiting.vj",
+        buffer,sizeof(buffer));
+    REQUIRE_UNARY(session && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_prepare_embedded(session.get(),buffer,sizeof(buffer)) && buffer[0]=='\0');
+
+    auto original_receiver=std::make_shared<TestNodeValueResource>();
+    auto original_key=std::make_shared<TestNodeValueResource>();
+    auto receiver=vj_cpp_product_node_value_argument_create(session.get(),original_receiver,
+        buffer,sizeof(buffer));
+    auto key=vj_cpp_product_node_value_argument_create(session.get(),original_key,buffer,sizeof(buffer));
+    REQUIRE_UNARY(receiver && key && buffer[0]=='\0');
+    std::array<vj::engine::cpp::ValueConstruction*,2> arguments{
+        vj_cpp_product_argument_value(receiver.get()),vj_cpp_product_argument_value(key.get())};
+    auto task=vj_cpp_product_session_begin_async_values(session.get(),function_index,arguments,
+        buffer,sizeof(buffer));
+    REQUIRE_UNARY(task && buffer[0]=='\0');
+
+    PublicExternalEffectProbe probe;
+    const auto turn=vj_cpp_product_session_pump_async_with_external_effect(session.get(),256,
+        public_node_property_effect_probe,&probe,buffer,sizeof(buffer));
+    INFO("pump turn=" << turn << " intercepted=" << probe.intercepted << " ticket=" << probe.ticket);
+    REQUIRE_UNARY(turn==2 && buffer[0]=='\0');
+    REQUIRE_UNARY(probe.intercepted==1 && probe.ticket!=0);
+    VjCppProductExternalEffectInfo pending{};
+    REQUIRE_UNARY(vj_cpp_product_session_external_effect_info(session.get(),probe.ticket,&pending,
+        buffer,sizeof(buffer)) && buffer[0]=='\0');
+    REQUIRE_UNARY(pending.ticket==probe.ticket && pending.argument_count==2);
+
+    auto result_resource=std::make_shared<TestNodeValueResource>();
+    auto result=vj_cpp_product_node_value_argument_create(session.get(),result_resource,
+        buffer,sizeof(buffer));
+    REQUIRE_UNARY(result && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_resume_external_effect(session.get(),probe.ticket,
+        vj_cpp_product_argument_value(result.get()),buffer,sizeof(buffer)) && buffer[0]=='\0');
+    int state=VJ_CPP_PRODUCT_TASK_PENDING;
+    for(unsigned pump=0;pump<16 && state==VJ_CPP_PRODUCT_TASK_PENDING;++pump){
+        REQUIRE_UNARY(vj_cpp_product_session_pump_async(session.get(),256,buffer,sizeof(buffer))>=0 && buffer[0]=='\0');
+        REQUIRE_UNARY(vj_cpp_product_result_task_state(task.get(),&state,buffer,sizeof(buffer)) && buffer[0]=='\0');
+    }
+    REQUIRE_UNARY(state==VJ_CPP_PRODUCT_TASK_FULFILLED);
+    auto settled=vj_cpp_product_result_settled_task_result(task.get(),buffer,sizeof(buffer));
+    auto returned=vj_cpp_product_result_node_value_resource(settled.get(),buffer,sizeof(buffer));
+    REQUIRE_UNARY(returned && returned.get()==result_resource.get() && buffer[0]=='\0');
+    REQUIRE_UNARY(vj_cpp_product_session_close(session.get(),buffer,sizeof(buffer))==0 && buffer[0]=='\0');
+}
 
 TEST_CASE("public_product_runner_parks_and_resumes_node_property_lookup") {
     std::string error;

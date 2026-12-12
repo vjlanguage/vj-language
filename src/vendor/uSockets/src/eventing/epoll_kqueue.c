@@ -150,6 +150,10 @@ void us_loop_run(struct us_loop_t *loop) {
                     events = LIBUS_SOCKET_WRITABLE;
                 }
                 int error = loop->ready_polls[index].flags & (EV_ERROR | EV_EOF);
+                /* A clean read EOF may include buffered data. Let recv drain it and report FIN. */
+                if (error == EV_EOF && loop->ready_polls[index].filter == EVFILT_READ &&
+                    !loop->ready_polls[index].fflags && us_internal_poll_type(poll) == POLL_TYPE_SOCKET)
+                    error = 0;
 #endif
                 /* Always filter all polls by what they actually poll for (callback polls always poll for readable) */
                 events &= us_poll_events(poll);

@@ -314,6 +314,8 @@ static bool resolve_package_input(const VjPackageResolverConfig* config,
         dependency_root = fs::path(root);
         dependency = session.admit_manifest(root);
         if (!dependency || dependency->name != alias) return false;
+        const auto pinned = owner->installed_versions.find(alias);
+        if (pinned != owner->installed_versions.end() && dependency->version != pinned->second) return false;
         // A containing workspace bounds local dependency authority. Workspace
         // membership itself never supplies an undeclared dependency binding.
         auto parent = fs::path(owner_root).parent_path();

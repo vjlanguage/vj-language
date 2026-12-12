@@ -20,6 +20,8 @@
 #include "libusockets.h"
 #include "internal/internal.h"
 #include <stdlib.h>
+#include <errno.h>
+#include <sys/socket.h>
 
 /* The loop has 2 fallthrough polls */
 void us_internal_loop_data_init(struct us_loop_t *loop, void (*wakeup_cb)(struct us_loop_t *loop),
@@ -315,8 +317,10 @@ void us_internal_dispatch_ready_poll(struct us_poll_t *p, int error, int events)
 
             /* Such as epollerr epollhup */
             if (error) {
-                /* Todo: decide what code we give here */
-                s = us_socket_close(0, s, 0, NULL);
+                int socket_error = 0;
+                socklen_t size = sizeof(socket_error);
+                getsockopt(us_poll_fd(p), SOL_SOCKET, SO_ERROR, &socket_error, &size);
+                s = us_socket_close(0, s, socket_error, NULL);
                 return;
             }
 
@@ -388,8 +392,7 @@ void us_internal_dispatch_ready_poll(struct us_poll_t *p, int error, int events)
                         s = s->context->on_end(s);
                     }
                 } else if (length == LIBUS_SOCKET_ERROR && !bsd_would_block()) {
-                    /* Todo: decide also here what kind of reason we should give */
-                    s = us_socket_close(0, s, 0, NULL);
+                    s = us_socket_close(0, s, errno, NULL);
                 }
             }
         }

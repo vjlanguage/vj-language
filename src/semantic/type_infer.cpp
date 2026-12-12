@@ -519,6 +519,7 @@ Type* type_infer_apply(TypeInferContext* ctx, Type* type) {
             Type* applied = type_function(ctx->types, params, function->param_count, ret,
                                           function->is_variadic);
             type_function_set_min_arity(applied, function->min_arity);
+            if (applied) applied->as.function.default_parameters = function->default_parameters;
             return applied;
         }
     }

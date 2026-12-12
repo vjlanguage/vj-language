@@ -2092,7 +2092,7 @@ private:
                         image->operations[index][instruction], allocation_memory};
                     auto& encoded = normalized_operation;
                     if (encoded.function != index || encoded.instruction != instruction ||
-                        encoded.kind > static_cast<std::uint8_t>(ComponentOperationPlan::Kind::OptionalUndefined)) {
+                        encoded.kind > static_cast<std::uint8_t>(ComponentOperationPlan::Kind::AnyMatchesCallable)) {
                         error = "execution image operation identity or kind is invalid";
                         return false;
                     }
@@ -2121,9 +2121,10 @@ private:
                                 return false;
                             }
                     }
-                    if (kind == ComponentOperationPlan::Kind::AnyBox ||
+                    if (kind == ComponentOperationPlan::Kind::AnyMatchesCallable || kind == ComponentOperationPlan::Kind::AnyBox ||
                         kind == ComponentOperationPlan::Kind::AnyDisplay || kind == ComponentOperationPlan::Kind::AnyUnbox) {
-                        const auto expected = kind == ComponentOperationPlan::Kind::AnyBox ? AnyOperation::Box :
+                        const auto expected = kind == ComponentOperationPlan::Kind::AnyMatchesCallable ? AnyOperation::MatchesCallable :
+                            kind == ComponentOperationPlan::Kind::AnyBox ? AnyOperation::Box :
                             kind == ComponentOperationPlan::Kind::AnyDisplay ? AnyOperation::Display : AnyOperation::Unbox;
                         if (body_instruction.opcode != VJ_CPP_OPCODE_CALL_HOST ||
                             body_instruction.host_module_index != any_runtime_module ||
@@ -2204,6 +2205,7 @@ private:
                             encoded.result, encoded.result_shape, encoded.aggregate_shape,
                             encoded.literal, encoded.string, encoded.module, *function.frame,
                             restored_operands, error,
+                            kind == ComponentOperationPlan::Kind::AnyMatchesCallable ? body_instruction.host_result_type_index :
                             body_instruction.immediate >= 0 &&
                                 static_cast<std::uint64_t>(body_instruction.immediate) <= UINT32_MAX
                                 ? static_cast<std::uint32_t>(body_instruction.immediate) : UINT32_MAX,
@@ -2235,6 +2237,7 @@ private:
                                 static_cast<ComponentOperationPlan::Kind>(encoded.kind),
                                 encoded.result, encoded.result_shape, encoded.aggregate_shape,
                                 encoded.literal, encoded.string, encoded.module, *frame, operands,
+                                encoded.kind == static_cast<std::uint8_t>(ComponentOperationPlan::Kind::AnyMatchesCallable) ? instruction.host_result_type_index :
                                 instruction.immediate >= 0 &&
                                     static_cast<std::uint64_t>(instruction.immediate) <= UINT32_MAX
                                     ? static_cast<std::uint32_t>(instruction.immediate) : UINT32_MAX));

@@ -1,0 +1,29 @@
+import io from "std.io"
+
+func plusOne(n: int) -> int { return n + 1; }
+func plusTwo(n: int) -> int { return n + 2; }
+
+func capture(n: int) -> func(int) -> int {
+    return (x: int) => x + n
+}
+
+func makeConstant() -> func(int) -> int {
+    return (x: int) => x + 1
+}
+
+func same(a: func(int) -> int, b: func(int) -> int) -> bool {
+    return a == b
+}
+
+func main() -> void {
+    let first = capture(1)
+    let alias = first
+    let other = capture(1)
+    if !same(first, alias) || first != alias { throw "copied closure lost its identity"; }
+    if same(first, other) || !(first != other) { throw "equal captures shared identity"; }
+    if !same(plusOne, plusOne) || same(plusOne, plusTwo) { throw "named function mismatch"; }
+    if same(makeConstant(), makeConstant()) { throw "separate closures shared identity"; }
+    if same(plusOne, first) { throw "closure and named function aliased"; }
+    if alias(4) != 5 || other(4) != 5 { throw "comparison changed closure"; }
+    io.print("function identity passed")
+}

@@ -2412,6 +2412,13 @@ fn http_module() -> HostModuleSpec {
             builtin(BuiltinType::Bool),
         ),
         function(
+            "liveEndWithCallback",
+            vec![response_handle.clone(), builtin(BuiltinType::Bytes)],
+            task(ExternalType::Optional(Box::new(ExternalType::Nominal(
+                ExternalNominalType { module: "std.nodeTypesTypes".to_owned(), name: "Value".to_owned() },
+            )))),
+        ),
+        function(
             "liveHeadersSent",
             vec![response_handle.clone()],
             builtin(BuiltinType::Bool),

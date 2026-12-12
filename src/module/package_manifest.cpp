@@ -139,8 +139,15 @@ bool parse_schema(yyjson_val* root, VjPackageManifest& candidate) {
         while (auto* key = yyjson_obj_iter_next(&deps_iter)) {
             std::string alias, path;
             auto* dependency = yyjson_obj_iter_get_val(key);
-            if (!text(key, alias) || !package_name(alias) || !yyjson_is_obj(dependency) ||
-                yyjson_obj_size(dependency) != 1 ||
+            if (!text(key, alias) || !package_name(alias)) return false;
+            if (yyjson_is_str(dependency)) {
+                std::string pinned;
+                if (!text(dependency, pinned)) return false;
+                candidate.installed_versions.emplace(alias, std::move(pinned));
+                candidate.dependencies.emplace(alias, "vj_packages/" + alias);
+                continue;
+            }
+            if (!yyjson_is_obj(dependency) || yyjson_obj_size(dependency) != 1 ||
                 !text(yyjson_obj_get(dependency, "path"), path) || !relative_path(path, true)) return false;
             candidate.dependencies.emplace(std::move(alias), std::move(path));
         }

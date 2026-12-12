@@ -1,6 +1,7 @@
 #pragma once
 #include "vj/thread_identity.hpp"
 #include "vj/component_aggregate_executor.hpp"
+#include "vj/component_callable_name.hpp"
 #include "vj/component_string.hpp"
 #include <unordered_map>
 namespace vj::engine::cpp {
@@ -47,6 +48,21 @@ class ComponentJobOperations final {
         admitted_string_plans_[&operation]=owner;
         return true;
     }
+    bool compute_string_operation(const ComponentOperationPlan& operation,
+        std::span<const std::span<const std::uint64_t>> arguments,
+        std::uint32_t result, std::uint64_t& output, std::string& error) {
+        if (operation.string_identity() == VJCompilerHostIdentity::StringCallableName) {
+            const auto facts = ComponentString::facts(*program_, operation.string_identity(), error);
+            if (!facts || facts->parameters[0] == 0 || arguments.size() != 1) {
+                if (error.empty()) error = "String callable-name host requires one checked Any value";
+                return false;
+            }
+            return ComponentCallableName::compute(*program_, *heap_, facts->parameters[0],
+                arguments[0], result, output, error);
+        }
+        return ComponentString::compute(*heap_, operation.string_identity(),
+            arguments, result, output, error);
+    }
     bool execute_string_prefix_leaf(const CheckedComponentProgram::NativeCallPlan& call,
         ComponentValueAccess& frame, std::uint32_t destination, std::string& error) {
         if (!matches(*program_, *frame.references()) || !roots_->belongs_to(*references_) ||
@@ -62,7 +78,7 @@ class ComponentJobOperations final {
         }
         std::uint64_t word = 0;
         const auto result = *program_->shapes()->graph().identity(operation.result_shape());
-        if (!ComponentString::compute(*heap_, operation.string_identity(), arguments, result, word, error))
+        if (!compute_string_operation(operation, arguments, result, word, error))
             return false;
         return frame.publish(destination, std::span{&word, 1}, error);
     }
@@ -116,7 +132,7 @@ class ComponentJobOperations final {
         if(operation.operands().size()>arguments.size()){error="String kernel operand count exceeds its contract";return false;}
         for(std::size_t i=0;i<operation.operands().size();++i){arguments[i]=frame.read(operation.operands()[i].value,error);if(!error.empty())return false;}
         std::uint64_t word=0;const auto result=*program_->shapes()->graph().identity(operation.result_shape());
-        if(!ComponentString::compute(*heap_,operation.string_identity(),std::span(arguments).first(operation.operands().size()),result,word,error))return false;
+        if(!compute_string_operation(operation,std::span(arguments).first(operation.operands().size()),result,word,error))return false;
         const std::uint64_t output[]{word};return frame.publish(operation.result(),output,error);
     }
     bool execute_native_admitted(const ComponentOperationPlan& operation,ComponentValueAccess& frame,std::string& error,
@@ -148,7 +164,7 @@ class ComponentJobOperations final {
             }
             std::uint64_t word=0;
             const auto result=*program_->shapes()->graph().identity(operation.result_shape());
-            if(!ComponentString::compute(*heap_,operation.string_identity(),
+            if(!compute_string_operation(operation,
                 std::span(arguments).first(operation.operands().size()),result,word,error))return false;
             const std::uint64_t output[]{word};
             return frame.publish(operation.result(),output,error);
@@ -189,7 +205,7 @@ class ComponentJobOperations final {
             }
             std::uint64_t word=0;
             const auto result=*program_->shapes()->graph().identity(operation.result_shape());
-            if(!ComponentString::compute(*heap_,operation.string_identity(),
+            if(!compute_string_operation(operation,
                 std::span(arguments).first(operation.operands().size()),result,word,error))return false;
             const std::uint64_t output[]{word};
             return frame.publish(operation.result(),output,error);

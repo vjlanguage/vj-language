@@ -140,7 +140,11 @@ class ComponentProductSession final {
             }
         }
         if (asynchronous && !parameters.empty()) { error="asynchronous product arguments are not supported"; return {}; }
-        if (start_http && !asynchronous) {
+        const bool sync_listener = !asynchronous && (standalone || start_http) &&
+            function == program_->source()->entry_function() &&
+            program_->source()->host_signature({vj_http_host_module,
+                static_cast<unsigned>(VJCompilerHostIdentity::HttpListenLiveNodeTargets)});
+        if (start_http && !asynchronous && !sync_listener) {
             error = "HTTP worker requires an asynchronous product entry";
             return {};
         }
@@ -190,7 +194,7 @@ class ComponentProductSession final {
         // catalog before an asynchronous listener becomes observable. Leaving
         // this work to the first HTTP requests makes the promotion window race
         // with ordinary traffic and creates avoidable tail-latency spikes.
-        if (asynchronous && runtime_->tiers() && runtime_->tiers()->aot_package()) {
+        if ((asynchronous || sync_listener) && runtime_->tiers() && runtime_->tiers()->aot_package()) {
             std::string promotion_error;
             if (!runtime_->tiers()->prepare_native_optimized(promotion_error)) {
                 error = promotion_error.empty()
@@ -200,7 +204,7 @@ class ComponentProductSession final {
                 return {};
             }
         }
-        if(asynchronous){
+        if(asynchronous || sync_listener){
             if(function!=program_->source()->entry_function()){
                 error="asynchronous product submission cannot bypass its admitted entry";
                 phase_=Phase::Faulted;return {};
@@ -247,7 +251,7 @@ class ComponentProductSession final {
             arguments[i]=storage[i];
         }
         if (http_) {
-            if (!http_->can_submit_embedded_synchronous_root()) {
+            if (!http_->can_accept_embedded_root()) {
                 error="HTTP product submissions are served through the admitted transport";
                 return {};
             }
@@ -288,14 +292,9 @@ class ComponentProductSession final {
         }
         if(terminal_failure!=ComponentTaskStore::FailureKind::None){
             if(retain_sync_failure && terminal_value){
-                const auto type_word=terminal_value->type_word();
-                if(type_word && type_word<=runtime_->heap()->shapes()->layouts().size() &&
-                    runtime_->heap()->shapes()->layouts()[type_word-1].resource_kind==
-                        static_cast<std::uint32_t>(VJCompilerHostType::NodeValue)){
-                    auto failure=ComponentProductResult::admit_failure(runtime_,terminal_value,error);
-                    phase_=failure?Phase::Ready:Phase::Faulted;
-                    return failure;
-                }
+                auto failure=ComponentProductResult::admit_failure(runtime_,terminal_value,error);
+                phase_=failure?Phase::Ready:Phase::Faulted;
+                return failure;
             }
             if(error.empty() && !terminal_diagnostic.empty()) error=std::move(terminal_diagnostic);
             if(error.empty()) error="synchronous product root execution failed";
@@ -383,34 +382,25 @@ public:
     std::optional<ComponentProductResult> submit(unsigned function,std::string& error,bool standalone=false){
         if(!owner(error))return {};
         if(phase_!=Phase::Ready){error="product submission requires a completed entry";return {};}
-        if(http_ && !http_->can_submit_embedded_synchronous_root()){
+        if(http_ && !http_->can_accept_embedded_root()){
             error="HTTP product submissions are served through the admitted transport";return {};
         }
         return drive(function,error,standalone);
     }
-    std::optional<ComponentProductResult> submit_with_inline_external_effect(unsigned function,
-        ComponentJobPump::InlineExternalEffect inline_external_effect,std::string& error){
-        if(!owner(error))return {};
-        if(phase_!=Phase::Ready){error="product submission requires a completed entry";return {};}
-        if(http_ && !http_->can_submit_embedded_synchronous_root()){
-            error="HTTP product submissions are served through the admitted transport";return {};
-        }
-        return drive(function,error,false,{},std::span<ValueConstruction* const>{},true,
-            std::move(inline_external_effect));
-    }
     std::optional<ComponentProductResult> submit(unsigned function,
-        std::span<ValueConstruction* const> parameters,std::string& error){
+        std::span<ValueConstruction* const> parameters,std::string& error,
+        ComponentJobPump::InlineExternalEffect inline_external_effect = {}){
         if(!owner(error))return {};
         if(phase_!=Phase::Ready){error="product submission requires a completed entry";return {};}
-        if(http_ && !http_->can_submit_embedded_synchronous_root()){
+        if(http_ && !http_->can_accept_embedded_root()){
             error="HTTP product submissions are served through the admitted transport";return {};
         }
-        return drive(function,error,false,{},parameters,true);
+        return drive(function,error,false,{},parameters,true,std::move(inline_external_effect));
     }
     std::unique_ptr<ValueConstruction> argument_from_result(
         const ComponentProductResult& result,std::string& error){
         if(!owner(error))return {};
-        if(phase_!=Phase::Ready || (http_ && !http_->can_submit_embedded_synchronous_root())){
+        if(phase_!=Phase::Ready || (http_ && !http_->can_accept_embedded_root())){
             error="product result argument requires an embedded ready session";return {};
         }
         if(!result.valid(error))return {};
@@ -423,7 +413,7 @@ public:
     }
     std::optional<bool> function_is_async(unsigned function,std::string& error) const {
         if(!owner(error))return {};
-        if(phase_!=Phase::Ready || (http_ && !http_->can_submit_embedded_synchronous_root())){
+        if(phase_!=Phase::Ready || (http_ && !http_->can_accept_embedded_root())){
             error="function inspection requires an embedded ready session";return {};
         }
         const auto plan=program_->function_plan(function,error);
@@ -522,7 +512,7 @@ public:
     std::optional<ComponentProductResult> begin_async(unsigned function,
         std::span<ValueConstruction* const> parameters,std::string& error){
         if(!owner(error))return {};
-        if(phase_!=Phase::Ready || http_){
+        if(phase_!=Phase::Ready || (http_ && !http_->can_accept_embedded_root())){
             error="asynchronous product submission requires an embedded ready session";return {};
         }
         const auto plan=program_->function_plan(function,error);
@@ -580,11 +570,14 @@ public:
         return retained;
     }
     std::optional<ComponentJobPump::Turn> pump_async(std::uint64_t quantum,std::string& error,
-        ComponentJobPump::ExternalEffect external_effect={}){
+        ComponentJobPump::ExternalEffect external_effect={},
+        bool propagate_external_callback_failure=false,
+        ComponentJobPump::ExternalCallbackFailure* external_callback_failure=nullptr){
         if(!owner(error))return {};
         if(phase_!=Phase::Ready){error="embedded pump requires a ready session";return {};}
         if(http_){
-            auto turn=http_->pump_embedded(quantum,std::move(external_effect),error);
+            auto turn=http_->pump_embedded(quantum,std::move(external_effect),error,
+                propagate_external_callback_failure,external_callback_failure);
             if(!turn)phase_=Phase::Faulted;
             return turn;
         }

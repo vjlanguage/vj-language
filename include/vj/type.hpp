@@ -25,6 +25,7 @@ struct ASTInterfaceDecl;
 struct ASTEnumDecl;
 struct ASTDecl;
 struct ASTExpr;
+struct ASTParam;
 
 // ============================================================================
 // Type Categories
@@ -180,6 +181,7 @@ struct TypeTask {
 
 /** Function type data. */
 struct TypeFunction {
+    const ASTParam* default_parameters; // Borrowed from the declaring function or lambda in the compilation arena.
     Type** param_types;     // Parameter types
     size_t param_count;
     size_t min_arity;       // Required positional arguments before defaults/varargs

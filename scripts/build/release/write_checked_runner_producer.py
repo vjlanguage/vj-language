@@ -70,7 +70,7 @@ def main() -> None:
     executable, output = map(Path, sys.argv[1:])
     identity = ", ".join(f"0x{byte:02x}" for byte in producer_identity(executable.read_bytes()))
     output.write_text(
-        "#pragma once\n#include <array>\n#include <cstdint>\n"
+        "#include <array>\n#include <cstdint>\n"
         "const std::array<std::uint8_t, 32>& vj_run_paired_producer() noexcept {\n"
         f"    static constexpr std::array<std::uint8_t, 32> identity{{{identity}}};\n"
         "    return identity;\n}\n",

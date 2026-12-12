@@ -18,6 +18,7 @@
 #ifndef UWS_ASYNCSOCKETDATA_H
 #define UWS_ASYNCSOCKETDATA_H
 
+#include <cstdint>
 #include <string>
 
 namespace uWS {
@@ -70,6 +71,8 @@ struct BackPressure {
 
 template <bool SSL>
 struct AsyncSocketData {
+    std::uint64_t bytesRead = 0;
+    std::uint64_t bytesSent = 0;
     /* This will do for now */
     BackPressure buffer;
 

@@ -68,7 +68,7 @@ enum class VJCompilerHostType : std::uint32_t { String = 1, Bool = 2, Void = 3, 
     HttpResponseHandle = 55, HttpLiveHandler = 56, HttpHeaderArray = 57,
     HttpTransferResult = 58, TaskHttpTransferResult = 59, JsonObject = 60, AnyArray = 61, Object = 62,
     ProcessUncaughtExceptionHandler = 63, HttpRequestBodyStream = 64, TaskBytes = 65,
-    NodeValue = 66 };
+    NodeValue = 66, NullableNodeValue = 67, TaskNullableNodeValue = 68 };
 // IDs are stable host ABI identities; compound shapes are edges rather than
 // independent rules in the semantic checker and execution binder.
 enum class VJCompilerHostTypeKind { String, Bool, Void, Int, Bytes, Array, Nullable, Nominal, Task, Function, Enum, Any, Float, Object };
@@ -151,6 +151,8 @@ inline constexpr VJCompilerHostTypeNode vj_compiler_host_type_nodes[]{
     {VJCompilerHostTypeKind::Nominal, {}, {}, "std.httpTypes", "RequestBodyStream"},
     {VJCompilerHostTypeKind::Task, VJCompilerHostType::Bytes},
     {VJCompilerHostTypeKind::Nominal, {}, {}, "std.nodeTypesTypes", "Value", true},
+    {VJCompilerHostTypeKind::Nullable, VJCompilerHostType::NodeValue},
+    {VJCompilerHostTypeKind::Task, VJCompilerHostType::NullableNodeValue},
 };
 inline constexpr const VJCompilerHostTypeNode* vj_compiler_host_type_node(
     VJCompilerHostType identity) {
@@ -226,6 +228,9 @@ inline constexpr bool vj_http_live_response_operation(std::uint32_t identity) no
         identity == static_cast<std::uint32_t>(I::HttpLiveAddTrailers) ||
         identity == static_cast<std::uint32_t>(I::HttpLiveNext) ||
         identity == static_cast<std::uint32_t>(I::HttpLiveNextWithHeaders) ||
+        identity == static_cast<std::uint32_t>(I::HttpLiveNextWithError) ||
+        identity == static_cast<std::uint32_t>(I::HttpLiveEndWithCallback) ||
+        identity == static_cast<std::uint32_t>(I::HttpLiveEndWithHeadAndCallback) ||
         identity == static_cast<std::uint32_t>(I::HttpLiveWaitDrain);
 }
 
@@ -239,6 +244,12 @@ inline constexpr bool vj_http_coordinator_operation(std::uint32_t identity) noex
     case I::HttpRequestBodyRead:
     case I::HttpRequestBodyCollect:
     case I::HttpServerClose:
+    case I::HttpServerTimeout:
+    case I::HttpSocketRead:
+    case I::HttpSocketWrite:
+    case I::HttpSocketControl:
+    case I::HttpServerDisconnect:
+    case I::HttpServerEvent:
     case I::HttpServerClosed:
         return true;
     default:
@@ -297,8 +308,21 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
             T::NodeValue, {T::NodeValue}, P::SourceIntrinsic},
         {I::NodeValueCopyProperties, "_vjNodeValueCopyProperties", vj_node_types_host_module,
             T::NodeValue, {T::NodeValue, T::NodeValue}, P::SourceIntrinsic},
+        {I::NodeValueLoadViewEngine, "_vjNodeValueLoadViewEngine", vj_node_types_host_module,
+            T::NodeValue, {T::String}, P::SourceIntrinsic},
+        {I::NodeValueCallFunctionWithCallback, "_vjNodeValueCallFunctionWithCallback", vj_node_types_host_module,
+            T::NodeValue, {T::NodeValue, T::NodeValue}, P::SourceIntrinsic},
+        {I::NodeValueJSONStringify, "_vjNodeValueJSONStringify", vj_node_types_host_module,
+            T::String, {T::NodeValue}, P::SourceIntrinsic},
+        {I::NodeValueTypeOf, "_vjNodeValueTypeOf", vj_node_types_host_module,
+            T::String, {T::NodeValue}, P::SourceIntrinsic},
+        {I::NodeValueLogError, "_vjNodeValueLogError", vj_node_types_host_module,
+            T::NodeValue, {T::NodeValue}, P::SourceIntrinsic},
+        {I::NodeValueTruncateNumber, "_vjNodeValueTruncateNumber", vj_node_types_host_module,
+            T::NodeValue, {T::NodeValue}, P::SourceIntrinsic},
         {I::StringFloatToString, "@vj.runtime.string.floatToString", 2, T::String, {T::Float}, P::CompilerPrivate},
         {I::WriteStdout, "_vjWriteStdout", vj_stdout_host_module, T::Void, {T::String}, P::SourceIntrinsic},
+        {I::WriteStderr, "_vjWriteStderr", vj_stdout_host_module, T::Void, {T::String}, P::SourceIntrinsic},
         {I::StringHostByteLength, "_vjStringByteLength", vj_string_host_module, T::Int, {T::String}, P::SourceIntrinsic},
         {I::StringHostScalarLength, "_vjStringScalarLength", vj_string_host_module, T::Int, {T::String}, P::SourceIntrinsic},
         {I::StringHostSliceScalars, "_vjStringSliceScalars", vj_string_host_module, T::String, {T::String, T::Int, T::Int}, P::SourceIntrinsic},
@@ -343,6 +367,10 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
             {T::HttpResponseHandle, T::Bytes}, P::SourceIntrinsic},
         {I::HttpLiveEnd, "_vjHttpLiveEnd", vj_http_host_module, T::Bool,
             {T::HttpResponseHandle, T::Bytes}, P::SourceIntrinsic},
+        {I::HttpLiveEndWithCallback, "_vjHttpLiveEndWithCallback", vj_http_host_module, T::TaskNullableNodeValue,
+            {T::HttpResponseHandle, T::Bytes}, P::SourceIntrinsic},
+        {I::HttpLiveEndWithHeadAndCallback, "_vjHttpLiveEndWithHeadAndCallback", vj_http_host_module,
+            T::TaskNullableNodeValue, {T::HttpResponseHandle, T::Int, T::HttpHeaderArray, T::Bytes}, P::SourceIntrinsic},
         {I::HttpLiveHeadersSent, "_vjHttpLiveHeadersSent", vj_http_host_module, T::Bool,
             {T::HttpResponseHandle}, P::SourceIntrinsic},
         {I::HttpLiveDestroy, "_vjHttpLiveDestroy", vj_http_host_module, T::Void,
@@ -359,6 +387,8 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
             {T::HttpResponseHandle}, P::SourceIntrinsic},
         {I::HttpLiveNextWithHeaders, "_vjHttpLiveNextWithHeaders", vj_http_host_module, T::Bool,
             {T::HttpResponseHandle, T::Int, T::HttpHeaderArray}, P::SourceIntrinsic},
+        {I::HttpLiveNextWithError, "_vjHttpLiveNextWithError", vj_http_host_module, T::Bool,
+            {T::HttpResponseHandle, T::Int, T::HttpHeaderArray, T::Int, T::String}, P::SourceIntrinsic},
         {I::HttpLiveWaitDrain, "_vjHttpLiveWaitDrain", vj_http_host_module, T::VoidTask,
             {T::HttpResponseHandle}, P::SourceIntrinsic},
         {I::HttpRequestBodyRead, "_vjHttpRequestBodyRead", vj_http_host_module, T::TaskBytes,
@@ -371,6 +401,18 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
             {T::HttpServerHandle}, P::SourceIntrinsic},
         {I::HttpServerClose, "_vjHttpServerClose", vj_http_host_module, T::TaskHttpShutdownResult,
             {T::HttpServerHandle, T::Int}, P::SourceIntrinsic},
+        {I::HttpSocketRead, "_vjHttpSocketRead", vj_http_host_module, T::Bytes,
+            {T::HttpServerHandle, T::Int}, P::SourceIntrinsic},
+        {I::HttpSocketWrite, "_vjHttpSocketWrite", vj_http_host_module, T::Bool,
+            {T::HttpServerHandle, T::Int, T::Bytes, T::Bool}, P::SourceIntrinsic},
+        {I::HttpSocketControl, "_vjHttpSocketControl", vj_http_host_module, T::Int,
+            {T::HttpServerHandle, T::Int, T::Int, T::Int}, P::SourceIntrinsic},
+        {I::HttpServerDisconnect, "_vjHttpServerDisconnect", vj_http_host_module, T::Bool,
+            {T::HttpServerHandle, T::Int}, P::SourceIntrinsic},
+        {I::HttpServerTimeout, "_vjHttpServerTimeout", vj_http_host_module, T::Bool,
+            {T::HttpServerHandle, T::Int, T::Int}, P::SourceIntrinsic},
+        {I::HttpServerEvent, "_vjHttpServerEvent", vj_http_host_module, T::IntTask,
+            {T::HttpServerHandle}, P::SourceIntrinsic},
         {I::HttpServerClosed, "_vjHttpServerClosed", vj_http_host_module, T::TaskHttpShutdownResult,
             {T::HttpServerHandle}, P::SourceIntrinsic},
         {I::HttpRouteCompile, "_vjHttpRouteCompile", vj_http_router_host_module,
@@ -388,6 +430,8 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
         {I::RegExpSetLastIndex, "_vjRegExpSetLastIndex", vj_regexp_host_module, T::Void,
             {T::RegExp, T::Int}, P::SourceIntrinsic},
         {I::RegExpSource, "_vjRegExpSource", vj_regexp_host_module, T::String,
+            {T::RegExp}, P::SourceIntrinsic},
+        {I::RegExpFlags, "_vjRegExpFlags", vj_regexp_host_module, T::String,
             {T::RegExp}, P::SourceIntrinsic},
         {I::FsEntryDirectory, "_vjFsEntryDirectory", vj_fs_host_module, T::String, {}, P::SourceIntrinsic},
         {I::FsCurrentDirectory, "_vjFsCurrentDirectory", vj_fs_host_module, T::String, {}, P::SourceIntrinsic},

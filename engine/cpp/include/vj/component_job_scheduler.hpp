@@ -451,7 +451,7 @@ private:
         try{error=diagnostic;}catch(const std::bad_alloc&){return settle_failure(index,ComponentTaskStore::FailureKind::OutOfMemory,error);}
         return settle_failure(index,ComponentTaskStore::FailureKind::Execution,error);
     }
-    bool run_inline_child(Id child,std::uint64_t& remaining,std::uint64_t& consumed,std::string& error,EffectHandler* effects,
+    bool run_inline_child(Id child,std::uint64_t& remaining,std::uint64_t& consumed,std::string& error,
         bool* completed=nullptr,const std::atomic<bool>* yield_requested=nullptr){
         if(completed)*completed=false;
         // commit_slot publishes a child as Ready so the ordinary pump can
@@ -466,7 +466,15 @@ private:
         if(remaining==0)return true;
         state_->unlink(child.slot_,true);
         state_->slots[child.slot_].phase=Phase::Running;
-        auto step=advance_impl(child,remaining,error,effects,true,yield_requested);
+        // A child being coalesced into its caller cannot own a host-effect
+        // suspension. Leave its pending effect queued for the ordinary pump,
+        // which can return the ticket to the host before the caller resumes.
+        EffectHandler defer_effect=[](Id,const ComponentJobFrames::Boundary&,
+            std::string&,bool&,bool& retry){
+            retry=true;
+            return false;
+        };
+        auto step=advance_impl(child,remaining,error,&defer_effect,true,yield_requested);
         if(!step)return false;
         if(step->failure!=ComponentTaskStore::FailureKind::None)return true;
         if(completed)*completed=step->finished;
@@ -1026,6 +1034,11 @@ public:
         if(target->closure_code || target->signature!=signature){error="root callable function does not match its admitted handler signature";return {};}
         return submit_root_impl(function,arguments,std::move(tiers),std::move(operations),{},target->target->asynchronous(),error,{},generation);
     }
+    std::uint64_t live_request_id(Id id) const noexcept {
+        if (id.owner_ != state_->identity.id() || id.slot_ >= state_->slots.size()) return 0;
+        const auto& slot = state_->slots[id.slot_];
+        return slot.generation == id.generation_ && slot.scope ? slot.scope->live_request_id() : 0;
+    }
     bool retains_scope(const ComponentTaskStore::Scope& scope) const noexcept {
         for (const auto& slot : state_->slots)
             if (slot.scope == scope && slot.phase != Phase::Free && slot.phase != Phase::Retired) return true;
@@ -1068,6 +1081,11 @@ public:
     bool scope_has_active_jobs(const ComponentTaskStore::Scope& scope)const noexcept{
         return scope && std::any_of(state_->slots.begin(),state_->slots.end(),[&](const auto& slot){
             return slot.scope==scope && slot.phase!=Phase::Free && slot.phase!=Phase::Retired;
+        });
+    }
+    bool scope_has_ready_jobs(const ComponentTaskStore::Scope& scope) const noexcept {
+        return scope && std::any_of(state_->slots.begin(),state_->slots.end(),[&](const auto& slot) {
+            return slot.scope == scope && slot.queued;
         });
     }
     bool has_current_stack_ready() const noexcept {
@@ -1198,14 +1216,15 @@ private:
                     finished>=started?finished-started:0);
             }
         } request_advance_timing(state_->cost_profile,owns_request_advance_span);
+        std::optional<ComponentJobFrames::Boundary> deferred_effect_boundary;
         try{
             if(slot.deferred_effect){
                 const auto& execution=slot.job->frames_.back().execution;
                 if(!execution || !execution->pending || execution->pending->action!=ComponentJobFrames::Action::Effect)
                     std::terminate();
-                auto boundary=*execution->pending;boundary.steps=0;
+                deferred_effect_boundary=*execution->pending;
+                deferred_effect_boundary->steps=0;
                 slot.deferred_effect=false;
-                return Step{boundary,ComponentTaskStore::FailureKind::None};
             }
             if(slot.wait){
                 ComponentCostProfile::Scope await_scope(state_->cost_profile,ComponentCostProfile::Phase::Await);
@@ -1348,7 +1367,12 @@ private:
                     std::optional<ComponentCostProfile::Scope> frame_execution_scope;
                     if (auto* profile = state_->cost_profile)
                         frame_execution_scope.emplace(profile, ComponentCostProfile::Phase::FrameExecution,frame_function);
-                    boundary=slot.job->advance(current,remaining,error,yield_requested);
+                    if(deferred_effect_boundary){
+                        boundary=std::move(deferred_effect_boundary);
+                        deferred_effect_boundary.reset();
+                    }else{
+                        boundary=slot.job->advance(current,remaining,error,yield_requested);
+                    }
                 }
                 if(!boundary){
                     if(!failed(slot))return {};
@@ -1495,7 +1519,7 @@ private:
                                         if(prepare_slot(*child,*slot.job,current,error,&*selected,slot.job_generation) && commit_slot(*child,*slot.job,error)){
                                             rollback.armed=false;admitted=true;
                                             if(state_->cost_profile){state_->cost_profile->record_async_scheduler_child();state_->cost_profile->record_async_scheduler_target(selected->function);}
-                                            if(coalesce_async_children_ && !run_inline_child(*child,remaining,consumed,error,effects,nullptr,yield_requested))return {};
+                                            if(coalesce_async_children_ && !run_inline_child(*child,remaining,consumed,error,nullptr,yield_requested))return {};
                                         }
                                     }
                                 }
@@ -1812,7 +1836,7 @@ private:
                                     if(prepare_slot(*child,*slot.job,current,error,nullptr,slot.job_generation) && commit_slot(*child,*slot.job,error)){
                                         rollback.armed=false;admitted=true;
                                         if(state_->cost_profile){state_->cost_profile->record_async_scheduler_child();state_->cost_profile->record_async_scheduler_target(target_function);}
-                                        if(coalesce_async_children_ && !run_inline_child(*child,remaining,consumed,error,effects,nullptr,yield_requested))return {};
+                                        if(coalesce_async_children_ && !run_inline_child(*child,remaining,consumed,error,nullptr,yield_requested))return {};
                                     }
                                 }
                             }

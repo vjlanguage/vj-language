@@ -441,10 +441,11 @@ static bool publish_checked_call_arguments(TypeChecker* checker, ASTCallExpr& ca
         declaration->params[0].name_length == 4 &&
         memcmp(declaration->params[0].name, "self", 4) == 0;
     const size_t declaration_receiver_offset = receiver_count && !explicit_self ? receiver_count : 0;
-    if (missing_count && (!declaration ||
+    const auto* defaults = declaration ? declaration->params : signature->as.function.default_parameters;
+    if (missing_count && (!defaults || !parameter_types || (!declaration && receiver_count))) return false;
+    if (missing_count && declaration && (
         declaration->param_count > SIZE_MAX - declaration_receiver_offset ||
-        declaration->param_count + declaration_receiver_offset != signature_count ||
-        !declaration->params || !parameter_types)) return false;
+        declaration->param_count + declaration_receiver_offset != signature_count)) return false;
 
     ASTExpr** arguments = call.arguments;
     if (receiver_count || missing_count) {
@@ -461,7 +462,7 @@ static bool publish_checked_call_arguments(TypeChecker* checker, ASTCallExpr& ca
 
         for (size_t index = provided_count; index < normalized_count; ++index) {
             const size_t parameter_index = index - declaration_receiver_offset;
-            const ASTExpr* const declaration_default = declaration->params[parameter_index].default_expr;
+            const ASTExpr* const declaration_default = defaults[parameter_index].default_expr;
             const Type* const expected = parameter_types[parameter_index];
             if (!declaration_default || !expected) return false;
             ASTExpr* const default_expr = ast_clone_expr(
@@ -2403,6 +2404,8 @@ static Type* type_checker_build_imported_function_type(TypeChecker* checker, VJM
         min_arity++;
     }
     type_function_set_min_arity(function_type, min_arity);
+    if (function_type && function_type->kind == TYPE_FUNCTION && min_arity < func_decl->param_count)
+        function_type->as.function.default_parameters = func_decl->params;
     if (generic_context) type_checker_exit_generic(checker);
     return function_type;
 }
@@ -4337,6 +4340,8 @@ static Type* type_check_expr_with_expected(TypeChecker* checker, const ASTExpr* 
                         min_arity++;
                     }
                     type_function_set_min_arity(contextual_result, min_arity);
+                    if (contextual_result && contextual_result->kind == TYPE_FUNCTION && min_arity < expr->as.lambda.param_count)
+                        contextual_result->as.function.default_parameters = expr->as.lambda.params;
                     result = contextual_result;
                     const_cast<ASTExpr*>(expr)->inferred_type = contextual_result;
                     const_cast<ASTExpr*>(expr)->as.lambda.inferred_type = contextual_result;
@@ -4903,6 +4908,13 @@ Type* type_binary_result_impl(TypeChecker* checker, ASTTokenKind op, const Type*
         // Equality operators: require equatable, return bool
         case ASTTokenKind::EQUAL:
         case ASTTokenKind::NOT_EQUAL:
+#ifdef VJ_CPP_PRODUCT_EXECUTION
+            if (left_kind == vj::TypeKindEnum::Function && right_kind == vj::TypeKindEnum::Function &&
+                !type_is_nullable(left_resolved) && !type_is_nullable(right_resolved) &&
+                type_equal(left_resolved, right_resolved)) {
+                return type_bool(checker->types);
+            }
+#endif
             if (!type_is_equatable(left_resolved) || !type_is_equatable(right_resolved)) {
                 return type_error(checker->types);
             }
@@ -5188,6 +5200,9 @@ Type* type_check_cast(TypeChecker* checker, const ASTExpr* expr) {
     return target_type;
 }
 
+static bool type_checker_struct_has_method(TypeChecker* checker, Type* receiver,
+                                           const char* member, size_t member_length);
+
 Type* type_check_unary(TypeChecker* checker, const ASTExpr* expr) {
     if (!checker || !expr) {
         return checker ? type_error(checker->types) : nullptr;
@@ -5217,7 +5232,30 @@ Type* type_check_unary(TypeChecker* checker, const ASTExpr* expr) {
     Type const* operand_type = type_check_expr(checker, expr->as.unary.operand);
 #ifdef VJ_CPP_PRODUCT_EXECUTION
     if (expr->as.unary.op == ASTTokenKind::KW_AWAIT) {
-        const Type* task = type_resolve(const_cast<Type*>(operand_type));
+        Type* task = type_resolve(const_cast<Type*>(operand_type));
+        if (task && task->kind == TypeKind::TYPE_STRUCT && !type_is_nullable(task) &&
+            type_checker_struct_has_method(checker, task, "ready", 5)) {
+            // Lower through normal method resolution so IR awaits one Task and
+            // evaluates the receiver exactly once, including a factory call.
+            auto* member = ast_member_expr(checker->arena, expr->as.unary.operand,
+                                           "ready", 5, expr->location);
+            auto* call = member ? ast_call_expr(checker->arena, member, nullptr, 0, expr->location)
+                                : nullptr;
+            if (!call) {
+                type_checker_add_error(checker, TYPE_ERROR_ERROR, TYPE_ERR_INVALID_OPERATION,
+                                       "Cannot allocate await readiness call", expr->location,
+                                       nullptr, operand_type);
+                return type_error(checker->types);
+            }
+            task = type_resolve(type_check_expr(checker, call));
+            if (!task || task->kind != TypeKind::TYPE_TASK || type_is_nullable(task)) {
+                type_checker_add_error(checker, TYPE_ERROR_ERROR, TYPE_ERR_INVALID_OPERATION,
+                                       "ready() must return a nonnullable Task for await",
+                                       expr->location, nullptr, task);
+                return type_error(checker->types);
+            }
+            const_cast<ASTExpr*>(expr)->as.unary.operand = call;
+        }
         if (!task || task->kind != TypeKind::TYPE_TASK || type_is_nullable(task)) {
             type_checker_add_error(checker, TYPE_ERROR_ERROR, TYPE_ERR_INVALID_OPERATION,
                                    "await requires a nonnullable Task", expr->location, nullptr, operand_type);
@@ -5730,6 +5768,27 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
     }
     body_facts.records.push_back(std::move(fact));
     if (checker->observe_body_publication) ++checker->body_publication_inserts;
+    // A first-class callable carries the checked defaults of its own
+    // declaration. Seal them here so indirect dispatch never consults syntax.
+    if (expression && expression->inferred_type && expression->inferred_type->kind == TYPE_FUNCTION) {
+        const auto* binding = expression->type == EXPR_IDENTIFIER ? expression->as.identifier.checked_binding
+            : expression->type == EXPR_SCOPE_ACCESS ? expression->as.scope.checked_binding
+            : expression->type == EXPR_MEMBER ? expression->as.member.checked_binding : nullptr;
+        const auto& fn = expression->inferred_type->as.function;
+        if ((expression->type == EXPR_LAMBDA || (binding && binding->kind == SYMBOL_FUNCTION)) &&
+            fn.default_parameters && !fn.type_param_count && fn.param_count >= size_t(fn.is_variadic)) {
+            const auto end = fn.param_count - size_t(fn.is_variadic);
+            for (size_t i = fn.min_arity; i < end; ++i) {
+                const auto* source = fn.default_parameters[i].default_expr;
+                if (!source) break;
+                auto* arg = ast_clone_expr(checker->arena, source, ASTCloneFlags::AST_CLONE_DEFAULT);
+                if (!arg || !type_check_expr_with_expected(checker, arg, fn.param_types[i])) break;
+                auto& callable = active_summary->expression_structures.at(expression_position->structure);
+                callable.checked_arguments.push_back(arg);
+                ++callable.call_checked_argument_count;
+            }
+        }
+    }
     auto& summary = *active_summary;
     if (expression) {
         auto& structure = summary.expression_structures.at(expression_position->structure);
@@ -7674,6 +7733,11 @@ static Type* type_check_call_with_expected(TypeChecker* checker, const ASTExpr* 
         for (size_t i = 0; i < expr->as.call.arg_count; i++) {
             type_check_expr(checker, expr->as.call.arguments[i]);
         }
+        if (vj::TypeView(resolved).kind() == vj::TypeKindEnum::Any) {
+            // Preserve source order until the boxed callable supplies its signature.
+            checked_call.checked_arguments = checked_call.arguments;
+            checked_call.checked_argument_count = checked_call.arg_count;
+        }
         return type_any(checker->types);
     }
 
@@ -8502,6 +8566,37 @@ static bool type_checker_struct_has_method(TypeChecker* checker, Type* receiver,
         method->declaration->type == ASTDeclType::DECL_FUNCTION;
 }
 
+#ifdef VJ_CPP_PRODUCT_EXECUTION
+// A getPropertyX method and optional setPropertyX opt a struct into computed
+// access. Real fields and explicit method calls retain their existing lookup.
+static ASTExpr* computed_property_call(TypeChecker* checker, Type* receiver,
+                                      const ASTExpr* member, ASTExpr* value) {
+    if (!receiver || !type_is_struct(receiver) || type_is_nullable(receiver)) return nullptr;
+    const auto& access = member->as.member;
+    if (!access.member_length || type_struct_find_field(receiver, access.member, access.member_length))
+        return nullptr;
+    std::string name("getProperty");
+    const auto initial = name.size();
+    name.append(access.member, access.member_length);
+    if (name[initial] >= 'a' && name[initial] <= 'z') name[initial] -= 'a' - 'A';
+    if (!type_checker_struct_has_method(checker, receiver, name.data(), name.size())) return nullptr;
+    name[0] = 's';
+    if (value && !type_checker_struct_has_method(checker, receiver, name.data(), name.size())) return nullptr;
+    if (!value) name[0] = 'g';
+    auto* stored = static_cast<char*>(arena_alloc(checker->arena, name.size() + 1));
+    if (!stored) return nullptr;
+    std::memcpy(stored, name.c_str(), name.size() + 1);
+    auto* method = ast_member_expr(checker->arena, access.object, stored, name.size(), member->location);
+    ASTExpr** args = nullptr;
+    if (value) {
+        args = static_cast<ASTExpr**>(arena_alloc(checker->arena, sizeof(ASTExpr*)));
+        if (!args) return nullptr;
+        args[0] = value;
+    }
+    return method ? ast_call_expr(checker->arena, method, args, value ? 1 : 0, member->location) : nullptr;
+}
+#endif
+
 Type* type_check_member(TypeChecker* checker, const ASTExpr* expr) { // NOLINT(readability-function-size): member checking preserves receiver and qualified-type context in one dispatch.
     if (expr && expr->type == EXPR_MEMBER) {
         const_cast<ASTExpr*>(expr)->as.member.checked_binding = nullptr;
@@ -8991,6 +9086,14 @@ Type* type_check_member(TypeChecker* checker, const ASTExpr* expr) { // NOLINT(r
         }
     }
 
+#ifdef VJ_CPP_PRODUCT_EXECUTION
+    if (!field && checker->method_call_callee != expr) {
+        if (auto* call = computed_property_call(checker, resolved, expr, nullptr)) {
+            *const_cast<ASTExpr*>(expr) = *call;
+            return type_check_call_with_expected(checker, expr, nullptr);
+        }
+    }
+#endif
     // If not a field, check for a method on the struct
     // Methods are stored as "StructName::method_name"
     const char* type_name = type_struct_name(resolved);
@@ -9919,6 +10022,19 @@ Type* type_check_assignment(TypeChecker* checker, const ASTExpr* expr) {
 
     // Check target is assignable
     const ASTExpr* target = expr->as.assign.target;
+#ifdef VJ_CPP_PRODUCT_EXECUTION
+    if (target && target->type == EXPR_MEMBER && expr->as.assign.op == ASTTokenKind::ASSIGN &&
+        target->as.member.object->type == EXPR_IDENTIFIER) {
+        const auto& object = target->as.member.object->as.identifier;
+        const auto* symbol = symbol_table_lookup(checker->symbols, std::string(object.name, object.length).c_str());
+        if (symbol && symbol->type) {
+            if (auto* call = computed_property_call(checker, type_resolve(symbol->type), target, expr->as.assign.value)) {
+                *const_cast<ASTExpr*>(expr) = *call;
+                return type_check_call_with_expected(checker, expr, nullptr);
+            }
+        }
+    }
+#endif
     Type* target_type = type_check_expr(checker, target);
     // The target supplies inference context, while this assignment owns the
     // final storage conversion and returns the unconverted RHS value.
@@ -10184,6 +10300,8 @@ Type* type_check_lambda(TypeChecker* checker, const ASTExpr* expr) {
         min_arity++;
     }
     type_function_set_min_arity(function_type, min_arity);
+    if (function_type && function_type->kind == TYPE_FUNCTION && min_arity < lambda->param_count)
+        function_type->as.function.default_parameters = lambda->params;
     lambda->inferred_type = function_type;
     lambda->checked_formals_published = publish_checked_formals(checker,
         lambda->params, lambda->param_count, function_type, false, nullptr, nullptr,
@@ -14047,6 +14165,8 @@ bool type_check_func_decl(TypeChecker* checker, const ASTFuncDecl* decl, Locatio
         min_arity++;
     }
     type_function_set_min_arity(func_type, min_arity);
+    if (func_type && func_type->kind == TYPE_FUNCTION && min_arity < decl->param_count)
+        func_type->as.function.default_parameters = decl->params;
 
     // Body checking publishes the entire normalized signature in one lexical
     // owner. The impl receiver was resolved before any method-level generic

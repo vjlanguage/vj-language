@@ -186,10 +186,38 @@ pub fn orderGeneratedInputs(configured: *std.Build.Step.Compile, consumer: *std.
         if (!linkedCompile(configured.root_module, dependency)) consumer.dependOn(dependency);
 }
 
-fn objectFile(b: *std.Build, configured: *std.Build.Step.Compile, source: std.Build.Module.CSourceFile, tools: Toolchain, sanitizers: []const u8) std.Build.LazyPath {
+fn usesLibsodiumHeaders(module: *std.Build.Module) bool {
+    for (module.include_dirs.items) |directory| {
+        const include_path: std.Build.LazyPath = switch (directory) {
+            .path, .path_system, .path_after, .framework_path, .framework_path_system => |path| path,
+            .config_header_step => |header| header.getOutputDir(),
+            .other_step => |library| library.getEmittedIncludeTree(),
+            .embed_path => continue,
+        };
+        const path = switch (include_path) {
+            .cwd_relative => |path| path,
+            .src_path => |source| source.sub_path,
+            .generated, .dependency => continue,
+        };
+        if (std.mem.endsWith(u8, path, "/deps/libsodium/include") or
+            std.mem.eql(u8, path, "deps/libsodium/include")) return true;
+    }
+    return false;
+}
+
+fn orderLibsodiumHeaderProducer(configured: *std.Build.Step.Compile, consumer: *std.Build.Step) void {
+    if (!usesLibsodiumHeaders(configured.root_module)) return;
+    for (configured.step.dependencies.items) |dependency| {
+        if (std.mem.startsWith(u8, dependency.name, "vj-libsodium-build:"))
+            consumer.dependOn(dependency);
+    }
+}
+
+fn objectFile(b: *std.Build, configured: *std.Build.Step.Compile, source: std.Build.Module.CSourceFile, source_index: usize, tools: Toolchain, sanitizers: []const u8) std.Build.LazyPath {
     const command = b.addSystemCommand(&.{tools.compiler});
     environment(command);
     command.setCwd(b.path("."));
+    orderLibsodiumHeaderProducer(configured, &command.step);
     recipeFlags(b, command, configured.root_module, tools, sanitizers);
     switch (source.file) {
         .generated => {},
@@ -216,10 +244,11 @@ fn objectFile(b: *std.Build, configured: *std.Build.Step.Compile, source: std.Bu
     command.addFileArg(source.file);
     command.addArg("-o");
     const display = source.file.getDisplayName();
-    const output = command.addOutputFileArg(b.fmt("{s}-{x}.o", .{ std.fs.path.stem(display), std.hash.Wyhash.hash(0, display) }));
-    // Linked libraries are emitted by this native owner, not the obsolete Zig
-    // aggregate. Other generated inputs retain their original producer edges.
-    orderGeneratedInputs(configured, &command.step);
+    const identity = switch (source.file) {
+        .generated => |generated| b.fmt("{s}:{s}:{d}:{d}", .{ generated.file.step.name, generated.sub_path, generated.up, source_index }),
+        else => display,
+    };
+    const output = command.addOutputFileArg(b.fmt("{s}-{x}.o", .{ std.fs.path.stem(display), std.hash.Wyhash.hash(0, identity) }));
     return output;
 }
 
@@ -233,12 +262,14 @@ pub fn archive(b: *std.Build, configured: *std.Build.Step.Compile, tools: Toolch
     var source_count: usize = 0;
     for (configured.root_module.link_objects.items) |input| switch (input) {
         .c_source_file => |source| {
-            command.addFileArg(objectFile(b, configured, source.*, tools, sanitizers));
+            command.addFileArg(objectFile(b, configured, source.*, source_count, tools, sanitizers));
             source_count += 1;
         },
-        .c_source_files => |sources| for (sources.files) |file| {
-            command.addFileArg(objectFile(b, configured, .{ .file = sources.root.path(b, file), .flags = sources.flags, .language = sources.language }, tools, sanitizers));
-            source_count += 1;
+        .c_source_files => |sources| {
+            for (sources.files) |file| {
+                command.addFileArg(objectFile(b, configured, .{ .file = sources.root.path(b, file), .flags = sources.flags, .language = sources.language }, source_count, tools, sanitizers));
+                source_count += 1;
+            }
         },
         .assembly_file => @panic("native assembly recipe requires an explicit source language"),
         .win32_resource_file => @panic("Windows resources cannot enter native macOS compilation"),

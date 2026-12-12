@@ -735,6 +735,13 @@ struct CheckedTypeTransferResult {
                     if (op.host_module_index == object_runtime_module) {
                         const auto any = optional_roots[6];
                         const auto operation = static_cast<ObjectOperation>(op.host_function_ordinal);
+                        if (operation == ObjectOperation::Equal && op.call_arguments.size() == 2 &&
+                            functions[f].value_types[op.call_arguments[0]] == ScalarType::Function) {
+                            primitive(value(f, op.result), PrimitiveKind::Boolean);
+                            if (!unify(value(f, op.call_arguments[0]), value(f, op.call_arguments[1])))
+                                return std::nullopt;
+                            break;
+                        }
                         if (!any || any == ambiguous ||
                             (operation != ObjectOperation::Equal && !bind(value(f, op.result), any))) {
                             error = "checked object helper lacks its canonical Any type";
@@ -758,6 +765,8 @@ struct CheckedTypeTransferResult {
                     if (op.host_module_index == any_runtime_module) {
                         if (op.host_function_ordinal == static_cast<uint32_t>(AnyOperation::Box)) {
                             if (!bind(value(f, op.call_arguments[0]), op.host_result_type_index)) return std::nullopt;
+                        } else if (op.host_function_ordinal == static_cast<uint32_t>(AnyOperation::MatchesCallable)) {
+                            primitive(value(f, op.result), PrimitiveKind::Boolean);
                         } else if (op.host_function_ordinal == static_cast<uint32_t>(AnyOperation::Display)) {
                             primitive(value(f, op.result), PrimitiveKind::String);
                         } else if (op.host_function_ordinal == static_cast<uint32_t>(AnyOperation::Unbox)) {

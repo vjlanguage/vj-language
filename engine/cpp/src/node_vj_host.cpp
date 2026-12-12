@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
@@ -107,6 +108,7 @@ struct HostState {
     VjCppProductSessionOwner session;
     napi_ref http_handler_reference{};
     napi_ref live_pump_notifier_reference{};
+    napi_ref live_pump_now_reference{};
     napi_ref promise_then_reference{};
     napi_ref promise_rejection_handler_reference{};
     std::unordered_map<std::uint64_t,
@@ -129,6 +131,9 @@ struct HostState {
         if (live_pump_notifier_reference && !environment_closing)
             (void)napi_delete_reference(env, live_pump_notifier_reference);
         live_pump_notifier_reference = nullptr;
+        if (live_pump_now_reference && !environment_closing)
+            (void)napi_delete_reference(env, live_pump_now_reference);
+        live_pump_now_reference = nullptr;
         if (promise_then_reference && !environment_closing)
             (void)napi_delete_reference(env, promise_then_reference);
         promise_then_reference = nullptr;
@@ -192,7 +197,7 @@ struct InvocationState {
 };
 
 struct ParkedEffect {
-    std::uint64_t ticket{};
+    std::vector<std::uint64_t> tickets;
     char diagnostic[256]{};
 };
 
@@ -235,6 +240,11 @@ bool read_node_string_wtf8(napi_env env, napi_value value, std::string& output) 
 class NodeHttpLiveResponseExchange final
     : public vj::engine::cpp::ComponentHttpLiveResponseExchange,
       public std::enable_shared_from_this<NodeHttpLiveResponseExchange> {
+    struct EndCallbackBinding {
+        std::shared_ptr<NodeHttpLiveResponseExchange> owner;
+        EndCompletion completion;
+        bool called = false;
+    };
     struct DrainEventBinding {
         std::shared_ptr<NodeHttpLiveResponseExchange> owner;
         std::uint64_t id = 0;
@@ -250,6 +260,7 @@ class NodeHttpLiveResponseExchange final
     napi_env env_{};
     napi_ref response_{};
     napi_ref next_{};
+    napi_ref pump_live_now_{};
     napi_threadsafe_function input_demand_{};
     napi_async_context async_context_{};
     bool* environment_closing_{};
@@ -258,6 +269,56 @@ class NodeHttpLiveResponseExchange final
     vj::engine::cpp::HttpTransport::ResponseCompletion completion_;
     std::map<std::uint64_t, std::unique_ptr<DrainWaiter>> drain_waiters_;
     std::uint64_t next_drain_waiter_id_ = 1;
+
+    static void finalize_end_callback(napi_env, void* data, void*) {
+        delete static_cast<EndCallbackBinding*>(data);
+    }
+
+    static napi_value end_callback(napi_env env, napi_callback_info info) {
+        napi_value argument{};
+        std::size_t count = 1;
+        void* data = nullptr;
+        if (napi_get_cb_info(env, info, &count, &argument, nullptr, &data) != napi_ok || !data)
+            return nullptr;
+        auto* binding = static_cast<EndCallbackBinding*>(data);
+        napi_value undefined{};
+        if (napi_get_undefined(env, &undefined) != napi_ok) return nullptr;
+        if (binding->called) return undefined;
+        binding->called = true;
+        try {
+            std::shared_ptr<vj::engine::cpp::NativeResource> error_value;
+            napi_valuetype type = napi_undefined;
+            if (count == 1 && napi_typeof(env, argument, &type) == napi_ok &&
+                type != napi_undefined && type != napi_null) {
+                error_value = std::make_shared<NodeValueResource>(env, argument);
+            }
+            auto owner = binding->owner;
+            if (binding->completion) binding->completion(std::move(error_value));
+            binding->completion = {};
+            binding->owner.reset();
+            if (owner) {
+                std::string error;
+                napi_value callback{}, receiver{}, ignored{};
+                if (!owner->pump_live_now_ ||
+                    napi_get_reference_value(env, owner->pump_live_now_, &callback) != napi_ok || !callback ||
+                    !(receiver = owner->response())) {
+                    return throw_error(env, "Node live request completion pump is unavailable");
+                }
+                napi_callback_scope callback_scope{};
+                if (napi_open_callback_scope(env, receiver, owner->async_context_, &callback_scope) != napi_ok)
+                    return throw_error(env, "could not open Node callback scope for response end completion");
+                const auto status = napi_make_callback(env, owner->async_context_, receiver, callback,
+                    0, nullptr, &ignored);
+                (void)napi_close_callback_scope(env, callback_scope);
+                if (status != napi_ok) return nullptr;
+            }
+            return undefined;
+        } catch (const std::exception& exception) {
+            return throw_error(env, exception.what());
+        } catch (...) {
+            return throw_error(env, "Node response end callback completion failed");
+        }
+    }
 
     static napi_value drain_event_callback(napi_env env, napi_callback_info info) {
         std::size_t count = 0;
@@ -465,18 +526,21 @@ public:
     }
 
     NodeHttpLiveResponseExchange(napi_env env, napi_value response, napi_value next,
-        napi_value input_demand, bool* environment_closing)
+        napi_value input_demand, napi_value pump_live_now, bool* environment_closing)
         : env_(env), environment_closing_(environment_closing) {
         napi_value resource_name{};
         napi_valuetype next_type = napi_undefined;
         napi_valuetype demand_type = napi_undefined;
         if (next && napi_typeof(env_, next, &next_type) != napi_ok)
             throw std::runtime_error("could not classify Node middleware next callback");
+        napi_valuetype pump_type = napi_undefined;
         if (!input_demand || napi_typeof(env_, input_demand, &demand_type) != napi_ok ||
-            demand_type != napi_function)
-            throw std::runtime_error("live request body demand requires a Node callback");
+            demand_type != napi_function || !pump_live_now ||
+            napi_typeof(env_, pump_live_now, &pump_type) != napi_ok || pump_type != napi_function)
+            throw std::runtime_error("live request callbacks require Node functions");
         if (napi_create_reference(env_, response, 1, &response_) != napi_ok ||
             (next_type == napi_function && napi_create_reference(env_, next, 1, &next_) != napi_ok) ||
+            napi_create_reference(env_, pump_live_now, 1, &pump_live_now_) != napi_ok ||
             napi_create_string_utf8(env_, "VJBackendBootNodeHttpExchange", NAPI_AUTO_LENGTH, &resource_name) != napi_ok ||
             napi_async_init(env_, response, resource_name, &async_context_) != napi_ok ||
             napi_create_threadsafe_function(env_, input_demand, response, resource_name, 0, 1,
@@ -487,6 +551,8 @@ public:
             response_ = nullptr;
             if (next_) (void)napi_delete_reference(env_, next_);
             next_ = nullptr;
+            if (pump_live_now_) (void)napi_delete_reference(env_, pump_live_now_);
+            pump_live_now_ = nullptr;
             if (input_demand_) (void)napi_release_threadsafe_function(input_demand_, napi_tsfn_abort);
             input_demand_ = nullptr;
             throw std::runtime_error("could not retain Node ServerResponse callbacks");
@@ -499,6 +565,8 @@ public:
         response_ = nullptr;
         if (next_) (void)napi_delete_reference(env_, next_);
         next_ = nullptr;
+        if (pump_live_now_) (void)napi_delete_reference(env_, pump_live_now_);
+        pump_live_now_ = nullptr;
         if (input_demand_) (void)napi_release_threadsafe_function(input_demand_, napi_tsfn_abort);
         input_demand_ = nullptr;
         if (async_context_) (void)napi_async_destroy(env_, async_context_);
@@ -607,6 +675,14 @@ public:
         return true;
     }
 
+    bool externally_ended() const override {
+        NodeHandleScope scope(env_);
+        napi_value ended{};
+        bool value = false;
+        return napi_get_named_property(env_, response(), "writableEnded", &ended) == napi_ok &&
+            napi_get_value_bool(env_, ended, &value) == napi_ok && value;
+    }
+
     bool end(vj::engine::cpp::HttpTransportResponseHead head,
         vj::engine::cpp::HttpTransportText chunk, std::string& error) override {
         NodeHandleScope scope(env_);
@@ -625,6 +701,50 @@ public:
             else if (!stage_head(head, error)) return false;
         }
         if (!write_bytes("end", std::move(chunk), false, nullptr, error)) return false;
+        headers_sent_ = true;
+        return true;
+    }
+
+    bool end_with_callback(vj::engine::cpp::HttpTransportResponseHead head,
+        vj::engine::cpp::HttpTransportText chunk, EndCompletion completion,
+        std::string& error) override {
+        NodeHandleScope scope(env_);
+        if (!completion) {
+            error = "Node ServerResponse end callback requires a completion owner";
+            return false;
+        }
+        if (!headers_sent_) {
+            const auto target = response();
+            napi_value headers_sent{};
+            napi_valuetype type{};
+            bool already_sent = false;
+            if (napi_get_named_property(env_, target, "headersSent", &headers_sent) != napi_ok ||
+                napi_typeof(env_, headers_sent, &type) != napi_ok || type != napi_boolean ||
+                napi_get_value_bool(env_, headers_sent, &already_sent) != napi_ok) {
+                error = "could not read Node ServerResponse.headersSent";
+                return false;
+            }
+            if (already_sent) headers_sent_ = true;
+            else if (head.status > 0 && !stage_head(head, error)) return false;
+        }
+        napi_value buffer{}, callback{}, ignored{};
+        const auto view = chunk.view();
+        void* copied = nullptr;
+        if (napi_create_buffer_copy(env_, view.size(), view.data(), &copied, &buffer) != napi_ok) {
+            error = "could not create Node response Buffer";
+            return false;
+        }
+        auto* binding = new (std::nothrow) EndCallbackBinding{shared_from_this(), std::move(completion), false};
+        if (!binding || napi_create_function(env_, "vjResponseEndCallback", NAPI_AUTO_LENGTH,
+                end_callback, binding, &callback) != napi_ok ||
+            napi_add_finalizer(env_, callback, binding, finalize_end_callback, nullptr, nullptr) != napi_ok) {
+            delete binding;
+            error = "could not create Node ServerResponse end callback";
+            return false;
+        }
+        const auto target = response();
+        std::array<napi_value, 2> arguments{buffer, callback};
+        if (!call(target, "end", arguments, &ignored, error)) return false;
         headers_sent_ = true;
         return true;
     }
@@ -749,6 +869,42 @@ public:
         }
         if (!stage_headers(headers, error)) return false;
         return next();
+    }
+
+    bool next_with_error(std::int64_t response_status,
+        std::vector<std::pair<vj::engine::cpp::HttpTransportText,
+                              vj::engine::cpp::HttpTransportText>> headers,
+        std::int64_t error_status, std::string message, std::string& error) override {
+        NodeHandleScope scope(env_);
+        if (!next_) return false;
+        napi_value callback{}, receiver{}, text{}, exception{}, status_value{}, response_status_value{};
+        if (napi_get_reference_value(env_, next_, &callback) != napi_ok ||
+            napi_get_reference_value(env_, response_, &receiver) != napi_ok ||
+            napi_create_string_utf8(env_, message.data(), message.size(), &text) != napi_ok ||
+            napi_create_error(env_, nullptr, text, &exception) != napi_ok ||
+            napi_create_int64(env_, error_status, &status_value) != napi_ok ||
+            napi_create_int64(env_, response_status, &response_status_value) != napi_ok ||
+            napi_set_named_property(env_, exception, "status", status_value) != napi_ok ||
+            napi_set_named_property(env_, receiver, "statusCode", response_status_value) != napi_ok) {
+            error = "could not create Node error for live next(error)";
+            return false;
+        }
+        if (!headers_sent_ && !stage_headers(headers, error)) return false;
+        std::array<napi_value, 1> arguments{exception};
+        napi_value ignored{};
+        napi_callback_scope callback_scope{};
+        if (napi_open_callback_scope(env_, receiver, async_context_, &callback_scope) != napi_ok)
+            return false;
+        const auto call_status = napi_make_callback(env_, async_context_, receiver, callback,
+            arguments.size(), arguments.data(), &ignored);
+        (void)napi_close_callback_scope(env_, callback_scope);
+        if (call_status != napi_ok) {
+            error = "Node live next(error) callback failed";
+            return false;
+        }
+        (void)napi_delete_reference(env_, next_);
+        next_ = nullptr;
+        return true;
     }
 
     bool send_file(vj::engine::cpp::HttpTransportResponseHead,
@@ -910,6 +1066,73 @@ bool make_node_scalar_value(napi_env env,
     return false;
 }
 
+napi_value make_backendboot_type_error(napi_env env,
+    const std::string& name,const std::string& message) {
+    napi_value node_name{},node_message{},node_error{};
+    if((name!="TypeError" && !make_node_string_from_wtf8(env,name,&node_name)) ||
+        !make_node_string_from_wtf8(env,message,&node_message) ||
+        napi_create_type_error(env,nullptr,node_message,&node_error)!=napi_ok ||
+        (name!="TypeError" &&
+            napi_set_named_property(env,node_error,"name",node_name)!=napi_ok))
+        return throw_error(env,"could not materialize backendBoot TypeError as a Node TypeError");
+    return node_error;
+}
+
+napi_value make_external_callback_value(napi_env env,napi_value host_object,HostState* host,
+    VjCppProductResultOwner result){
+    if(!result)return throw_error(env,"external callback failure has no retained thrown value");
+    std::array<char,1024> error{};
+    const auto* value=vj_cpp_product_result_value(result.get(),error.data(),error.size());
+    if(!value)return throw_error(env,error.data());
+    const auto* type=value->type();
+    if(!type)return throw_error(env,"external callback thrown value has no checked type");
+    if(type->kind==IR_TYPE_VOID){
+        napi_value undefined{};
+        return napi_get_undefined(env,&undefined)==napi_ok?undefined:nullptr;
+    }
+    if(type->kind==IR_TYPE_NULL){
+        napi_value null_value{};
+        return napi_get_null(env,&null_value)==napi_ok?null_value:nullptr;
+    }
+    if(type->kind==IR_TYPE_STRING){
+        std::string detail;
+        const auto text=value->string(detail);
+        if(!text)return throw_error(env,detail.c_str());
+        napi_value string{};
+        return make_node_string_from_wtf8(env,*text,&string)?string:nullptr;
+    }
+    if(value->layouts()->layouts()[value->type_word()-1].resource_kind==
+        static_cast<std::uint32_t>(VJCompilerHostType::NodeValue)){
+        auto resource=vj_cpp_product_result_node_value_resource(result.get(),error.data(),error.size());
+        auto node_value=std::dynamic_pointer_cast<NodeValueResource>(std::move(resource));
+        if(!node_value)return throw_error(env,error[0]?error.data():"external callback NodeValue is invalid");
+        try{return node_value->value();}
+        catch(const std::exception& exception){return throw_error(env,exception.what());}
+    }
+    if(type->kind==IR_TYPE_I1 || type->kind==IR_TYPE_I64 || type->kind==IR_TYPE_F64){
+        std::string detail;
+        const auto scalar=value->scalar(detail);
+        napi_value node_value{};
+        if(!scalar || !make_node_scalar_value(env,*scalar,&node_value))
+            return throw_error(env,detail.empty()?"external callback scalar is invalid":detail.c_str());
+        return node_value;
+    }
+    if(type->kind==IR_TYPE_STRUCT && type->name=="TypeError" &&
+        (type->defining_module=="vj_packages/backendBoot/src/types.vj" ||
+            type->defining_module.ends_with("/vj_packages/backendBoot/src/types.vj"))){
+        std::string name,message;
+        std::array<char,1024> failure_error{};
+        if(!vj_cpp_product_result_failure_string_field(result.get(),"name",4,&name,
+                failure_error.data(),failure_error.size()) ||
+            !vj_cpp_product_result_failure_string_field(result.get(),"message",7,&message,
+                failure_error.data(),failure_error.size()))
+            return throw_error(env,failure_error[0]?failure_error.data():
+                "backendBoot TypeError has invalid name or message fields");
+        return make_backendboot_type_error(env,name,message);
+    }
+    return make_product_result_handle(env,host_object,host,std::move(result));
+}
+
 napi_value host_close(napi_env env, napi_callback_info info) {
     napi_value self{};
     std::size_t count = 0;
@@ -926,27 +1149,35 @@ napi_value host_close(napi_env env, napi_callback_info info) {
 }
 
 napi_value host_set_live_pump_notifier(napi_env env, napi_callback_info info) {
-    std::array<napi_value, 1> args{};
+    std::array<napi_value, 2> args{};
     std::size_t count=args.size();
     napi_value self{};
-    if(napi_get_cb_info(env,info,&count,args.data(),&self,nullptr)!=napi_ok || count!=1)
-        return throw_error(env,"live pump notifier registration requires one function");
+    if(napi_get_cb_info(env,info,&count,args.data(),&self,nullptr)!=napi_ok || count!=args.size())
+        return throw_error(env,"live pump registration requires a notifier and synchronous pump");
     auto* host=unwrap_host(env,self);
-    napi_valuetype type{};
+    napi_valuetype notifier_type{}, pump_type{};
     if(!host || host->closed || !host->session)
         return throw_error(env,"VJ Node host is closed");
-    if(host->live_pump_notifier_reference || napi_typeof(env,args[0],&type)!=napi_ok ||
-        type!=napi_function)
-        return throw_error(env,"live pump notifier must be registered once as a function");
-    napi_ref reference{};
-    if(napi_create_reference(env,args[0],1,&reference)!=napi_ok)
-        return throw_error(env,"could not retain the live pump notifier");
-    host->live_pump_notifier_reference=reference;
+    if(host->live_pump_notifier_reference || host->live_pump_now_reference ||
+        napi_typeof(env,args[0],&notifier_type)!=napi_ok || notifier_type!=napi_function ||
+        napi_typeof(env,args[1],&pump_type)!=napi_ok || pump_type!=napi_function)
+        return throw_error(env,"live pump callbacks must be registered once as functions");
+    napi_ref notifier_reference{}, pump_reference{};
+    if(napi_create_reference(env,args[0],1,&notifier_reference)!=napi_ok ||
+        napi_create_reference(env,args[1],1,&pump_reference)!=napi_ok) {
+        if(notifier_reference) (void)napi_delete_reference(env,notifier_reference);
+        if(pump_reference) (void)napi_delete_reference(env,pump_reference);
+        return throw_error(env,"could not retain the live pump callbacks");
+    }
+    host->live_pump_notifier_reference=notifier_reference;
+    host->live_pump_now_reference=pump_reference;
     std::array<char,1024> error{};
     if(!vj_cpp_product_session_set_external_live_wakeup(host->session.get(),
         node_live_pump_wakeup,host,error.data(),error.size())){
         host->live_pump_notifier_reference=nullptr;
-        (void)napi_delete_reference(env,reference);
+        host->live_pump_now_reference=nullptr;
+        (void)napi_delete_reference(env,notifier_reference);
+        (void)napi_delete_reference(env,pump_reference);
         return throw_error(env,error.data());
     }
     napi_value undefined{};
@@ -1181,10 +1412,15 @@ napi_value host_admit_live_request(napi_env env, napi_callback_info info) {
         vj::engine::cpp::HttpRequestValueInput input;
         std::string detail;
         if (!read_node_request_input(env, args[0], input, detail)) return throw_error(env, detail.c_str());
+        napi_value pump_live_now{};
+        if (!host->live_pump_now_reference ||
+            napi_get_reference_value(env,host->live_pump_now_reference,&pump_live_now)!=napi_ok ||
+            !pump_live_now)
+            return throw_error(env,"VJ Node host has no synchronous live pump");
         const auto next = count >= 4 ? args[3] : nullptr;
         if (count != args.size()) return throw_error(env, "live request admission requires a body-demand callback");
         auto response = std::make_shared<NodeHttpLiveResponseExchange>(env, args[1], next, args[4],
-            &host->environment_closing);
+            pump_live_now, &host->environment_closing);
         std::weak_ptr<NodeHttpLiveResponseExchange> weak_response = response;
         auto body = std::make_shared<vj::engine::cpp::HttpTransportRequestBodyStream>(
             std::function<void()>{}, [weak_response] {
@@ -1381,18 +1617,24 @@ napi_value host_pump_live_requests(napi_env env, napi_callback_info info) {
         return throw_error(env, "VJ Node host has no prepared live HTTP handler");
     std::array<char, 1024> error{};
     ParkedEffect parked{};
-    const auto turn = vj_cpp_product_session_pump_async_with_external_effect(
-        host->session.get(), 256, park_node_effect, &parked, error.data(), error.size());
+    VjCppProductResultOwner callback_failure;
+    const auto turn = vj_cpp_product_session_pump_live_requests_with_external_effect(
+        host->session.get(), 256, park_node_effect, &parked, &callback_failure,
+        error.data(), error.size());
     if (turn < 0) return throw_error(env, error.data());
     napi_value result{}, turn_value{}, effects{};
     if (napi_create_object(env, &result) != napi_ok ||
         napi_create_int32(env, turn, &turn_value) != napi_ok ||
-        napi_create_array_with_length(env, parked.ticket ? 1 : 0, &effects) != napi_ok ||
+        napi_create_array_with_length(env, parked.tickets.size(), &effects) != napi_ok ||
         !set_named(env, result, "turn", turn_value) ||
         !set_named(env, result, "effects", effects)) return nullptr;
-    if (parked.ticket) {
-        napi_value event = pending_effect_event(env, host, parked.ticket);
-        if (!event || napi_set_element(env, effects, 0, event) != napi_ok) return nullptr;
+    if(callback_failure){
+        napi_value callback_value=make_external_callback_value(env,self,host,std::move(callback_failure));
+        if(!callback_value || !set_named(env,result,"externalCallbackValue",callback_value))return nullptr;
+    }
+    for (std::uint32_t index = 0; index < parked.tickets.size(); ++index) {
+        napi_value event = pending_effect_event(env, host, parked.tickets[index]);
+        if (!event || napi_set_element(env, effects, index, event) != napi_ok) return nullptr;
     }
     return result;
 }
@@ -1443,7 +1685,25 @@ VjCppProductExternalEffectDecision park_node_effect(
     const bool copy_properties = effect &&
         effect->host_function_ordinal == static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueCopyProperties) &&
         effect->argument_count == 2;
-    if (!property_lookup && !method_call && !function_call && !string_conversion && !json_value && !property_write && !create_dictionary && !is_object && !copy_properties) {
+    const bool load_view_engine = effect &&
+        effect->host_function_ordinal == static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueLoadViewEngine) &&
+        effect->argument_count == 1;
+    const bool callback_function_call = effect &&
+        effect->host_function_ordinal == static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueCallFunctionWithCallback) &&
+        effect->argument_count == 2;
+    const bool json_stringify = effect &&
+        effect->host_function_ordinal == static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueJSONStringify) &&
+        effect->argument_count == 1;
+    const bool type_of = effect &&
+        effect->host_function_ordinal == static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueTypeOf) &&
+        effect->argument_count == 1;
+    const bool log_error = effect &&
+        effect->host_function_ordinal == static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueLogError) &&
+        effect->argument_count == 1;
+    const bool truncate_number = effect &&
+        effect->host_function_ordinal == static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueTruncateNumber) &&
+        effect->argument_count == 1;
+    if (!property_lookup && !method_call && !function_call && !string_conversion && !json_value && !property_write && !create_dictionary && !is_object && !copy_properties && !load_view_engine && !callback_function_call && !json_stringify && !type_of && !log_error && !truncate_number) {
         if (error && error_size) {
             std::snprintf(error, error_size,
                 "Node host does not implement VJ host operation (module=%u, ordinal=%u, arguments=%u)",
@@ -1453,7 +1713,7 @@ VjCppProductExternalEffectDecision park_node_effect(
         }
         return VJ_CPP_PRODUCT_EXTERNAL_EFFECT_REJECT;
     }
-    parked->ticket = effect->ticket;
+    parked->tickets.push_back(effect->ticket);
     return VJ_CPP_PRODUCT_EXTERNAL_EFFECT_PARK;
 }
 
@@ -1526,13 +1786,17 @@ VjCppProductSynchronousExternalEffectDecision synchronous_node_effect(
     const bool call_method=ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueCallMethod)&&effect->argument_count==3;
     const bool call_function=ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueCallFunction)&&effect->argument_count==2;
     const bool to_string=ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueToString)&&effect->argument_count==1;
+    const bool json_stringify=ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueJSONStringify)&&effect->argument_count==1;
+    const bool type_of=ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueTypeOf)&&effect->argument_count==1;
+    const bool log_error=ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueLogError)&&effect->argument_count==1;
+    const bool truncate_number=ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueTruncateNumber)&&effect->argument_count==1;
     const bool from_json=ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueFromJson)&&effect->argument_count==1;
     const bool set_property=ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueSetProperty)&&effect->argument_count==3;
     const bool create_dictionary=ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueCreateDictionary)&&effect->argument_count==0;
     const bool is_object=ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueIsObject)&&effect->argument_count==1;
     const bool copy_properties=ordinal==static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueCopyProperties)&&effect->argument_count==2;
     if(effect->host_module_index!=vj_node_types_host_module ||
-        (!get_property&&!call_method&&!call_function&&!to_string&&!from_json&&!set_property&&!create_dictionary&&!is_object&&!copy_properties))return VJ_CPP_PRODUCT_SYNC_EXTERNAL_EFFECT_DEFAULT;
+        (!get_property&&!call_method&&!call_function&&!to_string&&!json_stringify&&!type_of&&!log_error&&!truncate_number&&!from_json&&!set_property&&!create_dictionary&&!is_object&&!copy_properties))return VJ_CPP_PRODUCT_SYNC_EXTERNAL_EFFECT_DEFAULT;
     const auto thrown_value=[&](napi_value value){
         *node_value=std::make_shared<NodeValueResource>(host->env,value);
         return VJ_CPP_PRODUCT_SYNC_EXTERNAL_EFFECT_THROW_NODE_VALUE;
@@ -1603,7 +1867,61 @@ VjCppProductSynchronousExternalEffectDecision synchronous_node_effect(
             if(!value_from_argument(host->env,arguments[index],error,error_size,&values[index]))
                 return make_error(error && error[0]?error:"Node host argument is not a NodeValue",nullptr);
         }
+        if(type_of){
+            napi_valuetype value_type{};
+            if(napi_typeof(host->env,values[0],&value_type)!=napi_ok)
+                return capture_exception("could not inspect JavaScript value type");
+            switch(value_type){
+                case napi_undefined: *string_value="undefined"; break;
+                case napi_null: *string_value="object"; break;
+                case napi_boolean: *string_value="boolean"; break;
+                case napi_number: *string_value="number"; break;
+                case napi_string: *string_value="string"; break;
+                case napi_symbol: *string_value="symbol"; break;
+                case napi_function: *string_value="function"; break;
+                case napi_bigint: *string_value="bigint"; break;
+                case napi_object: *string_value="object"; break;
+                default: *string_value="undefined"; break;
+            }
+            return VJ_CPP_PRODUCT_SYNC_EXTERNAL_EFFECT_STRING;
+        }
         napi_value global{},reflect{},member{},result{};
+        if(truncate_number){
+            napi_valuetype value_type{};
+            double number=0.0;
+            if(napi_typeof(host->env,values[0],&value_type)!=napi_ok)
+                return capture_exception("could not inspect JavaScript number type");
+            if(value_type!=napi_number){
+                napi_value message{},exception{};
+                if(!make_string(host->env,"truncateNumber requires a JavaScript number",&message) ||
+                    napi_create_type_error(host->env,nullptr,message,&exception)!=napi_ok)
+                    return capture_exception("could not create truncateNumber TypeError");
+                return thrown_value(exception);
+            }
+            if(napi_get_value_double(host->env,values[0],&number)!=napi_ok ||
+                napi_create_double(host->env,std::trunc(number),&result)!=napi_ok)
+                return capture_exception("could not truncate JavaScript Number");
+            *node_value=std::make_shared<NodeValueResource>(host->env,result);
+            return VJ_CPP_PRODUCT_SYNC_EXTERNAL_EFFECT_NODE_VALUE;
+        }
+        if(log_error){
+            napi_value set_immediate{},console_value{},error_method{},bind_method{},bound_error_method{};
+            if(napi_get_global(host->env,&global)!=napi_ok ||
+                napi_get_named_property(host->env,global,"setImmediate",&set_immediate)!=napi_ok ||
+                napi_get_named_property(host->env,global,"console",&console_value)!=napi_ok ||
+                napi_get_named_property(host->env,console_value,"error",&error_method)!=napi_ok ||
+                napi_get_named_property(host->env,error_method,"bind",&bind_method)!=napi_ok)
+                return capture_exception("could not prepare deferred console.error");
+            napi_value bind_arguments[1]{console_value};
+            if(napi_call_function(host->env,error_method,bind_method,1,bind_arguments,&bound_error_method)!=napi_ok)
+                return capture_exception("could not bind console.error");
+            napi_value immediate_arguments[2]{bound_error_method,values[0]},immediate_result{};
+            if(napi_call_function(host->env,global,set_immediate,2,immediate_arguments,&immediate_result)!=napi_ok ||
+                napi_get_undefined(host->env,&result)!=napi_ok)
+                return capture_exception("could not schedule console.error");
+            *node_value=std::make_shared<NodeValueResource>(host->env,result);
+            return VJ_CPP_PRODUCT_SYNC_EXTERNAL_EFFECT_NODE_VALUE;
+        }
         if(napi_get_global(host->env,&global)!=napi_ok ||
             napi_get_named_property(host->env,global,"Reflect",&reflect)!=napi_ok)
             return capture_exception("could not access JavaScript Reflect");
@@ -1616,6 +1934,26 @@ VjCppProductSynchronousExternalEffectDecision synchronous_node_effect(
                 return capture_exception("JSON parsing failed");
             *node_value=std::make_shared<NodeValueResource>(host->env,result);
             return VJ_CPP_PRODUCT_SYNC_EXTERNAL_EFFECT_NODE_VALUE;
+        }
+        if(json_stringify){
+            napi_value json{},stringify{},serialized{};
+            if(napi_get_named_property(host->env,global,"JSON",&json)!=napi_ok ||
+                napi_get_named_property(host->env,json,"stringify",&stringify)!=napi_ok ||
+                napi_call_function(host->env,json,stringify,1,values.data(),&serialized)!=napi_ok)
+                return capture_exception("JavaScript JSON.stringify failed");
+            napi_valuetype serialized_type{};
+            if(napi_typeof(host->env,serialized,&serialized_type)!=napi_ok)
+                return capture_exception("could not inspect JavaScript JSON.stringify result");
+            if(serialized_type!=napi_string){
+                napi_value message{},exception{};
+                if(!make_string(host->env,"JavaScript JSON.stringify did not produce a string",&message) ||
+                    napi_create_type_error(host->env,nullptr,message,&exception)!=napi_ok)
+                    return capture_exception("could not create JSON.stringify TypeError");
+                return thrown_value(exception);
+            }
+            if(!read_node_string_wtf8(host->env,serialized,*string_value))
+                return make_error("could not read JavaScript JSON.stringify result",nullptr);
+            return VJ_CPP_PRODUCT_SYNC_EXTERNAL_EFFECT_STRING;
         }
         if(create_dictionary){
             napi_value object_constructor{},create{},null_value{},create_arguments[1]{},create_result{};
@@ -1772,10 +2110,37 @@ napi_value pending_effect_event(napi_env env, HostState* host, std::uint64_t tic
         info.host_function_ordinal == static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueCopyProperties) &&
         info.argument_count == 2) {
         operation_name = "copyProperties";
+    } else if (info.host_module_index == vj_node_types_host_module &&
+        info.host_function_ordinal == static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueLoadViewEngine) &&
+        info.argument_count == 1) {
+        operation_name = "loadViewEngine";
+    } else if (info.host_module_index == vj_node_types_host_module &&
+        info.host_function_ordinal == static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueCallFunctionWithCallback) &&
+        info.argument_count == 2) {
+        operation_name = "callFunctionWithCallback";
+    } else if (info.host_module_index == vj_node_types_host_module &&
+        info.host_function_ordinal == static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueJSONStringify) &&
+        info.argument_count == 1) {
+        operation_name = "stringify";
+    } else if (info.host_module_index == vj_node_types_host_module &&
+        info.host_function_ordinal == static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueTypeOf) &&
+        info.argument_count == 1) {
+        operation_name = "typeOf";
+    } else if (info.host_module_index == vj_node_types_host_module &&
+        info.host_function_ordinal == static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueLogError) &&
+        info.argument_count == 1) {
+        operation_name = "logError";
+    } else if (info.host_module_index == vj_node_types_host_module &&
+        info.host_function_ordinal == static_cast<std::uint32_t>(VJCompilerHostIdentity::NodeValueTruncateNumber) &&
+        info.argument_count == 1) {
+        operation_name = "truncateNumber";
     }
     napi_value event = make_event(env, "effect");
     napi_value module{}, ordinal{}, operation{}, args{};
+    napi_value request_id{};
     if (!event || !set_ticket(env, event, ticket) ||
+        (info.live_request_id && (napi_create_bigint_uint64(env,info.live_request_id,&request_id)!=napi_ok ||
+            !set_named(env,event,"requestId",request_id))) ||
         napi_create_uint32(env, info.host_module_index, &module) != napi_ok ||
         napi_create_uint32(env, info.host_function_ordinal, &ordinal) != napi_ok ||
         !operation_name || !make_string(env, operation_name, &operation) ||
@@ -1964,9 +2329,9 @@ napi_value invocation_step(napi_env env, napi_callback_info info) {
     const int turn = vj_cpp_product_session_pump_async_with_external_effect(
         invocation->host->session.get(), 1, park_node_effect, &parked, error.data(), error.size());
     if (turn < 0) return throw_error(env, error.data());
-    if (parked.ticket) {
-        invocation->pending_ticket = parked.ticket;
-        return pending_effect_event(invocation, parked.ticket);
+    if (!parked.tickets.empty()) {
+        invocation->pending_ticket = parked.tickets.front();
+        return pending_effect_event(invocation, invocation->pending_ticket);
     }
     if (!vj_cpp_product_result_task_state(invocation->task.get(), &state, error.data(), error.size())) {
         return throw_error(env, error.data());
@@ -2109,7 +2474,7 @@ napi_value host_resume_live_string(napi_env env, napi_callback_info info) {
 
 napi_value make_invocation_handle(napi_env env, napi_value self, HostState* host,
     std::uint32_t function, std::span<const napi_value> node_values,
-    ProductResultState* retained_result = nullptr) {
+    ProductResultState* retained_result = nullptr, bool sync_only = false) {
     try {
         auto invocation = std::make_unique<InvocationState>();
         invocation->env = env;
@@ -2139,12 +2504,13 @@ napi_value make_invocation_handle(napi_env env, napi_value self, HostState* host
         const int asynchronous = vj_cpp_product_session_function_is_async(
             host->session.get(), function, error.data(), error.size());
         if (asynchronous < 0) return throw_error(env, error.data());
+        if (sync_only && asynchronous) return throw_error(env, "Expected a synchronous VJ function");
         if (asynchronous) {
             invocation->task = vj_cpp_product_session_begin_async_values(
                 host->session.get(), function, values, error.data(), error.size());
         } else {
-            invocation->task = vj_cpp_product_session_submit_values(
-                host->session.get(), function, values, error.data(), error.size());
+            invocation->task = vj_cpp_product_session_submit_with_synchronous_external_effect(
+                host->session.get(), function, values, synchronous_node_effect, host, error.data(), error.size());
             invocation->immediate = true;
         }
         if (!invocation->task) return throw_error(env, error.data());
@@ -2183,6 +2549,7 @@ std::optional<std::uint32_t> find_function(HostState* host, const std::string& n
     return {};
 }
 
+template<bool sync_only>
 napi_value host_invoke(napi_env env, napi_callback_info info) {
     std::vector<napi_value> args(129);
     std::size_t count = args.size();
@@ -2197,7 +2564,7 @@ napi_value host_invoke(napi_env env, napi_callback_info info) {
     const auto function = find_function(host, name);
     if (!function) return throw_error(env, "VJ function was not found in the checked artifact");
     return make_invocation_handle(env, self, host, *function,
-        std::span<const napi_value>(args.data() + 1, count - 1));
+        std::span<const napi_value>(args.data() + 1, count - 1), nullptr, sync_only);
 }
 
 napi_value host_invoke_result(napi_env env, napi_callback_info info) {
@@ -2218,11 +2585,31 @@ napi_value host_invoke_result(napi_env env, napi_callback_info info) {
         host->session.get(), *function, error.data(), error.size());
     if (asynchronous != 0) return throw_error(env, asynchronous < 0 ? error.data() : "VJ result factory must be synchronous");
     auto result = vj_cpp_product_session_submit_with_synchronous_external_effect(
-        host->session.get(),*function,synchronous_node_effect,host,error.data(),error.size());
+        host->session.get(),*function,{},synchronous_node_effect,host,error.data(),error.size());
     if (!result) return throw_error(env, error.data());
     bool failed = false;
     if (!vj_cpp_product_result_failed(result.get(), &failed, error.data(), error.size()) || failed) {
         if(failed){
+            std::string failure_type;
+            std::string failure_module;
+            std::string failure_name;
+            std::string failure_message;
+            std::array<char, 1024> failure_error{};
+            if(vj_cpp_product_result_failure_type_name(result.get(),&failure_type,
+                    failure_error.data(),failure_error.size()) && failure_type=="TypeError" &&
+                vj_cpp_product_result_failure_type_defining_module(result.get(),&failure_module,
+                    failure_error.data(),failure_error.size()) &&
+                (failure_module=="vj_packages/backendBoot/src/types.vj" ||
+                    failure_module.ends_with("/vj_packages/backendBoot/src/types.vj")) &&
+                vj_cpp_product_result_failure_string_field(result.get(),"name",4,&failure_name,
+                    failure_error.data(),failure_error.size()) &&
+                vj_cpp_product_result_failure_string_field(result.get(),"message",7,&failure_message,
+                    failure_error.data(),failure_error.size())){
+                napi_value node_error=make_backendboot_type_error(env,failure_name,failure_message);
+                if(!node_error)return nullptr;
+                if(napi_throw(env,node_error)==napi_ok)return nullptr;
+                return throw_error(env,"could not throw backendBoot TypeError from Node factory");
+            }
             auto resource=vj_cpp_product_result_failure_node_value_resource(
                 result.get(),error.data(),error.size());
             auto node_value=std::dynamic_pointer_cast<NodeValueResource>(std::move(resource));
@@ -2264,6 +2651,56 @@ napi_value host_result_field(napi_env env, napi_callback_info info) {
     return make_product_result_handle(env, self, host, std::move(field));
 }
 
+napi_value host_result_array_index(napi_env env, napi_callback_info info) {
+    std::array<napi_value, 2> args{};
+    std::size_t count = args.size();
+    napi_value self{};
+    if (napi_get_cb_info(env, info, &count, args.data(), &self, nullptr) != napi_ok || count != 2) {
+        return throw_error(env, "VJ result Array access requires a retained result and index");
+    }
+    auto* host = unwrap_host(env, self);
+    auto* result = unwrap_product_result(env, args[0]);
+    if (!host || host->closed || !host->session) return throw_error(env, "VJ Node host is closed");
+    if (!result || result->host != host || !result->result) {
+        return throw_error(env, "VJ result Array access requires a retained result from this host");
+    }
+    napi_valuetype index_type{};
+    std::uint32_t index = 0;
+    if (napi_typeof(env, args[1], &index_type) != napi_ok || index_type != napi_number ||
+        napi_get_value_uint32(env, args[1], &index) != napi_ok) {
+        return throw_error(env, "VJ result Array index must be an unsigned Integer");
+    }
+    std::array<char, 1024> error{};
+    auto item = vj_cpp_product_result_array_item(result->result.get(), index,
+        error.data(), error.size());
+    if (!item) return throw_error(env, error.data());
+    return make_product_result_handle(env, self, host, std::move(item));
+}
+
+napi_value host_result_node_value(napi_env env, napi_callback_info info) {
+    std::array<napi_value, 1> args{};
+    std::size_t count = args.size();
+    napi_value self{};
+    if (napi_get_cb_info(env, info, &count, args.data(), &self, nullptr) != napi_ok || count != 1) {
+        return throw_error(env, "VJ Node value access requires one retained result");
+    }
+    auto* host = unwrap_host(env, self);
+    auto* result = unwrap_product_result(env, args[0]);
+    if (!host || host->closed || !host->session) return throw_error(env, "VJ Node host is closed");
+    if (!result || result->host != host || !result->result) {
+        return throw_error(env, "VJ Node value access requires a retained result from this host");
+    }
+    std::array<char, 1024> error{};
+    auto resource = vj_cpp_product_result_node_value_resource(result->result.get(), error.data(), error.size());
+    auto node_value = std::dynamic_pointer_cast<NodeValueResource>(std::move(resource));
+    if (!node_value) return throw_error(env, error[0] ? error.data() : "VJ result is not a Node value");
+    try {
+        return node_value->value();
+    } catch (const std::exception& exception) {
+        return throw_error(env, exception.what());
+    }
+}
+
 napi_value host_invoke_with_result(napi_env env, napi_callback_info info) {
     std::vector<napi_value> args(130);
     std::size_t count = args.size();
@@ -2285,15 +2722,18 @@ napi_value host_invoke_with_result(napi_env env, napi_callback_info info) {
 
 napi_value create_host_handle(napi_env env, std::unique_ptr<HostState> host) {
     std::array<char, 1024> error{};
-    napi_value object{}, invoke{}, invoke_result{}, result_field{}, invoke_with_result{}, prepare_live_handler{};
+    napi_value object{}, invoke{}, invoke_sync{}, invoke_result{}, result_field{}, result_array_index{}, result_node_value{}, invoke_with_result{}, prepare_live_handler{};
     napi_value set_live_pump_notifier{};
     napi_value admit_live_request{}, receive_live_body{}, has_buffered_live_body{}, needs_live_body{};
     napi_value end_live_body{}, abort_live_body{}, handoff_live_request{}, complete_live_response{};
     napi_value pump_live{}, resume_live_effect{}, reject_live_effect{}, resume_live_string{}, close{};
     if (napi_create_object(env, &object) != napi_ok ||
-        napi_create_function(env, "invoke", NAPI_AUTO_LENGTH, host_invoke, nullptr, &invoke) != napi_ok ||
+        napi_create_function(env, "invoke", NAPI_AUTO_LENGTH, host_invoke<false>, nullptr, &invoke) != napi_ok ||
+        napi_create_function(env, "invokeSync", NAPI_AUTO_LENGTH, host_invoke<true>, nullptr, &invoke_sync) != napi_ok ||
         napi_create_function(env, "invokeResult", NAPI_AUTO_LENGTH, host_invoke_result, nullptr, &invoke_result) != napi_ok ||
         napi_create_function(env, "resultField", NAPI_AUTO_LENGTH, host_result_field, nullptr, &result_field) != napi_ok ||
+        napi_create_function(env, "resultArrayIndex", NAPI_AUTO_LENGTH, host_result_array_index, nullptr, &result_array_index) != napi_ok ||
+        napi_create_function(env, "resultNodeValue", NAPI_AUTO_LENGTH, host_result_node_value, nullptr, &result_node_value) != napi_ok ||
         napi_create_function(env, "invokeWithResult", NAPI_AUTO_LENGTH, host_invoke_with_result, nullptr, &invoke_with_result) != napi_ok ||
         napi_create_function(env, "setLivePumpNotifier", NAPI_AUTO_LENGTH, host_set_live_pump_notifier, nullptr, &set_live_pump_notifier) != napi_ok ||
         napi_create_function(env, "prepareLiveHandler", NAPI_AUTO_LENGTH, host_prepare_live_handler, nullptr, &prepare_live_handler) != napi_ok ||
@@ -2311,8 +2751,11 @@ napi_value create_host_handle(napi_env env, std::unique_ptr<HostState> host) {
         napi_create_function(env, "resumeLiveString", NAPI_AUTO_LENGTH, host_resume_live_string, nullptr, &resume_live_string) != napi_ok ||
         napi_create_function(env, "close", NAPI_AUTO_LENGTH, host_close, nullptr, &close) != napi_ok ||
         !set_named(env, object, "invoke", invoke) ||
+        !set_named(env, object, "invokeSync", invoke_sync) ||
         !set_named(env, object, "invokeResult", invoke_result) ||
         !set_named(env, object, "resultField", result_field) ||
+        !set_named(env, object, "resultArrayIndex", result_array_index) ||
+        !set_named(env, object, "resultNodeValue", result_node_value) ||
         !set_named(env, object, "invokeWithResult", invoke_with_result) ||
         !set_named(env, object, "setLivePumpNotifier", set_live_pump_notifier) ||
         !set_named(env, object, "prepareLiveHandler", prepare_live_handler) ||

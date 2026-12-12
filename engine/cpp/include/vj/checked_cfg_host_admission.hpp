@@ -51,7 +51,7 @@ namespace vj::engine::cpp {
         return (module == optional_runtime_module && operation >= 1 &&
                 operation <= static_cast<std::uint32_t>(OptionalOperation::Undefined)) ||
             (module == variant_runtime_module && operation >= 1 && operation <= 5) ||
-            (module == any_runtime_module && operation >= 1 && operation <= 3) ||
+            (module == any_runtime_module && operation >= 1 && operation <= 4) ||
             (module == interface_runtime_module && operation >= 1 && operation <= 2) ||
             (module == object_runtime_module && operation >= 1 && operation <= 8) ||
             (module == integer_runtime_module && operation >= 1 && operation <= 2);
@@ -115,6 +115,12 @@ namespace vj::engine::cpp {
         }
         if (module == object_runtime_module) {
             const auto operation = static_cast<ObjectOperation>(operation_id);
+            if (operation == ObjectOperation::Equal && matches(0, ScalarType::Function)) {
+                if (args.size() != 2 || !matches(1, ScalarType::Function) ||
+                    op.result_type != ScalarType::Bool || op.host_result_type_index != 0)
+                    return reject("function equality requires two typed callables and a boolean result");
+                continue;
+            }
             const auto count = operation == ObjectOperation::Construct ? 0u : operation == ObjectOperation::Narrow ? 1u :
                 (operation == ObjectOperation::Write || operation == ObjectOperation::IndexWrite) ? 3u : 2u;
             if (args.size() != count || op.result_type != (operation == ObjectOperation::Equal ? ScalarType::Bool : ScalarType::Handle) ||
@@ -145,6 +151,11 @@ namespace vj::engine::cpp {
             } else if (operation == AnyOperation::Display) {
                 if (!matches(0, ScalarType::Handle) || op.result_type != ScalarType::String || op.host_result_type_index)
                     return reject("checked Any display has an invalid signature");
+            } else if (operation == AnyOperation::MatchesCallable) {
+                if (!matches(0, ScalarType::Handle) || op.result_type != ScalarType::Bool ||
+                    !op.host_result_type_index || op.host_result_type_index > tables.checked_types_.nodes().size() ||
+                    tables.checked_types_.nodes()[op.host_result_type_index - 1].kind != IR_TYPE_FUNCTION)
+                    return reject("checked callable test lacks a function identity");
             } else if (operation == AnyOperation::Unbox) {
                 if (!matches(0, ScalarType::Handle) || !op.host_result_type_index ||
                     op.host_result_type_index > tables.checked_types_.nodes().size())

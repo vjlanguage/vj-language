@@ -28,7 +28,8 @@ struct VJIntrinsicFunction {
 inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count) {
 #ifdef VJ_CPP_PRODUCT_EXECUTION
     static constexpr char io_source[] =
-        "export func writeStdout(text: string) -> void { _vjWriteStdout(text); }\n";
+        "export func writeStdout(text: string) -> void { _vjWriteStdout(text); }\n"
+        "export func writeStderr(text: string) -> void { _vjWriteStderr(text); }\n";
 #else
     static constexpr char io_source[] =
         "export func writeStdout(text: string) -> void { print(text); }\n";
@@ -48,7 +49,13 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func setProperty(receiver: Value, key: Value, value: Value) -> Value { return _vjNodeValueSetProperty(receiver, key, value); }\n"
         "export func createDictionary() -> Value { return _vjNodeValueCreateDictionary(); }\n"
         "export func isObject(value: Value) -> Value { return _vjNodeValueIsObject(value); }\n"
-        "export func copyProperties(target: Value, source: Value) -> Value { return _vjNodeValueCopyProperties(target, source); }\n";
+        "export func copyProperties(target: Value, source: Value) -> Value { return _vjNodeValueCopyProperties(target, source); }\n"
+        "export func loadViewEngine(moduleName: string) -> Value { return _vjNodeValueLoadViewEngine(moduleName); }\n"
+        "export func callFunctionWithCallback(callback: Value, args: Value) -> Value { return _vjNodeValueCallFunctionWithCallback(callback, args); }\n"
+        "export func stringify(value: Value) -> string { return _vjNodeValueJSONStringify(value); }\n"
+        "export func typeOf(value: Value) -> string { return _vjNodeValueTypeOf(value); }\n"
+        "export func logError(value: Value) -> Value { return _vjNodeValueLogError(value); }\n"
+        "export func truncateNumber(value: Value) -> Value { return _vjNodeValueTruncateNumber(value); }\n";
     static constexpr char env_source[] =
         "export func getEnvironmentVariable(name: string) -> string { return _vjEnvironmentGet(name); }\n"
         "export func lookupEnvironmentVariable(name: string) -> string? { return _vjEnvironmentLookup(name); }\n"
@@ -62,6 +69,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func decodePathSegment(segment: string) -> string? { return _vjUrlDecodePathSegment(segment); }\n";
     static constexpr char http_source[] =
         "import { RateLimitDecision, ServerConfig, Handler, LiveHandler, ServerHandle, ServerAddress, ShutdownResult, ResponseHandle, RequestBodyStream, TransferResult, Response, Header } from \"std.httpTypes\";\n"
+        "import { Value } from \"std.nodeTypesTypes\";\n"
         "export func serveHttp(config: ServerConfig, handler: Handler) -> Task<void> { return _vjHttpServe(config, handler); }\n"
         "export func listenHttp(config: ServerConfig, handler: Handler) -> Task<ServerHandle> { return _vjHttpListen(config, handler); }\n"
         "export func listenHttpNodeTargets(config: ServerConfig, handler: Handler) -> Task<ServerHandle> { return _vjHttpListenNodeTargets(config, handler); }\n"
@@ -69,6 +77,8 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func liveWriteHead(response: ResponseHandle, status: int, headers: [Header]) -> bool { return _vjHttpLiveWriteHead(response, status, headers); }\n"
         "export func liveWrite(response: ResponseHandle, bytes: Bytes) -> bool { return _vjHttpLiveWrite(response, bytes); }\n"
         "export func liveEnd(response: ResponseHandle, bytes: Bytes) -> bool { return _vjHttpLiveEnd(response, bytes); }\n"
+        "export func liveEndWithCallback(response: ResponseHandle, bytes: Bytes) -> Task<Value?> { return _vjHttpLiveEndWithCallback(response, bytes); }\n"
+        "export func liveEndWithHeadAndCallback(response: ResponseHandle, status: int, headers: [Header], bytes: Bytes) -> Task<Value?> { return _vjHttpLiveEndWithHeadAndCallback(response, status, headers, bytes); }\n"
         "export func liveHeadersSent(response: ResponseHandle) -> bool { return _vjHttpLiveHeadersSent(response); }\n"
         "export func liveDestroy(response: ResponseHandle) -> void { _vjHttpLiveDestroy(response); }\n"
         "export func liveSendFile(response: ResponseHandle, file: Response) -> Task<TransferResult> { return _vjHttpLiveSendFile(response, file); }\n"
@@ -77,12 +87,19 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func liveAddTrailers(response: ResponseHandle, headers: [Header]) -> bool { return _vjHttpLiveAddTrailers(response, headers); }\n"
         "export func liveNext(response: ResponseHandle) -> bool { return _vjHttpLiveNext(response); }\n"
         "export func liveNextWithHeaders(response: ResponseHandle, status: int, headers: [Header]) -> bool { return _vjHttpLiveNextWithHeaders(response, status, headers); }\n"
+        "export func liveNextWithError(response: ResponseHandle, responseStatus: int, headers: [Header], errorStatus: int, message: string) -> bool { return _vjHttpLiveNextWithError(response, responseStatus, headers, errorStatus, message); }\n"
         "export func liveWaitDrain(response: ResponseHandle) -> Task<void> { return _vjHttpLiveWaitDrain(response); }\n"
         "export func requestBodyChunk(stream: RequestBodyStream) -> Task<Bytes> { return _vjHttpRequestBodyRead(stream); }\n"
         "export func requestBody(stream: RequestBodyStream) -> Task<Bytes> { return _vjHttpRequestBodyCollect(stream); }\n"
         "export func requestBodyTrailers(stream: RequestBodyStream) -> [string] { return _vjHttpRequestBodyTrailers(stream); }\n"
         "export func serverAddress(server: ServerHandle) -> ServerAddress? { return _vjHttpServerAddress(server); }\n"
         "export func closeServer(server: ServerHandle, deadlineMilliseconds: int) -> Task<ShutdownResult> { return _vjHttpServerClose(server, deadlineMilliseconds); }\n"
+        "export func serverTimeout(server: ServerHandle, key: int, milliseconds: int) -> bool { return _vjHttpServerTimeout(server, key, milliseconds); }\n"
+        "export func socketRead(server: ServerHandle, id: int) -> Bytes { return _vjHttpSocketRead(server, id); }\n"
+        "export func socketWrite(server: ServerHandle, id: int, bytes: Bytes, finish: bool) -> bool { return _vjHttpSocketWrite(server, id, bytes, finish); }\n"
+        "export func socketControl(server: ServerHandle, id: int, key: int, value: int) -> int { return _vjHttpSocketControl(server, id, key, value); }\n"
+        "export func serverDisconnect(server: ServerHandle, target: int) -> bool { return _vjHttpServerDisconnect(server, target); }\n"
+        "export func serverEvent(server: ServerHandle) -> Task<int> { return _vjHttpServerEvent(server); }\n"
         "export func serverClosed(server: ServerHandle) -> Task<ShutdownResult> { return _vjHttpServerClosed(server); }\n"
         "export func rateLimitConsume(scope: string, remoteAddress: string, windowMilliseconds: int, maximum: int) -> RateLimitDecision { return _vjHttpRateLimitConsume(scope, remoteAddress, windowMilliseconds, maximum); }\n";
     static constexpr char markdown_source[] =
@@ -98,7 +115,8 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func exec(expression: RegExp, input: string) -> RegExpMatch? { return _vjRegExpExec(expression, input); }\n"
         "export func lastIndex(expression: RegExp) -> int { return _vjRegExpLastIndex(expression); }\n"
         "export func setLastIndex(expression: RegExp, index: int) -> void { _vjRegExpSetLastIndex(expression, index); }\n"
-        "export func source(expression: RegExp) -> string { return _vjRegExpSource(expression); }\n";
+        "export func source(expression: RegExp) -> string { return _vjRegExpSource(expression); }\n"
+        "export func flags(expression: RegExp) -> string { return _vjRegExpFlags(expression); }\n";
     static constexpr char datetime_source[] =
         "export func formatUtc(unixSeconds: int, format: string) -> string { return _vjDatetimeFormatUtc(unixSeconds, format); }\n"
         "export func parseUtc(value: string, format: string) -> int? { return _vjDatetimeParseUtc(value, format); }\n";
@@ -240,12 +258,14 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func indexOf(arg0: string, arg1: string) -> int { return _vjStringIndexOf(arg0, arg1); }\n"
         "export func indexOfFrom(arg0: string, arg1: string, arg2: int) -> int { return _vjStringIndexOfFrom(arg0, arg1, arg2); }\n"
         "export func allAsciiIn(arg0: string, arg1: string) -> bool { return _vjStringAllAsciiIn(arg0, arg1); }\n"
+        "export func callableName(arg0: any) -> string { return _vjStringCallableName(arg0); }\n"
         "export func replace(arg0: string, arg1: string, arg2: string) -> string { return _vjStringReplace(arg0, arg1, arg2); }\n"
         "export func split(arg0: string, arg1: string) -> [string] { return _vjStringSplit(arg0, arg1); }\n"
         "export func integerToString(arg0: int) -> string { return _vjStringIntegerToString(arg0); }\n";
 
     static constexpr VJIntrinsicFunction io_functions[] = {
         {"writeStdout", VJCompilerHostIdentity::WriteStdout},
+        {"writeStderr", VJCompilerHostIdentity::WriteStderr},
     };
     static constexpr VJIntrinsicFunction env_functions[] = {
         {"getEnvironmentVariable", VJCompilerHostIdentity::EnvironmentGet},
@@ -267,6 +287,12 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"createDictionary", VJCompilerHostIdentity::NodeValueCreateDictionary},
         {"isObject", VJCompilerHostIdentity::NodeValueIsObject},
         {"copyProperties", VJCompilerHostIdentity::NodeValueCopyProperties},
+        {"loadViewEngine", VJCompilerHostIdentity::NodeValueLoadViewEngine},
+        {"callFunctionWithCallback", VJCompilerHostIdentity::NodeValueCallFunctionWithCallback},
+        {"stringify", VJCompilerHostIdentity::NodeValueJSONStringify},
+        {"typeOf", VJCompilerHostIdentity::NodeValueTypeOf},
+        {"logError", VJCompilerHostIdentity::NodeValueLogError},
+        {"truncateNumber", VJCompilerHostIdentity::NodeValueTruncateNumber},
     };
     static constexpr VJIntrinsicFunction url_functions[] = {
         {"parseQueryPairs", VJCompilerHostIdentity::UrlParseQueryPairs},
@@ -280,6 +306,8 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"liveWriteHead", VJCompilerHostIdentity::HttpLiveWriteHead},
         {"liveWrite", VJCompilerHostIdentity::HttpLiveWrite},
         {"liveEnd", VJCompilerHostIdentity::HttpLiveEnd},
+        {"liveEndWithCallback", VJCompilerHostIdentity::HttpLiveEndWithCallback},
+        {"liveEndWithHeadAndCallback", VJCompilerHostIdentity::HttpLiveEndWithHeadAndCallback},
         {"liveHeadersSent", VJCompilerHostIdentity::HttpLiveHeadersSent},
         {"liveDestroy", VJCompilerHostIdentity::HttpLiveDestroy},
         {"liveSendFile", VJCompilerHostIdentity::HttpLiveSendFile},
@@ -288,12 +316,19 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"liveAddTrailers", VJCompilerHostIdentity::HttpLiveAddTrailers},
         {"liveNext", VJCompilerHostIdentity::HttpLiveNext},
         {"liveNextWithHeaders", VJCompilerHostIdentity::HttpLiveNextWithHeaders},
+        {"liveNextWithError", VJCompilerHostIdentity::HttpLiveNextWithError},
         {"liveWaitDrain", VJCompilerHostIdentity::HttpLiveWaitDrain},
         {"requestBodyChunk", VJCompilerHostIdentity::HttpRequestBodyRead},
         {"requestBody", VJCompilerHostIdentity::HttpRequestBodyCollect},
         {"requestBodyTrailers", VJCompilerHostIdentity::HttpRequestBodyTrailers},
         {"serverAddress", VJCompilerHostIdentity::HttpServerAddress},
         {"closeServer", VJCompilerHostIdentity::HttpServerClose},
+        {"serverTimeout", VJCompilerHostIdentity::HttpServerTimeout},
+        {"socketRead", VJCompilerHostIdentity::HttpSocketRead},
+        {"socketWrite", VJCompilerHostIdentity::HttpSocketWrite},
+        {"socketControl", VJCompilerHostIdentity::HttpSocketControl},
+        {"serverDisconnect", VJCompilerHostIdentity::HttpServerDisconnect},
+        {"serverEvent", VJCompilerHostIdentity::HttpServerEvent},
         {"serverClosed", VJCompilerHostIdentity::HttpServerClosed},
         {"rateLimitConsume", VJCompilerHostIdentity::HttpRateLimitConsume},
     };
@@ -311,6 +346,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"lastIndex", VJCompilerHostIdentity::RegExpLastIndex},
         {"setLastIndex", VJCompilerHostIdentity::RegExpSetLastIndex},
         {"source", VJCompilerHostIdentity::RegExpSource},
+        {"flags", VJCompilerHostIdentity::RegExpFlags},
     };
     static constexpr VJIntrinsicFunction markdown_functions[] = {
         {"renderHtml", VJCompilerHostIdentity::MarkdownRenderHtml},
@@ -438,6 +474,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"indexOf", VJCompilerHostIdentity::StringHostIndexOf},
         {"indexOfFrom", VJCompilerHostIdentity::StringHostIndexOfFrom},
         {"allAsciiIn", VJCompilerHostIdentity::StringHostAllAsciiIn},
+        {"callableName", VJCompilerHostIdentity::StringCallableName},
         {"replace", VJCompilerHostIdentity::StringHostReplace},
         {"split", VJCompilerHostIdentity::StringHostSplit},
         {"integerToString", VJCompilerHostIdentity::StringHostIntegerToString},

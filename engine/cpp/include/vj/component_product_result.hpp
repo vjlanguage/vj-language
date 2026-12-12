@@ -168,6 +168,52 @@ public:
         return job_runtime_->heap()->resource(
             {VJ_VALUE_HEAP_HANDLE,job_runtime_->heap()->arena_id(),value[0]},type_word_,error);
     }
+    std::optional<std::string_view> failure_type_name(std::string& error) const {
+        if(!valid(error))return {};
+        if(!failed_){error="product result is not a language failure";return {};}
+        const auto* failure_type=type();
+        if(!failure_type || failure_type->name.empty()){
+            error="product failure has no named checked type";return {};
+        }
+        return std::string_view(failure_type->name.data(),failure_type->name.size());
+    }
+    std::optional<std::string_view> failure_type_defining_module(std::string& error) const {
+        if(!valid(error))return {};
+        if(!failed_){error="product result is not a language failure";return {};}
+        const auto* failure_type=type();
+        if(!failure_type || failure_type->kind!=IR_TYPE_STRUCT ||
+            !failure_type->nominal_declaration_id || failure_type->defining_module.empty()){
+            error="product failure has no nominal record module identity";return {};
+        }
+        return std::string_view(failure_type->defining_module.data(),failure_type->defining_module.size());
+    }
+    std::optional<std::string_view> failure_string_field(std::string_view name,std::string& error) const {
+        if(!valid(error))return {};
+        if(!failed_){error="product result is not a language failure";return {};}
+        const auto* failure_type=type();
+        const auto shape=type_word_-1;
+        if(!failure_type || layouts()->layouts()[shape].kind!=ValueLayoutKind::Record ||
+            failure_type->field_names.size()!=failure_type->children.size()){
+            error="product failure field access requires an inline record";return {};
+        }
+        const auto found=std::find_if(failure_type->field_names.begin(),failure_type->field_names.end(),
+            [&](const auto& field){return std::string_view(field.data(),field.size())==name;});
+        if(found==failure_type->field_names.end()){
+            error="product failure has no field named "+std::string(name);return {};
+        }
+        if(std::find(std::next(found),failure_type->field_names.end(),*found)!=failure_type->field_names.end()){
+            error="product failure field name is ambiguous";return {};
+        }
+        const Segment field{Segment::Kind::Field,
+            static_cast<std::uint64_t>(found-failure_type->field_names.begin())};
+        const auto selected=view(std::span<const Segment>(&field,1),error);
+        if(!selected)return {};
+        const auto value=selected->words;
+        if(layouts()->graph().nodes()[selected->type_word-1].kind!=IR_TYPE_STRING || value.size()!=1){
+            error="product failure field is not a String";return {};
+        }
+        return heap_owner()->string({VJ_VALUE_HEAP_HANDLE,heap_owner()->arena_id(),value[0]},error);
+    }
     std::optional<ComponentTaskStore::State> task_state(std::string& error) const {
         const auto value=words(error);
         if(!error.empty())return {};
@@ -320,6 +366,14 @@ public:
         const VjValue handle{VJ_VALUE_HEAP_HANDLE,heap_owner()->arena_id(),selected->words[0]};
         if(!heap_owner()->validate(shape,handle,error))return {};
         return heap_owner()->array_count(handle,error);
+    }
+    std::optional<ComponentProductResult> array_item(std::size_t index,std::string& error) const {
+        if(!valid(error))return {};
+        if(failed_){error="product Array indexing requires a successful result";return {};}
+        const Segment item{Segment::Kind::Index,static_cast<std::uint64_t>(index)};
+        auto selected=view(std::span<const Segment>(&item,1),error);
+        if(!selected)return {};
+        return admit_job(job_runtime_,selected->type_word,selected->words,error);
     }
     // UINT32_MAX represents a nullable value's absent alternative.
     std::optional<unsigned> alternative(std::span<const Segment> path,std::string& error) const {

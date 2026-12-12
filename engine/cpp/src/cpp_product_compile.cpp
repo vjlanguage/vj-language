@@ -1,3 +1,4 @@
+#include "vj/checked_expression_cfg.hpp"
 #include "vj/checked_source_program.hpp"
 #include "vj/checked_source_construction.hpp"
 #include "vj/module.hpp"
@@ -412,7 +413,15 @@ bool bind_source_semantic_functions(
     CheckedProgramTables::CandidateVector<CheckedGlobalBinding> globals;
     globals.reserve(program.source_global_origins().size());
     const auto& existing_globals=program.owned_tables().global_bindings_;
+    const Symbol* previous_global = nullptr;
+    std::size_t operand_index = 0;
     for (const auto* origin : program.source_global_origins()) {
+        if (origin == previous_global) {
+            ++operand_index;
+        } else {
+            previous_global = origin;
+            operand_index = 0;
+        }
         const auto* declaration = origin ? product->declaration(origin->declaration) : nullptr;
         if (!origin || !origin->declaration || !declaration ||
             origin->declaration->type != ASTDeclType::DECL_VARIABLE ||
@@ -430,6 +439,7 @@ bool bind_source_semantic_functions(
         CheckedGlobalId id{};
         id.package.digest = product->packages()[module.package_index].identity;
         for (std::size_t byte = 0; byte < 8; ++byte) id.symbol |= std::uint64_t(digest[byte]) << (byte * 8);
+        id.symbol += operand_index;
         globals.push_back({id,existing_globals.empty()?CheckedGlobalRole::Definition:existing_globals[globals.size()].role});
     }
     if (!existing_globals.empty()) {

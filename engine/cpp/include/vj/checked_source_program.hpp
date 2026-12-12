@@ -2839,7 +2839,7 @@ private:
         if (unit) result.module_owner_=unit->module_owner;
         if (unit && unit->references)
             result.construction_references_=std::make_shared<const std::vector<CheckedFunctionId>>(*unit->references);
-        result.source_global_origins_ = all_globals;
+        result.source_global_origins_.reserve(all_globals.size());
         if (graph_owner)
             result.compilation_graph_ = std::move(graph_owner);
         // The deferred body owner is required for every source publication,
@@ -2904,7 +2904,9 @@ private:
                 global_ids.contains(global) || global_ids.size() >= UINT32_MAX) {
                 error = "direct source globals require unique checked declaration identities"; return std::nullopt;
             }
-            global_ids.emplace(global, static_cast<uint32_t>(global_ids.size()));
+            global_ids.emplace(global, static_cast<uint32_t>(result.source_global_origins_.size()));
+            result.source_global_origins_.insert(result.source_global_origins_.end(),
+                1 + CheckedExpressionCfg::global_default_count(global->type), global);
             signatures.push_back(global->type);
         }
         for (const auto* alias : global_aliases) {
@@ -2922,6 +2924,7 @@ private:
         CheckedExpressionCfg::LambdaIdentities global_lambdas;
         std::unordered_map<uint32_t, const Type*> host_signatures;
         bool needs_dynamic_object = false;
+        bool needs_dynamic_call = false;
         std::vector<const Type*> variadic_any_rest_types;
         const auto is_variadic_any_signature = [](const Type* candidate) {
             const auto* signature = candidate
@@ -2951,6 +2954,13 @@ private:
                 for (const auto& expression : body_owner->expression_structures) {
                     if (expression.kind != ASTExprType::EXPR_CALL) continue;
                     const Type* signature = expression.call_signature;
+                    if (!signature && expression.call_has_callee_operand && !expression.operand_expression_indices.empty()) {
+                        const auto operand = expression.operand_expression_indices.front();
+                        if (operand < body_owner->expressions.size()) {
+                            const auto* callee = type_resolve(const_cast<Type*>(body_owner->expressions[operand].type));
+                            if (callee && callee->kind == TypeKind::TYPE_ANY) needs_dynamic_call = true;
+                        }
+                    }
                     if (!is_variadic_any_signature(signature) && expression.call_target)
                         signature = expression.call_target->type;
                     if (!is_variadic_any_signature(signature) && expression.call_variant)
@@ -3031,12 +3041,13 @@ private:
         // source declarations/expressions do not mention these builtin types.
         signatures.push_back(&lowering_context->generated_types.integer);
         signatures.push_back(&lowering_context->generated_types.boolean);
-        if (needs_dynamic_object) {
+        if (needs_dynamic_object || needs_dynamic_call) {
             signatures.push_back(&lowering_context->generated_types.dynamic_any);
             signatures.push_back(&lowering_context->generated_types.dynamic_array);
         }
-        if (needs_dynamic_object) {
+        if (needs_dynamic_object || needs_dynamic_call)
             signatures.push_back(&lowering_context->generated_types.dynamic_null);
+        if (needs_dynamic_object) {
             signatures.push_back(&lowering_context->generated_types.dynamic_float);
             signatures.push_back(&lowering_context->generated_types.dynamic_string);
         }
@@ -3481,6 +3492,19 @@ private:
             error = "initializer construction differs from its global declaration inventory"; return std::nullopt;
         }
         CheckedCandidateExpressionCfg::GlobalIdentities initialized_string_literals;
+        const auto append_defaults = [&](const Type* type) {
+            const auto count = CheckedExpressionCfg::global_default_count(type);
+            for (size_t i = 0; i < count; ++i) {
+                const auto* parameter = type->as.function.param_types[type->as.function.min_arity + i];
+                const auto storage = CheckedExpressionCfg::storage_type(parameter, &lowering_context->record_layouts);
+                const auto node = type_ids.find(parameter);
+                const auto word = node == type_ids.end() ? std::nullopt : result.owned_.checked_types_.identity(node->second);
+                if (!storage || !word) { error = "global default lacks its exact type root"; return false; }
+                result.owned_.globals_.push_back({*storage, 0, {}});
+                result.owned_.global_types_.push_back(*word);
+            }
+            return true;
+        };
         for (std::size_t global_index=0;global_index<globals.size();++global_index) {
             const auto* global=globals[global_index];
             auto& construction=*instances->global_initializers[initializer_indices[global_index]];
@@ -3510,6 +3534,7 @@ private:
             }
             result.owned_.globals_.push_back({*type, 0, {}});
             result.owned_.global_types_.push_back(*global_type);
+            if (!append_defaults(global->type)) return {};
             result.owned_.initializers_.push_back(static_cast<uint32_t>(result.owned_.functions_.size()));
             if (!publish_signature(&initializer_signature,
                     std::string("<initialize:") + (global->name ? global->name : "<unnamed>") + ">")) {
@@ -3539,6 +3564,7 @@ private:
             if (!scalar || !word) {error="source global import lacks its exact type root";return {};}
             result.owned_.globals_.push_back({*scalar,0,{}});
             result.owned_.global_types_.push_back(*word);
+            if (!append_defaults(global->type)) return {};
         }
         result.owned_.function_source_offsets_.assign(result.owned_.functions_.size(), UINT64_MAX);
         const auto provenance_count = std::min(result.source_function_origins_.size(),
@@ -3549,11 +3575,13 @@ private:
                 origin.source_offset == SIZE_MAX ? UINT64_MAX : static_cast<std::uint64_t>(origin.source_offset);
         }
         if (unit) {
-            if (unit->global_bindings.size()!=all_globals.size()) {
+            if (unit->global_bindings.size()!=result.source_global_origins_.size()) {
                 error="source construction has incomplete global ownership rows";return {};
             }
+            const auto definition_slots = globals.size() == all_globals.size()
+                ? result.source_global_origins_.size() : owner_global_identities.at(all_globals[globals.size()]);
             for (std::size_t i=0;i<unit->global_bindings.size();++i)
-                if (unit->global_bindings[i].role!=(i<globals.size()?CheckedGlobalRole::Definition:CheckedGlobalRole::Import)) {
+                if (unit->global_bindings[i].role!=(i<definition_slots?CheckedGlobalRole::Definition:CheckedGlobalRole::Import)) {
                     error="source construction global ownership differs from its selected declarations";return {};
                 }
             if (!result.bind_semantic_global_identities(unit->global_bindings,error)) return {};

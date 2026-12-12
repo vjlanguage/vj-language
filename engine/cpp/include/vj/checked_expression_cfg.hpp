@@ -1,5 +1,6 @@
 #ifndef VJ_CHECKED_EXPRESSION_CFG_HPP
 #define VJ_CHECKED_EXPRESSION_CFG_HPP
+#include <map>
 
 #include "vj/checked_lambda_identity.hpp"
 
@@ -73,6 +74,12 @@ public:
     using ExternalCompletionDeclarations = std::unordered_set<const ASTDecl*>;
     using TypeIdentities = std::unordered_map<const Type*, uint32_t>;
     using HostTypes = std::unordered_map<uint32_t, const Type*>;
+    static size_t global_default_count(const Type* type) {
+        if (!type || type->kind != TypeKind::TYPE_FUNCTION) return 0;
+        const auto& fn = type->as.function;
+        const auto fixed = fn.param_count - size_t(fn.is_variadic);
+        return fixed > fn.min_arity ? fixed - fn.min_arity : 0;
+    }
     using GlobalIdentities = std::unordered_map<const Symbol*, uint32_t>;
     using LambdaIdentities = std::unordered_map<CheckedLambdaIdentity, uint32_t, CheckedLambdaIdentityHash>;
     using RecordLayouts = std::unordered_map<const Type*, uint32_t>;
@@ -335,7 +342,7 @@ public:
         VjCppScalarCfgInstruction write{};
         write.opcode = VJ_CPP_OPCODE_STORE_GLOBAL; write.result = UINT32_MAX;
         write.result_type = *type; write.left = *copied; write.local_slot = globals.at(&global);
-        producer.blocks_[producer.active_].instructions.push_back(write);
+        if (!producer.store_global(write, global.type)) return std::nullopt;
         producer.blocks_[producer.active_].terminator =
             {VJ_CPP_TERMINATOR_RETURN, UINT32_MAX, 0, 0, VJ_CPP_SCALAR_VOID, 0};
         return producer.finish(VJ_CPP_SCALAR_VOID);
@@ -1748,7 +1755,92 @@ private:
     void jump(uint32_t from, uint32_t to) {
         blocks_[from].terminator = {VJ_CPP_TERMINATOR_BRANCH, 0, to, 0, VJ_CPP_SCALAR_VOID, 0};
     }
+    // Keep default operands in the same control flow as their function value.
+    // Each local gets a parallel slot per optional parameter. At a join the
+    // value and its defaults use the same predecessor, without replaying tests.
+    using DefaultOperands = std::vector<uint32_t>;
+    std::unordered_map<uint32_t, DefaultOperands> function_defaults_;
+    std::unordered_map<uint32_t, DefaultOperands> local_defaults_;
+
+    std::optional<uint32_t> retain_defaults(std::optional<uint32_t> value,
+        const CheckedExpressionStructure* callable) {
+        if (!value || !callable || callable->checked_argument_expression_indices.empty()) return value;
+        DefaultOperands defaults;
+        for (const auto index : callable->checked_argument_expression_indices) {
+            const auto id = sealed_expression(index, 1);
+            if (!id) return std::nullopt;
+            defaults.push_back(*id);
+        }
+        function_defaults_.emplace(*value, std::move(defaults));
+        return value;
+    }
+
+    std::optional<uint32_t> join_defaults(VjCppScalarCfgInstruction phi) {
+        const auto result = emit(phi);
+        if (!result || phi.result_type != VJ_CPP_SCALAR_FUNCTION || !phi.phi_input_count) return result;
+        const auto base = phi.first_phi_input;
+        const auto first = function_defaults_.find(tables_.phi_inputs[base].value);
+        if (first == function_defaults_.end()) {
+            for (size_t j = 1; j < phi.phi_input_count; ++j)
+                if (function_defaults_.contains(tables_.phi_inputs[base + j].value))
+                    return fail("function join has inconsistent default operands");
+            return result;
+        }
+        DefaultOperands joined;
+        for (size_t i = 0; i < first->second.size(); ++i) {
+            phi.result_type = value_scalars_[first->second[i]];
+            phi.first_phi_input = static_cast<uint32_t>(tables_.phi_inputs.size());
+            for (size_t j = 0; j < phi.phi_input_count; ++j) {
+                const auto input = tables_.phi_inputs[base + j];
+                const auto source = function_defaults_.find(input.value);
+                if (source == function_defaults_.end() || source->second.size() != first->second.size())
+                    return fail("function join has inconsistent default operands");
+                tables_.phi_inputs.push_back({input.predecessor, source->second[i]});
+            }
+            const auto id = emit(phi);
+            if (!id) return std::nullopt;
+            const auto original = first->second[i];
+            if (original < tables_.value_type_roots.size()) {
+                const auto root = tables_.value_type_roots[original];
+                if (tables_.value_type_roots.size() <= *id) tables_.value_type_roots.resize(*id + 1);
+                tables_.value_type_roots[*id] = root;
+            }
+            joined.push_back(*id);
+        }
+        function_defaults_.emplace(*result, std::move(joined));
+        return result;
+    }
+
+    bool store_global(VjCppScalarCfgInstruction write, const Type* type) {
+        const auto count = global_default_count(type);
+        const auto defaults = function_defaults_.find(write.left);
+        if (count && (defaults == function_defaults_.end() || defaults->second.size() != count)) {
+            fail("global function lacks its checked default operands");
+            return false;
+        }
+        blocks_[active_].instructions.push_back(write);
+        for (size_t i = 0; i < count; ++i) {
+            ++write.local_slot;
+            write.left = defaults->second[i];
+            write.result_type = value_scalars_[write.left];
+            blocks_[active_].instructions.push_back(write);
+        }
+        return true;
+    }
+
     void store(uint32_t slot, uint32_t type, uint32_t input) {
+        if (type == VJ_CPP_SCALAR_FUNCTION && local_defaults_.contains(slot) &&
+            !function_defaults_.contains(input)) {
+            fail("function assignment lacks retained default operands");
+            return;
+        }
+        if (type == VJ_CPP_SCALAR_FUNCTION && function_defaults_.contains(input)) {
+            auto& slots = local_defaults_[slot];
+            const auto& defaults = function_defaults_.at(input);
+            while (slots.size() < defaults.size()) slots.push_back(next_local_++);
+            for (size_t i = 0; i < defaults.size(); ++i)
+                store(slots[i], value_scalars_[defaults[i]], defaults[i]);
+        }
         VjCppScalarCfgInstruction instruction{};
         instruction.opcode = VJ_CPP_OPCODE_STORE_LOCAL;
         instruction.result = UINT32_MAX;
@@ -2048,7 +2140,7 @@ private:
         if (root && root != type_identity->second)
             return fail("direct CFG function value has a conflicting canonical type anchor");
         root = type_identity->second;
-        return result;
+        return retain_defaults(result, typed_structure(use));
     }
     std::optional<uint32_t> copy_local_value(const Type* type, uint32_t value,
         bool consume_temporary = false) {
@@ -2307,6 +2399,11 @@ private:
     }
     std::optional<uint32_t> publish_checked_root(std::optional<uint32_t> value, const Type* type) {
         if (!value || !type_identities_) return value;
+        const auto identity = checked_root_identity(type);
+        if (!identity) return std::nullopt;
+        return publish_owned_root(value, *identity);
+    }
+    std::optional<uint32_t> checked_root_identity(const Type* type) {
         auto found = type_identities_->find(type);
         if (found == type_identities_->end())
             found = type_identities_->find(resolve_type(type));
@@ -2335,7 +2432,7 @@ private:
             return fail(std::string("direct CFG generated value lacks an owned canonical type anchor (type=") +
                 (type_name[0] ? type_name : "<unknown>") + ")");
         }
-        return publish_owned_root(value, found->second);
+        return found->second;
     }
     std::optional<uint32_t> publish_owned_root(std::optional<uint32_t> value, std::uint32_t identity) {
         if (!value || !type_identities_) return value;
@@ -2822,7 +2919,7 @@ private:
             VjCppScalarCfgInstruction write{};
             write.opcode = VJ_CPP_OPCODE_STORE_GLOBAL; write.result = UINT32_MAX;
             write.result_type = *type; write.left = value; write.local_slot = place.slot;
-            blocks_[active_].instructions.push_back(write);
+            return store_global(write, place.type);
         } else store(place.slot, *type, value);
         return true;
     }
@@ -3967,13 +4064,45 @@ private:
                         return fail("direct CFG global read has a mismatched checked type");
                     instruction.opcode = VJ_CPP_OPCODE_LOAD_GLOBAL;
                     instruction.local_slot = globals_->at(binding);
-                    return publish_checked_root(emit(instruction), current_input_type);
+                    const auto value = publish_checked_root(emit(instruction), current_input_type);
+                    const auto count = global_default_count(binding->type);
+                    if (!value || !count) return value;
+                    const auto& fn = binding->type->as.function;
+                    DefaultOperands operands;
+                    for (size_t i = 0; i < count; ++i) {
+                        const auto* parameter = fn.param_types[fn.min_arity + i];
+                        const auto storage = value_type(parameter);
+                        if (!storage) return fail("global default lacks checked storage");
+                        ++instruction.local_slot;
+                        instruction.result_type = *storage;
+                        const auto operand = publish_checked_root(emit(instruction), parameter);
+                        if (!operand) return std::nullopt;
+                        operands.push_back(*operand);
+                    }
+                    function_defaults_.emplace(*value, std::move(operands));
+                    return value;
                 }
                 const auto local = locals_.find(binding);
                 if (binding && local != locals_.end() && value_type(binding->type) == type) {
                     instruction.opcode = VJ_CPP_OPCODE_LOAD_LOCAL;
                     instruction.local_slot = local->second;
-                    return publish_checked_root(emit(instruction), current_input_type);
+                    const auto value = publish_checked_root(emit(instruction), current_input_type);
+                    if (value && *type == VJ_CPP_SCALAR_FUNCTION && local_defaults_.contains(local->second)) {
+                        const auto& fn = resolve_type(current_input_type)->as.function;
+                        DefaultOperands operands;
+                        for (auto slot : local_defaults_.at(local->second)) {
+                            const auto scalar_type = value_type(fn.param_types[fn.min_arity + operands.size()]);
+                            if (!scalar_type) return std::nullopt;
+                            instruction.local_slot = slot;
+                            instruction.result_type = *scalar_type;
+                            const auto id = publish_checked_root(emit(instruction),
+                                fn.param_types[fn.min_arity + operands.size()]);
+                            if (!id) return std::nullopt;
+                            operands.push_back(*id);
+                        }
+                        function_defaults_.emplace(*value, std::move(operands));
+                    }
+                    return value;
                 }
                 if (binding && binding->kind == SYMBOL_FUNCTION && *type == VJ_CPP_SCALAR_FUNCTION)
                     return function_value(binding, current_input_type, node);
@@ -4017,7 +4146,7 @@ private:
                         *captured_type, is_mutable ? VJ_CPP_CAPTURE_SHARED_CELL : VJ_CPP_CAPTURE_VALUE});
                 }
                 instruction.reserved2 = static_cast<uint32_t>(capture_table_->size()) - instruction.reserved;
-                return emit(instruction);
+                return retain_defaults(emit(instruction), structure);
             }
             case EXPR_SCOPE_ACCESS:
                 if (binding_for(node) && binding_for(node)->kind == SYMBOL_FUNCTION)
@@ -4258,6 +4387,116 @@ private:
                         static_cast<std::uint32_t>(AnyOperation::Box), array_identity->second,
                         VJ_CPP_SCALAR_HANDLE, array_argument, any_runtime_module), rest_type);
                 };
+                const auto* receiver_type = has_sealed_callee ? resolve_type(operand_type(node, 0, sealed_structure)) : nullptr;
+                if (!signature && !target && receiver_type && receiver_type->kind == TypeKind::TYPE_ANY &&
+                    type_identities_ && !call_receiver_parameter_count) {
+                    const auto boxed = lower_operand(node, 0, depth + 1);
+                    if (!boxed) return std::nullopt;
+                    const uint32_t receiver[]{*boxed};
+                    std::map<uint32_t, const Type*> candidates;
+                    for (const auto& [candidate, identity] : *type_identities_) {
+                        if (!candidate || candidate->kind != TypeKind::TYPE_FUNCTION) continue;
+                        const auto& fn = candidate->as.function;
+                        if (fn.type_param_count || !fn.return_type || !value_type(fn.return_type) ||
+                            (fn.param_count && !fn.param_types) || (fn.is_variadic && !fn.param_count)) continue;
+                        const auto fixed = fn.param_count - (fn.is_variadic ? 1 : 0);
+                        if (fixed > call_argument_count || (!fn.is_variadic && fixed != call_argument_count) ||
+                            (fn.is_variadic && !same_checked_type(fn.param_types[fixed], receiver_type))) continue;
+                        bool matches = true;
+                        for (size_t i = 0; i < fixed; ++i)
+                            if (!value_type(fn.param_types[i]) ||
+                                (!same_checked_type(fn.param_types[i], call_operand_type(i)) &&
+                                 !same_checked_type(fn.param_types[i], receiver_type) &&
+                                 !same_checked_type(call_operand_type(i), receiver_type))) matches = false;
+                        if (matches) candidates.emplace(identity, candidate);
+                    }
+                    if (candidates.empty()) return fail("dynamic call has no compatible checked signature");
+                    const auto join = static_cast<uint32_t>(blocks_.size());
+                    blocks_.emplace_back(memory_);
+                    std::vector<std::pair<uint32_t, uint32_t>> exits;
+                    for (const auto& [identity, candidate] : candidates) {
+                        const auto& fn = candidate->as.function;
+                        const auto fixed = fn.param_count - (fn.is_variadic ? 1 : 0);
+                        const auto next = static_cast<uint32_t>(blocks_.size());
+                        if (identity != candidates.rbegin()->first) {
+                            const auto test = aggregate_call(static_cast<uint32_t>(AnyOperation::MatchesCallable),
+                                identity, VJ_CPP_SCALAR_BOOL, receiver, any_runtime_module);
+                            if (!test) return std::nullopt;
+                            blocks_.emplace_back(memory_);
+                            blocks_.emplace_back(memory_);
+                            blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH,
+                                *test, next, next + 1, VJ_CPP_SCALAR_VOID, 0};
+                            active_ = next;
+                        }
+                        const auto callee = publish_checked_root(aggregate_call(static_cast<uint32_t>(AnyOperation::Unbox),
+                            identity, *scalar(candidate), receiver, any_runtime_module), candidate);
+                        if (!callee) return std::nullopt;
+                        std::vector<uint32_t> args;
+                        for (size_t i = 0; i < fixed; ++i) {
+                            auto arg = lower_normalized_argument(i, depth + 1);
+                            if (!arg) return std::nullopt;
+                            if (!same_checked_type(fn.param_types[i], call_operand_type(i))) {
+                                const bool unbox = same_checked_type(call_operand_type(i), receiver_type);
+                                const auto identity_type = unbox ? fn.param_types[i] : call_operand_type(i);
+                                const auto source = checked_root_identity(identity_type);
+                                if (!source) return std::nullopt;
+                                const auto destination = value_type(fn.param_types[i]);
+                                if (!destination) return fail("dynamic argument lacks a checked representation");
+                                const uint32_t input[]{*arg};
+                                const auto conversion = unbox ? AnyOperation::Unbox : AnyOperation::Box;
+                                arg = publish_checked_root(aggregate_call(static_cast<uint32_t>(conversion),
+                                    *source, *destination, input, any_runtime_module), fn.param_types[i]);
+                                if (!arg) return std::nullopt;
+                            }
+                            args.push_back(*arg);
+                        }
+                        if (fn.is_variadic) {
+                            const auto tail = pack_variadic_tail(fixed, call_argument_count, fn.param_types[fixed]);
+                            if (!tail) return std::nullopt;
+                            args.push_back(*tail);
+                        }
+                        VjCppScalarCfgInstruction invoke{};
+                        invoke.opcode = VJ_CPP_OPCODE_CALL_INDIRECT;
+                        invoke.left = *callee;
+                        invoke.result_type = *value_type(fn.return_type);
+                        invoke.first_call_argument = static_cast<uint32_t>(tables_.call_arguments.size());
+                        invoke.call_argument_count = static_cast<uint32_t>(args.size());
+                        for (auto arg : args) tables_.call_arguments.push_back({arg});
+                        auto result = emit(invoke);
+                        if (!result) return std::nullopt;
+                        if (invoke.result_type == VJ_CPP_SCALAR_VOID) {
+                            const auto null_type = std::find_if(type_identities_->begin(), type_identities_->end(),
+                                [](const auto& entry) { return entry.first && entry.first->kind == TypeKind::TYPE_NULL; });
+                            if (null_type == type_identities_->end()) return fail("dynamic void call lacks its undefined type");
+                            const auto absent = publish_owned_root(aggregate_call(static_cast<uint32_t>(OptionalOperation::Undefined),
+                                0, VJ_CPP_SCALAR_NULLABLE_HANDLE, {}, optional_runtime_module), null_type->second);
+                            if (!absent) return std::nullopt;
+                            const uint32_t input[]{*absent};
+                            result = publish_checked_root(aggregate_call(static_cast<uint32_t>(AnyOperation::Box),
+                                null_type->second, VJ_CPP_SCALAR_HANDLE, input, any_runtime_module), receiver_type);
+                        } else {
+                            result = publish_checked_root(result, fn.return_type);
+                        }
+                        if (!result) return std::nullopt;
+                        if (invoke.result_type != VJ_CPP_SCALAR_VOID && !same_checked_type(fn.return_type, receiver_type)) {
+                            const auto source = checked_root_identity(fn.return_type);
+                            if (!source) return std::nullopt;
+                            const uint32_t input[]{*result};
+                            result = publish_checked_root(aggregate_call(static_cast<uint32_t>(AnyOperation::Box),
+                                *source, VJ_CPP_SCALAR_HANDLE, input, any_runtime_module), receiver_type);
+                            if (!result) return std::nullopt;
+                        }
+                        exits.emplace_back(active_, *result);
+                        blocks_[active_].terminator = {VJ_CPP_TERMINATOR_BRANCH, 0, join, 0, VJ_CPP_SCALAR_VOID, 0};
+                        active_ = next + 1;
+                    }
+                    active_ = join;
+                    instruction.opcode = VJ_CPP_OPCODE_PHI;
+                    instruction.first_phi_input = static_cast<uint32_t>(tables_.phi_inputs.size());
+                    instruction.phi_input_count = static_cast<uint32_t>(exits.size());
+                    for (const auto& [block, value] : exits) tables_.phi_inputs.push_back({block, value});
+                    return publish_checked_root(emit(instruction), current_input_type);
+                }
                 ExpressionUse interface_receiver_expression = nullptr;
                 const Type* interface_receiver_type = nullptr;
                 if (callee_operand && expression_kind(callee_operand) == ASTExprType::EXPR_MEMBER) {
@@ -4519,7 +4758,7 @@ private:
                             call_checked_argument_count == parameter_count;
                     if (!callee_operand || !signature || signature->kind != TypeKind::TYPE_FUNCTION ||
                         call_type_arg_count || call_receiver_parameter_count || call_has_workflow_input ||
-                        call_checked_argument_count != call_argument_count + call_receiver_parameter_count ||
+                        call_argument_count < signature->as.function.min_arity ||
                         signature->as.function.type_param_count || !arity_matches ||
                         (variadic && !signature->as.function.param_types) ||
                         !same_checked_type(operand_type(node, 0, sealed_structure), signature) ||
@@ -4542,12 +4781,21 @@ private:
                     }
                     if (!callee) return std::nullopt;
                     std::pmr::vector<uint32_t> arguments(resource_for(memory_));
+                    const auto indirect_argument = [&](size_t index) -> std::optional<uint32_t> {
+                        if (index >= call_argument_count && function_defaults_.contains(*callee)) {
+                            const auto& defaults = function_defaults_.at(*callee);
+                            const auto offset = index - signature->as.function.min_arity;
+                            if (offset >= defaults.size()) return fail("missing indirect default operand");
+                            return copy_local_value(signature->as.function.param_types[index], defaults[offset]);
+                        }
+                        return lower_normalized_argument(index, depth + 1);
+                    };
                     if (variadic) {
                         for (size_t index = 0; index < fixed_count; ++index) {
                             if (!normalized_argument(index) || !same_checked_type(call_operand_type(index),
                                     signature->as.function.param_types[index]))
                                 return fail("direct CFG indirect fixed argument type mismatch");
-                            const auto value = lower_normalized_argument(index, depth + 1);
+                            const auto value = indirect_argument(index);
                             if (!value) return std::nullopt;
                             arguments.push_back(*value);
                         }
@@ -4561,7 +4809,7 @@ private:
                             if (!argument || !same_checked_type(call_operand_type(index),
                                     signature->as.function.param_types[index]))
                                 return fail("direct CFG indirect argument type mismatch");
-                            const auto value = lower_normalized_argument(index, depth + 1);
+                            const auto value = indirect_argument(index);
                             if (!value) return std::nullopt;
                             arguments.push_back(*value);
                         }
@@ -5114,8 +5362,11 @@ private:
                     const auto* right_checked = operand_type(node, 1, sealed_structure);
                     const auto lhs = source_type(left_checked);
                     const auto rhs = source_type(right_checked);
-                    if (lhs && rhs && !lhs->nullable && !rhs->nullable &&
-                        lhs->type->kind == TypeKind::TYPE_OBJECT && rhs->type->kind == TypeKind::TYPE_OBJECT) {
+                    const bool object_pair = lhs && rhs && !lhs->nullable && !rhs->nullable &&
+                        lhs->type->kind == TypeKind::TYPE_OBJECT && rhs->type->kind == TypeKind::TYPE_OBJECT;
+                    const bool function_pair = scalar(left_checked) == VJ_CPP_SCALAR_FUNCTION &&
+                        scalar(right_checked) == VJ_CPP_SCALAR_FUNCTION;
+                    if (object_pair || function_pair) {
                         const auto left = lower_left(depth + 1);
                         const auto right = lower_right(depth + 1);
                         if (!left || !right) return std::nullopt;
@@ -6195,7 +6446,7 @@ private:
                 instruction.first_phi_input = static_cast<uint32_t>(tables_.phi_inputs.size());
                 instruction.phi_input_count = static_cast<uint32_t>(exits.size());
                 tables_.phi_inputs.insert(tables_.phi_inputs.end(), exits.begin(), exits.end());
-                return emit(instruction);
+                return join_defaults(instruction);
             }
             case EXPR_TERNARY: {
                 const ASTTernaryExpr* conditional = typed_body_ ? nullptr : &node->as.ternary;
@@ -6238,7 +6489,7 @@ private:
                 instruction.phi_input_count = 2;
                 tables_.phi_inputs.push_back({then_exit, *then_value});
                 tables_.phi_inputs.push_back({else_exit, *else_value});
-                return emit(instruction);
+                return join_defaults(instruction);
             }
             case EXPR_DESTRUCT_ASSIGN: {
                 if (!typed_body_ || !sealed_structure ||

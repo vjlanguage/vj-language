@@ -147,7 +147,7 @@ public:
         return std::move(static_cast<BuilderPatternReturnType &&>(*this));
     }
 
-    BuilderPatternReturnType &&onDataActivity(MoveOnlyFunction<void(HttpResponse<SSL> *)> &&handler) {
+    BuilderPatternReturnType &&onDataActivity(MoveOnlyFunction<bool(HttpResponse<SSL> *, std::string_view)> &&handler) {
         httpContext->onDataActivity(std::move(handler));
 
         return std::move(static_cast<BuilderPatternReturnType &&>(*this));

@@ -512,12 +512,22 @@ CheckedSourceProgram::plan_admitted_graph(
         };
         for (const auto i:unit.functions) bindings(instances->functions[i]->body_discovery);
         for (const auto i:unit.initializers) bindings(instances->global_initializers[i]->discovery);
+        const auto bind_global = [&](const Symbol* global, CheckedGlobalRole role) {
+            const auto id = global_id(global);
+            unit.global_bindings.push_back({id, role});
+            const auto count = CheckedExpressionCfg::global_default_count(global->type);
+            for (size_t i = 0; i < count; ++i) {
+                auto operand = id;
+                operand.symbol += i + 1;
+                unit.global_bindings.push_back({operand, role});
+            }
+        };
         for (const auto i:unit.initializers)
-            unit.global_bindings.push_back({global_id(instances->global_initializers[i]->definition),CheckedGlobalRole::Definition});
+            bind_global(instances->global_initializers[i]->definition, CheckedGlobalRole::Definition);
         // Preserve the admitted declaration order rather than unordered-map order.
         for (const auto* g:inventory->globals) if (required.contains(g->declaration) && !owned.contains(g->declaration)) {
             unit.imported_globals.push_back(g);
-            unit.global_bindings.push_back({global_id(g),CheckedGlobalRole::Import});
+            bind_global(g, CheckedGlobalRole::Import);
         }
         for (const auto* g:inventory->external_globals) if (required.contains(g->declaration)) {
             const auto id=global_id(g);
@@ -528,7 +538,7 @@ CheckedSourceProgram::plan_admitted_graph(
                 error="template state import lacks its exact admitted provider definition";return {};
             }
             unit.imported_globals.push_back(g);
-            unit.global_bindings.push_back({id,CheckedGlobalRole::Import});
+            bind_global(g, CheckedGlobalRole::Import);
         }
         for (const auto* alias:inventory->global_aliases)
             if (alias && (owned.contains(alias->declaration) || required.contains(alias->declaration)))

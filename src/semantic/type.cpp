@@ -597,6 +597,7 @@ Type* type_function(TypeContext* ctx, Type** param_types, size_t param_count, Ty
     }
 
     type->as.function.param_count = param_count;
+    type->as.function.default_parameters = nullptr;
     type->as.function.min_arity = is_variadic && param_count > 0
                                       ? param_count - 1
                                       : param_count;

@@ -6,6 +6,7 @@
 #include "vj/runtime/startup_trace_impl.hpp"
 #include <chrono>
 #include <optional>
+#include <utility>
 
 namespace vj::engine::cpp {
 
@@ -27,6 +28,9 @@ public:
         std::shared_ptr<ComponentOwnedValue> value;
         std::string diagnostic;
     };
+    struct ExternalCallbackFailure {
+        std::shared_ptr<ComponentOwnedValue> thrown_value;
+    };
     using InlineExternalEffect = std::function<bool(Id,const ComponentJobFrames::Boundary&,
         const VjCppScalarCfgInstruction&,const CheckedFunctionTables&,ComponentValueAccess&,
         InlineExternalEffectResult&,std::string&)>;
@@ -35,8 +39,8 @@ public:
         const std::shared_ptr<ComponentOwnedValue>&)>;
     // A successful call may hand a still-ready root back to its host. Complete
     // describes this pump turn, not terminal completion of a program/service.
-    enum class Turn { Complete, Yielded, Waiting };
-    static Turn parked_effect_turn() noexcept { return Turn::Yielded; }
+    enum class Turn { Complete, Yielded, Waiting, ExternalCallbackThrew,
+        ExternalCallbackListenersComplete };
     static Turn idle_turn(bool parked_effects) noexcept {
         return parked_effects ? Turn::Waiting : Turn::Complete;
     }
@@ -45,12 +49,22 @@ private:
         const RootSource* primary;
         const RootSource* supplemental;
         const RootSource* construction;
+        const RootSource* external_callback_failure;
     };
     static bool enumerate_combined_roots(const void* context, RootSink sink, void* sink_context, std::string& error) {
         const auto& roots = *static_cast<const CombinedRoots*>(context);
         return enumerate_root_sources(roots.primary, sink, sink_context, error) &&
             (!roots.supplemental || enumerate_root_sources(roots.supplemental, sink, sink_context, error)) &&
-            (!roots.construction || enumerate_root_sources(roots.construction, sink, sink_context, error));
+            (!roots.construction || enumerate_root_sources(roots.construction, sink, sink_context, error)) &&
+            (!roots.external_callback_failure || enumerate_root_sources(
+                roots.external_callback_failure, sink, sink_context, error));
+    }
+    static bool enumerate_external_callback_failure(const void* context, RootSink sink,
+        void* sink_context,std::string& error) {
+        if(!context || !sink){error="external callback failure root requires an owner and sink";return false;}
+        const auto& failure=*static_cast<const std::optional<ExternalCallbackFailure>*>(context);
+        if(!failure || !failure->thrown_value)return true;
+        return ComponentOwnedValue::enumerate(failure->thrown_value.get(),sink,sink_context,error);
     }
     ComponentJobRuntime& runtime_;
     HttpEffect http_effect_;
@@ -60,6 +74,10 @@ private:
     InlineExternalEffect inline_external_effect_;
     const RootSource* supplemental_roots_ = nullptr;
     std::string terminal_error_;
+    std::optional<ExternalCallbackFailure> external_callback_failure_;
+    bool external_callback_failure_delivered_ = false;
+    std::vector<ComponentTaskStore::Scope> external_callback_listener_scopes_;
+    std::size_t external_callback_listener_scope_index_ = 0;
     std::uint64_t gc_heap_trigger_count_ = 0;
     std::uint64_t gc_tasks_trigger_count_ = 0;
     std::uint64_t gc_environments_trigger_count_ = 0;
@@ -67,7 +85,7 @@ private:
     const std::thread::id thread_=current_thread_id();
     bool busy_=false;
     bool dispatch_uncaught_exception(const std::shared_ptr<ComponentOwnedValue>& exception,
-        std::string& error){
+        std::string& error,std::vector<ComponentTaskStore::Scope>* listener_scopes=nullptr){
         error.clear();
         const auto listeners=runtime_.host().uncaught_exception_listeners();
         if(listeners.empty()){error="uncaughtException has no registered listener";return false;}
@@ -122,21 +140,23 @@ private:
             auto plan=runtime_.scheduler().prepare_callable(listener.callable,
                 listener.signature,error);
             if(!plan)return false;
+            std::optional<ComponentJobScheduler::RootSubmission> submission;
             const bool submitted=error_owner->borrow([&](std::span<const std::uint64_t> error_arg,
                 std::string& detail){
                 return origin_owner->borrow([&](std::span<const std::uint64_t> origin_arg,
                     std::string& nested){
                     const std::span<const std::uint64_t> arguments[]{error_arg,origin_arg};
-                    const auto job=runtime_.scheduler().submit_callable(*plan,arguments,nested,
+                    submission=runtime_.scheduler().submit_callable(*plan,arguments,nested,
                         runtime_.tiers(),runtime_.operations(),true,
                         ComponentJobScheduler::QueueClass::CurrentStack);
-                    return job.has_value();
+                    return submission.has_value();
                 },detail);
             },error);
             if(!submitted){
                 if(error.empty())error="could not submit uncaughtException listener";
                 return false;
             }
+            if(listener_scopes)listener_scopes->push_back(submission->scope);
         }
         return true;
     }
@@ -177,7 +197,10 @@ private:
             return false;
         }
         const auto construction = frozen->root_source();
-        const CombinedRoots combined{&jobs,supplemental_roots_,&construction};
+        const RootSource external_callback_failure{nullptr,&external_callback_failure_,
+            enumerate_external_callback_failure};
+        const CombinedRoots combined{&jobs,supplemental_roots_,&construction,
+            &external_callback_failure};
         const RootSource all_roots{nullptr,&combined,enumerate_combined_roots};
         const bool collected=ComponentCollector::collect(*runtime_.heap(),runtime_.tasks().get(),&all_roots,error,runtime_.environments().get());
         if (vj::runtime::startup_trace_process_enabled())
@@ -470,8 +493,18 @@ public:
                              const std::atomic<bool>* native_yield_signal=nullptr,
                              ExternalEffect external_effect={},
                              InlineExternalEffect inline_external_effect={},
-                             std::optional<ComponentTaskStore::Scope> selected_scope={}){
+                             std::optional<ComponentTaskStore::Scope> selected_scope={},
+                             bool stop_after_external_callback_failure=false){
         error.clear();
+        if(!stop_after_external_callback_failure){
+            external_callback_failure_.reset();
+            external_callback_listener_scopes_.clear();
+            external_callback_listener_scope_index_=0;
+            external_callback_failure_delivered_=false;
+        }else if(!external_callback_failure_ && !external_callback_failure_delivered_){
+            external_callback_listener_scopes_.clear();
+            external_callback_listener_scope_index_=0;
+        }
         if(thread_!=current_thread_id() || busy_ || !quantum){
             error="job pump requires its idle owner thread and positive quantum";return std::nullopt;
         }
@@ -548,14 +581,42 @@ public:
                 if(!error.empty())error="notifications: "+error;
                 return std::nullopt;
             }
-            if(host_wake_pending && host_wake_pending(host_wake_context) &&
+            bool propagating_external_callback=stop_after_external_callback_failure &&
+                !external_callback_listener_scopes_.empty();
+            if(propagating_external_callback){
+                while(external_callback_listener_scope_index_<external_callback_listener_scopes_.size() &&
+                    !runtime_.scheduler().scope_has_active_jobs(
+                        external_callback_listener_scopes_[external_callback_listener_scope_index_]))
+                    ++external_callback_listener_scope_index_;
+                if(external_callback_listener_scope_index_==external_callback_listener_scopes_.size()){
+                    if(external_callback_failure_)return Turn::ExternalCallbackThrew;
+                    external_callback_listener_scopes_.clear();
+                    external_callback_listener_scope_index_=0;
+                    if(external_callback_failure_delivered_){
+                        external_callback_failure_delivered_=false;
+                        return Turn::ExternalCallbackListenersComplete;
+                    }
+                    propagating_external_callback=false;
+                }
+            }
+            if(!propagating_external_callback && host_wake_pending && host_wake_pending(host_wake_context) &&
                !runtime_.scheduler().has_current_stack_ready())
                 return Turn::Yielded;
-            auto id=selected_scope
-                ?runtime_.scheduler().pop_next_in_scope(*selected_scope,error)
-                :runtime_.scheduler().pop(error);
+            auto id=propagating_external_callback
+                ?runtime_.scheduler().pop_next_in_scope(
+                    external_callback_listener_scopes_[external_callback_listener_scope_index_],error)
+                :selected_scope
+                    ?runtime_.scheduler().pop_next_in_scope(*selected_scope,error)
+                    :runtime_.scheduler().pop(error);
             if(!id){
                 if(!error.empty()){error="pop: "+error;return std::nullopt;}
+                if(propagating_external_callback){
+                    if(runtime_.scheduler().scope_has_active_jobs(
+                        external_callback_listener_scopes_[external_callback_listener_scope_index_]))
+                        return Turn::Waiting;
+                    ++external_callback_listener_scope_index_;
+                    continue;
+                }
                 if(selected_scope)return runtime_.scheduler().scope_has_active_jobs(*selected_scope)
                     ?Turn::Waiting:Turn::Complete;
                 return idle_turn(runtime_.scheduler().has_parked_effects());
@@ -578,7 +639,7 @@ public:
                             std::chrono::steady_clock::now() - advance_started).count());
                 }
                 if(!step){if(!error.empty())error="advance: "+error;return std::nullopt;}
-                if(step->external_effect_parked)return parked_effect_turn();
+                if(step->external_effect_parked)break;
                 if(!step->boundary){
                     if(step->finished || step->failure!=ComponentTaskStore::FailureKind::None){
                         // The scheduler has already settled and retired this
@@ -590,10 +651,20 @@ public:
                             return std::nullopt;
                         }
                         if(step->fire_and_forget_callback && step->uncaught_exception){
-                            if(!dispatch_uncaught_exception(step->uncaught_exception,error)){
+                            std::vector<ComponentTaskStore::Scope> listener_scopes;
+                            if(!dispatch_uncaught_exception(step->uncaught_exception,error,
+                                stop_after_external_callback_failure?&listener_scopes:nullptr)){
                                 if(error.empty())error="uncaughtException dispatch failed";
                                 terminal_error_=error;
                                 return std::nullopt;
+                            }
+                            if(!external_callback_failure_){
+                                external_callback_failure_=ExternalCallbackFailure{
+                                    step->uncaught_exception};
+                                if(stop_after_external_callback_failure){
+                                    external_callback_listener_scopes_=std::move(listener_scopes);
+                                    external_callback_listener_scope_index_=0;
+                                }
                             }
                             break;
                         }
@@ -668,6 +739,20 @@ public:
                 break;
             }
         }
+    }
+    std::optional<ExternalCallbackFailure> take_external_callback_failure(
+        bool preserve_listener_scopes=false) {
+        auto failure=std::exchange(external_callback_failure_,{});
+        if(failure){
+            if(preserve_listener_scopes){
+                external_callback_failure_delivered_=true;
+            }else{
+                external_callback_listener_scopes_.clear();
+                external_callback_listener_scope_index_=0;
+                external_callback_failure_delivered_=false;
+            }
+        }
+        return failure;
     }
 };
 

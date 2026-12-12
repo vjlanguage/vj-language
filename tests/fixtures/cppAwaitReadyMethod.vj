@@ -1,0 +1,30 @@
+struct PendingResult {
+    value: int,
+}
+
+mut calls = 0
+
+async func complete(value: int) -> int {
+    return value
+}
+
+impl PendingResult {
+    func ready() -> Task<int> {
+        calls += 1
+        return complete(self.value)
+    }
+}
+
+func start() -> PendingResult {
+    calls += 1
+    return PendingResult { value: 42 }
+}
+
+async func main() -> int {
+    let value = await start()
+    if value != 42 || calls != 2 { return 1 }
+    let pending = start()
+    let next = await pending
+    if next != 42 || calls != 4 { return 2 }
+    return 0
+}

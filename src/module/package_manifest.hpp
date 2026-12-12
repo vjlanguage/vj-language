@@ -15,6 +15,7 @@ struct VjPackageManifest {
     std::string entry;
     std::map<std::string, std::string> exports;
     std::map<std::string, std::string> dependencies;
+    std::map<std::string, std::string> installed_versions;
     std::vector<std::string> workspace_members;
     std::string checked_interface;
     std::string checked_program;

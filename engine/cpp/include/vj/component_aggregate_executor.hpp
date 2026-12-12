@@ -453,6 +453,12 @@ private:
                 const auto reference = [&](std::uint64_t payload) {
                     return VjValue{VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), payload};
                 };
+                if (kind == Kind::ObjectEqual &&
+                    graph.nodes()[operation.frame()->ranges().values[operation.operands()[0].value].shape].kind == IR_TYPE_FUNCTION) {
+                    // Function words identify a named target or a particular closure environment.
+                    output = {arguments[0][0] == arguments[1][0] ? 1u : 0u};
+                    return publish(output, error);
+                }
                 const auto any_word = graph.identity(kind == Kind::ObjectEqual ? operation.aggregate_shape() : result_shape);
                 if (!any_word) { error = "object operation lacks its Any shape"; return false; }
                 if (kind == Kind::ObjectEqual) {
@@ -570,13 +576,17 @@ private:
                 output = {value->payload};
                 return publish(std::span<const std::uint64_t>(output), error);
             }
-            if (kind == Kind::AnyUnbox) {
+            if (kind == Kind::AnyUnbox || kind == Kind::AnyMatchesCallable) {
                 if (arguments.size() != 1 || arguments[0].size() != 1) {
                     error = "Any cast lacks its operand"; return false;
                 }
                 const auto value = heap_->any_view(operation.aggregate_shape(),
                     {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), arguments[0][0]}, error);
                 if (!value) return false;
+                if (kind == Kind::AnyMatchesCallable) {
+                    output = {static_cast<std::uint64_t>(value->dynamic_type_word == operation.operation_index())};
+                    return publish(output, error);
+                }
                 if (!cast_dynamic_value(*heap_, value->dynamic_type_word - 1, value->words,
                         result_shape, output, error)) return false;
                 return publish(output, error);

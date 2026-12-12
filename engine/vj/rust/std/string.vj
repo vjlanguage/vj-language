@@ -12,6 +12,7 @@ import {
     indexOf as intrinsicIndexOf,
     indexOfFrom as intrinsicIndexOfFrom,
     allAsciiIn as intrinsicAllAsciiIn,
+    callableName as callableNameIntrinsic,
     replace as intrinsicReplace,
     split as intrinsicSplit,
     concatParts as intrinsicConcatParts,
@@ -26,6 +27,11 @@ export func byteLen(value: string) -> int {
 /// Return the number of Unicode scalar values in the string.
 export func scalarLen(value: string) -> int {
     return intrinsicScalarLength(value)
+}
+
+/// Return a stable display name for a callable value.
+export func callableName(value: any) -> string {
+    return callableNameIntrinsic(value)
 }
 
 /// Return the number of Unicode scalar values. Kept as the concise string length operation.

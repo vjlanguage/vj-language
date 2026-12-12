@@ -29,8 +29,15 @@ public:
         friend class ComponentTaskStore;
         std::uint32_t owner_=0;
         bool requested_=false;
+        std::uint64_t live_request_id_=0;
         const std::thread::id thread_=current_thread_id();
     public:
+        void bind_live_request(std::uint64_t id) {
+            if (thread_ != current_thread_id() || !id || live_request_id_)
+                throw std::logic_error("live request requires a fresh execution scope");
+            live_request_id_ = id;
+        }
+        std::uint64_t live_request_id() const noexcept { return live_request_id_; }
         bool requested() const noexcept {
             if(thread_!=current_thread_id())std::terminate();
             return requested_;

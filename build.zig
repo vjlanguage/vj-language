@@ -244,7 +244,7 @@ pub fn build(b: *std.Build) void {
     run.step.dependOn(b.getInstallStep());
     run_step.dependOn(&run.step);
     const test_step = b.step("test", "Run retained parser and checked engine regressions");
-    doctest.addSteps(&base_context, doctest_step);
+    doctest.addSteps(&base_context, doctest_step, result.simdutf_vendor);
     if (base_context.use_doctest) test_step.dependOn(doctest_step);
     test_step.dependOn(result.component_scheduler_test_step);
     test_step.dependOn(result.component_operation_table_test_step);

@@ -1,7 +1,7 @@
 import { RegExp, RegExpMatch, RegExpCompilation } from "std.regexpTypes"
 export { RegExp, RegExpCapture, RegExpMatch } from "std.regexpTypes"
 import { compile as compileHost, exec as execHost, lastIndex as lastIndexHost,
-         setLastIndex as setLastIndexHost, source as sourceHost } from "intrinsic.regexp"
+         setLastIndex as setLastIndexHost, source as sourceHost, flags as flagsHost } from "intrinsic.regexp"
 
 /// Compile an ECMAScript pattern and flags. Invalid syntax throws a string.
 export func compile(source: string, flags: string) -> RegExp {
@@ -31,4 +31,8 @@ export func setLastIndex(expression: RegExp, index: int) -> void {
 /// Return the escaped source used by the ECMAScript source property.
 export func source(expression: RegExp) -> string {
     return sourceHost(expression)
+}
+
+export func flags(expression: RegExp) -> string {
+    return flagsHost(expression)
 }

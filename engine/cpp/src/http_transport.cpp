@@ -32,11 +32,11 @@
 #include <thread>
 #include <variant>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 #ifndef _WIN32
 #include <fcntl.h>
 #include <sys/socket.h>
+#include <netinet/tcp.h>
 #endif
 
 namespace vj::engine::cpp {
@@ -222,10 +222,34 @@ HttpTransportRequestBodyStream::trailers() const {
 }
 
 struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
-    struct KeepAliveTimeout {
+    using Socket = uWS::HttpResponse<false>;
+    using Clock = std::chrono::steady_clock;
+    enum class Phase { Headers, Body, Processing, Idle };
+    enum class SocketOutput { Open, Ending, Closing, Finished };
+    struct SocketState {
         Impl* owner;
-        uWS::HttpResponse<false>* response;
-        std::uint64_t remaining_ms;
+        Socket* socket;
+        std::uint64_t id;
+        us_timer_t* timer = nullptr;
+        Phase phase = Phase::Headers;
+        SocketOutput output = SocketOutput::Open;
+        std::size_t queued_write_bytes = 0;
+        bool need_drain = false;
+        bool capture_data = false;
+        bool parse_http = true;
+        bool data_pending = false;
+        Clock::time_point started = Clock::now();
+        Clock::time_point activity = started;
+        std::uint64_t idle_ms = 0;
+        bool timeout_set = false;
+        bool keep_alive_timer = false;
+        bool timeout_listener = false;
+        bool paused = false;
+        bool opening = false;
+        bool timeout_fired = false;
+        bool response_started = false;
+        SocketState(Impl* owner, Socket* socket, std::uint64_t id)
+            : owner(owner), socket(socket), id(id) {}
     };
     // Keep diagnostic resolution at one microsecond while avoiding the old
     // 4.095 ms ceiling, which made ordinary Blog API p99 values indistinguishable
@@ -440,9 +464,30 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
     RequestCallback request_callback;
     AbortCallback abort_callback;
     std::unordered_map<std::uint64_t, std::shared_ptr<Connection>> connections;
-    std::unordered_map<uWS::HttpResponse<false>*, us_timer_t*> keepAliveTimeouts;
     HttpKeepAliveTimeouts keepAlivePolicy;
-    std::unordered_set<uWS::HttpResponse<false>*> sockets;
+    std::unordered_map<Socket*, SocketState> sockets;
+    std::unordered_map<std::uint64_t, SocketState*> sockets_by_id;
+    struct ClosedSocket {
+        std::uint64_t timeout;
+        std::uint64_t bytes_read;
+        std::uint64_t bytes_written;
+        SocketOutput output;
+        bool reset;
+        bool timeout_set;
+    };
+    std::unordered_map<std::uint64_t, ClosedSocket> closed_sockets;
+    std::unordered_map<std::uint64_t, std::deque<std::string>> socket_input;
+    std::vector<std::uint64_t> deferred_output;
+    bool output_post_handler = false;
+    ServerEventCallback server_event;
+    std::uint64_t next_socket = 1;
+    std::uint64_t timeout_ms = 0;
+    Clock::time_point check_epoch = Clock::now();
+    std::uint64_t checking_interval_ms = 30000;
+    std::uint64_t request_timeout_ms = 0;
+    std::uint64_t headers_timeout_ms = 0;
+    bool timeout_listener = false;
+    bool node_timeouts = false;
     std::uint64_t next = 1;
     std::size_t limit = 0;
     unsigned bound_port = 0;
@@ -491,97 +536,198 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
             return;
         // The loop invokes persistent sources after socket callbacks uncork.
         // Native open/close filters establish the lifetime of every pointer.
-        for (auto* socket : sockets)
+        for (const auto& [socket, state] : sockets)
             if (socket->pendingOutputBytes() != 0)
                 return;
         stopping = true;
-        close_keep_alive_timeouts();
+        close_socket_timers();
         app->close();
         auto completed = std::move(drain_complete);
         if (completed)
             completed();
     }
-    void cancel_keep_alive_timeout(uWS::HttpResponse<false>* response) noexcept {
-        const auto found = keepAliveTimeouts.find(response);
-        if (found == keepAliveTimeouts.end())
-            return;
-        auto* timer = found->second;
-        keepAliveTimeouts.erase(found);
-        us_timer_close(timer);
-    }
-    void refresh_keep_alive_timeout(uWS::HttpResponse<false>* response) noexcept {
-        const auto found = keepAliveTimeouts.find(response);
-        if (found == keepAliveTimeouts.end())
-            return;
-        auto* timeout = static_cast<KeepAliveTimeout*>(us_timer_ext(found->second));
-        timeout->remaining_ms = keepAlivePolicy.deadline_ms();
-        const auto chunk = std::min<std::uint64_t>(timeout->remaining_ms,
-            std::numeric_limits<unsigned int>::max());
-        timeout->remaining_ms -= chunk;
-        us_timer_set(found->second, keep_alive_timeout_expired,
-                     static_cast<unsigned int>(chunk), 0);
-    }
-    void close_keep_alive_timeouts() noexcept {
-        for (const auto& [response, timer] : keepAliveTimeouts) {
-            (void)response;
-            us_timer_close(timer);
+    void watch_output() {
+        if (!output_post_handler) {
+            app->getLoop()->addPostHandler(&deferred_output, [this](auto*) {
+                std::erase_if(deferred_output, [this](std::uint64_t pending) {
+                    const auto found = sockets_by_id.find(pending);
+                    if (found == sockets_by_id.end()) return true;
+                    auto& state = *found->second;
+                    if (state.socket->pendingOutputBytes()) return false;
+                    state.queued_write_bytes = 0;
+                    const bool drained = std::exchange(state.need_drain, false);
+                    if (state.output == SocketOutput::Ending || state.output == SocketOutput::Closing) {
+                        const bool close = state.output == SocketOutput::Closing;
+                        state.output = SocketOutput::Finished;
+                        // Retain read polling so peer FIN still reaches the end callback.
+                        if (!close) {
+                            const auto fd = reinterpret_cast<std::intptr_t>(state.socket->getNativeHandle());
+                            ::shutdown(static_cast<int>(fd), SHUT_WR);
+                        }
+                        if (server_event) server_event("finish", pending);
+                        if (close) state.socket->close();
+                    } else if (drained && server_event) {
+                        server_event("drain", pending);
+                    }
+                    return true;
+                });
+            });
+            output_post_handler = true;
         }
-        keepAliveTimeouts.clear();
     }
-    static void keep_alive_timeout_expired(us_timer_t* expired) noexcept {
-        auto* timeout = static_cast<KeepAliveTimeout*>(us_timer_ext(expired));
-        if (timeout->remaining_ms) {
-            const auto chunk = std::min<std::uint64_t>(timeout->remaining_ms,
-                std::numeric_limits<unsigned int>::max());
-            timeout->remaining_ms -= chunk;
-            us_timer_set(expired, keep_alive_timeout_expired,
-                         static_cast<unsigned int>(chunk), 0);
+    void destroy_soon(SocketState& state) {
+        if (state.output == SocketOutput::Finished) {
+            state.socket->close();
             return;
         }
-        const auto owner = timeout->owner;
-        const auto response = timeout->response;
-        const auto found = owner->keepAliveTimeouts.find(response);
-        if (found != owner->keepAliveTimeouts.end() && found->second == expired)
-            owner->keepAliveTimeouts.erase(found);
-        us_timer_close(expired);
-        response->close();
+        watch_output();
+        if (state.output == SocketOutput::Open && !state.queued_write_bytes)
+            deferred_output.push_back(state.id);
+        state.output = SocketOutput::Closing;
+        loop->wake();
     }
-    void arm_keep_alive_timeout(uWS::HttpResponse<false>* response) noexcept {
-        if (!response || stopping || draining || keepAlivePolicy.timeout_ms == 0)
-            return;
-        cancel_keep_alive_timeout(response);
-        auto* timer = us_create_timer(reinterpret_cast<us_loop_t*>(app->getLoop()), 0,
-                                      sizeof(KeepAliveTimeout));
-        if (!timer) {
-            response->close();
+    void close_socket_timers() noexcept {
+        for (auto& [socket, state] : sockets)
+            if (state.timer) us_timer_close(std::exchange(state.timer, nullptr));
+    }
+    static Clock::time_point deadline(Clock::time_point start, std::uint64_t milliseconds) {
+        const auto max_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            Clock::time_point::max() - start).count();
+        if (!milliseconds || milliseconds >= static_cast<std::uint64_t>(max_ms))
+            return Clock::time_point::max();
+        return start + std::chrono::milliseconds(milliseconds);
+    }
+    Clock::time_point request_deadline(const SocketState& state) const {
+        if (state.phase != Phase::Headers && state.phase != Phase::Body)
+            return Clock::time_point::max();
+        const auto request = deadline(state.started, request_timeout_ms);
+        const auto expiry = state.phase == Phase::Headers
+            ? std::min(request, deadline(state.started, headers_timeout_ms)) : request;
+        if (expiry == Clock::time_point::max()) return expiry;
+        // Node checks all HTTP deadlines on a shared cadence. Align socket
+        // timers to its ticks without scanning inactive sockets on every tick.
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            expiry - check_epoch).count();
+        if (elapsed < 0) return check_epoch;
+        const auto tick = static_cast<std::uint64_t>(elapsed) / checking_interval_ms + 1;
+        return deadline(check_epoch, tick * checking_interval_ms);
+    }
+    void schedule(SocketState& state) noexcept {
+        const auto idle = state.timeout_fired ? Clock::time_point::max() : deadline(state.activity, state.idle_ms);
+        const auto next_deadline = std::min(request_deadline(state), idle);
+        if (next_deadline == Clock::time_point::max() || stopping) {
+            if (state.timer) us_timer_close(std::exchange(state.timer, nullptr));
             return;
         }
-        auto* timeout = static_cast<KeepAliveTimeout*>(us_timer_ext(timer));
-        timeout->owner = this;
-        timeout->response = response;
-        timeout->remaining_ms = keepAlivePolicy.deadline_ms();
-        try {
-            const auto [entry, inserted] = keepAliveTimeouts.emplace(response, timer);
-            if (!inserted) {
-                us_timer_close(timer);
-                response->close();
+        if (!state.timer) {
+            state.timer = us_create_timer(reinterpret_cast<us_loop_t*>(app->getLoop()), 0,
+                                          sizeof(SocketState*));
+            if (!state.timer) {
+                state.socket->close();
                 return;
             }
-            (void)entry;
-        } catch (...) {
-            us_timer_close(timer);
-            response->close();
+            *static_cast<SocketState**>(us_timer_ext(state.timer)) = &state;
+        }
+        const auto ms = std::chrono::ceil<std::chrono::milliseconds>(next_deadline - Clock::now());
+        us_timer_set(state.timer, socket_expired,
+            static_cast<int>(std::clamp<std::int64_t>(ms.count(), 1, std::numeric_limits<int>::max())), 0);
+    }
+    static void socket_expired(us_timer_t* timer) noexcept {
+        auto& state = **static_cast<SocketState**>(us_timer_ext(timer));
+        auto* owner = state.owner;
+        const auto now = Clock::now();
+        if (owner->request_deadline(state) <= now) {
+            if (!state.response_started) {
+                constexpr std::string_view message =
+                    "HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n";
+                auto* socket = reinterpret_cast<us_socket_t*>(state.socket);
+                state.socket->writeTerminalError(message);
+                us_socket_shutdown(0, socket);
+            }
+            state.socket->close();
             return;
         }
-        const auto chunk = std::min<std::uint64_t>(timeout->remaining_ms,
-            std::numeric_limits<unsigned int>::max());
-        timeout->remaining_ms -= chunk;
-        us_timer_set(timer, keep_alive_timeout_expired,
-                     static_cast<unsigned int>(chunk), 0);
+        if (!state.timeout_fired && deadline(state.activity, state.idle_ms) <= now) {
+            if ((!owner->timeout_listener && !state.timeout_listener) || !owner->server_event) {
+                state.socket->close();
+                return;
+            }
+            state.timeout_fired = true;
+            owner->schedule(state);
+            try {
+                owner->server_event("timeout", state.id);
+            } catch (...) {
+                state.socket->close();
+            }
+            return;
+        }
+        owner->schedule(state);
+    }
+    void publish_data(SocketState& state) noexcept {
+        if (!std::exchange(state.data_pending, false)) return;
+        try {
+            server_event("data", state.id);
+        } catch (const std::exception& failure) {
+            std::fprintf(stderr, "HTTP socket data notification failed: %s\n", failure.what());
+        }
+    }
+    bool data_activity(Socket* socket, std::string_view bytes) noexcept {
+        const auto found = sockets.find(socket);
+        if (found == sockets.end()) return true;
+        auto& state = found->second;
+        if (bytes.empty()) { publish_data(state); return true; }
+        if (state.capture_data && server_event) {
+            try {
+                socket_input[state.id].emplace_back(bytes);
+                state.data_pending = true;
+            } catch (const std::exception& failure) {
+                std::fprintf(stderr, "HTTP socket data capture failed: %s\n", failure.what());
+            }
+        }
+        state.activity = Clock::now();
+        state.timeout_fired = false;
+        if (state.phase == Phase::Idle) {
+            state.phase = Phase::Headers;
+            // A partial next header refreshes the idle deadline until parsing completes.
+            state.started = state.activity;
+            state.response_started = false;
+        }
+        schedule(state);
+        if (!state.parse_http) publish_data(state);
+        return state.parse_http;
+    }
+    void request_phase(Socket* socket, Phase phase) noexcept {
+        const auto found = sockets.find(socket);
+        if (found == sockets.end()) return;
+        auto& state = found->second;
+        if (state.phase == Phase::Idle) state.started = Clock::now();
+        state.phase = phase;
+        if (std::exchange(state.keep_alive_timer, false)) state.idle_ms = timeout_ms;
+        state.timeout_fired = false;
+        schedule(state);
+    }
+    void response_activity(Socket* socket) noexcept {
+        if (!node_timeouts) return;
+        const auto found = sockets.find(socket);
+        if (found == sockets.end()) return;
+        auto& state = found->second;
+        state.response_started = true;
+        state.activity = Clock::now();
+        state.timeout_fired = false;
+        if (state.idle_ms) schedule(state);
     }
     void discard(const std::shared_ptr<Connection>& connection) {
-        if (connection->response_completed && !connection->closeAfterResponse)
-            arm_keep_alive_timeout(connection->response);
+        if (connection->response_completed && !connection->closeAfterResponse && !draining) {
+            if (auto found = sockets.find(connection->response); found != sockets.end()) {
+                auto& state = found->second;
+                state.phase = Phase::Idle;
+                state.activity = Clock::now();
+                state.timeout_fired = false;
+                state.keep_alive_timer = keepAlivePolicy.timeout_ms != 0;
+                if (state.keep_alive_timer) state.idle_ms = keepAlivePolicy.deadline_ms();
+                schedule(state);
+            }
+        }
         if (connection->response_completed && !connection->profile_recorded) {
             connection->profile_recorded = true;
             if (vj::runtime::startup_trace_process_enabled())
@@ -740,6 +886,7 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
         if (profile)
             connection.response_ready_at = std::chrono::steady_clock::now();
         auto* response = connection.response;
+        response_activity(response);
         response->writeStatus(std::to_string(head.status) + " " + std::string(http_status_message(head.status)));
         const bool responseHasConnection = std::any_of(head.headers.begin(), head.headers.end(),
             [](const auto& field) { return http_response_header_name_is(field.first, "connection"); });
@@ -784,6 +931,7 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
     bool pump_chunks(const std::shared_ptr<Connection>& connection) {
         auto& stream = *connection->stream;
         auto* response = connection->response;
+        response_activity(response);
         if (!response->flushPendingOutput())
             return false;
         while (!stream.chunks.empty()) {
@@ -882,6 +1030,7 @@ struct HttpTransport::Impl : std::enable_shared_from_this<Impl> {
     bool write(const std::shared_ptr<Connection>& connection, std::uint64_t offset) {
         if (!connection->response)
             return false;
+        response_activity(connection->response);
         if (connection->file)
             return write_file(connection, offset);
         if (offset > connection->output.view().size()) {
@@ -986,24 +1135,74 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
         owner->profile =
             std::make_unique<Impl::Profile>(Impl::profile_window_capacity_from_environment());
     }
+    owner->node_timeouts = targetMode == HttpRequestTargetMode::nodeOriginForm;
+    if (owner->node_timeouts) {
+        owner->request_timeout_ms = 300000;
+        owner->headers_timeout_ms = 60000;
+    }
     owner->app->filter([owner](auto* socket, int change) {
-        if (change < 0) {
-            owner->cancel_keep_alive_timeout(socket);
-            owner->sockets.erase(socket);
+        if (change == 0) {
+            const auto found = owner->sockets.find(socket);
+            if (found != owner->sockets.end() && owner->server_event) {
+                owner->server_event("end", found->second.id);
+                if (found->second.output != Impl::SocketOutput::Finished) {
+                    found->second.output = Impl::SocketOutput::Finished;
+                    owner->server_event("finish", found->second.id);
+                }
+            }
+        } else if (change < 0) {
+            if (auto found = owner->sockets.find(socket); found != owner->sockets.end()) {
+                owner->publish_data(found->second);
+                const auto id = found->second.id;
+                if (found->second.timer) us_timer_close(found->second.timer);
+                owner->sockets_by_id.erase(id);
+                const auto timeout = found->second.idle_ms;
+                const auto timeout_set = found->second.timeout_set;
+                const auto output = found->second.output;
+                owner->sockets.erase(found);
+                if (owner->server_event) {
+                    try {
+                        owner->closed_sockets.emplace(id, Impl::ClosedSocket{
+                            timeout, socket->bytesRead(), socket->bytesWritten(), output, change == -2, timeout_set});
+                        owner->server_event("close", id);
+                    } catch (const std::exception& failure) {
+                        owner->closed_sockets.erase(id);
+                        std::fprintf(stderr, "HTTP socket close notification failed: %s\n", failure.what());
+                    }
+                }
+            }
             owner->finish_drain();
         } else {
             try {
-                owner->sockets.insert(socket);
+                auto& state = owner->sockets.try_emplace(socket, owner, socket, owner->next_socket++).first->second;
+                if (owner->node_timeouts) {
+                    owner->sockets_by_id.emplace(state.id, &state);
+                    // The per-socket timer owns these deadlines, including values above uWS's 10s idle limit.
+                    auto* raw = reinterpret_cast<us_socket_t*>(socket);
+                    us_socket_context_on_timeout(0, us_socket_context(0, raw), [](us_socket_t* s) { return s; });
+                    state.idle_ms = owner->timeout_ms;
+                    owner->schedule(state);
+                }
+                if (owner->server_event) {
+                    // The connection listener selects data capture and may pause or
+                    // destroy the socket before the HTTP parser receives its first byte.
+                    state.opening = true;
+                    auto* raw = reinterpret_cast<us_socket_t*>(socket);
+                    auto* poll = reinterpret_cast<us_poll_t*>(raw);
+                    us_poll_change(poll, us_socket_context_loop(0, us_socket_context(0, raw)),
+                                   us_poll_events(poll) & ~UV_READABLE);
+                    owner->server_event("connection", state.id);
+                }
             } catch (...) {
                 socket->close();
             }
         }
     });
-    owner->app->onDataActivity([owner](auto* response) {
-        owner->refresh_keep_alive_timeout(response);
+    owner->app->onDataActivity([owner](auto* response, std::string_view bytes) {
+        return owner->data_activity(response, bytes);
     });
     owner->app->any("/*", [owner, targetMode](auto* response, auto* request) {
-        owner->cancel_keep_alive_timeout(response);
+        owner->request_phase(response, Impl::Phase::Body);
         std::shared_ptr<Impl::Connection> connection;
         try {
             if (owner->stopping || owner->draining ||
@@ -1029,6 +1228,10 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
             connection = std::make_shared<Impl::Connection>();
             connection->id = owner->next++;
             connection->response = response;
+            if (owner->server_event) {
+                const auto socket = owner->sockets.find(response);
+                if (socket != owner->sockets.end()) connection->request.socket_id = socket->second.id;
+            }
             connection->request_body_stream = std::make_shared<HttpTransportRequestBodyStream>(
                 owner->request_body_wake);
             connection->request.body_stream = connection->request_body_stream;
@@ -1093,8 +1296,10 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
                         connection->request_body_stream->receive(bytes, last);
                     if (!owner->stream_request_body && !connection->dispatched)
                         connection->request.body.append(bytes);
-                    if (last)
+                    if (last) {
+                        owner->request_phase(connection->response, Impl::Phase::Processing);
                         owner->dispatch(connection);
+                    }
                 } catch (...) {
                     if (connection->response)
                         connection->response->close();
@@ -1122,6 +1327,7 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
                 request->getHeader("transfer-encoding").empty()) {
                 if (connection->request_body_stream)
                     connection->request_body_stream->receive({}, true);
+                owner->request_phase(response, Impl::Phase::Processing);
                 owner->dispatch(connection);
             } else if (owner->stream_request_body) {
                 owner->dispatch(connection);
@@ -1429,8 +1635,10 @@ HttpTransport::~HttpTransport() {
     loop_.unwatch(impl_.get());
     if (impl_->drain_post_handler)
         impl_->app->getLoop()->removePostHandler(impl_.get());
+    if (impl_->output_post_handler)
+        impl_->app->getLoop()->removePostHandler(&impl_->deferred_output);
     impl_->stopping = true;
-    impl_->close_keep_alive_timeouts();
+    impl_->close_socket_timers();
     impl_->app->close();
     impl_->connections.clear();
     impl_->app.reset();
@@ -1482,7 +1690,9 @@ bool HttpTransport::listen(const std::string& host, unsigned port, std::size_t b
     });
     if (!impl_->listening) {
         error = "HTTP listener bind failed (host=" + host + ", port=" +
-            std::to_string(port) + ", errno=" + std::to_string(errno) + ")";
+            std::to_string(port) + ", errno=" + std::to_string(errno) + ")" +
+            (errno == EADDRINUSE ? " EADDRINUSE" : errno == EACCES ? " EACCES" :
+             errno == EADDRNOTAVAIL ? " EADDRNOTAVAIL" : "");
         if (impl_->listener) {
             us_listen_socket_close(0, std::exchange(impl_->listener, nullptr));
             impl_->bound_port = 0;
@@ -1549,6 +1759,250 @@ std::string_view HttpTransport::address() const noexcept {
 std::string_view HttpTransport::family() const noexcept {
     if (reactor_) return reactor_->family;
     return impl_->bound_family;
+}
+bool HttpTransport::socket_read(std::uint64_t id, std::string& bytes, std::string& error) {
+    if (reactor_) {
+        return reactor_->stream_command([id, &bytes](HttpTransport& target, std::string& detail) {
+            return target.socket_read(id, bytes, detail);
+        }, error);
+    }
+    impl_->check_owner();
+    error.clear();
+    auto found = impl_->socket_input.find(id);
+    if (found == impl_->socket_input.end() || found->second.empty()) {
+        error = "Socket data event has no pending input";
+        return false;
+    }
+    bytes = std::move(found->second.front());
+    found->second.pop_front();
+    if (found->second.empty()) impl_->socket_input.erase(found);
+    return true;
+}
+
+bool HttpTransport::socket_write(std::uint64_t id, std::string_view bytes, bool end,
+                                 bool& writable, std::string& error) {
+    if (reactor_) {
+        return reactor_->stream_command([id, bytes, end, &writable](HttpTransport& target, std::string& detail) {
+            return target.socket_write(id, bytes, end, writable, detail);
+        }, error);
+    }
+    impl_->check_owner();
+    error.clear();
+    writable = false;
+    const auto found = impl_->sockets_by_id.find(id);
+    if (found == impl_->sockets_by_id.end()) return true;
+    auto& state = *found->second;
+    if (state.output != Impl::SocketOutput::Open) return true;
+    if (bytes.size() > static_cast<std::size_t>(INT32_MAX)) {
+        error = "Socket write exceeds transport capacity";
+        return false;
+    }
+    const bool pending = state.queued_write_bytes != 0;
+    // AsyncSocket owns any unwritten tail. Node counts the full accepted write
+    // until its asynchronous completion, including bytes already in the kernel.
+    if (!bytes.empty()) {
+        const bool flushed = state.socket->writeInformation(bytes);
+        if (!flushed || pending) state.queued_write_bytes += bytes.size();
+    }
+    constexpr std::size_t high_water_mark = 64 * 1024;
+    writable = state.queued_write_bytes < high_water_mark;
+    if (!writable) state.need_drain = true;
+    if (end) state.output = Impl::SocketOutput::Ending;
+    if (!pending && (end || state.queued_write_bytes)) {
+        impl_->watch_output();
+        impl_->deferred_output.push_back(id);
+        impl_->loop->wake();
+    }
+    impl_->response_activity(state.socket);
+    return true;
+}
+
+bool HttpTransport::disconnect_sockets(std::int64_t target, std::string& error) {
+    if (reactor_) {
+        return reactor_->stream_command([target](HttpTransport& transport, std::string& detail) {
+            return transport.disconnect_sockets(target, detail);
+        }, error);
+    }
+    impl_->check_owner();
+    error.clear();
+    // Closing a socket synchronously erases its state through onDisconnection.
+    std::vector<Impl::Socket*> selected;
+    for (auto& [socket, state] : impl_->sockets) {
+        if (target == -1 || (target == 0 && state.phase == Impl::Phase::Idle) ||
+            (target > 0 && state.id == static_cast<std::uint64_t>(target)))
+            selected.push_back(socket);
+    }
+    for (auto* socket : selected)
+        if (impl_->sockets.contains(socket)) socket->close();
+    return true;
+}
+
+bool HttpTransport::socket_control(std::uint64_t id, unsigned key, std::int64_t value,
+                                   std::int64_t& result, std::string& error) {
+    if (reactor_) {
+        return reactor_->stream_command([id, key, value, &result](HttpTransport& target, std::string& detail) {
+            return target.socket_control(id, key, value, result, detail);
+        }, error);
+    }
+    impl_->check_owner();
+    error.clear();
+    if (key == 19) {
+        impl_->socket_input.erase(id);
+        result = impl_->closed_sockets.erase(id);
+        return true;
+    }
+    const auto found = impl_->sockets_by_id.find(id);
+    if (found == impl_->sockets_by_id.end()) {
+        result = key == 0;
+        if (const auto closed = impl_->closed_sockets.find(id); closed != impl_->closed_sockets.end()) {
+            switch (key) {
+            case 8: result = closed->second.timeout || closed->second.timeout_set ?
+                static_cast<std::int64_t>(closed->second.timeout) : -1; break;
+            case 24: result = closed->second.reset; break;
+            case 9: result = closed->second.bytes_read; break;
+            case 10: result = closed->second.bytes_written; break;
+            case 22: result = closed->second.output != Impl::SocketOutput::Open; break;
+            case 23: result = closed->second.output == Impl::SocketOutput::Finished; break;
+            }
+        }
+        return true;
+    }
+    auto& state = *found->second;
+    auto* socket = reinterpret_cast<us_socket_t*>(state.socket);
+    const auto fd = static_cast<int>(reinterpret_cast<std::intptr_t>(state.socket->getNativeHandle()));
+    result = 1;
+    switch (key) {
+    case 0: result = 0; break;
+    case 1:
+        if (value < 0) { error = "Socket timeout must be nonnegative"; return false; }
+        state.idle_ms = value;
+        state.timeout_set = true;
+        state.activity = Impl::Clock::now();
+        state.timeout_fired = false;
+        impl_->schedule(state);
+        break;
+    case 2: {
+        const int enabled = value != 0;
+        result = setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &enabled, sizeof(enabled)) == 0;
+        break;
+    }
+    case 3: {
+        const int enabled = value >= 0;
+        result = setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &enabled, sizeof(enabled)) == 0;
+        if (result && enabled && value >= 1000) {
+#ifdef TCP_KEEPIDLE
+            constexpr int idle_option = TCP_KEEPIDLE;
+#else
+            constexpr int idle_option = TCP_KEEPALIVE;
+#endif
+            const int seconds = static_cast<int>(std::clamp<std::int64_t>(value / 1000, 1, INT32_MAX));
+            const int interval = 1, count = 10;
+            result = setsockopt(fd, IPPROTO_TCP, idle_option, &seconds, sizeof(seconds)) == 0 &&
+                     setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof(interval)) == 0 &&
+                     setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof(count)) == 0;
+        }
+        break;
+    }
+    case 4: result = us_socket_remote_port(0, socket); break;
+    case 5: result = us_socket_local_port(0, socket); break;
+    case 6: case 7: case 15: case 16: {
+        std::array<char, 16> bytes{};
+        int length = bytes.size();
+        if (key == 6 || key == 15) us_socket_remote_address(0, socket, bytes.data(), &length);
+        else us_socket_local_address(0, socket, bytes.data(), &length);
+        const std::string_view binary(bytes.data(), length);
+        const auto text = key >= 15 ? http_remote_address_text(binary) : std::string{};
+        const std::string_view address = key >= 15 ? std::string_view(text) : binary;
+        result = value == -1 ? address.size() : static_cast<std::uint64_t>(value) < address.size()
+            ? static_cast<unsigned char>(address[value]) : 0;
+        break;
+    }
+    case 8: result = state.idle_ms || state.timeout_set ? static_cast<std::int64_t>(state.idle_ms) : -1; break;
+    case 9: result = state.socket->bytesRead(); break;
+    case 10: result = state.socket->bytesWritten(); break;
+    case 11: state.timeout_listener = value != 0; break;
+    case 12:
+    case 25: {
+        auto* poll = reinterpret_cast<us_poll_t*>(socket);
+        auto* loop = us_socket_context_loop(0, us_socket_context(0, socket));
+        const auto events = us_poll_events(poll);
+        if (key == 25) {
+            state.capture_data = value != 0;
+            state.opening = false;
+        } else {
+            state.paused = value != 0;
+        }
+        us_poll_change(poll, loop, state.paused || state.opening ? events & ~UV_READABLE : events | UV_READABLE);
+        break;
+    }
+    case 13: result = state.paused; break;
+    case 14: result = state.queued_write_bytes ? state.queued_write_bytes : state.socket->pendingOutputBytes(); break;
+    case 17: {
+        const linger reset{1, 0};
+        if (setsockopt(fd, SOL_SOCKET, SO_LINGER, &reset, sizeof(reset)) != 0) {
+            error = std::strerror(errno);
+            return false;
+        }
+        state.socket->close();
+        break;
+    }
+    case 18: impl_->destroy_soon(state); break;
+    case 26: state.parse_http = value != 0; break;
+    case 20: state.capture_data = value != 0; break;
+    case 21: result = state.need_drain && state.output == Impl::SocketOutput::Open; break;
+    case 22: result = state.output != Impl::SocketOutput::Open; break;
+    case 23: result = state.output == Impl::SocketOutput::Finished; break;
+    default: error = "Unknown socket control"; return false;
+    }
+    return true;
+}
+
+bool HttpTransport::set_server_timeout(unsigned key, std::int64_t milliseconds, std::string& error) {
+    if (reactor_) {
+        return reactor_->stream_command([key, milliseconds](HttpTransport& target, std::string& detail) {
+            return target.set_server_timeout(key, milliseconds, detail);
+        }, error);
+    }
+    impl_->check_owner();
+    error.clear();
+    if (milliseconds < 0) {
+        error = "Server timeout must be nonnegative";
+        return false;
+    }
+    switch (key) {
+    case 0: impl_->timeout_ms = milliseconds; return true;
+    case 1: impl_->request_timeout_ms = milliseconds; break;
+    case 2: impl_->headers_timeout_ms = milliseconds; break;
+    case 3: impl_->keepAlivePolicy.timeout_ms = milliseconds; return true;
+    case 4: impl_->keepAlivePolicy.buffer_ms = milliseconds; return true;
+    case 5: impl_->timeout_listener = milliseconds != 0; return true;
+    case 6:
+        impl_->checking_interval_ms = milliseconds > 0 && milliseconds <= INT32_MAX ? milliseconds : 1;
+        break;
+    default: error = "Unknown HTTP server timeout option"; return false;
+    }
+    for (auto& [socket, state] : impl_->sockets)
+        impl_->schedule(state);
+    return true;
+}
+bool HttpTransport::on_server_event(ServerEventCallback callback, std::string& error) {
+    if (reactor_) {
+        auto* state = reactor_.get();
+        return reactor_->stream_command([state, callback = std::move(callback)](
+                HttpTransport& target, std::string& detail) {
+            return target.on_server_event([state, callback](std::string_view event, std::uint64_t id) {
+                try {
+                    state->send_to_worker(Reactor::Completion([callback, event, id] { callback(event, id); }));
+                } catch (const std::exception& failure) {
+                    state->report_failure(failure.what());
+                }
+            }, detail);
+        }, error);
+    }
+    impl_->check_owner();
+    error.clear();
+    impl_->server_event = std::move(callback);
+    return true;
 }
 void HttpTransport::run() {
     impl_->check_owner();
@@ -1698,6 +2152,7 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
         connection->file ? connection->fileSlice.length : connection->output.view().size());
     connection->response->cork([&] {
         const auto status_line = std::to_string(response.status) + " " + std::string(http_status_message(response.status));
+        impl_->response_activity(connection->response);
         connection->response->writeStatus(status_line);
         for (const auto& [name, value] : response.headers) {
             if (connection->closeAfterResponse && http_response_header_name_is(name, "connection"))
@@ -2157,6 +2612,10 @@ void HttpTransport::drain(std::function<void()> completed) {
         impl_->listener = nullptr;
     }
     impl_->listening = false;
+    if (impl_->node_timeouts) {
+        std::string error;
+        disconnect_sockets(0, error);
+    }
     impl_->finish_drain();
 }
 void HttpTransport::force_close(std::function<void()> completed) {
@@ -2172,7 +2631,7 @@ void HttpTransport::force_close(std::function<void()> completed) {
     impl_->stopping = true;
     impl_->drain_complete = {};
     loop_.post([owner = impl_, completed = std::move(completed)]() mutable {
-        owner->close_keep_alive_timeouts();
+        owner->close_socket_timers();
         owner->app->close();
         owner->connections.clear();
         owner->listening = false;
@@ -2195,7 +2654,7 @@ void HttpTransport::close() {
     try {
         loop_.post([weak = std::weak_ptr<Impl>(impl_)] {
             if (auto owner = weak.lock()) {
-                owner->close_keep_alive_timeouts();
+                owner->close_socket_timers();
                 owner->app->close();
                 owner->connections.clear();
                 owner->listening = false;

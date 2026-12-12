@@ -54,7 +54,8 @@ inline constexpr bool component_inline_host_operation_supported(
          function == static_cast<std::uint32_t>(VJCompilerHostIdentity::EnvironmentGet) &&
          opcode == VJ_CPP_OPCODE_CALL_HOST) ||
         (module == vj_stdout_host_module &&
-         function == static_cast<std::uint32_t>(VJCompilerHostIdentity::WriteStdout) &&
+         (function == static_cast<std::uint32_t>(VJCompilerHostIdentity::WriteStdout) ||
+          function == static_cast<std::uint32_t>(VJCompilerHostIdentity::WriteStderr)) &&
          opcode == VJ_CPP_OPCODE_CALL_HOST) ||
         (module == vj_markdown_host_module &&
          function == static_cast<std::uint32_t>(VJCompilerHostIdentity::MarkdownRenderHtml) &&

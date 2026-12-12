@@ -900,16 +900,16 @@ static ASTTypeExpr* llstar_parse_function_type_direct(LLStarParser* parser,
         ASTTypeExpr* param_type = nullptr;
         ParserTokenView const param_token =
             ParserTokenView::from(llstar_current_token_impl(parser));
-        if (param_token.is_valid() && llstar_identifier_like_token(param_token.type)) {
+        const ParserTokenView named_parameter_separator =
+            ParserTokenView::from(llstar_lookahead_impl(parser, 2));
+        if (param_token.is_valid() && llstar_identifier_like_token(param_token.type) &&
+            named_parameter_separator.is(vj::parser::parser_token_kind(TOKEN_COLON))) {
             llstar_consume_impl(parser);
-            if (llstar_match_impl(parser, vj::parser::parser_token_kind(TOKEN_COLON))) {
-                param_names[param_count] = param_token.lexeme.data();
-                param_name_lengths[param_count] = param_token.lexeme.size();
-                llstar_skip_newlines(parser);
-                param_type = llstar_parse_type_expr_direct(parser);
-            } else {
-                param_type = llstar_parse_named_type_from_token(parser, param_token);
-            }
+            (void)llstar_match_impl(parser, vj::parser::parser_token_kind(TOKEN_COLON));
+            param_names[param_count] = param_token.lexeme.data();
+            param_name_lengths[param_count] = param_token.lexeme.size();
+            llstar_skip_newlines(parser);
+            param_type = llstar_parse_type_expr_direct(parser);
         } else {
             param_type = llstar_parse_type_expr_direct(parser);
         }

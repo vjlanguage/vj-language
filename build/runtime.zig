@@ -21,6 +21,80 @@ fn configureRuntimeSanitizer(
     }
 }
 
+const SharedVendorLibraries = struct {
+    quickjs_regexp: *std.Build.Step.Compile,
+    simdutf: *std.Build.Step.Compile,
+};
+
+fn addSharedVendorLibraries(
+    context: *const build_context.BuildContext,
+    disableIcelake: bool,
+) SharedVendorLibraries {
+    const b = context.build;
+    const target = context.target;
+    const optimize = context.optimize;
+    const position_independent = target.result.os.tag == .linux or target.result.os.tag == .macos;
+
+    const quickjs_regexp = b.addLibrary(.{
+        .name = "vj_quickjs_regexp_vendor",
+        .linkage = .static,
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .pic = position_independent,
+        }),
+    });
+    configureRuntimeSanitizer(
+        quickjs_regexp.root_module,
+        context.use_asan,
+        context.use_ubsan,
+        context.use_tsan,
+    );
+    quickjs_regexp.root_module.link_libc = true;
+    quickjs_regexp.root_module.addIncludePath(b.path("src/vendor/quickjs-regexp"));
+    quickjs_regexp.root_module.addCSourceFiles(.{
+        .files = &.{
+            "src/vendor/quickjs-regexp/cutils.c",
+            "src/vendor/quickjs-regexp/libregexp.c",
+            "src/vendor/quickjs-regexp/libunicode.c",
+        },
+        .flags = context.c_flags,
+    });
+
+    const simdutf = b.addLibrary(.{
+        .name = "vj_simdutf_vendor",
+        .linkage = .static,
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .pic = position_independent,
+        }),
+    });
+    configureRuntimeSanitizer(
+        simdutf.root_module,
+        context.use_asan,
+        context.use_ubsan,
+        context.use_tsan,
+    );
+    simdutf.root_module.link_libc = true;
+    simdutf.root_module.link_libcpp = true;
+    simdutf.root_module.addIncludePath(b.path("third_party/vendor/simdutf"));
+    const simdutf_flags = if (disableIcelake)
+        std.mem.concat(b.allocator, []const u8, &.{ context.cpp_flags, &.{"-DSIMDUTF_IMPLEMENTATION_ICELAKE=0"} }) catch
+            @panic("failed to allocate simdutf compile flags")
+    else
+        context.cpp_flags;
+    simdutf.root_module.addCSourceFile(.{
+        .file = b.path("third_party/vendor/simdutf/simdutf.cpp"),
+        .flags = simdutf_flags,
+    });
+
+    return .{
+        .quickjs_regexp = quickjs_regexp,
+        .simdutf = simdutf,
+    };
+}
+
 const platform = @import("platform.zig");
 const dependencies = @import("dependencies.zig");
 const build_context = @import("context.zig");
@@ -111,6 +185,7 @@ pub const Context = struct {
 pub const Result = struct {
     exe: host_link.Executable,
     vj_core: *std.Build.Step.Compile,
+    simdutf_vendor: *std.Build.Step.Compile,
     component_scheduler_test_step: *std.Build.Step,
     component_gc_test_step: *std.Build.Step,
     component_operation_table_test_step: *std.Build.Step,
@@ -148,7 +223,7 @@ fn focusedDoctestRun(
     return &focused.step;
 }
 
-fn addCheckedHostLibraries(b: *std.Build, artifact: *std.Build.Step.Compile, target: std.Target, cpp_flags: []const []const u8, c_flags: []const []const u8, use_libsodium: bool, net_backend_lib: *std.Build.Step.Compile, vj_libuv_lib: *std.Build.Step.Compile) void {
+fn addCheckedHostLibraries(b: *std.Build, artifact: *std.Build.Step.Compile, target: std.Target, cpp_flags: []const []const u8, c_flags: []const []const u8, use_libsodium: bool, net_backend_lib: *std.Build.Step.Compile, vj_libuv_lib: *std.Build.Step.Compile, shared_vendor_libraries: SharedVendorLibraries) void {
     compiler_core.addMacOSFrameworkSearchPath(b, artifact.root_module, target);
     if (target.os.tag == .linux and target.abi == .musl) {
         artifact.root_module.addCMacro("VJ_NATIVE_LINUX_MUSL", "1");
@@ -179,9 +254,6 @@ fn addCheckedHostLibraries(b: *std.Build, artifact: *std.Build.Step.Compile, tar
     artifact.root_module.addCSourceFiles(.{ .files = &.{
         "src/vendor/yyjson/src/yyjson.c",
         "src/vendor/utf8proc/utf8proc.c",
-        "src/vendor/quickjs-regexp/cutils.c",
-        "src/vendor/quickjs-regexp/libregexp.c",
-        "src/vendor/quickjs-regexp/libunicode.c",
         "third_party/vendor/libbcrypt/bcrypt.c",
         "third_party/vendor/libbcrypt/crypt_blowfish/crypt_blowfish.c",
         "third_party/vendor/libbcrypt/crypt_blowfish/crypt_gensalt.c",
@@ -190,6 +262,7 @@ fn addCheckedHostLibraries(b: *std.Build, artifact: *std.Build.Step.Compile, tar
     artifact.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     artifact.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     artifact.root_module.addIncludePath(b.path("src/vendor/quickjs-regexp"));
+    artifact.root_module.linkLibrary(shared_vendor_libraries.quickjs_regexp);
     compiler_core.addCmarkGfm(b, artifact);
     compiler_core.linkThirdPartyCrypto(b, artifact, target, cpp_flags, use_libsodium, .{
         .skip_crypto_c = true,
@@ -222,13 +295,7 @@ fn addCheckedHostLibraries(b: *std.Build, artifact: *std.Build.Step.Compile, tar
     artifact.root_module.linkLibrary(vj_libuv_lib);
 }
 
-fn addCheckedExecutionSources(
-    b: *std.Build,
-    artifact: *std.Build.Step.Compile,
-    cpp_engine_flags: []const []const u8,
-    cpp_http_flags: []const []const u8,
-    disableIcelake: bool,
-) void {
+fn addCheckedExecutionIncludes(b: *std.Build, artifact: *std.Build.Step.Compile) void {
     for ([_][]const u8{
         "include",
         "engine/cpp/include",
@@ -242,11 +309,17 @@ fn addCheckedExecutionSources(
         "third_party/vendor/libbcrypt",
     }) |path| artifact.root_module.addIncludePath(b.path(path));
     artifact.root_module.addIncludePath(.{ .cwd_relative = artifact_layout.dependencyPath(b, "libsodium", "include") });
-    const simdutf_flags = if (disableIcelake)
-        std.mem.concat(b.allocator, []const u8, &.{ cpp_engine_flags, &.{"-DSIMDUTF_IMPLEMENTATION_ICELAKE=0"} }) catch
-            @panic("failed to allocate simdutf compile flags")
-    else
-        cpp_engine_flags;
+}
+
+fn addCheckedExecutionSources(
+    b: *std.Build,
+    artifact: *std.Build.Step.Compile,
+    cpp_engine_flags: []const []const u8,
+    cpp_http_flags: []const []const u8,
+    shared_vendor_libraries: SharedVendorLibraries,
+) void {
+    addCheckedExecutionIncludes(b, artifact);
+    artifact.root_module.linkLibrary(shared_vendor_libraries.simdutf);
     artifact.root_module.addCSourceFiles(.{
         .files = &.{
             "engine/cpp/src/string_unicode.cpp",
@@ -258,10 +331,6 @@ fn addCheckedExecutionSources(
             "engine/cpp/src/markdown_host.cpp",
         },
         .flags = cpp_engine_flags,
-    });
-    artifact.root_module.addCSourceFile(.{
-        .file = b.path("third_party/vendor/simdutf/simdutf.cpp"),
-        .flags = simdutf_flags,
     });
     artifact.root_module.addCSourceFiles(.{
         .files = &.{ "engine/cpp/src/http_transport.cpp", "engine/cpp/src/host_loop.cpp", "engine/cpp/src/cpp_product_runner.cpp" },
@@ -369,7 +438,8 @@ pub fn addSteps(context: *const Context) Result {
         @panic("failed to allocate C++ HTTP transport flags");
     const disableIcelake = target.result.os.tag == .linux and
         target.result.abi == .musl and target.result.cpu.arch == .x86_64;
-    addCheckedExecutionSources(b, exe, cpp_engine_flags, cpp_http_flags, disableIcelake);
+    const shared_vendor_libraries = addSharedVendorLibraries(base, disableIcelake);
+    addCheckedExecutionSources(b, exe, cpp_engine_flags, cpp_http_flags, shared_vendor_libraries);
     exe.root_module.addCMacro("VJ_CPP_PRODUCT_EXECUTION", "1");
     // These facts belong to the compiled CLI, independent of its path.
     exe.root_module.addCMacro("VJ_CPP_BUILD_TARGET", b.fmt("\"{s}\"", .{artifact_layout.targetName(target.result)}));
@@ -435,7 +505,7 @@ pub fn addSteps(context: *const Context) Result {
         });
         configureRuntimeSanitizer(runner.root_module, use_asan, use_ubsan, use_tsan);
         compiler_core.configureCmarkGfmHeaders(b, runner);
-        addCheckedExecutionSources(b, runner, cpp_engine_flags, cpp_http_flags, disableIcelake);
+        addCheckedExecutionSources(b, runner, cpp_engine_flags, cpp_http_flags, shared_vendor_libraries);
         runner.root_module.addCMacro("VJ_CHECKED_ARTIFACT_RUNNER", "1");
         runner.root_module.addCSourceFile(.{
             .file = b.path("src/runtime/startup_trace.cpp"),
@@ -445,7 +515,7 @@ pub fn addSteps(context: *const Context) Result {
             .file = b.path("engine/cpp/src/vj_run_main.cpp"),
             .flags = cpp_engine_flags,
         });
-        addCheckedHostLibraries(b, runner, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+        addCheckedHostLibraries(b, runner, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
         runner.root_module.link_libc = true;
         runner.root_module.linkSystemLibrary("c++", .{});
         break :blk runner;
@@ -476,7 +546,7 @@ pub fn addSteps(context: *const Context) Result {
     }
 
     compiler_core.linkInstalledVjCore(exe, vj_core);
-    addCheckedHostLibraries(b, exe, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    addCheckedHostLibraries(b, exe, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
     exe.root_module.link_libc = true;
     exe.root_module.linkSystemLibrary("c++", .{});
     if (use_cli11) {
@@ -737,9 +807,9 @@ pub fn addSteps(context: *const Context) Result {
             "engine/cpp/src/cpp_product_compile.cpp",
             "engine/cpp/src/cpp_product_artifact.cpp",
         }, .flags = cpp_engine_flags });
-        addCheckedExecutionSources(b, node_host, cpp_engine_flags, cpp_http_flags, disableIcelake);
+        addCheckedExecutionSources(b, node_host, cpp_engine_flags, cpp_http_flags, shared_vendor_libraries);
         compiler_core.linkInstalledVjCore(node_host, vj_core);
-        addCheckedHostLibraries(b, node_host, target.result, cpp_flags, c_flags, use_libsodium, node_host_net_backend, vj_libuv_lib);
+        addCheckedHostLibraries(b, node_host, target.result, cpp_flags, c_flags, use_libsodium, node_host_net_backend, vj_libuv_lib, shared_vendor_libraries);
         node_host.root_module.link_libc = true;
         node_host.root_module.linkSystemLibrary("c++", .{});
         if (component_baseline) {
@@ -774,8 +844,12 @@ pub fn addSteps(context: *const Context) Result {
         const stamp = b.addSystemCommand(&.{"python3"});
         stamp.addFileArg(b.path("scripts/build/release/write_checked_runner_producer.py"));
         stamp.addFileArg(product.output);
-        const producer = stamp.addOutputFileArg("vj_run_paired_producer.hpp");
-        runner.root_module.addIncludePath(producer.dirname());
+        const producer = stamp.addOutputFileArg("vj_run_paired_producer.cpp");
+        runner.root_module.addCSourceFile(.{
+            .file = producer,
+            .flags = cpp_engine_flags,
+            .language = .cpp,
+        });
         const executable = host_link.finish(b, runner, host_tools, host_sanitizers);
         const destination = if (release_subpath) |sub| b.fmt("{s}/bin/vj-run", .{sub}) else "bin/vj-run";
         const install_runner = b.addInstallFile(executable.output, destination);
@@ -970,7 +1044,7 @@ pub fn addSteps(context: *const Context) Result {
     component_scheduler_test.root_module.addIncludePath(b.path("src/vendor/mbedtls/library"));
     component_scheduler_test.root_module.link_libc = true;
     component_scheduler_test.root_module.linkSystemLibrary("c++", .{});
-    addCheckedHostLibraries(b, component_scheduler_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    addCheckedHostLibraries(b, component_scheduler_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
     component_scheduler_test.root_module.linkLibrary(vj_core);
     const component_scheduler_test_executable = host_link.finish(b, component_scheduler_test, host_tools, host_sanitizers);
     const run_component_scheduler_test = component_scheduler_test_executable.run(b);
@@ -1138,13 +1212,11 @@ pub fn addSteps(context: *const Context) Result {
     component_process_environment_test.root_module.link_libc = true;
     component_process_environment_test.root_module.linkSystemLibrary("c++", .{});
     component_process_environment_test.root_module.linkLibrary(vj_core);
-    const component_process_environment_executable = host_link.finish(b,
-        component_process_environment_test, host_tools, host_sanitizers);
+    const component_process_environment_executable = host_link.finish(b, component_process_environment_test, host_tools, host_sanitizers);
     const run_component_process_environment_test = component_process_environment_executable.run(b);
     includeIsolatedDoctest(b, context.doctest_step, component_process_environment_executable);
     b.step("test-component-process-environment", "Verify process uncaughtException listener ID ownership")
-        .dependOn(focusedDoctestRun(b, component_process_environment_executable,
-            run_component_process_environment_test));
+        .dependOn(focusedDoctestRun(b, component_process_environment_executable, run_component_process_environment_test));
 
     const component_job_external_completion_test = b.addExecutable(.{
         .name = "vj-component-job-external-completion-test",
@@ -1156,28 +1228,31 @@ pub fn addSteps(context: *const Context) Result {
         "engine/cpp/tests/component_job_external_completion_test.cpp",
         "engine/cpp/src/value_store.cpp",
         "engine/cpp/src/string_unicode.cpp",
-        "src/semantic/type.cpp",
-        "src/semantic/type_impl_interop.cpp",
-        "src/utils/arena.cpp",
-        "src/utils/arena_interop.cpp",
-        "src/runtime/startup_trace.cpp",
-    }, .flags = cpp_flags });
-    component_job_external_completion_test.root_module.addCSourceFile(.{
-        .file = b.path("src/vendor/utf8proc/utf8proc.c"),
-        .flags = c_flags,
-    });
-    component_job_external_completion_test.root_module.addIncludePath(b.path("include"));
-    component_job_external_completion_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+        "engine/cpp/src/json_value_host.cpp",
+        "engine/cpp/src/component_json.cpp",
+        "engine/cpp/src/sqlite_connection.cpp",
+        "engine/cpp/src/http_transport.cpp",
+        "engine/cpp/src/host_loop.cpp",
+    }, .flags = cpp_http_flags });
+    if (scheduler_direct_owner) |direct_owner| {
+        component_job_external_completion_test.step.dependOn(direct_owner.step);
+        component_job_external_completion_test.root_module.addObjectFile(direct_owner.owner_archive);
+        component_job_external_completion_test.root_module.addObjectFile(direct_owner.assembler_archive);
+        component_job_external_completion_test.root_module.addObjectFile(direct_owner.component_archive);
+        component_job_external_completion_test.root_module.addIncludePath(b.path("third_party/vendor/asmjit"));
+        component_job_external_completion_test.root_module.addCMacro("VJ_CPP_COMPONENT_BASELINE", "1");
+    }
+    addCheckedHostLibraries(b, component_job_external_completion_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
+    addCheckedExecutionIncludes(b, component_job_external_completion_test);
     component_job_external_completion_test.root_module.link_libc = true;
     component_job_external_completion_test.root_module.linkSystemLibrary("c++", .{});
     component_job_external_completion_test.root_module.linkLibrary(vj_core);
-    const component_job_external_completion_executable = host_link.finish(b,
-        component_job_external_completion_test, host_tools, host_sanitizers);
+    component_job_external_completion_test.root_module.linkLibrary(shared_vendor_libraries.simdutf);
+    const component_job_external_completion_executable = host_link.finish(b, component_job_external_completion_test, host_tools, host_sanitizers);
     const run_component_job_external_completion_test = component_job_external_completion_executable.run(b);
     includeIsolatedDoctest(b, context.doctest_step, component_job_external_completion_executable);
     b.step("test-component-job-external-completion", "Verify waiter-local external Task completion ordering")
-        .dependOn(focusedDoctestRun(b, component_job_external_completion_executable,
-            run_component_job_external_completion_test));
+        .dependOn(focusedDoctestRun(b, component_job_external_completion_executable, run_component_job_external_completion_test));
 
     const native_yield_poll_test = b.addExecutable(.{
         .name = "vj-component-native-yield-poll-test",
@@ -1700,7 +1775,6 @@ pub fn addSteps(context: *const Context) Result {
         .flags = cpp_flags,
     });
     component_gc_test.root_module.addCSourceFiles(.{ .files = &.{
-        "third_party/vendor/simdutf/simdutf.cpp",
         "engine/cpp/src/value_store.cpp",
         "engine/cpp/src/component_json.cpp",
         "engine/cpp/src/sqlite_connection.cpp",
@@ -1711,6 +1785,7 @@ pub fn addSteps(context: *const Context) Result {
         "src/utils/arena_interop.cpp",
         "src/runtime/startup_trace.cpp",
     }, .flags = cpp_flags });
+    component_gc_test.root_module.linkLibrary(shared_vendor_libraries.simdutf);
     if (scheduler_direct_owner) |direct_owner| {
         component_gc_test.step.dependOn(direct_owner.step);
         component_gc_test.root_module.addObjectFile(direct_owner.owner_archive);
@@ -1729,7 +1804,7 @@ pub fn addSteps(context: *const Context) Result {
     component_gc_test.root_module.addIncludePath(b.path("third_party/vendor/fmt/include"));
     component_gc_test.root_module.link_libc = true;
     component_gc_test.root_module.linkSystemLibrary("c++", .{});
-    addCheckedHostLibraries(b, component_gc_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    addCheckedHostLibraries(b, component_gc_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
     component_gc_test.root_module.linkLibrary(vj_core);
     const run_component_gc_test = host_link.finish(b, component_gc_test, host_tools, host_sanitizers).run(b);
     context.doctest_step.dependOn(&run_component_gc_test.step);
@@ -1776,7 +1851,7 @@ pub fn addSteps(context: *const Context) Result {
     component_json_test.root_module.addIncludePath(b.path("third_party/vendor/fmt/include"));
     component_json_test.root_module.link_libc = true;
     component_json_test.root_module.linkSystemLibrary("c++", .{});
-    addCheckedHostLibraries(b, component_json_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    addCheckedHostLibraries(b, component_json_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
     component_json_test.root_module.linkLibrary(vj_core);
     const component_json_executable = host_link.finish(b, component_json_test, host_tools, host_sanitizers);
     const run_component_json_test = component_json_executable.run(b);
@@ -1825,7 +1900,7 @@ pub fn addSteps(context: *const Context) Result {
     component_database_test.root_module.addIncludePath(b.path("src/vendor/mbedtls/library"));
     component_database_test.root_module.link_libc = true;
     component_database_test.root_module.linkSystemLibrary("c++", .{});
-    addCheckedHostLibraries(b, component_database_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    addCheckedHostLibraries(b, component_database_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
     const component_database_executable = host_link.finish(b, component_database_test, host_tools, host_sanitizers);
     const selected_database_test_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
     const run_component_database_module = component_database_executable.run(b);
@@ -1876,7 +1951,7 @@ pub fn addSteps(context: *const Context) Result {
         "engine/cpp/src/host_loop.cpp",
         "tests/doctest/engine/host_loop_wake_batch_test.cpp",
     }, .flags = host_loop_wake_flags });
-    addCheckedHostLibraries(b, host_loop_wake_batch_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    addCheckedHostLibraries(b, host_loop_wake_batch_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
     const host_loop_wake_batch_executable = host_link.finish(b, host_loop_wake_batch_test, host_tools, host_sanitizers);
     const run_host_loop_wake_batch_test = host_loop_wake_batch_executable.run(b);
     includeIsolatedDoctest(b, context.doctest_step, host_loop_wake_batch_executable);
@@ -1901,7 +1976,7 @@ pub fn addSteps(context: *const Context) Result {
         "engine/cpp/src/host_loop.cpp",
         "tests/doctest/engine/host_loop_readiness_test.cpp",
     }, .flags = host_loop_wake_flags });
-    addCheckedHostLibraries(b, host_loop_readiness_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    addCheckedHostLibraries(b, host_loop_readiness_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
     const host_loop_readiness_executable = host_link.finish(b, host_loop_readiness_test, host_tools, host_sanitizers);
     const run_host_loop_readiness_test = host_loop_readiness_executable.run(b);
     run_host_loop_readiness_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
@@ -1938,7 +2013,7 @@ pub fn addSteps(context: *const Context) Result {
         "engine/cpp/src/host_loop.cpp",
         "tests/doctest/engine/filesystem_worker_queue_test.cpp",
     }, .flags = host_loop_wake_flags });
-    addCheckedHostLibraries(b, filesystem_worker_queue_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    addCheckedHostLibraries(b, filesystem_worker_queue_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
     const filesystem_worker_queue_executable = host_link.finish(b, filesystem_worker_queue_test, host_tools, host_sanitizers);
     const run_filesystem_worker_queue_test = filesystem_worker_queue_executable.run(b);
     run_filesystem_worker_queue_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
@@ -1974,14 +2049,14 @@ pub fn addSteps(context: *const Context) Result {
         "engine/cpp/src/host_loop.cpp",
         "engine/cpp/src/string_unicode.cpp",
         "engine/cpp/src/value_store.cpp",
-        "third_party/vendor/simdutf/simdutf.cpp",
         "src/semantic/type.cpp",
         "src/semantic/type_impl_interop.cpp",
         "src/utils/arena.cpp",
         "src/utils/arena_interop.cpp",
         "src/runtime/startup_trace.cpp",
     }, .flags = cpp_http_flags });
-    addCheckedHostLibraries(b, http_server_config_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    http_server_config_test.root_module.linkLibrary(shared_vendor_libraries.simdutf);
+    addCheckedHostLibraries(b, http_server_config_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
     const http_server_config_executable = host_link.finish(b, http_server_config_test, host_tools, host_sanitizers);
     const run_http_server_config_test = http_server_config_executable.run(b);
     run_http_server_config_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
@@ -2017,14 +2092,14 @@ pub fn addSteps(context: *const Context) Result {
         "engine/cpp/src/host_loop.cpp",
         "engine/cpp/src/string_unicode.cpp",
         "engine/cpp/src/value_store.cpp",
-        "third_party/vendor/simdutf/simdutf.cpp",
         "src/semantic/type.cpp",
         "src/semantic/type_impl_interop.cpp",
         "src/utils/arena.cpp",
         "src/utils/arena_interop.cpp",
         "src/runtime/startup_trace.cpp",
     }, .flags = cpp_http_flags });
-    addCheckedHostLibraries(b, http_multipart_socket_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    http_multipart_socket_test.root_module.linkLibrary(shared_vendor_libraries.simdutf);
+    addCheckedHostLibraries(b, http_multipart_socket_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
     const http_multipart_socket_executable = host_link.finish(b, http_multipart_socket_test, host_tools, host_sanitizers);
     const run_http_multipart_socket_test = http_multipart_socket_executable.run(b);
     run_http_multipart_socket_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
@@ -2065,7 +2140,7 @@ pub fn addSteps(context: *const Context) Result {
         "src/utils/arena_interop.cpp",
         "src/runtime/startup_trace.cpp",
     }, .flags = cpp_http_flags });
-    addCheckedHostLibraries(b, http_response_failure_socket_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    addCheckedHostLibraries(b, http_response_failure_socket_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
     const http_response_failure_socket_executable = host_link.finish(b, http_response_failure_socket_test, host_tools, host_sanitizers);
     const run_http_response_failure_socket_test = http_response_failure_socket_executable.run(b);
     run_http_response_failure_socket_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
@@ -2106,7 +2181,7 @@ pub fn addSteps(context: *const Context) Result {
         "src/utils/arena_interop.cpp",
         "src/runtime/startup_trace.cpp",
     }, .flags = cpp_http_flags });
-    addCheckedHostLibraries(b, http_transport_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    addCheckedHostLibraries(b, http_transport_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
     const http_transport_executable = host_link.finish(b, http_transport_test, host_tools, host_sanitizers);
     const run_http_transport_test = http_transport_executable.run(b);
     run_http_transport_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
@@ -2147,7 +2222,7 @@ pub fn addSteps(context: *const Context) Result {
         "src/utils/arena_interop.cpp",
         "src/runtime/startup_trace.cpp",
     }, .flags = cpp_http_flags });
-    addCheckedHostLibraries(b, http_remote_address_socket_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    addCheckedHostLibraries(b, http_remote_address_socket_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
     const http_remote_address_socket_executable = host_link.finish(b, http_remote_address_socket_test, host_tools, host_sanitizers);
     const run_http_remote_address_socket_test = http_remote_address_socket_executable.run(b);
     run_http_remote_address_socket_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
@@ -2188,7 +2263,7 @@ pub fn addSteps(context: *const Context) Result {
         "src/utils/arena_interop.cpp",
         "src/runtime/startup_trace.cpp",
     }, .flags = cpp_http_flags });
-    addCheckedHostLibraries(b, http_request_header_order_socket_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    addCheckedHostLibraries(b, http_request_header_order_socket_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
     const http_request_header_order_socket_executable = host_link.finish(b, http_request_header_order_socket_test, host_tools, host_sanitizers);
     const run_http_request_header_order_socket_test = http_request_header_order_socket_executable.run(b);
     run_http_request_header_order_socket_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
@@ -2229,7 +2304,7 @@ pub fn addSteps(context: *const Context) Result {
         "src/utils/arena_interop.cpp",
         "src/runtime/startup_trace.cpp",
     }, .flags = cpp_http_flags });
-    addCheckedHostLibraries(b, http_head_file_response_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    addCheckedHostLibraries(b, http_head_file_response_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
     const http_head_file_response_executable = host_link.finish(b, http_head_file_response_test, host_tools, host_sanitizers);
     const run_http_head_file_response_test = http_head_file_response_executable.run(b);
     run_http_head_file_response_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
@@ -2270,7 +2345,7 @@ pub fn addSteps(context: *const Context) Result {
         "src/utils/arena_interop.cpp",
         "src/runtime/startup_trace.cpp",
     }, .flags = cpp_http_flags });
-    addCheckedHostLibraries(b, http_request_body_limit_head_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    addCheckedHostLibraries(b, http_request_body_limit_head_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
     const http_request_body_limit_head_executable = host_link.finish(b, http_request_body_limit_head_test, host_tools, host_sanitizers);
     const run_http_request_body_limit_head_test = http_request_body_limit_head_executable.run(b);
     run_http_request_body_limit_head_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
@@ -2311,7 +2386,7 @@ pub fn addSteps(context: *const Context) Result {
         "src/utils/arena_interop.cpp",
         "src/runtime/startup_trace.cpp",
     }, .flags = cpp_http_flags });
-    addCheckedHostLibraries(b, http_request_framing_socket_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    addCheckedHostLibraries(b, http_request_framing_socket_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
     const http_request_framing_socket_executable = host_link.finish(b, http_request_framing_socket_test, host_tools, host_sanitizers);
     const run_http_request_framing_socket_test = http_request_framing_socket_executable.run(b);
     run_http_request_framing_socket_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
@@ -2347,14 +2422,14 @@ pub fn addSteps(context: *const Context) Result {
         "engine/cpp/src/host_loop.cpp",
         "engine/cpp/src/string_unicode.cpp",
         "engine/cpp/src/value_store.cpp",
-        "third_party/vendor/simdutf/simdutf.cpp",
         "src/semantic/type.cpp",
         "src/semantic/type_impl_interop.cpp",
         "src/utils/arena.cpp",
         "src/utils/arena_interop.cpp",
         "src/runtime/startup_trace.cpp",
     }, .flags = cpp_http_flags });
-    addCheckedHostLibraries(b, http_text_decoding_socket_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    http_text_decoding_socket_test.root_module.linkLibrary(shared_vendor_libraries.simdutf);
+    addCheckedHostLibraries(b, http_text_decoding_socket_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
     const http_text_decoding_socket_executable = host_link.finish(b, http_text_decoding_socket_test, host_tools, host_sanitizers);
     const run_http_text_decoding_socket_test = http_text_decoding_socket_executable.run(b);
     run_http_text_decoding_socket_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
@@ -2390,14 +2465,14 @@ pub fn addSteps(context: *const Context) Result {
         "engine/cpp/src/host_loop.cpp",
         "engine/cpp/src/string_unicode.cpp",
         "engine/cpp/src/value_store.cpp",
-        "third_party/vendor/simdutf/simdutf.cpp",
         "src/semantic/type.cpp",
         "src/semantic/type_impl_interop.cpp",
         "src/utils/arena.cpp",
         "src/utils/arena_interop.cpp",
         "src/runtime/startup_trace.cpp",
     }, .flags = cpp_http_flags });
-    addCheckedHostLibraries(b, http_content_encoding_socket_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    http_content_encoding_socket_test.root_module.linkLibrary(shared_vendor_libraries.simdutf);
+    addCheckedHostLibraries(b, http_content_encoding_socket_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
     const http_content_encoding_socket_executable = host_link.finish(b, http_content_encoding_socket_test, host_tools, host_sanitizers);
     const run_http_content_encoding_socket_test = http_content_encoding_socket_executable.run(b);
     run_http_content_encoding_socket_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
@@ -2475,7 +2550,7 @@ pub fn addSteps(context: *const Context) Result {
         executable.root_module.addIncludePath(b.path("src/vendor/mbedtls/library"));
         executable.root_module.link_libc = true;
         executable.root_module.linkSystemLibrary("c++", .{});
-        addCheckedHostLibraries(b, executable, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+        addCheckedHostLibraries(b, executable, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
         executable.root_module.linkLibrary(vj_core);
         const linked_executable = host_link.finish(b, executable, host_tools, host_sanitizers);
         const run = linked_executable.run(b);
@@ -2637,7 +2712,7 @@ pub fn addSteps(context: *const Context) Result {
             cursor_test.root_module.addObjectFile(direct_owner.assembler_archive);
             cursor_test.root_module.addObjectFile(direct_owner.component_archive);
             cursor_test.step.dependOn(direct_owner.step);
-            addCheckedHostLibraries(b, cursor_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+            addCheckedHostLibraries(b, cursor_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
             cursor_test.root_module.linkLibrary(vj_core);
             const selected_native_cursor_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
             if (target.result.os.tag == .linux and target.result.cpu.arch == .x86_64) {
@@ -2749,7 +2824,6 @@ pub fn addSteps(context: *const Context) Result {
     component_product_test.root_module.link_libc = true;
     component_product_test.root_module.linkSystemLibrary("c++", .{});
     component_product_test.root_module.addCSourceFiles(.{ .files = &.{
-        "third_party/vendor/simdutf/simdutf.cpp",
         "engine/cpp/src/string_unicode.cpp",
         "engine/cpp/src/http_transport.cpp",
         "engine/cpp/src/host_loop.cpp",
@@ -2759,9 +2833,10 @@ pub fn addSteps(context: *const Context) Result {
         "engine/cpp/src/sqlite_connection.cpp",
         "engine/cpp/src/markdown_host.cpp",
     }, .flags = cpp_http_flags });
+    component_product_test.root_module.linkLibrary(shared_vendor_libraries.simdutf);
     // startup_trace.cpp is already owned by vj_core; compiling it again here
     // creates duplicate symbols when the product test links the checked core.
-    addCheckedHostLibraries(b, component_product_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    addCheckedHostLibraries(b, component_product_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib, shared_vendor_libraries);
     // Real checked-source lifetime and nested publication must be exercised
     // with the same compiler library used by the ordinary product.
     component_product_test.root_module.linkLibrary(vj_core);
@@ -2821,7 +2896,7 @@ pub fn addSteps(context: *const Context) Result {
         bytes_inline_gc.step.dependOn(build_cli_step);
         component_product_test_step.dependOn(&bytes_inline_gc.step);
         const interface_test = b.addSystemCommand(&.{
-            "python3", "tests/integration/test_interfaces.py",
+            "python3",                                             "tests/integration/test_interfaces.py",
             b.fmt("{s}/bin/{s}", .{ content_root, command_name }),
         });
         interface_test.setCwd(b.path("."));
@@ -2834,8 +2909,8 @@ pub fn addSteps(context: *const Context) Result {
         );
         interface_test_step.dependOn(&interface_test.step);
         const interface_test_module = b.addSystemCommand(&.{
-            "python3", "tests/integration/test_interfaces.py",
-            b.fmt("{s}/bin/{s}", .{ content_root, command_name }), "--module",
+            "python3",                                              "tests/integration/test_interfaces.py",
+            b.fmt("{s}/bin/{s}", .{ content_root, command_name }),  "--module",
             b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "",
         });
         interface_test_module.setCwd(b.path("."));
@@ -2847,7 +2922,7 @@ pub fn addSteps(context: *const Context) Result {
         );
         interface_test_module_step.dependOn(&interface_test_module.step);
         const interface_test_module_list = b.addSystemCommand(&.{
-            "python3", "tests/integration/test_interfaces.py",
+            "python3",                                             "tests/integration/test_interfaces.py",
             b.fmt("{s}/bin/{s}", .{ content_root, command_name }), "--list-modules",
         });
         interface_test_module_list.setCwd(b.path("."));
@@ -3009,5 +3084,5 @@ pub fn addSteps(context: *const Context) Result {
     }
     early_baseline_initializer_step.dependOn(&assertion_policy.step);
 
-    return .{ .exe = product, .vj_core = vj_core, .cfg_feedback_test_step = &run_cfg_feedback_test.step, .component_scheduler_test_step = component_scheduler_test_step, .component_gc_test_step = component_gc_test_step, .component_operation_table_test_step = &run_component_operation_table_test.step, .component_product_test_step = component_product_test_step };
+    return .{ .exe = product, .vj_core = vj_core, .simdutf_vendor = shared_vendor_libraries.simdutf, .cfg_feedback_test_step = &run_cfg_feedback_test.step, .component_scheduler_test_step = component_scheduler_test_step, .component_gc_test_step = component_gc_test_step, .component_operation_table_test_step = &run_component_operation_table_test.step, .component_product_test_step = component_product_test_step };
 }

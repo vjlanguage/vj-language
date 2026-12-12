@@ -5,8 +5,6 @@
 #include "vj/version.hpp"
 #include "vj/standalone_program.hpp"
 #include "vj/standalone_bundle.hpp"
-#include "vj_run_paired_producer.hpp"
-
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -16,6 +14,8 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+const std::array<std::uint8_t, 32>& vj_run_paired_producer() noexcept;
 
 namespace {
 

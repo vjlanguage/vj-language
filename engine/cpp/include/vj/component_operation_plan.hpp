@@ -12,9 +12,9 @@
 #include "vj/component_candidate_allocator.hpp"
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #ifdef __APPLE__
 #include <csignal>
-#include <cstdlib>
 #include <execinfo.h>
 #include <mach/mach.h>
 #include <mach/arm/thread_status.h>
@@ -95,7 +95,7 @@ public:
         ArrayLength, ArrayAppend, VariantBuild, VariantTag, VariantPayload,
         VariantCopy, VariantIs, OptionalNone, OptionalWrap, OptionalHas,
         OptionalUnwrap, String, ArrayExtend, AnyBox, AnyDisplay, AnyUnbox,
-        InterfaceBox, InterfaceMethod, ObjectConstruct, ObjectRead, ObjectWrite, ObjectSpread, ObjectNarrow, ObjectEqual, ObjectIndex, ObjectIndexWrite, OptionalUndefined };
+        InterfaceBox, InterfaceMethod, ObjectConstruct, ObjectRead, ObjectWrite, ObjectSpread, ObjectNarrow, ObjectEqual, ObjectIndex, ObjectIndexWrite, OptionalUndefined, AnyMatchesCallable };
     // The artifact loader has already authenticated the complete operation
     // record and its frame relation. This constructor only binds that
     // immutable record to the execution frame; it is intentionally separate
@@ -125,11 +125,12 @@ public:
         // lets the hot direct-host path validate identity without reloading
         // the owning body on every invocation.
         p.module_ = module;
-        if (kind == Kind::InterfaceMethod)
+        if (kind == Kind::InterfaceMethod || kind == Kind::AnyMatchesCallable)
             p.payload_.plan.host_function = operation_index;
         p.frame_ = &frame;
         p.operands_ = operands;
-        if (kind == Kind::Literal && instruction == 64 && result == 42) {
+        if (kind == Kind::Literal && instruction == 64 && result == 42 &&
+            (std::getenv("VJ_FRAME_PAGE_TRACE") || std::getenv("VJ_FRAME_HW_TRACE"))) {
             ComponentFrameLayout::diagnostic_track(&frame);
             std::fprintf(stderr, "literal-created restore function=%u frame=%p ranges=%p shape=%u range=%u owner=%p capacity=%zu\n", function,
                 static_cast<const void*>(&frame), static_cast<const void*>(frame.ranges().values.data()), result_shape,
@@ -170,6 +171,16 @@ private:
             result_shape >= graph.nodes().size() || graph.nodes()[result_shape].kind !=
                 (kind == Kind::ObjectEqual ? IR_TYPE_I1 : IR_TYPE_ANY)) {
             error = "object operation has an invalid owner, result, or arity"; return false;
+        }
+        if (kind == Kind::ObjectEqual && operands[0].value < ranges.size() &&
+            operands[1].value < ranges.size()) {
+            const auto lhs = ranges[operands[0].value].shape;
+            const auto rhs = ranges[operands[1].value].shape;
+            if (lhs < graph.nodes().size() && graph.nodes()[lhs].kind == IR_TYPE_FUNCTION) {
+                if (rhs < graph.nodes().size() && graph.relocatable_equivalent(lhs, rhs)) return true;
+                error = "function equality requires matching checked signatures";
+                return false;
+            }
         }
         for (std::size_t index = 0; index < operands.size(); ++index) {
             const auto value = operands[index].value;
@@ -235,6 +246,10 @@ private:
                 }
             } else if (op.host_module_index == any_runtime_module) {
                 switch (static_cast<AnyOperation>(op.host_function_ordinal)) {
+                case AnyOperation::MatchesCallable:
+                    p.kind_ = Kind::AnyMatchesCallable;
+                    p.payload_.plan.host_function = op.host_result_type_index;
+                    break;
                 case AnyOperation::Box: p.kind_ = Kind::AnyBox; break;
                 case AnyOperation::Display: p.kind_ = Kind::AnyDisplay; break;
                 case AnyOperation::Unbox: p.kind_ = Kind::AnyUnbox; break;
@@ -296,7 +311,8 @@ private:
             p.payload_.literal=op.immediate;
         if(p.kind_==Kind::Boundary)return p;
         p.result_=op.result;p.result_shape_=ranges[op.result].shape;
-        if (p.kind_ == Kind::Literal && instruction == 64 && p.result_ == 42) {
+        if (p.kind_ == Kind::Literal && instruction == 64 && p.result_ == 42 &&
+            (std::getenv("VJ_FRAME_PAGE_TRACE") || std::getenv("VJ_FRAME_HW_TRACE"))) {
             ComponentFrameLayout::diagnostic_track(&frame);
             std::fprintf(stderr, "literal-created resolve function=%u frame=%p ranges=%p shape=%u range=%u owner=%p capacity=%zu\n", function,
                 static_cast<const void*>(&frame), static_cast<const void*>(ranges.data()), p.result_shape_, ranges[op.result].shape,
@@ -309,13 +325,13 @@ private:
             error="operation plan operand is outside its admitted frame";return {};
         }
         const bool boxes_any = p.kind_ == Kind::AnyBox;
-        if (boxes_any || p.kind_ == Kind::AnyDisplay || p.kind_ == Kind::AnyUnbox) {
+        if (p.kind_ == Kind::AnyMatchesCallable || boxes_any || p.kind_ == Kind::AnyDisplay || p.kind_ == Kind::AnyUnbox) {
             if (p.operands_.size() != 1) { error = "Any plan requires one operand"; return {}; }
             const auto& graph = frame.owner()->graph();
             const auto source = ranges[p.operands_[0].value].shape;
             const auto destination = p.result_shape_;
             const auto required_source = boxes_any ? graph.nodes()[source].kind : IR_TYPE_ANY;
-            const auto required_result = boxes_any ? IR_TYPE_ANY : p.kind_ == Kind::AnyDisplay ? IR_TYPE_STRING : graph.nodes()[destination].kind;
+            const auto required_result = boxes_any ? IR_TYPE_ANY : p.kind_ == Kind::AnyMatchesCallable ? IR_TYPE_I1 : p.kind_ == Kind::AnyDisplay ? IR_TYPE_STRING : graph.nodes()[destination].kind;
             if (graph.nodes()[source].kind != required_source || graph.nodes()[destination].kind != required_result) {
                 error = "Any plan disagrees with its checked source or destination"; return {};
             }
@@ -411,14 +427,14 @@ public:
             return {};
         }
         const bool boxes_any = kind == Kind::AnyBox;
-        if (boxes_any || kind == Kind::AnyDisplay || kind == Kind::AnyUnbox) {
+        if (kind == Kind::AnyMatchesCallable || boxes_any || kind == Kind::AnyDisplay || kind == Kind::AnyUnbox) {
             if (module != any_runtime_module || operands.size() != 1 || result >= ranges.size()) {
                 error = "execution image Any operation has an invalid owner or arity"; return {};
             }
             const auto source = ranges[operands[0].value].shape;
             const auto& graph = frame.owner()->graph();
             if (source != aggregate_shape || source >= graph.nodes().size() || result_shape >= graph.nodes().size() ||
-                (kind != Kind::AnyUnbox && graph.nodes()[result_shape].kind != (boxes_any ? IR_TYPE_ANY : IR_TYPE_STRING)) ||
+                (kind != Kind::AnyUnbox && graph.nodes()[result_shape].kind != (boxes_any ? IR_TYPE_ANY : kind == Kind::AnyMatchesCallable ? IR_TYPE_I1 : IR_TYPE_STRING)) ||
                 (!boxes_any && graph.nodes()[source].kind != IR_TYPE_ANY)) {
                 error = "execution image Any operation has incompatible checked shapes"; return {};
             }
@@ -452,7 +468,7 @@ public:
                 return {};
             }
         }
-        if (kind == Kind::InterfaceMethod)
+        if (kind == Kind::InterfaceMethod || kind == Kind::AnyMatchesCallable)
             p.payload_.plan.host_function = operation_index;
         p.operands_ = operands;
         return p;
@@ -482,7 +498,7 @@ public:
         return kind_ == Kind::Literal ? 0 : payload_.plan.aggregate_shape;
     }
     std::uint32_t operation_index() const noexcept {
-        return kind_ == Kind::InterfaceMethod ? payload_.plan.host_function : 0;
+        return (kind_ == Kind::InterfaceMethod || kind_ == Kind::AnyMatchesCallable) ? payload_.plan.host_function : 0;
     }
     std::uint32_t host_result_type_index() const noexcept {
         if ((kind_ != Kind::InterfaceBox && kind_ != Kind::InterfaceMethod) || !frame_) return 0;

@@ -215,6 +215,7 @@ pub const DirectCodeOwnerBuild = struct {
     code_memory_test_step: *std.Build.Step,
     code_memory_test_executable: []const u8,
 };
+
 pub fn buildCppDirectCodeOwner(
     b: *std.Build,
     target: std.Target,
@@ -244,6 +245,14 @@ pub fn buildCppDirectCodeOwner(
             @tagName(target.cpu.arch),
         });
     const directory = b.pathJoin(&.{ b.install_prefix, "deps", directory_name });
+    const input_fingerprints = b.addSystemCommand(&.{
+        "python3",
+        b.pathFromRoot("scripts/build/tooling/cpp_direct_input_fingerprints.py"),
+        "--repository",
+        b.pathFromRoot("."),
+        "--build-directory",
+        directory,
+    });
     const configure = b.addSystemCommand(&.{ "cmake", "-G", "Unix Makefiles", "-S" });
     configure.addDirectoryArg(b.path("engine/cpp/direct-code"));
     // Resolve the compiler through PATH so Linux LLVM installations that only
@@ -254,29 +263,6 @@ pub fn buildCppDirectCodeOwner(
         b.pathFromRoot("scripts/build/tooling/vj_linux_cxx.sh")
     else
         "clang++";
-    // Make's dependency files compare timestamps, which is insufficient when
-    // an immutable source snapshot replaces another at the same mount path.
-    // Bind the direct-code compiler command to its actual source/include
-    // namespaces before allowing CMake to reuse objects. Do not include the
-    // broader engine/cpp tree: tests are compiled by their own Zig targets and
-    // must not invalidate every AsmJit object through CXX_FLAGS.
-    const inputs = std.process.run(b.allocator, b.graph.io, .{
-        .argv = &.{ "python3", "scripts/build/tooling/cpp_header_inputs.py", "include", "engine/cpp/include", "engine/cpp/src", "src/vendor/utf8proc", "third_party/vendor/asmjit" },
-    }) catch @panic("direct-code input fingerprint acquisition failed");
-    defer b.allocator.free(inputs.stdout);
-    defer b.allocator.free(inputs.stderr);
-    if (switch (inputs.term) {
-        .exited => |code| code != 0,
-        else => true,
-    }) {
-        std.debug.print("direct-code input fingerprint: {s}\n", .{inputs.stderr});
-        @panic("direct-code input fingerprint is unavailable");
-    }
-    const identity = std.mem.trim(u8, inputs.stdout, " \t\r\n");
-    if (identity.len != 129 or identity[64] != ' ' or
-        std.mem.indexOfNone(u8, identity[0..64], "0123456789abcdef") != null or
-        std.mem.indexOfNone(u8, identity[65..129], "0123456789abcdef") != null)
-        @panic("direct-code input fingerprint is malformed");
     const base_cxx_flags = if (target.os.tag == .linux)
         "-stdlib=libc++ -D_LIBCPP_ABI_VERSION=1 -D__GLIBC_USE_ISOC23=0"
     else
@@ -285,8 +271,9 @@ pub fn buildCppDirectCodeOwner(
         b.fmt("-target {s} ", .{target.zigTriple(b.allocator) catch @panic("direct-code target triple resolution failed")})
     else
         "";
-    const cxx_flags = b.fmt("{s}{s} -DVJ_DIRECT_INPUT_C0=0x{s} -DVJ_DIRECT_INPUT_C1=0x{s} -DVJ_DIRECT_INPUT_C2=0x{s} -DVJ_DIRECT_INPUT_C3=0x{s} -DVJ_DIRECT_INPUT_N0=0x{s} -DVJ_DIRECT_INPUT_N1=0x{s} -DVJ_DIRECT_INPUT_N2=0x{s} -DVJ_DIRECT_INPUT_N3=0x{s}", .{ zig_target_flags, base_cxx_flags, identity[0..16], identity[16..32], identity[32..48], identity[48..64], identity[65..81], identity[81..97], identity[97..113], identity[113..129] });
+    const cxx_flags = b.fmt("{s}{s}", .{ zig_target_flags, base_cxx_flags });
     configure.addArgs(&.{ "-B", directory, b.fmt("-DCMAKE_CXX_COMPILER={s}", .{cxx_compiler}), b.fmt("-DCMAKE_CXX_FLAGS={s}", .{cxx_flags}) });
+    configure.step.dependOn(&input_fingerprints.step);
     if (b.graph.environ_map.get("VJ_DIRECT_AR")) |ar| {
         configure.addArg(b.fmt("-DCMAKE_AR={s}", .{ar}));
     }

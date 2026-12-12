@@ -1,5 +1,6 @@
 /// Standard library string module
 /// Provides string manipulation functions
+import { callableName as callableNameIntrinsic } from "intrinsic.string"
 
 /// Get string length
 export func len(s: string) -> int {
@@ -19,7 +20,7 @@ export func strFloat(f: float) -> string {
 /// Return a stable callable display name for a function/closure/native value.
 /// Non-callable values return the same generic text shape as `str(...)`.
 export func callableName(value: any) -> string {
-    return _string_callable_name(value);
+    return callableNameIntrinsic(value);
 }
 
 /// Concatenate strings

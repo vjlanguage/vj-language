@@ -1,6 +1,7 @@
 import { ServerConfig, ServerHandle, ServerAddress, ShutdownResult, RateLimitDecision, Header, Request, RequestBodyStream, MultipartPart, Response, Handler, LiveHandler, ResponseHandle, TransferResult } from "std.httpTypes"
 export { ServerConfig, ServerHandle, ServerAddress, ShutdownResult, RateLimitDecision, Header, Request, RequestBodyStream, MultipartPart, Response, Handler, LiveHandler, ResponseHandle, TransferResult } from "std.httpTypes"
-import { rateLimitConsume as rateLimitConsumeHost, serveHttp, listenHttp, listenHttpNodeTargets, listenHttpLiveNodeTargets, liveWriteHead as writeHeadHost, liveWrite as writeHost, liveEnd as endHost, liveHeadersSent as headersSentHost, liveDestroy as destroyHost, liveSendFile as sendFileHost, liveSend as sendHost, liveWriteInformation as writeInformationHost, liveAddTrailers as addTrailersHost, liveNext as liveNextHost, liveNextWithHeaders as liveNextWithHeadersHost, liveWaitDrain as waitDrainHost, requestBodyChunk, requestBody, requestBodyTrailers as requestBodyTrailersHost, serverAddress, closeServer, serverClosed } from "intrinsic.http"
+import { Value } from "std.nodeTypes"
+import { rateLimitConsume as rateLimitConsumeHost, serveHttp, listenHttp, listenHttpNodeTargets, listenHttpLiveNodeTargets, liveWriteHead as writeHeadHost, liveWrite as writeHost, liveEnd as endHost, liveEndWithCallback as endWithCallbackHost, liveEndWithHeadAndCallback as endWithHeadAndCallbackHost, liveHeadersSent as headersSentHost, liveDestroy as destroyHost, liveSendFile as sendFileHost, liveSend as sendHost, liveWriteInformation as writeInformationHost, liveAddTrailers as addTrailersHost, liveNext as liveNextHost, liveNextWithHeaders as liveNextWithHeadersHost, liveNextWithError as liveNextWithErrorHost, liveWaitDrain as waitDrainHost, requestBodyChunk, requestBody, requestBodyTrailers as requestBodyTrailersHost, serverAddress, closeServer, serverClosed, serverTimeout, serverDisconnect, socketControl as controlSocket, socketRead, socketWrite, serverEvent } from "intrinsic.http"
 
 /// A bound listener with an application-owned lifetime.
 export struct Server {
@@ -8,6 +9,23 @@ export struct Server {
 }
 
 impl Server {
+    func configureTimeout(key: int, milliseconds: int) -> bool {
+        return serverTimeout(self.handle, key, milliseconds)
+    }
+
+    func closeAllConnections() -> void { let _ = serverDisconnect(self.handle, -1); }
+    func closeIdleConnections() -> void { let _ = serverDisconnect(self.handle, 0); }
+    func socketControl(id: int, key: int, value: int) -> int {
+        return controlSocket(self.handle, id, key, value)
+    }
+    func destroySocket(id: int) -> void {
+        if id > 0 { let _ = serverDisconnect(self.handle, id); }
+    }
+
+    func nextServerEvent() -> Task<int> {
+        return serverEvent(self.handle)
+    }
+
     func listening() -> bool {
         return self.address() != null
     }
@@ -42,6 +60,11 @@ export async func listenNodeTargets(config: ServerConfig, handler: Handler) -> S
     return Server { handle: await listenHttpNodeTargets(config, handler) }
 }
 
+/// Submit the bind before the caller returns, even if it never awaits readiness.
+export func startLiveNodeTargets(config: ServerConfig, handler: LiveHandler) -> Task<ServerHandle> {
+    return listenHttpLiveNodeTargets(config, handler)
+}
+
 /// Bind a Node-target listener whose handlers own each response exchange.
 export async func listenLiveNodeTargets(config: ServerConfig, handler: LiveHandler) -> Server {
     return Server { handle: await listenHttpLiveNodeTargets(config, handler) }
@@ -53,6 +76,14 @@ export func liveWriteHead(response: ResponseHandle, status: int, headers: [Heade
 }
 
 /// Write body bytes and return the writable state after admission.
+export func readSocketBytes(handle: ServerHandle, id: int) -> Bytes {
+    return socketRead(handle, id)
+}
+
+export func writeSocketBytes(handle: ServerHandle, id: int, chunk: Bytes, finish: bool) -> bool {
+    return socketWrite(handle, id, chunk, finish)
+}
+
 export func liveWrite(response: ResponseHandle, bytes: Bytes) -> bool {
     return writeHost(response, bytes)
 }
@@ -64,6 +95,15 @@ export func liveWaitDrain(response: ResponseHandle) -> Task<void> {
 
 export func liveEnd(response: ResponseHandle, bytes: Bytes) -> bool {
     return endHost(response, bytes)
+}
+
+export func liveEndWithCallback(response: ResponseHandle, bytes: Bytes) -> Task<Value?> {
+    return endWithCallbackHost(response, bytes)
+}
+
+export func liveEndWithHeadAndCallback(response: ResponseHandle, status: int, headers: [Header],
+    bytes: Bytes) -> Task<Value?> {
+    return endWithHeadAndCallbackHost(response, status, headers, bytes)
 }
 
 export func liveHeadersSent(response: ResponseHandle) -> bool {
@@ -99,6 +139,12 @@ export func liveNext(response: ResponseHandle) -> bool {
 
 export func liveNextWithHeaders(response: ResponseHandle, status: int, headers: [Header]) -> bool {
     return liveNextWithHeadersHost(response, status, headers)
+}
+
+/// Forward a live middleware error through the supplied Node next callback.
+export func liveNextWithError(response: ResponseHandle, responseStatus: int, headers: [Header],
+    errorStatus: int, message: string) -> bool {
+    return liveNextWithErrorHost(response, responseStatus, headers, errorStatus, message)
 }
 
 /// Read the next request entity chunk. An empty Bytes value marks the end of the stream.

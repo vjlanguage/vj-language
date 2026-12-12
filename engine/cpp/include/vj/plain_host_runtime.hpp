@@ -159,12 +159,13 @@ inline VjStatus call_plain_host(ValueStore& values, std::uint32_t module,
             arguments, result, error);
     }
     if (module == vj_stdout_host_module) {
-        if (ordinal != static_cast<std::uint32_t>(Identity::WriteStdout) || result_type != static_cast<std::uint32_t>(VJCompilerHostType::Void)) {
+        const bool diagnostic = ordinal == static_cast<std::uint32_t>(Identity::WriteStderr);
+        if ((!diagnostic && ordinal != static_cast<std::uint32_t>(Identity::WriteStdout)) || result_type != static_cast<std::uint32_t>(VJCompilerHostType::Void)) {
             error = "C++ stdout host identity or result mismatch";
             return VJ_STATUS_FAILED;
         }
         return vj::engine::cpp::call_stdout_host(values,
-            arguments, result, error, output);
+            arguments, result, error, diagnostic ? stderr : output);
     }
     error = "synchronous host module has no registered implementation";
     return VJ_STATUS_FAILED;

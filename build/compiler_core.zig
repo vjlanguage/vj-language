@@ -1545,6 +1545,7 @@ pub fn linkThirdPartyCrypto(
         libsodium_prefix,
     });
     libsodium_build.setCwd(b.path("src/vendor/libsodium"));
+    libsodium_build.step.name = b.fmt("vj-libsodium-build:{s}", .{exe.name});
     exe.step.dependOn(&libsodium_build.step);
     if (target.os.tag == .macos) {
         const repack = b.addSystemCommand(&.{

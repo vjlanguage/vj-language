@@ -6,6 +6,7 @@
 #include "vj/datetime_host.hpp"
 
 #include "vj/component_string.hpp"
+#include "vj/component_callable_name.hpp"
 #include "vj/bytes_runtime.hpp"
 #include "vj/component_native_callable.hpp"
 #include "vj/url_runtime.hpp"
@@ -326,7 +327,7 @@ public:
             identity == VJCompilerHostIdentity::ClockSleep;
         const bool stdout_write = instruction.opcode == VJ_CPP_OPCODE_CALL_HOST &&
             host_module == vj_stdout_host_module &&
-            identity == VJCompilerHostIdentity::WriteStdout;
+            (identity == VJCompilerHostIdentity::WriteStdout || identity == VJCompilerHostIdentity::WriteStderr);
         const bool markdown_render = instruction.opcode == VJ_CPP_OPCODE_CALL_HOST &&
             host_module == vj_markdown_host_module &&
             identity == VJCompilerHostIdentity::MarkdownRenderHtml;
@@ -901,13 +902,15 @@ public:
             for(const auto& signature:database_signatures){const auto& binding=*owner->database_->binding(signature.identity);
                 owner->bindings_.emplace(binding_key(vj_db_host_module, static_cast<unsigned>(signature.identity)),Binding{binding.parameters,binding.task,vj_db_host_module,true});}
         }
-        if (const auto signature=source.host_signature({vj_stdout_host_module,static_cast<unsigned>(VJCompilerHostIdentity::WriteStdout)})) {
+        for (auto stream : {VJCompilerHostIdentity::WriteStdout, VJCompilerHostIdentity::WriteStderr}) {
+            const auto signature=source.host_signature({vj_stdout_host_module,static_cast<unsigned>(stream)});
+            if (!signature) continue;
             const auto& type=graph.nodes()[*signature];
             if (type.kind!=IR_TYPE_FUNCTION || type.children.size()!=2 ||
                 graph.nodes()[type.children[0]].kind!=IR_TYPE_VOID || graph.nodes()[type.children[1]].kind!=IR_TYPE_STRING) {
                 error="stdout binding requires its exact String -> Void signature";return {};
             }
-            owner->bindings_.emplace(binding_key(vj_stdout_host_module, static_cast<unsigned>(VJCompilerHostIdentity::WriteStdout)),
+            owner->bindings_.emplace(binding_key(vj_stdout_host_module, static_cast<unsigned>(stream)),
                 Binding{{*graph.identity(type.children[1])},*graph.identity(type.children[0]),vj_stdout_host_module,false});
         }
         for (auto identity : {VJCompilerHostIdentity::GcMetric, VJCompilerHostIdentity::GcExportReport}) {
@@ -1192,7 +1195,7 @@ public:
         }
         for (const auto identity : {VJCompilerHostIdentity::RegExpCompile, VJCompilerHostIdentity::RegExpExec,
                 VJCompilerHostIdentity::RegExpLastIndex, VJCompilerHostIdentity::RegExpSetLastIndex,
-                VJCompilerHostIdentity::RegExpSource}) {
+                VJCompilerHostIdentity::RegExpSource, VJCompilerHostIdentity::RegExpFlags}) {
             const auto ordinal = static_cast<unsigned>(identity);
             const auto signature = source.host_signature({vj_regexp_host_module, ordinal});
             if (!signature) continue;
@@ -1606,39 +1609,14 @@ private:
         for(std::size_t i=0;i<binding.parameters.size();++i){arguments[i]=frame.read(body.call_arguments[op.first_call_argument+i].value,error);if(!error.empty())return false;}
         if (static_cast<VJCompilerHostIdentity>(op.host_function_ordinal) ==
             VJCompilerHostIdentity::StringCallableName) {
-            if (binding.parameters.size() != 1 || arguments[0].size() != 1 ||
-                binding.parameters[0] == 0) {
+            if (binding.parameters.size() != 1) {
                 error = "String callable-name host requires one checked Any value";
                 return false;
             }
-            const auto value = heap_->any_view(binding.parameters[0] - 1,
-                {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), arguments[0][0]}, error);
-            if (!value) return false;
-            const auto& graph = program_->shapes()->graph();
-            const auto& dynamic = graph.nodes()[value->dynamic_type_word - 1];
-            std::string name;
-            if (dynamic.kind == IR_TYPE_FUNCTION && value->words.size() == 1) {
-                const auto payload = value->words[0];
-                if (ComponentNativeCallable::is_native(payload)) {
-                    const auto identity = ComponentNativeCallable::lookup(*program_, payload, error);
-                    if (!identity) return false;
-                    const auto* contract = vj_compiler_host_contract(
-                        static_cast<VJCompilerHostIdentity>(identity->function.function_ordinal));
-                    if (!contract) { error = "native callable has no admitted display name"; return false; }
-                    name = contract->name;
-                } else {
-                    const auto names = program_->source()->function_names();
-                    if (payload >= names.size()) { error = "function value has no admitted source name"; return false; }
-                    const auto& source_name = names[static_cast<std::size_t>(payload)];
-                    name.assign(source_name.data(), source_name.size());
-                }
-            } else {
-                name = "<fn>";
-            }
-            const auto result = heap_->make_string(binding.result_word, name, error);
-            if (!result) return false;
-            const std::uint64_t output[]{result->payload};
-            return publish(std::span<const std::uint64_t>(output), error);
+            std::uint64_t word = 0;
+            if (!ComponentCallableName::compute(*program_, *heap_, binding.parameters[0],
+                arguments[0], binding.result_word, word, error)) return false;
+            return publish(std::span<const std::uint64_t>(&word, 1), error);
         }
         std::uint64_t word=0;
         if(!ComponentString::execute(*heap_,static_cast<VJCompilerHostIdentity>(op.host_function_ordinal),
@@ -1900,6 +1878,10 @@ public:
             }
             if (identity == VJCompilerHostIdentity::RegExpSource) {
                 const auto value = heap_->make_string(binding.result_word, expression.source(), error);
+                return value && publish(op.result, std::array{value->payload}, error);
+            }
+            if (identity == VJCompilerHostIdentity::RegExpFlags) {
+                const auto value = heap_->make_string(binding.result_word, expression.flags(), error);
                 return value && publish(op.result, std::array{value->payload}, error);
             }
             const auto input = read_string(1);
@@ -2612,11 +2594,11 @@ public:
             auto value=heap_->make_resource(binding.result_word,std::move(key),error);if(!value)return false;
             return publish(op.result,std::array<std::uint64_t,1>{value->payload},error);
         }
-        if(identity==VJCompilerHostIdentity::WriteStdout){
+        if(identity==VJCompilerHostIdentity::WriteStdout || identity==VJCompilerHostIdentity::WriteStderr){
             if(binding.parameters.size()!=1){error="job stdout host has an invalid admitted arity";return false;}
             const auto words=frame.read(expected_body->call_arguments[op.first_call_argument].value,error);if(!error.empty())return false;
             const auto bytes=heap_->string({VJ_VALUE_HEAP_HANDLE,heap_->arena_id(),words[0]},error);if(!bytes)return false;
-            return complete_effect([&](std::string& detail){return native_write_stdout(output_,*bytes,detail);},error);
+            return complete_effect([&](std::string& detail){return native_write_stdout(identity == VJCompilerHostIdentity::WriteStderr ? stderr : output_,*bytes,detail);},error);
         }
         if(host.module_index==vj_clock_host_module){
             if(identity==VJCompilerHostIdentity::ClockSleep){

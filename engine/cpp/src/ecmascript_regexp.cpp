@@ -50,6 +50,13 @@ std::optional<int> regex_flags(std::string_view flags) {
     return bits;
 }
 
+std::string canonical_flags(int bits) {
+    std::string result;
+    for (const auto [flag, bit] : flag_bits)
+        if ((bits & bit) != 0) result.push_back(flag);
+    return result;
+}
+
 void append_utf8(std::string& text, unsigned scalar) {
     std::uint8_t bytes[4];
     const auto size = unicode_to_utf8(bytes, scalar);
@@ -135,8 +142,8 @@ void EcmascriptRegExp::BytecodeDeleter::operator()(std::uint8_t* value) const no
     std::free(value);
 }
 
-EcmascriptRegExp::EcmascriptRegExp(std::uint8_t* bytecode, std::string source)
-    : bytecode_(bytecode), source_(std::move(source)) {}
+EcmascriptRegExp::EcmascriptRegExp(std::uint8_t* bytecode, std::string source, std::string flags)
+    : bytecode_(bytecode), source_(std::move(source)), flags_(std::move(flags)) {}
 
 EcmascriptRegExp::~EcmascriptRegExp() = default;
 
@@ -158,7 +165,8 @@ std::unique_ptr<EcmascriptRegExp> EcmascriptRegExp::compile(
     if (!bytecode) { error = "invalid regular expression: " + std::string(message); return {}; }
 
     auto escaped = escaped_source(source, (*bits & LRE_FLAG_UNICODE_SETS) != 0);
-    auto result = std::unique_ptr<EcmascriptRegExp>(new EcmascriptRegExp(bytecode.release(), std::move(escaped)));
+    auto result = std::unique_ptr<EcmascriptRegExp>(new EcmascriptRegExp(
+        bytecode.release(), std::move(escaped), canonical_flags(*bits)));
     result->names_.resize(static_cast<std::size_t>(lre_get_capture_count(result->bytecode_.get())) - 1);
     if (const auto* name = lre_get_groupnames(result->bytecode_.get())) {
         for (auto& capture : result->names_) {

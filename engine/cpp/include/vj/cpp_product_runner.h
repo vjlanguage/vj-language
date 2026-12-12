@@ -59,6 +59,7 @@ struct VjCppProductExternalEffectInfo {
     std::uint32_t host_function_ordinal;
     std::uint32_t result_type_word; // Zero when the checked host call returns void.
     std::uint32_t argument_count;
+    std::uint64_t live_request_id;
 };
 using VjCppProductExternalEffectHandler = VjCppProductExternalEffectDecision (*) (
     const VjCppProductExternalEffectInfo* info,
@@ -190,6 +191,7 @@ VjCppProductResultOwner vj_cpp_product_session_submit(VjCppProductSession* sessi
 // owner thread. Promise-returning calls must be rejected by the handler.
 VjCppProductResultOwner vj_cpp_product_session_submit_with_synchronous_external_effect(
     VjCppProductSession* session, std::uint32_t function_index,
+    std::span<vj::engine::cpp::ValueConstruction* const> arguments,
     VjCppProductSynchronousExternalEffectHandler handler, void* context,
     char* error_buffer, std::size_t error_buffer_size);
 
@@ -283,6 +285,15 @@ int vj_cpp_product_session_pump_async(VjCppProductSession* session, std::uint64_
 int vj_cpp_product_session_pump_async_with_external_effect(VjCppProductSession* session,
     std::uint64_t quantum, VjCppProductExternalEffectHandler handler, void* context,
     char* error_buffer, std::size_t error_buffer_size);
+// Node live-request turns can return a retained callback value alongside a
+// Yielded turn when an uncaught listener parks on an external effect; turn 3
+// means synchronous listener scopes completed, and turn 4 means previously
+// yielded listener scopes have since completed without redelivering the value.
+int vj_cpp_product_session_pump_live_requests_with_external_effect(
+    VjCppProductSession* session, std::uint64_t quantum,
+    VjCppProductExternalEffectHandler handler, void* context,
+    VjCppProductResultOwner* callback_failure,
+    char* error_buffer, std::size_t error_buffer_size);
 bool vj_cpp_product_session_external_effect_info(const VjCppProductSession* session,
     std::uint64_t ticket, VjCppProductExternalEffectInfo* info,
     char* error_buffer, std::size_t error_buffer_size);
@@ -326,10 +337,19 @@ VjCppProductResultOwner vj_cpp_product_result_settled_task_result(const VjCppPro
 VjCppProductResultOwner vj_cpp_product_result_record_field(const VjCppProductResult* result,
     const char* field_name, std::size_t field_name_size,
     char* error_buffer, std::size_t error_buffer_size);
+VjCppProductResultOwner vj_cpp_product_result_array_item(const VjCppProductResult* result,
+    std::size_t index, char* error_buffer, std::size_t error_buffer_size);
 std::shared_ptr<vj::engine::cpp::NativeResource> vj_cpp_product_result_node_value_resource(
     const VjCppProductResult* result, char* error_buffer, std::size_t error_buffer_size);
 std::shared_ptr<vj::engine::cpp::NativeResource>
 vj_cpp_product_result_failure_node_value_resource(const VjCppProductResult* result,
+    char* error_buffer, std::size_t error_buffer_size);
+bool vj_cpp_product_result_failure_type_name(const VjCppProductResult* result,
+    std::string* output, char* error_buffer, std::size_t error_buffer_size);
+bool vj_cpp_product_result_failure_type_defining_module(const VjCppProductResult* result,
+    std::string* output, char* error_buffer, std::size_t error_buffer_size);
+bool vj_cpp_product_result_failure_string_field(const VjCppProductResult* result,
+    const char* field_name, std::size_t field_name_size, std::string* output,
     char* error_buffer, std::size_t error_buffer_size);
 
 // Close before destruction to observe shutdown failures. RAII also retires all

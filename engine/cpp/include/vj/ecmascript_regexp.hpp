@@ -34,6 +34,7 @@ public:
     ~EcmascriptRegExp();
 
     const std::string& source() const noexcept { return source_; }
+    const std::string& flags() const noexcept { return flags_; }
     const std::vector<std::string>& names() const noexcept { return names_; }
 
     std::int64_t last_index() const noexcept { return last_index_; }
@@ -43,9 +44,10 @@ public:
 
 private:
     struct BytecodeDeleter { void operator()(std::uint8_t* value) const noexcept; };
-    explicit EcmascriptRegExp(std::uint8_t* bytecode, std::string source);
+    explicit EcmascriptRegExp(std::uint8_t* bytecode, std::string source, std::string flags);
     std::unique_ptr<std::uint8_t, BytecodeDeleter> bytecode_;
     std::string source_;
+    std::string flags_;
     std::vector<std::string> names_;
     std::int64_t last_index_ = 0;
 };

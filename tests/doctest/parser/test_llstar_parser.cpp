@@ -2138,7 +2138,8 @@ TEST_CASE("test_llstar_parse_function_type_contract") {
     Arena* arena = arena_create(static_cast<size_t>(4) * static_cast<size_t>(1024) * 1024);
     const char* source =
         "type Callback = fn(name: string, rest: any...) -> int?;\n"
-        "type Factory = func(fn(int) -> int) -> [int; 2]?;\n";
+        "type Factory = func(fn(int) -> int) -> [int; 2]?;\n"
+        "type NullableParameter = func(Value?) -> void;\n";
     LLStarParser* parser = llstar_parser_create(source, arena);
     REQUIRE_MESSAGE(parser != nullptr, "Parser should be created");
     ASTProgram const* program = (ASTProgram*)llstar_parse_program(parser);
@@ -2162,6 +2163,16 @@ TEST_CASE("test_llstar_parse_function_type_contract") {
                     "Nullable array return should retain its array node");
     REQUIRE_MESSAGE(result->as.nullable.inner->as.array.size == 2,
                     "Nested fixed array return should retain its size");
+    ASTTypeExpr const* nullable_parameter = program->declarations[2]->as.type_alias.aliased_type;
+    REQUIRE_MESSAGE(nullable_parameter->kind == AST_TYPE_FUNCTION,
+                    "Nullable function parameter alias should retain its function type");
+    REQUIRE_MESSAGE(nullable_parameter->as.function.param_count == 1,
+                    "Nullable function parameter should remain one parameter");
+    ASTTypeExpr const* nullable_parameter_type = nullable_parameter->as.function.param_types[0];
+    REQUIRE_MESSAGE(nullable_parameter_type->kind == AST_TYPE_NULLABLE,
+                    "Nullable nominal function parameter should retain its nullable type");
+    REQUIRE_MESSAGE(nullable_parameter_type->as.nullable.inner->kind == AST_TYPE_NAMED,
+                    "Nullable function parameter should retain its nominal inner type");
     arena_destroy(arena);
 }
 

@@ -56,6 +56,7 @@ struct HttpTransportRequest {
     std::string body;
     std::shared_ptr<HttpTransportRequestBodyStream> body_stream;
     bool close_after_response = false;
+    std::uint64_t socket_id = 0;
 };
 // The socket owns either the supplied bytes or an immutable backing lease.
 class HttpTransportText final {
@@ -108,6 +109,7 @@ class HttpTransport final {
 public:
     using RequestCallback = std::function<void(std::uint64_t, HttpTransportRequest)>;
     using AbortCallback = std::function<void(std::uint64_t)>;
+    using ServerEventCallback = std::function<void(std::string_view, std::uint64_t)>;
     using ResponseCompletion = std::function<void(HttpTransportTerminal)>;
     using FileCompletion = std::function<void(HttpTransportFileResult)>;
     using InformationCompletion = std::function<void(bool)>;
@@ -139,6 +141,14 @@ public:
     unsigned port() const noexcept;
     std::string_view address() const noexcept;
     std::string_view family() const noexcept;
+    bool disconnect_sockets(std::int64_t target, std::string& error);
+    bool socket_write(std::uint64_t id, std::string_view bytes, bool end,
+                      bool& writable, std::string& error);
+    bool socket_read(std::uint64_t id, std::string& bytes, std::string& error);
+    bool socket_control(std::uint64_t id, unsigned key, std::int64_t value,
+                        std::int64_t& result, std::string& error);
+    bool set_server_timeout(unsigned key, std::int64_t milliseconds, std::string& error);
+    bool on_server_event(ServerEventCallback callback, std::string& error);
     void run();
     bool respond(std::uint64_t request, HttpTransportResponse response, std::string& error);
     // Select live response operations before writing. Completion runs on the caller's owner loop.

@@ -1,3 +1,4 @@
+#include "vj/checked_expression_cfg.hpp"
 #include "vj/checked_program_artifact_file.hpp"
 #include "vj/cpp_product_runner.h"
 #include "cpp_product_diagnostics.hpp"

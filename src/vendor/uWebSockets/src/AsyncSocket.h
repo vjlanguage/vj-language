@@ -75,6 +75,19 @@ private:
         }
     }
 
+public:
+    std::uint64_t bytesRead() { return getAsyncSocketData()->bytesRead; }
+    std::uint64_t bytesWritten() {
+        auto *data = getAsyncSocketData();
+        return data->bytesSent + data->buffer.length() +
+               (isCorked() ? getLoopData()->corkOffset : 0);
+    }
+
+    void writeTerminalError(std::string_view message) {
+        getAsyncSocketData()->bytesSent += us_socket_write(
+            SSL, (us_socket_t *) this, message.data(), (int) message.size(), false);
+    }
+
 protected:
     /* Returns SSL pointer or FD as pointer */
     void *getNativeHandle() {
@@ -246,6 +259,7 @@ protected:
         if (asyncSocketData->buffer.length()) {
             /* Write off as much as we can */
             int written = us_socket_write(SSL, (us_socket_t *) this, asyncSocketData->buffer.data(), (int) asyncSocketData->buffer.length(), /*nextLength != 0 | */length);
+            asyncSocketData->bytesSent += written;
 
             /* On failure return, otherwise continue down the function */
             if ((unsigned int) written < asyncSocketData->buffer.length()) {
@@ -294,6 +308,7 @@ protected:
             } else {
                 /* We are not corked */
                 int written = us_socket_write(SSL, (us_socket_t *) this, src, length, nextLength != 0);
+                asyncSocketData->bytesSent += written;
 
                 /* Did we fail? */
                 if (written < length) {

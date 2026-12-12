@@ -27,6 +27,7 @@
 #include "WebSocketData.h"
 
 #include <string_view>
+#include <cerrno>
 #include <iostream>
 #include "MoveOnlyFunction.h"
 
@@ -86,14 +87,14 @@ private:
         });
 
         /* Handle socket disconnections */
-        us_socket_context_on_close(SSL, getSocketContext(), [](us_socket_t *s, int /*code*/, void */*reason*/) {
+        us_socket_context_on_close(SSL, getSocketContext(), [](us_socket_t *s, int code, void */*reason*/) {
             /* Get socket ext */
             HttpResponseData<SSL> *httpResponseData = (HttpResponseData<SSL> *) us_socket_ext(SSL, s);
 
             /* Call filter */
             HttpContextData<SSL> *httpContextData = getSocketContextDataS(s);
             for (auto &f : httpContextData->filterHandlers) {
-                f((HttpResponse<SSL> *) s, -1);
+                f((HttpResponse<SSL> *) s, code == ECONNRESET ? -2 : -1);
             }
 
             /* Signal broken HTTP request only if we have a pending request */
@@ -123,11 +124,11 @@ private:
                 return s;
             }
 
+            auto *httpResponseData = (HttpResponseData<SSL> *) us_socket_ext(SSL, s);
+            httpResponseData->bytesRead += length;
             for (auto &handler : httpContextData->dataActivityHandlers) {
-                handler((HttpResponse<SSL> *) s);
+                if (!handler((HttpResponse<SSL> *) s, std::string_view(data, length))) return s;
             }
-
-            HttpResponseData<SSL> *httpResponseData = (HttpResponseData<SSL> *) us_socket_ext(SSL, s);
 
             /* Cork this socket */
             ((AsyncSocket<SSL> *) s)->cork();
@@ -266,11 +267,16 @@ private:
 
             /* Mark that we are no longer parsing Http */
             httpContextData->isParsingHttp = false;
+            /* The parser can overwrite header bytes. The first call snapshots
+             * them; the empty view publishes the chunk after request dispatch. */
+            for (auto &handler : httpContextData->dataActivityHandlers) {
+                handler((HttpResponse<SSL> *) s, {});
+            }
 
             /* If we got fullptr that means the parser wants us to close the socket from error (same as calling the errorHandler) */
             if (returnedSocket == FULLPTR) {
                 /* For errors, we only deliver them "at most once". We don't care if they get halfways delivered or not. */
-                us_socket_write(SSL, s, httpErrorResponses[err].data(), (int) httpErrorResponses[err].length(), false);
+                ((HttpResponse<SSL> *) s)->writeTerminalError(httpErrorResponses[err]);
                 us_socket_shutdown(SSL, s);
                 /* Close any socket on HTTP errors */
                 us_socket_close(SSL, s, 0, nullptr);
@@ -384,6 +390,9 @@ private:
         /* Handle FIN, HTTP does not support half-closed sockets, so simply close */
         us_socket_context_on_end(SSL, getSocketContext(), [](us_socket_t *s) {
 
+            for (auto &filter : getSocketContextDataS(s)->filterHandlers) {
+                filter((HttpResponse<SSL> *) s, 0);
+            }
             /* We do not care for half closed sockets */
             AsyncSocket<SSL> *asyncSocket = (AsyncSocket<SSL> *) s;
             return asyncSocket->close();
@@ -432,7 +441,7 @@ public:
         getSocketContextData()->filterHandlers.emplace_back(std::move(filterHandler));
     }
 
-    void onDataActivity(MoveOnlyFunction<void(HttpResponse<SSL> *)> &&handler) {
+    void onDataActivity(MoveOnlyFunction<bool(HttpResponse<SSL> *, std::string_view)> &&handler) {
         getSocketContextData()->dataActivityHandlers.emplace_back(std::move(handler));
     }
 

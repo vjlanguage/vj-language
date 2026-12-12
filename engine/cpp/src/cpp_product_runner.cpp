@@ -430,13 +430,13 @@ public:
         result->value.emplace(std::move(*completed));set_error(buffer,size,{});return result;
     }
     VjCppProductResultOwner submit_with_synchronous_external_effect(unsigned function,
+        std::span<vj::engine::cpp::ValueConstruction* const> arguments,
         VjCppProductSynchronousExternalEffectHandler handler,void* context,char* buffer,std::size_t size){
         if(!owner(buffer,size))return {};
         Busy guard(busy_);
         VjCppProductResultOwner result(new VjCppProductResult);
         std::string error;
-        auto completed=execution_->submit_with_inline_external_effect(
-            function,synchronous_external_effect(handler,context),error);
+        auto completed=execution_->submit(function,arguments,error,synchronous_external_effect(handler,context));
         if(!completed){set_error(buffer,size,error);return {};}
         result->value.emplace(std::move(*completed));set_error(buffer,size,{});return result;
     }
@@ -509,6 +509,19 @@ public:
     }
     int pump_async(std::uint64_t quantum,VjCppProductExternalEffectHandler handler,void* context,
         char* buffer,std::size_t size){
+        return pump_async(quantum,handler,context,buffer,size,false,nullptr);
+    }
+    int pump_live_requests_async(std::uint64_t quantum,
+        VjCppProductExternalEffectHandler handler,void* context,
+        VjCppProductResultOwner* callback_failure,char* buffer,std::size_t size){
+        if(!callback_failure){set_error(buffer,size,"live request pump requires a callback failure owner");return -1;}
+        callback_failure->reset();
+        return pump_async(quantum,handler,context,buffer,size,true,callback_failure);
+    }
+private:
+    int pump_async(std::uint64_t quantum,VjCppProductExternalEffectHandler handler,void* context,
+        char* buffer,std::size_t size,bool propagate_external_callback_failure,
+        VjCppProductResultOwner* callback_failure_output){
         if(!owner(buffer,size))return -1;
         Busy guard(busy_);std::string error;
         std::uint64_t candidate_ticket=0;
@@ -544,6 +557,7 @@ public:
                 }
                 PendingExternalEffect pending;
                 pending.info.ticket=next_external_effect_ticket_++;
+                pending.info.live_request_id=runtime.scheduler().live_request_id(id);
                 pending.info.function_index=boundary.function;
                 pending.info.instruction_index=boundary.instruction;
                 pending.info.host_module_index=host_module;
@@ -623,6 +637,7 @@ public:
             };
         }
         std::optional<vj::engine::cpp::ComponentJobPump::Turn> turn;
+        vj::engine::cpp::ComponentJobPump::ExternalCallbackFailure external_callback_failure;
         const auto erase_unparked_candidate=[&]{
             if(!candidate_ticket)return;
             const auto pending=pending_external_effects_.find(candidate_ticket);
@@ -632,7 +647,9 @@ public:
                 pending_external_effects_.erase(pending);
         };
         try{
-            turn=execution_->pump_async(quantum,error,std::move(external_effect));
+            turn=execution_->pump_async(quantum,error,std::move(external_effect),
+                propagate_external_callback_failure,
+                propagate_external_callback_failure ? &external_callback_failure : nullptr);
         }catch(const std::exception& exception){
             erase_unparked_candidate();
             set_error(buffer,size,exception.what());return -1;
@@ -640,14 +657,36 @@ public:
             erase_unparked_candidate();
             set_error(buffer,size,"external effect pump threw a non-standard exception");return -1;
         }
-        if(candidate_ticket && (!turn || *turn!=vj::engine::cpp::ComponentJobPump::Turn::Yielded))
-            pending_external_effects_.erase(candidate_ticket);
+        if(candidate_ticket){
+            const auto pending=pending_external_effects_.find(candidate_ticket);
+            if(pending==pending_external_effects_.end() || !turn ||
+                !execution_->runtime()->scheduler().parked_effect_matches(
+                    pending->second.id,candidate_ticket))
+                pending_external_effects_.erase(candidate_ticket);
+        }
         if(!turn){set_error(buffer,size,error);return -1;}
+        if(propagate_external_callback_failure && external_callback_failure.thrown_value){
+            if(!callback_failure_output){
+                set_error(buffer,size,"external callback pump has no thrown-value output owner");return -1;
+            }
+            auto retained=vj::engine::cpp::ComponentProductResult::admit_failure(
+                execution_->runtime(),external_callback_failure.thrown_value,error);
+            if(!retained){set_error(buffer,size,error);return -1;}
+            VjCppProductResultOwner result(new VjCppProductResult);
+            result->value.emplace(std::move(*retained));
+            *callback_failure_output=std::move(result);
+        }
+        if(*turn==vj::engine::cpp::ComponentJobPump::Turn::ExternalCallbackThrew &&
+            (!callback_failure_output || !*callback_failure_output)){
+            set_error(buffer,size,"external callback pump lost its thrown value");return -1;
+        }
         set_error(buffer,size,{});
         if(*turn==vj::engine::cpp::ComponentJobPump::Turn::Yielded)return 1;
         if(*turn==vj::engine::cpp::ComponentJobPump::Turn::Waiting)return 2;
+        if(*turn==vj::engine::cpp::ComponentJobPump::Turn::ExternalCallbackListenersComplete)return 4;
         return 0;
     }
+public:
     bool external_effect_info(std::uint64_t ticket,VjCppProductExternalEffectInfo* info,
         char* buffer,std::size_t size) const {
         if(!owner(buffer,size) || !info){
@@ -846,6 +885,47 @@ vj_cpp_product_result_failure_node_value_resource(const VjCppProductResult* resu
     catch(...){set_error(buffer,size,"unexpected C++ product failure Node value exception");}
     return {};
 }
+bool vj_cpp_product_result_failure_type_name(const VjCppProductResult* result,
+    std::string* output,char* buffer,std::size_t size) try {
+    if(!result || result->thread!=std::this_thread::get_id() || !result->value || !output){
+        set_error(buffer,size,"product failure type access requires its retained owner and output");return false;
+    }
+    std::string error;
+    const auto type_name=result->value->failure_type_name(error);
+    if(!type_name){set_error(buffer,size,error);return false;}
+    output->assign(*type_name);
+    set_error(buffer,size,{});return true;
+}catch(const std::bad_alloc&){set_error(buffer,size,"product failure type allocation failed");return false;}
+catch(const std::exception& exception){set_error(buffer,size,exception.what());return false;}
+catch(...){set_error(buffer,size,"unexpected product failure type access exception");return false;}
+bool vj_cpp_product_result_failure_type_defining_module(const VjCppProductResult* result,
+    std::string* output,char* buffer,std::size_t size) try {
+    if(!result || result->thread!=std::this_thread::get_id() || !result->value || !output){
+        set_error(buffer,size,"product failure module access requires its retained owner and output");return false;
+    }
+    std::string error;
+    const auto module=result->value->failure_type_defining_module(error);
+    if(!module){set_error(buffer,size,error);return false;}
+    output->assign(*module);
+    set_error(buffer,size,{});return true;
+}catch(const std::bad_alloc&){set_error(buffer,size,"product failure module allocation failed");return false;}
+catch(const std::exception& exception){set_error(buffer,size,exception.what());return false;}
+catch(...){set_error(buffer,size,"unexpected product failure module access exception");return false;}
+bool vj_cpp_product_result_failure_string_field(const VjCppProductResult* result,
+    const char* field_name,std::size_t field_name_size,std::string* output,
+    char* buffer,std::size_t size) try {
+    if(!result || result->thread!=std::this_thread::get_id() || !result->value ||
+        !field_name || !field_name_size || !output){
+        set_error(buffer,size,"product failure field access requires its retained owner, field, and output");return false;
+    }
+    std::string error;
+    const auto field=result->value->failure_string_field(std::string_view(field_name,field_name_size),error);
+    if(!field){set_error(buffer,size,error);return false;}
+    output->assign(*field);
+    set_error(buffer,size,{});return true;
+}catch(const std::bad_alloc&){set_error(buffer,size,"product failure field allocation failed");return false;}
+catch(const std::exception& exception){set_error(buffer,size,exception.what());return false;}
+catch(...){set_error(buffer,size,"unexpected product failure field access exception");return false;}
 std::shared_ptr<vj::engine::cpp::NativeResource> vj_cpp_product_result_node_value_resource(
     const VjCppProductResult* result,char* buffer,std::size_t size){
     if(!result || result->thread!=std::this_thread::get_id() || !result->value){
@@ -931,6 +1011,21 @@ VjCppProductResultOwner vj_cpp_product_result_record_field(const VjCppProductRes
 catch(const std::exception& exception){set_error(buffer,size,exception.what());return {};}
 catch(...){set_error(buffer,size,"unexpected C++ record field access exception");return {};}
 
+VjCppProductResultOwner vj_cpp_product_result_array_item(const VjCppProductResult* result,
+    std::size_t index,char* buffer,std::size_t size) try {
+    if(!result || result->thread!=std::this_thread::get_id() || !result->value){
+        set_error(buffer,size,"C++ Array indexing requires its retained result owner");return {};
+    }
+    std::string error;
+    auto item=result->value->array_item(index,error);
+    if(!item){set_error(buffer,size,error);return {};}
+    VjCppProductResultOwner owner(new VjCppProductResult);
+    owner->value.emplace(std::move(*item));
+    set_error(buffer,size,{});return owner;
+}catch(const std::bad_alloc&){set_error(buffer,size,"C++ Array item result allocation failed");return {};}
+catch(const std::exception& exception){set_error(buffer,size,exception.what());return {};}
+catch(...){set_error(buffer,size,"unexpected C++ Array item access exception");return {};}
+
 #ifndef VJ_CHECKED_ARTIFACT_RUNNER
 VjCppProductSessionOwner vj_cpp_product_session_create(
     std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> checked_program,
@@ -980,10 +1075,11 @@ VjCppProductResultOwner vj_cpp_product_session_submit_values(VjCppProductSession
     return result_operation(session,buffer,size,[&](auto& owner){return owner.submit_values(function,arguments,buffer,size);});
 }
 VjCppProductResultOwner vj_cpp_product_session_submit_with_synchronous_external_effect(
-    VjCppProductSession* session,unsigned function,VjCppProductSynchronousExternalEffectHandler handler,
+    VjCppProductSession* session,unsigned function,std::span<vj::engine::cpp::ValueConstruction* const> arguments,
+    VjCppProductSynchronousExternalEffectHandler handler,
     void* context,char* buffer,std::size_t size){
     return result_operation(session,buffer,size,[&](auto& owner){
-        return owner.submit_with_synchronous_external_effect(function,handler,context,buffer,size);
+        return owner.submit_with_synchronous_external_effect(function,arguments,handler,context,buffer,size);
     });
 }
 int vj_cpp_product_session_function_is_async(VjCppProductSession* session,unsigned function,char* buffer,std::size_t size){
@@ -1054,6 +1150,14 @@ int vj_cpp_product_session_pump_async_with_external_effect(VjCppProductSession* 
 }catch(const std::bad_alloc&){set_error(buffer,size,"C++ external effect pump allocation failed");return -1;}
 catch(const std::exception& exception){set_error(buffer,size,exception.what());return -1;}
 catch(...){set_error(buffer,size,"unexpected C++ external effect pump exception");return -1;}
+int vj_cpp_product_session_pump_live_requests_with_external_effect(VjCppProductSession* session,
+    std::uint64_t quantum,VjCppProductExternalEffectHandler handler,void* context,
+    VjCppProductResultOwner* callback_failure,char* buffer,std::size_t size) try {
+    if(!session || !handler || !callback_failure){set_error(buffer,size,"live request pump requires a session, handler, and callback failure owner");return -1;}
+    return session->pump_live_requests_async(quantum,handler,context,callback_failure,buffer,size);
+}catch(const std::bad_alloc&){set_error(buffer,size,"C++ live request pump allocation failed");return -1;}
+catch(const std::exception& exception){set_error(buffer,size,exception.what());return -1;}
+catch(...){set_error(buffer,size,"unexpected C++ live request pump exception");return -1;}
 bool vj_cpp_product_session_external_effect_info(const VjCppProductSession* session,
     std::uint64_t ticket,VjCppProductExternalEffectInfo* info,char* buffer,std::size_t size){
     if(!session){set_error(buffer,size,"C++ session owner is null");return false;}
@@ -1286,13 +1390,13 @@ std::optional<int> vj_cpp_product_run_process(
             return {};
         }
         const auto worker_count = static_cast<std::size_t>(workers[0] - '0');
-        const auto serve = VjHostFunctionId{
+        constexpr VjHostFunctionId serve{
             vj_http_host_module, static_cast<unsigned>(VJCompilerHostIdentity::HttpServe)};
-        const auto listen = VjHostFunctionId{
+        constexpr VjHostFunctionId listen{
             vj_http_host_module, static_cast<unsigned>(VJCompilerHostIdentity::HttpListen)};
-        const auto listenNodeTargets = VjHostFunctionId{
+        constexpr VjHostFunctionId listenNodeTargets{
             vj_http_host_module, static_cast<unsigned>(VJCompilerHostIdentity::HttpListenNodeTargets)};
-        const auto listenLiveNodeTargets = VjHostFunctionId{
+        constexpr VjHostFunctionId listenLiveNodeTargets{
             vj_http_host_module, static_cast<unsigned>(VJCompilerHostIdentity::HttpListenLiveNodeTargets)};
         // Entries without an admitted listener capability execute once.
         if (worker_count > 1 && (source.host_signature(serve) || source.host_signature(listen) ||

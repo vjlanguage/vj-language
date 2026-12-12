@@ -14,7 +14,7 @@ using namespace vj::engine::cpp;
 static CheckedTypeNode node(IRTypeKind kind, std::vector<std::uint32_t> children = {}) {
     CheckedTypeNode result;
     result.kind = kind;
-    result.children = std::move(children);
+    result.children.assign(children.begin(), children.end());
     return result;
 }
 
@@ -24,7 +24,7 @@ static std::shared_ptr<const CheckedComponentProgram> program(std::string& error
         node(IR_TYPE_VOID),
         node(IR_TYPE_TASK, {1}),
         node(IR_TYPE_FUNCTION, {0}),
-        node(IR_TYPE_FUNCTION, {1, 2}),
+        node(IR_TYPE_FUNCTION, {2, 2}),
         node(IR_TYPE_FUNCTION, {1}),
     }, {3, 4, 5}, error);
     VJ_TEST_REQUIRE(graph);
@@ -72,6 +72,7 @@ static std::shared_ptr<const CheckedComponentProgram> program(std::string& error
         .value = UINT32_MAX, .result_type = VJ_CPP_SCALAR_VOID}}};
 
     auto source = CheckedSourceProgram::publish_tables(std::move(tables), error);
+    if (!source) std::cerr << error << "\n";
     VJ_TEST_REQUIRE(source && source->product_entry_admitted());
     auto checked = CheckedComponentProgram::freeze(source, 4096, error);
     VJ_TEST_REQUIRE(checked);
@@ -191,6 +192,8 @@ int main() {
     auto pending_tick = runtime->scheduler().pop(error);
     VJ_TEST_REQUIRE(pending_tick && pending_tick->slot() == pump_marker->id.slot());
     complete_root(runtime->scheduler(), *pending_tick, error);
+    const auto idle = pump.pump(64, error, false, [](void*) noexcept { return false; });
+    VJ_TEST_REQUIRE(idle && *idle == ComponentJobPump::Turn::Complete);
     VJ_TEST_REQUIRE(!runtime->scheduler().pop(error));
     std::cout << "external completion waiters retain their lane through host wake arbitration\n";
 }

@@ -1,3 +1,4 @@
+#include "vj/checked_expression_cfg.hpp"
 #include "vj/checked_program_artifact_file.hpp"
 #include "vj/checked_storage_unit_capture.hpp"
 #include "vj/checked_optimized_generation.hpp"
