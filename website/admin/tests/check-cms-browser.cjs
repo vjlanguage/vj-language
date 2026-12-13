@@ -126,7 +126,7 @@ async function publishedHome(page, reader) {
   console.log('PASS localized page editors, card order, preview isolation, and late GET after publish')
 }
 
-async function siteAndDestinations(page, reader) {
+async function siteAndDestinations(page, reader, work) {
   await link(page, 'Site settings').click()
   const siteName = field(page, 'Site name')
   await siteName.fill('Managed VJ site title')
@@ -139,10 +139,33 @@ async function siteAndDestinations(page, reader) {
   await button(page, 'Try again').click()
   await page.getByRole('alert').waitFor({ state: 'hidden' })
   assert.equal(await siteName.inputValue(), 'Managed VJ site title')
+  await button(page, 'Footer').click()
+  await field(page, 'Security declaration HTML').fill('<strong>Security declaration marker</strong>')
+  const iconPath = join(work, 'security-declaration.png')
+  await writeFile(iconPath, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNQLrr+HwAElAJsc3ny4QAAAABJRU5ErkJggg==', 'base64'))
+  await field(page, 'Security declaration icon').setInputFiles(iconPath)
+  const iconUpload = page.waitForResponse((response) => assetUpload(response.request()))
+  await button(page, 'Upload icon').click()
+  const iconResponse = await iconUpload
+  assert.equal(iconResponse.status(), 201)
+  const icon = await iconResponse.json()
+  await page.locator(`img[src="/api/admin/assets/${icon.id}/download"]`).waitFor()
   await button(page, 'Save settings').click()
   await page.getByText('Site settings saved.', { exact: true }).waitFor()
   await reader.reload()
   await reader.locator('header').getByText('Managed VJ site title', { exact: true }).waitFor()
+  const publishedSite = await (await reader.request.get(apiUrl('/public/site/en'))).json()
+  assert.equal(publishedSite.securityDeclarationIconAssetId, icon.id)
+  const footer = reader.locator('footer')
+  const publishedIcon = footer.locator(`img[src="/api/public/assets/${icon.id}"]`)
+  await publishedIcon.evaluate((image) => image.decode())
+  const declaration = footer.getByText('Security declaration marker', { exact: true })
+  const footerText = await footer.innerText()
+  assert.ok(footerText.indexOf('©') < footerText.indexOf('京ICP备15053742号-7'))
+  assert.ok(footerText.indexOf('京ICP备15053742号-7') < footerText.indexOf('Security declaration marker'))
+  const iconLeft = await publishedIcon.evaluate((image) => image.getBoundingClientRect().left)
+  const declarationLeft = await declaration.evaluate((element) => element.getBoundingClientRect().left)
+  assert.ok(iconLeft < declarationLeft, { iconLeft, declarationLeft })
 
   await link(page, 'Destinations').click()
   const repositoryTrigger = page.getByRole('button', { name: /^repository (?:Visible|Hidden)/ }).first()
@@ -474,7 +497,7 @@ async function main() {
 
   try {
     await publishedHome(page, reader)
-    await siteAndDestinations(page, reader)
+    await siteAndDestinations(page, reader, work)
     await uploadWhileFirstListIsPending(page, work)
     await resourcesAndRelease(page, reader, work)
     await extensionVersion(page, reader, work)

@@ -280,11 +280,13 @@ export func site(value: JsonValue, locale: string) -> bool {
     let editorial = json.objectGet(value, "editorial")
     if !values.fitsFields(value, [
         "locale", "siteName", "languageLabel", "description", "tagline", "navigation", "primaryAction",
-        "headerLinks", "footerGroups", "copyright", "securityDeclaration", "legalLinks", "notices", "menuLabels", "editorial",
+        "headerLinks", "footerGroups", "copyright", "securityDeclaration", "securityDeclarationIconAssetId",
+        "legalLinks", "notices", "menuLabels", "editorial",
     ]) || json.objectGetString(value, "locale") != locale ||
         !text(value, "siteName", 120) || !text(value, "languageLabel", 120) ||
         !text(value, "description", 500) || !text(value, "tagline", 500) ||
         !text(value, "copyright", 5000) || !values.textBetween(json.objectGet(value, "securityDeclaration"), 0, 5000) ||
+        !values.textBetween(json.objectGet(value, "securityDeclarationIconAssetId"), 0, 128) ||
         !actions(json.objectGet(value, "navigation"), "") ||
         !action(json.objectGet(value, "primaryAction"), "") || !actions(json.objectGet(value, "headerLinks"), "") ||
         !actions(json.objectGet(value, "legalLinks"), "") ||

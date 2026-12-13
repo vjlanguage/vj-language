@@ -58,16 +58,24 @@ function SiteFooter({ site }: { site: PublicSite }) {
             </div>
           ))}
         </div>
-        <div className="mt-10 flex flex-wrap justify-between gap-3 border-t pt-6 text-sm text-muted-foreground">
-          <div className="grid gap-2">
-            <div dangerouslySetInnerHTML={{ __html: sanitizeFooterHtml(site.copyright) }} />
-            {site.securityDeclaration && (
-              <div dangerouslySetInnerHTML={{ __html: sanitizeFooterHtml(site.securityDeclaration) }} />
-            )}
-          </div>
+        <div className="mt-10 flex flex-wrap items-center gap-x-4 gap-y-2 border-t pt-6 text-sm text-muted-foreground">
+          <div dangerouslySetInnerHTML={{ __html: sanitizeFooterHtml(site.copyright) }} />
           {site.legalLinks.map(link => (
             <ManagedLink key={link.id} action={link} lang={link.id === 'icp' ? 'zh-CN' : undefined} className="underline underline-offset-4 hover:text-foreground" />
           ))}
+          {site.securityDeclaration && (
+            <div className="flex min-w-0 items-center gap-1.5">
+              {site.securityDeclarationIconAssetId && (
+                <img
+                  src={`/api/public/assets/${encodeURIComponent(site.securityDeclarationIconAssetId)}`}
+                  alt=""
+                  aria-hidden="true"
+                  className="h-4 w-4 shrink-0 object-contain"
+                />
+              )}
+              <div dangerouslySetInnerHTML={{ __html: sanitizeFooterHtml(site.securityDeclaration) }} />
+            </div>
+          )}
         </div>
       </div>
     </footer>

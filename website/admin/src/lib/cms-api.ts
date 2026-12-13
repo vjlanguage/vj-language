@@ -59,7 +59,7 @@ const siteSchema: z.ZodType<SiteDocument> = z.object({
   locale: localeSchema, siteName: z.string(), languageLabel: z.string(), tagline: z.string(),
   description: z.string(), navigation: actions, primaryAction: actionSchema, headerLinks: actions,
   footerGroups: z.array(z.object({ id, title: z.string(), links: actions })),
-  copyright: z.string(), securityDeclaration: z.string(), legalLinks: actions,
+  copyright: z.string(), securityDeclaration: z.string(), securityDeclarationIconAssetId: z.string(), legalLinks: actions,
   notices: z.partialRecord(routeSchema, z.string()),
   menuLabels: z.object({ open: z.string(), close: z.string(), language: z.string(), theme: z.string() }),
   editorial: z.object({ posts: editorial, releases: editorial }),

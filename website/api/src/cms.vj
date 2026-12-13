@@ -22,13 +22,22 @@ async func insertDocument(database: Database, id: string, value: JsonValue) -> v
         [SqlValue::String(id), SqlValue::String(json.objectGetString(value, "locale")), SqlValue::String(json.stringifyValue(value))])
 }
 
-async func ensureSecurityDeclaration(database: Database, site: JsonValue) -> void {
+async func ensureSiteFooterFields(database: Database, site: JsonValue) -> void {
     let locale = json.objectGetString(site, "locale")
     let rows = await db.query(database, "SELECT content FROM cms_documents WHERE id = 'site' AND locale = ?", [SqlValue::String(locale)])
     if rows.length == 0 { return }
     let current = json.parseValue(values.text(rows[0][0]))
-    if json.objectHas(current, "securityDeclaration") { return }
-    let updated = json.objectSet(current, "securityDeclaration", json.objectGet(site, "securityDeclaration"))
+    mut updated = current
+    mut changed = false
+    if !json.objectHas(updated, "securityDeclaration") {
+        updated = json.objectSet(updated, "securityDeclaration", json.objectGet(site, "securityDeclaration"))
+        changed = true
+    }
+    if !json.objectHas(updated, "securityDeclarationIconAssetId") {
+        updated = json.objectSet(updated, "securityDeclarationIconAssetId", JsonValue::String(""))
+        changed = true
+    }
+    if !changed { return }
     let _ = await db.execute(database, "UPDATE cms_documents SET content = ? WHERE id = 'site' AND locale = ?",
         [SqlValue::String(json.stringifyValue(updated)), SqlValue::String(locale)])
 }
@@ -39,7 +48,7 @@ export async func initialize(database: Database) -> void {
     let _ = await db.execute(database, "CREATE TABLE IF NOT EXISTS cms_seed_versions (version INTEGER PRIMARY KEY)", [])
     let initial = seeds()
     for site in values.array(json.objectGet(initial, "sites")) {
-        await ensureSecurityDeclaration(database, site)
+        await ensureSiteFooterFields(database, site)
     }
     let done = await db.query(database, "SELECT version FROM cms_seed_versions WHERE version = 1", [])
     if done.length > 0 { return }
@@ -129,7 +138,7 @@ func resolveAction(value: JsonValue, target: JsonValue, links: JsonValue, media:
     if kind == "route" {
         href = validation.route(json.objectGetString(target, "routeId"))
     } else if kind == "anchor" {
-        href = "#" + json.objectGetString(target, "anchorId")
+        href = `#${json.objectGetString(target, "anchorId")}`
     } else if kind == "external" {
         let destination = json.objectGet(links, json.objectGetString(target, "destinationId"))
         href = json.objectGetString(destination, "url")
@@ -225,9 +234,9 @@ async func saveDocument(database: Database, seed: JsonValue, site: bool, context
         return problem(400, "invalid_document", "Check the document identity, section types, text fields and action targets.")
     }
     let serialized = json.stringifyValue(input)
-    let rows = await db.query(database, "UPDATE cms_documents SET content = ?1 WHERE id = ?2 AND locale = ?3 AND NOT EXISTS (SELECT 1 FROM json_tree(?1) AS tree WHERE tree.key = 'target' AND tree.type = 'object' AND json_extract(tree.value, '$.kind') = 'asset' AND NOT EXISTS (SELECT 1 FROM website_assets AS a WHERE a.id = json_extract(tree.value, '$.assetId') AND a.kind = 'media' AND a.status = 'ready')) RETURNING id",
+    let rows = await db.query(database, "UPDATE cms_documents SET content = ?1 WHERE id = ?2 AND locale = ?3 AND NOT EXISTS (SELECT 1 FROM json_tree(?1) AS tree WHERE tree.key = 'target' AND tree.type = 'object' AND json_extract(tree.value, '$.kind') = 'asset' AND NOT EXISTS (SELECT 1 FROM website_assets AS a WHERE a.id = json_extract(tree.value, '$.assetId') AND a.kind = 'media' AND a.status = 'ready')) AND (COALESCE(json_extract(?1, '$.securityDeclarationIconAssetId'), '') = '' OR EXISTS (SELECT 1 FROM website_assets AS a WHERE a.id = json_extract(?1, '$.securityDeclarationIconAssetId') AND a.kind = 'media' AND a.status = 'ready')) RETURNING id",
         [SqlValue::String(serialized), SqlValue::String(id), SqlValue::String(locale)])
-    if rows.length == 0 { return problem(400, "invalid_reference", "Use a ready media asset in each file action.") }
+    if rows.length == 0 { return problem(400, "invalid_reference", "Use ready media assets for file actions and the security declaration icon.") }
     return response(200, input, [])
 }
 

@@ -19,7 +19,7 @@ import { OssConfiguration } from "./oss"
 
 const uploadLifetime: int = 840
 const columns: string = "id, filename, content_type, size, kind, status, expires_at, object_key, scope, staging_key"
-const cmsReference: string = "EXISTS (SELECT 1 FROM cms_documents AS d, json_tree(d.content) AS tree WHERE tree.key = 'target' AND tree.type = 'object' AND json_extract(tree.value, '$.kind') = 'asset' AND json_extract(tree.value, '$.assetId') = a.id)"
+const cmsReference: string = "(EXISTS (SELECT 1 FROM cms_documents AS d, json_tree(d.content) AS tree WHERE tree.key = 'target' AND tree.type = 'object' AND json_extract(tree.value, '$.kind') = 'asset' AND json_extract(tree.value, '$.assetId') = a.id) OR EXISTS (SELECT 1 FROM cms_documents AS d WHERE d.id = 'site' AND json_extract(d.content, '$.securityDeclarationIconAssetId') = a.id))"
 const postImage: string = "instr(p.body_html, '<img src=\"/api/public/assets/' || a.id || '\"') > 0"
 const templateImage: string = "instr(t.body_source, '/api/public/assets/' || a.id) > 0"
 
@@ -117,7 +117,7 @@ export async func cleanup(database: Database, config: OssConfiguration) -> void 
 }
 
 async func list(database: Database) -> Outcome {
-    let rows = await db.query(database, "SELECT " + columns + " FROM website_assets ORDER BY rowid DESC", [])
+    let rows = await db.query(database, `SELECT ${columns} FROM website_assets ORDER BY rowid DESC`, [])
     mut output: [JsonValue] = []
     for row in rows { output.append(readAsset(row)) }
     return response(200, values.items(output), [])
@@ -154,7 +154,7 @@ async func create(database: Database, config: OssConfiguration, context: Context
     let staging = `staging/${id}/${objectName(filename, kind)}`
     let key = `objects/${id}/${objectName(filename, kind)}`
     let expiresAt = clock.now() + uploadLifetime
-    let rows = await db.query(database, "INSERT INTO website_assets (id, filename, content_type, size, kind, status, expires_at, staging_key, scope) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?) RETURNING " + columns,
+    let rows = await db.query(database, `INSERT INTO website_assets (id, filename, content_type, size, kind, status, expires_at, staging_key, scope) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?) RETURNING ${columns}`,
         [SqlValue::String(id), SqlValue::String(filename), SqlValue::String(mime), SqlValue::Integer(size),
             SqlValue::String(kind), SqlValue::Integer(expiresAt), SqlValue::String(staging), SqlValue::String(oss.scope(config))])
     if rows.length == 0 { return problem(500, "internal_error", "Could not reserve the asset record.") }
@@ -162,7 +162,7 @@ async func create(database: Database, config: OssConfiguration, context: Context
         let _ = await db.execute(database, "DELETE FROM website_assets WHERE id = ? AND status = 'pending'", [SqlValue::String(id)])
         return unavailable()
     }
-    let ready = await db.query(database, "UPDATE website_assets SET status = 'ready', object_key = ? WHERE id = ? AND status = 'pending' RETURNING " + columns,
+    let ready = await db.query(database, `UPDATE website_assets SET status = 'ready', object_key = ? WHERE id = ? AND status = 'pending' RETURNING ${columns}`,
         [SqlValue::String(key), SqlValue::String(id)])
     if ready.length == 0 {
         let _ = await oss.remove(config, source, key)
@@ -173,7 +173,7 @@ async func create(database: Database, config: OssConfiguration, context: Context
 }
 
 async func rowById(database: Database, id: string) -> [[SqlValue]] {
-    return await db.query(database, "SELECT " + columns + " FROM website_assets WHERE id = ?", [SqlValue::String(id)])
+    return await db.query(database, `SELECT ${columns} FROM website_assets WHERE id = ?`, [SqlValue::String(id)])
 }
 
 func verified(metadata: oss.ObjectMetadata, size: int, mime: string) -> bool {
@@ -223,7 +223,7 @@ async func complete(database: Database, config: OssConfiguration, context: Conte
     mut committed = false
     defer { if !committed { await db.rollback(transaction) } }
     let updated = await db.queryTransaction(transaction,
-        "UPDATE website_assets SET status = 'ready', object_key = ? WHERE id = ? AND status = 'pending' RETURNING " + columns,
+        `UPDATE website_assets SET status = 'ready', object_key = ? WHERE id = ? AND status = 'pending' RETURNING ${columns}`,
         [SqlValue::String(key), SqlValue::String(id)])
     if updated.length > 0 {
         let _ = await db.executeTransaction(transaction, "DELETE FROM website_asset_cleanup WHERE scope = ? AND object_key = ?", owned)
@@ -245,8 +245,7 @@ async func remove(database: Database, config: OssConfiguration, context: Context
     let existing = await db.queryTransaction(transaction, "SELECT scope, object_key FROM website_assets WHERE id = ?", [id])
     if existing.length == 0 { return notFound() }
     let changed = await db.executeTransaction(transaction,
-        "DELETE FROM website_assets AS a WHERE a.id = ? AND NOT EXISTS (SELECT 1 FROM website_release_assets r WHERE r.asset_id = a.id) AND NOT " + cmsReference +
-            " AND NOT EXISTS (SELECT 1 FROM publications AS p WHERE p.kind = 'post' AND " + postImage + ") AND NOT EXISTS (SELECT 1 FROM markdown_templates AS t WHERE " + templateImage + ")", [id])
+        `DELETE FROM website_assets AS a WHERE a.id = ? AND NOT EXISTS (SELECT 1 FROM website_release_assets r WHERE r.asset_id = a.id) AND NOT ${cmsReference} AND NOT EXISTS (SELECT 1 FROM publications AS p WHERE p.kind = 'post' AND ${postImage}) AND NOT EXISTS (SELECT 1 FROM markdown_templates AS t WHERE ${templateImage})`, [id])
     if changed == 0 { return problem(409, "asset_referenced", "Remove this asset from its releases, pages, posts and templates before deleting it.") }
     let row = existing[0]
     match row[1] {
@@ -271,8 +270,7 @@ export async func fetch(database: Database, config: OssConfiguration, context: C
             "SELECT a.filename, a.scope, a.object_key, a.content_type FROM website_release_assets AS ra JOIN website_releases AS r ON r.id = ra.release_id JOIN website_assets AS a ON a.id = ra.asset_id WHERE r.slug = ? AND a.id = ? AND r.status = 'published' AND a.status = 'ready'",
             [SqlValue::String(boot.parameter(context.parameters, "slug")), id])
     } else {
-        rows = await db.query(database, "SELECT a.filename, a.scope, a.object_key, a.content_type FROM website_assets AS a WHERE a.id = ? AND a.status = 'ready' AND a.kind = 'media' AND (" + cmsReference +
-            " OR EXISTS (SELECT 1 FROM publications AS p WHERE p.kind = 'post' AND p.status = 'published' AND " + postImage + "))", [id])
+        rows = await db.query(database, `SELECT a.filename, a.scope, a.object_key, a.content_type FROM website_assets AS a WHERE a.id = ? AND a.status = 'ready' AND a.kind = 'media' AND (${cmsReference} OR EXISTS (SELECT 1 FROM publications AS p WHERE p.kind = 'post' AND p.status = 'published' AND ${postImage}))`, [id])
     }
     if rows.length == 0 { return notFound() }
     return await access(config, context.request.method, rows[0], release)

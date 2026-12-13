@@ -5022,7 +5022,8 @@
           "missing": "Release announcement unavailable"
         }
       },
-      "securityDeclaration": ""
+      "securityDeclaration": "",
+      "securityDeclarationIconAssetId": ""
     },
     {
       "locale": "zh",
@@ -5238,7 +5239,8 @@
           "missing": "版本公告不可用"
         }
       },
-      "securityDeclaration": ""
+      "securityDeclaration": "",
+      "securityDeclarationIconAssetId": ""
     }
   ],
   "destinations": [

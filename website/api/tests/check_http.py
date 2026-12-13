@@ -190,6 +190,7 @@ def exercise_cms(api):
         suffix = "/site/" + locale
         site, _ = api.request("GET", ADMIN + suffix, 200)
         assert site["siteName"] == "Saved legacy site"
+        assert site["securityDeclarationIconAssetId"] == ""
         if locale == "en":
             site["copyright"] = "© <strong>2026 VJ Language</strong>"
             site["securityDeclaration"] = '<a href="https://example.test/security">Security</a>'
@@ -370,6 +371,20 @@ def exercise_releases(api, fixture, certificate):
     assert downloaded == small
     disposition = "attachment; filename*=UTF-8''%E6%88%AA%E5%9B%BE%202026.png"
     assert download_headers["content-disposition"] == disposition
+    api.request("GET", media_public, 404)
+    site_path = ADMIN + "/site/en"
+    site, _ = api.request("GET", site_path, 200)
+    api.request("PUT", site_path, 400, dict(site, securityDeclarationIconAssetId="missing-media"))
+    site["securityDeclaration"] = '<a href="https://example.test/security">Security</a>'
+    site["securityDeclarationIconAssetId"] = mid
+    api.request("PUT", site_path, 200, site)
+    public_site, _ = api.request("GET", PUBLIC + "/site/en", 200)
+    assert public_site["securityDeclarationIconAssetId"] == mid
+    assert public_site["securityDeclaration"] == site["securityDeclaration"]
+    assert api.request("GET", media_public, 200)[0] == small
+    api.request("DELETE", media_admin, 409)
+    site["securityDeclarationIconAssetId"] = ""
+    api.request("PUT", site_path, 200, site)
     api.request("GET", media_public, 404)
     page_path = ADMIN + "/pages/home/en"
     page, _ = api.request("GET", page_path, 200)

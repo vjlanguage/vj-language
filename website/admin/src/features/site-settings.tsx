@@ -1,11 +1,18 @@
 import { contentId } from '@/lib/content-id'
 import { Link, useSearch } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
+import { useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { UploadIcon, XIcon } from 'lucide-react'
 import { locales, routePaths, type RouteId, type SiteDocument } from '../../../content/contracts'
 import { Failure, Loading } from '@/components/status'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Progress } from '@/components/ui/progress'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
-import { saveSite, siteQuery } from '@/lib/cms-api'
+import { assetDownloadUrl, saveSite, siteQuery } from '@/lib/cms-api'
+import { updateAsset, uploadAsset, type UploadProgress } from '@/lib/asset-upload'
+import { useAdminMutation } from '@/hooks/use-admin-mutation'
 import { ActionFields, ActionList, type ActionCatalog } from './site-content/action-editor'
 import { OrderedFields, TextField } from './site-content/editor-fields'
 import { contentPanel, fieldLabel, localeLabels, twoColumns } from './site-content/field-labels'
@@ -110,6 +117,10 @@ function SiteForm({ document, catalog }: { document: SiteDocument; catalog: Acti
                 onChange={(securityDeclaration) => draft.set({ ...site, securityDeclaration })} />
               <p className='text-sm text-muted-foreground'>HTML formatting is supported. Scripts, inline styles, and unsafe attributes are removed when displayed.</p>
             </div>
+            <SecurityDeclarationIconField
+              assetId={site.securityDeclarationIconAssetId}
+              onChange={(securityDeclarationIconAssetId) => draft.set({ ...site, securityDeclarationIconAssetId })}
+            />
             <ActionList title='Legal and ICP links' actions={site.legalLinks} catalog={catalog}
               onChange={(legalLinks) => draft.set({ ...site, legalLinks })} />
           </AccordionContent>
@@ -156,5 +167,60 @@ function SiteForm({ document, catalog }: { document: SiteDocument; catalog: Acti
         <Button type='submit' disabled={draft.isPending || !draft.dirty}>{draft.isPending ? 'Saving…' : 'Save settings'}</Button>
       </div>
     </form>
+  )
+}
+
+function SecurityDeclarationIconField({ assetId, onChange }: { assetId: string; onChange: (id: string) => void }) {
+  const client = useQueryClient()
+  const input = useRef<HTMLInputElement>(null)
+  const [file, setFile] = useState<File | null>(null)
+  const [progress, setProgress] = useState<UploadProgress | null>(null)
+  const invalidFile = file !== null && (
+    !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size === 0 || file.size > 1024 ** 2
+  )
+  const upload = useAdminMutation({
+    mutationFn: (selected: File) => uploadAsset(client, selected, 'media', setProgress),
+    onSuccess: (asset) => updateAsset(client, asset),
+    successMessage: (asset) => `${asset.filename} is ready.`,
+  })
+
+  return (
+    <div className='grid gap-2'>
+      <Label htmlFor='security-declaration-icon'>Security declaration icon</Label>
+      <div className='flex flex-wrap items-center gap-3'>
+        {assetId && (
+          <img src={assetDownloadUrl(assetId)} alt='' aria-hidden='true' className='h-6 w-6 object-contain' />
+        )}
+        <Input id='security-declaration-icon' ref={input} type='file'
+          accept='image/png,image/jpeg,image/webp' className='max-w-md'
+          onChange={(event) => {
+            setFile(event.target.files?.item(0) ?? null)
+            setProgress(null)
+            upload.reset()
+          }} />
+        <Button type='button' variant='outline' disabled={!file || invalidFile || upload.isPending}
+          onClick={() => file && upload.mutate(file, (asset) => {
+            onChange(asset.id)
+            setFile(null)
+            setProgress(null)
+            if (input.current) input.current.value = ''
+          })}>
+          <UploadIcon aria-hidden='true' /> {upload.isPending ? 'Uploading…' : 'Upload icon'}
+        </Button>
+        {assetId && (
+          <Button type='button' variant='ghost' size='icon' aria-label='Remove security declaration icon'
+            onClick={() => onChange('')}>
+            <XIcon aria-hidden='true' />
+          </Button>
+        )}
+      </div>
+      <p className='text-sm text-muted-foreground'>PNG, JPEG, or WebP; up to 1 MiB. The icon appears to the left of the security declaration.</p>
+      {invalidFile && <p role='alert' className='text-sm text-destructive'>Choose a PNG, JPEG, or WebP image up to 1 MiB.</p>}
+      {upload.isPending && progress && (
+        <Progress value={Math.min(100, Math.round(progress.loaded * 100 / progress.total))}
+          aria-label='Security icon upload progress' />
+      )}
+      {upload.error && <p role='alert' className='text-sm text-destructive'>{upload.error.message}</p>}
+    </div>
   )
 }
