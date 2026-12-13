@@ -6,7 +6,7 @@
 
 A language distribution for running VJ programs and building standalone executables on Linux and macOS.
 
-[Download VJ](https://github.com/vjlanguage/vj-language/releases) · [Quick start](#quick-start) · [Release notes](https://github.com/vjlanguage/vj-language/releases)
+[Download VJ](https://github.com/vjlanguage/vj-language/releases) · [Documentation](https://vjlanguage.github.io/vj-docs/) · [Quick start](#quick-start) · [Release notes](https://github.com/vjlanguage/vj-language/releases)
 
 </div>
 
@@ -63,6 +63,8 @@ Build and run a standalone AOT executable:
 ```
 
 Explore the available commands with `./bin/vj --help` and inspect build capabilities with `./bin/vj build-info`.
+
+Continue with the [language guide and API reference](https://vjlanguage.github.io/vj-docs/), also available in [简体中文](https://vjlanguage.github.io/vj-docs/zh/). Check the [known issues](https://vjlanguage.github.io/vj-docs/start/known-issues/) for release-specific limitations.
 
 ## Verify your download
 
