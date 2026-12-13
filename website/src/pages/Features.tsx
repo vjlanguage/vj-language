@@ -1,177 +1,172 @@
 import AnimatedSection from '../components/AnimatedSection'
-import FeatureCard from '../components/FeatureCard'
-import GradientText from '../components/GradientText'
 import CodeBlock from '../components/CodeBlock'
 import type { PublicPage } from '../../content/contracts'
 import { section } from '../lib/public-content'
 
+import { ContentIcon } from '../components/ContentIcon'
+
 export default function Features({ page }: { page: PublicPage }) {
-  const coreSection = section(page, 'core', 'group')
-  const coreFeatures = section(coreSection, 'coreFeatures', 'cards').cards
-  const advancedSection = section(page, 'advanced', 'group')
-  const advancedFeatures = section(advancedSection, 'advancedFeatures', 'cards').cards
-  const performanceSection = section(page, 'performance', 'group')
-  const unicodeSection = section(page, 'unicode', 'group')
-  const performanceSnippets = section(performanceSection, 'snippets', 'code')
-  const unicodeSnippets = section(unicodeSection, 'snippets', 'code')
-  const metrics = section(performanceSection, 'metrics', 'list').items
-  const properties = section(unicodeSection, 'properties', 'list').items
+    const core = section(page, 'core', 'group')
+    const coreFeatures = section(core, 'coreFeatures', 'cards').cards
+    const advanced = section(page, 'advanced', 'group')
+    const advancedFeatures = section(
+        advanced,
+        'advancedFeatures',
+        'cards',
+    ).cards
+    const performance = section(page, 'performance', 'group')
+    const unicode = section(page, 'unicode', 'group')
+    const performanceSnippets = section(performance, 'snippets', 'code')
+    const unicodeSnippets = section(unicode, 'snippets', 'code')
+    const metrics = section(performance, 'metrics', 'list').items
+    const properties = section(unicode, 'properties', 'list').items
 
-  return (
-    <div className="flex flex-col min-h-screen">
-      {/* Hero Section */}
-      <section className="relative py-20 bg-gradient-to-br from-background via-background to-vj-blue-50/20 dark:to-vj-blue-950/20">
-        <div className="container mx-auto px-4">
-          <div className="max-w-4xl mx-auto text-center">
-            <AnimatedSection animation="fade">
-              <h1 className="text-4xl md:text-5xl font-bold mb-6">
-                <GradientText animate={true}>
-                  {page.hero.title}
-                </GradientText>
-              </h1>
-              <p className="text-xl text-muted-foreground">
-                {page.hero.body}
-              </p>
+    return (
+        <div className="vj-features-page">
+            <header className="vj-features-hero vj-grid-lines">
+                <div>
+                    <h1 className="vj-display">{page.hero.title}</h1>
+                    <p>{page.hero.body}</p>
+                </div>
+                <aside className="vj-feature-index">
+                    <span>VJ</span>
+                    <b>01—04</b>
+                </aside>
+            </header>
+
+            <section className="vj-feature-section vj-core-section">
+                <div className="vj-feature-heading">
+                    <span className="vj-kicker">01</span>
+                    <div>
+                        <h2>{core.intro?.title}</h2>
+                        <p>{core.fields?.description}</p>
+                    </div>
+                </div>
+                <div className="vj-capability-list">
+                    {coreFeatures.map((feature, index) => (
+                        <article key={feature.id} className="vj-capability-row">
+                            <span className="vj-capability-index">
+                                0{index + 1}
+                            </span>
+                            <div>
+                                <h3>{feature.title}</h3>
+                                <p>{feature.body}</p>
+                            </div>
+                            <div className="vj-capability-tags">
+                                {feature.badges?.map((badge) => (
+                                    <span key={badge}>{badge}</span>
+                                ))}
+                            </div>
+                            <span
+                                className="vj-capability-glyph"
+                                aria-hidden="true"
+                            >
+                                <ContentIcon icon={feature.icon} />
+                            </span>
+                        </article>
+                    ))}
+                </div>
+            </section>
+
+            <section className="vj-feature-section vj-advanced-section">
+                <div className="vj-feature-heading">
+                    <span className="vj-kicker">02</span>
+                    <div>
+                        <h2>{advanced.intro?.title}</h2>
+                        <p>{advanced.fields?.description}</p>
+                    </div>
+                </div>
+                <div className="vj-advanced-grid">
+                    {advancedFeatures.map((feature, index) => (
+                        <article key={feature.id} className="vj-advanced-card">
+                            <span className="vj-advanced-number">
+                                0{index + 1}
+                            </span>
+                            <span
+                                className="vj-advanced-icon"
+                                aria-hidden="true"
+                            >
+                                <ContentIcon icon={feature.icon} />
+                            </span>
+                            <h3>{feature.title}</h3>
+                            <p>{feature.body}</p>
+                            <div>
+                                {feature.badges?.map((badge) => (
+                                    <span key={badge}>{badge}</span>
+                                ))}
+                            </div>
+                        </article>
+                    ))}
+                </div>
+            </section>
+
+            <AnimatedSection
+                animation="slideUp"
+                className="vj-feature-section vj-detail-section"
+            >
+                <div className="vj-feature-heading">
+                    <span className="vj-kicker">03</span>
+                    <div>
+                        <h2>{performance.intro?.title}</h2>
+                        <p>
+                            {performance.fields?.llvmDescription}{' '}
+                            {performance.fields?.compilerDescription}
+                        </p>
+                    </div>
+                </div>
+                <div className="vj-detail-grid">
+                    <div>
+                        <h3>{performance.fields?.listTitle}</h3>
+                        <ol>
+                            {metrics.map((item, index) => (
+                                <li key={index}>
+                                    <span>0{index + 1}</span>
+                                    {item}
+                                </li>
+                            ))}
+                        </ol>
+                    </div>
+                    <div className="vj-code-stack">
+                        {performanceSnippets.snippets.map((snippet, index) => (
+                            <CodeBlock key={snippet.id ?? index} {...snippet} />
+                        ))}
+                    </div>
+                </div>
             </AnimatedSection>
-          </div>
-        </div>
-      </section>
 
-      {/* Core Features */}
-      <AnimatedSection animation="slideUp" className="py-20">
-        <div className="container mx-auto px-4">
-          <div className="max-w-6xl mx-auto">
-            <div className="text-center mb-16">
-              <h2 className="text-3xl font-bold mb-4">
-                {coreSection.intro?.title}
-              </h2>
-              <p className="text-lg text-muted-foreground">
-                {coreSection.fields?.description}
-              </p>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-              {coreFeatures.map((feature, index) => (
-                <FeatureCard
-                  key={feature.id}
-                  icon={feature.icon}
-                  title={feature.title}
-                  description={feature.body}
-                  badges={feature.badges}
-                  index={index}
-                  variant="gradient"
-                />
-              ))}
-            </div>
-          </div>
-        </div>
-      </AnimatedSection>
-
-      {/* Advanced Features */}
-      <AnimatedSection animation="slideUp" className="py-20 bg-muted/30">
-        <div className="container mx-auto px-4">
-          <div className="max-w-6xl mx-auto">
-            <div className="text-center mb-16">
-              <h2 className="text-3xl font-bold mb-4">
-                {advancedSection.intro?.title}
-              </h2>
-              <p className="text-lg text-muted-foreground">
-                {advancedSection.fields?.description}
-              </p>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-              {advancedFeatures.map((feature, index) => (
-                <FeatureCard
-                  key={feature.id}
-                  icon={feature.icon}
-                  title={feature.title}
-                  description={feature.body}
-                  badges={feature.badges}
-                  index={index}
-                  variant="default"
-                />
-              ))}
-            </div>
-          </div>
-        </div>
-      </AnimatedSection>
-
-      {/* Performance Example */}
-      <AnimatedSection animation="slideUp" className="py-20">
-        <div className="container mx-auto px-4">
-          <div className="max-w-6xl mx-auto">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-start">
-              <div>
-                <h2 className="text-3xl font-bold mb-6">
-                  {performanceSection.intro?.title}
-                </h2>
-                <div className="space-y-4 text-muted-foreground">
-                  <p>
-                    {performanceSection.fields?.llvmDescription}
-                  </p>
-                  <p>
-                    {performanceSection.fields?.compilerDescription}
-                  </p>
-                  <div className="pt-4">
-                    <h3 className="font-semibold mb-2">
-                      {performanceSection.fields?.listTitle}
-                    </h3>
-                    <ul className="space-y-2">
-                      {metrics.map((item, index) => (
-                        <li key={index} className="flex items-center gap-2">
-                          <div className={["bg-green-500", "bg-blue-500", "bg-purple-500"][index % 3] + " h-2 w-2 rounded-full"} />
-                          <span>{item}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
+            <AnimatedSection
+                animation="slideUp"
+                className="vj-feature-section vj-unicode-section"
+            >
+                <div className="vj-feature-heading">
+                    <span className="vj-kicker">04</span>
+                    <div>
+                        <h2>{unicode.intro?.title}</h2>
+                        <p>
+                            {unicode.fields?.identifierDescription}{' '}
+                            {unicode.fields?.encodingDescription}
+                        </p>
+                    </div>
                 </div>
-              </div>
-              <div>
-                {performanceSnippets.snippets.map((snippet, index) => <CodeBlock key={snippet.id ?? index} {...snippet} />)}
-              </div>
-            </div>
-          </div>
-        </div>
-      </AnimatedSection>
-
-      {/* Unicode Support */}
-      <AnimatedSection animation="slideUp" className="py-20 bg-muted/30">
-        <div className="container mx-auto px-4">
-          <div className="max-w-6xl mx-auto">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-start">
-              <div className="order-2 lg:order-1">
-                {unicodeSnippets.snippets.map((snippet, index) => <CodeBlock key={snippet.id ?? index} {...snippet} />)}
-              </div>
-              <div className="order-1 lg:order-2">
-                <h2 className="text-3xl font-bold mb-6">
-                  {unicodeSection.intro?.title}
-                </h2>
-                <div className="space-y-4 text-muted-foreground">
-                  <p>
-                    {unicodeSection.fields?.identifierDescription}
-                  </p>
-                  <p>
-                    {unicodeSection.fields?.encodingDescription}
-                  </p>
-                  <div className="pt-4">
-                    <h3 className="font-semibold mb-2">
-                      {unicodeSection.fields?.listTitle}
-                    </h3>
-                    <ul className="space-y-2">
-                      {properties.map((item, index) => (
-                        <li key={index} className="flex items-center gap-2">
-                          <div className={["bg-green-500", "bg-blue-500", "bg-purple-500"][index % 3] + " h-2 w-2 rounded-full"} />
-                          <span>{item}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
+                <div className="vj-detail-grid">
+                    <div>
+                        <h3>{unicode.fields?.listTitle}</h3>
+                        <ul>
+                            {properties.map((item, index) => (
+                                <li key={index}>
+                                    <span>↗</span>
+                                    {item}
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                    <div className="vj-code-stack">
+                        {unicodeSnippets.snippets.map((snippet, index) => (
+                            <CodeBlock key={snippet.id ?? index} {...snippet} />
+                        ))}
+                    </div>
                 </div>
-              </div>
-            </div>
-          </div>
+            </AnimatedSection>
         </div>
-      </AnimatedSection>
-    </div>
-  )
+    )
 }

@@ -34,17 +34,17 @@ export default function Navigation({ site }: { site: PublicSite }) {
             <div className="vj-mark flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-semibold text-white">VJ</div>
             <div className="min-w-0 space-y-0.5">
               <span className="vj-brand-lockup block truncate text-lg font-semibold tracking-tight">{site.siteName}</span>
-              <span className="block truncate text-[0.68rem] uppercase tracking-[0.2em] text-muted-foreground xl:tracking-[0.32em]">
+              <span className="block truncate text-[0.68rem] uppercase tracking-[0.2em] text-muted-foreground xl:tracking-[0.08em]">
                 {site.languageLabel}
               </span>
             </div>
           </Link>
 
-          <nav className="hidden shrink-0 items-center gap-3 lg:flex xl:gap-5">
+          <nav className="hidden shrink-0 items-center gap-3 xl:flex xl:gap-5">
             {navigationItems.map(item => {
               const Icon = icon(item)
               return (
-                <ManagedLink key={item.id} action={item} className="vj-nav-link flex items-center gap-1.5 text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground transition-colors hover:text-foreground xl:gap-2 xl:tracking-[0.22em]">
+                <ManagedLink key={item.id} action={item} className="vj-nav-link flex items-center gap-1.5 text-xs font-medium tracking-normal text-muted-foreground transition-colors hover:text-foreground xl:gap-1.5">
                   <Icon className="w-4 h-4" aria-hidden="true" />
                   <span>{item.label}</span>
                 </ManagedLink>
@@ -52,7 +52,7 @@ export default function Navigation({ site }: { site: PublicSite }) {
             })}
           </nav>
 
-          <div className="hidden shrink-0 items-center gap-3 lg:flex">
+          <div className="hidden shrink-0 items-center gap-3 xl:flex">
             {headerLinks.map(link => (
               <Button key={link.id} variant="ghost" size="sm" asChild>
                 <ManagedLink action={link} title={link.label} aria-label={link.label}>
@@ -67,7 +67,7 @@ export default function Navigation({ site }: { site: PublicSite }) {
             </Button>
           </div>
 
-          <Button variant="ghost" size="sm" className="lg:hidden"
+          <Button variant="ghost" size="sm" className="xl:hidden"
             aria-label={menuOpen ? site.menuLabels.close : site.menuLabels.open}
             aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
             {menuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -75,7 +75,7 @@ export default function Navigation({ site }: { site: PublicSite }) {
         </div>
 
         {menuOpen && (
-          <div className="lg:hidden">
+          <div className="xl:hidden">
             <div className="vj-mobile-nav space-y-1 border-t px-2 pb-4 pt-3">
               {navigationItems.map(item => {
                 const Icon = icon(item)
