@@ -138,9 +138,14 @@ export function deleteDestination(id: string) {
   return adminRequest(`/destinations/${encodeURIComponent(id)}`, z.undefined(), { method: 'DELETE' })
 }
 
+export const uploadPolicyQuery = queryOptions({
+  queryKey: ['admin', 'upload-policy'],
+  queryFn: ({ signal }) => adminRequest('/assets/policy', z.object({ maxUploadMiB: z.number().int().positive() }), { signal }),
+})
+
 export const assetsQuery = queryOptions({
   queryKey: ['admin', 'assets'],
-  queryFn: ({ signal }) => adminRequest('/assets', list(assetSchema), { signal }),
+  queryFn: ({ signal }) => adminRequest('/assets', list(assetSchema).extend({ maxUploadMiB: z.number().int().positive() }), { signal }),
 })
 
 export function uploadAssetFile(

@@ -10,7 +10,7 @@ import { Progress as ProgressBar } from '@/components/ui/progress'
 import { Label } from '@/components/ui/label'
 import { useAdminMutation } from '@/hooks/use-admin-mutation'
 import { updateAsset, uploadAsset, type UploadProgress } from '@/lib/asset-upload'
-import { assetDownloadUrl, assetsQuery, deleteAsset, type AssetKind } from '@/lib/cms-api'
+import { assetDownloadUrl, assetsQuery, uploadPolicyQuery, deleteAsset, type AssetKind } from '@/lib/cms-api'
 import { SelectField } from './site-content/editor-fields'
 import { contentPanel } from './site-content/field-labels'
 
@@ -32,6 +32,7 @@ const kinds = (Object.keys(assetKindLabels) as AssetKind[]).map((value) => ({ va
 
 export function Resources() {
   const assets = useQuery(assetsQuery)
+  const policy = useQuery(uploadPolicyQuery)
   const client = useQueryClient()
 
   return (
@@ -40,7 +41,9 @@ export function Resources() {
         <h1 className='page-title'>Resource library</h1>
         <p className='page-description'>Upload website media and release files. Verified resources are available to editors.</p>
       </div>
-      <UploadForm />
+      {policy.data && <UploadForm maxUploadMiB={policy.data.maxUploadMiB} />}
+      {policy.isPending && <Loading>Loading upload settings…</Loading>}
+      {policy.isError && <Failure error={policy.error} retry={() => void policy.refetch()} />}
       {assets.isPending && <Loading>Loading resources…</Loading>}
       {assets.isError && <Failure error={assets.error} retry={() => void assets.refetch()} />}
       {assets.data?.items.length === 0 && <p className='text-sm text-muted-foreground'>No resources have been uploaded.</p>}
@@ -76,13 +79,13 @@ export function Resources() {
   )
 }
 
-function UploadForm() {
+function UploadForm({ maxUploadMiB }: { maxUploadMiB: number }) {
   const client = useQueryClient()
   const input = useRef<HTMLInputElement>(null)
   const [file, setFile] = useState<File | null>(null)
   const [kind, setKind] = useState<AssetKind>('media')
   const [progress, setProgress] = useState<UploadProgress | null>(null)
-  const invalidSize = file !== null && (file.size === 0 || file.size > 63 * 1024 ** 2)
+  const invalidSize = file !== null && (file.size === 0 || file.size > maxUploadMiB * 1024 ** 2)
   const upload = useAdminMutation({
     mutationFn: ({ file, kind }: { file: File; kind: AssetKind }) => uploadAsset(client, file, kind, setProgress),
     onSuccess: (asset) => updateAsset(client, asset),
@@ -111,7 +114,7 @@ function UploadForm() {
         </div>
       </fieldset>
       {file && <p className='text-sm wrap-anywhere text-muted-foreground'>{file.name} · {formatSize(file.size)}</p>}
-      {invalidSize && <p role='alert' className='text-sm text-destructive'>Choose a file between 1 byte and 63 MiB.</p>}
+      {invalidSize && <p role='alert' className='text-sm text-destructive'>Choose a file between 1 byte and {maxUploadMiB} MiB.</p>}
       {upload.isPending && progress && <Progress value={progress} />}
       {upload.error && <Failure error={upload.error} />}
       <Button type='submit' disabled={!file || invalidSize || upload.isPending} className='w-fit justify-self-end'>

@@ -1,3 +1,4 @@
+import uploadLimits from "vjblog/src/services/uploadLimits"
 import bytes from "std.bytes"
 import clock from "std.clock"
 import crypto from "std.crypto"
@@ -23,6 +24,7 @@ export struct OssConfiguration {
     prefix: string,
     region: string,
     endpoint: Origin,
+    publicOrigin: string,
     source: Credentials,
     role: string,
     stsEndpoint: string,
@@ -46,6 +48,10 @@ export func configuration() -> OssConfiguration {
     mut region = setting("REGION")
     if strings.startsWith(region, "oss-") { region = strings.substring(region, 4, strings.len(region)) }
     let service = endpoint.origin(setting("ENDPOINT"), true)
+    let publicOrigin = setting("PUBLIC_ORIGIN")
+    if publicOrigin != "" && endpoint.origin(publicOrigin, false).value == "" {
+        throw "WEBSITE_OSS_PUBLIC_ORIGIN must be an HTTPS bucket origin"
+    }
     let role = setting("ROLE_ARN")
     let stsEndpoint = setting("STS_ENDPOINT")
     let scratch = setting("SCRATCH_DIR")
@@ -71,7 +77,7 @@ export func configuration() -> OssConfiguration {
         }
     }
     return OssConfiguration {
-        enabled: configured, bucket: bucket, prefix: prefix, region: region, endpoint: service,
+        enabled: configured, bucket: bucket, prefix: prefix, region: region, endpoint: service, publicOrigin: publicOrigin,
         source: source, role: role, stsEndpoint: stsEndpoint, scratch: scratch,
     }
 }
@@ -102,6 +108,13 @@ export func signedUrl(config: OssConfiguration, source: Credentials, method: str
     let signed = signature.presignWithHeaders(source, config.region, timestamp(), method,
         resource(config, key), query, lifetime, headers)
     return `${target(config, key)}?${signed}`
+}
+
+export func releaseUrl(config: OssConfiguration, source: Credentials, method: string, key: string, disposition: string) -> string {
+    let query = [QueryParameter { name: "response-content-disposition", value: disposition }]
+    let signed = signature.presign(source, config.region, timestamp(), method, resource(config, key), query, uploadLimits.signatureSeconds("WEBSITE"))
+    let path = signature.objectPath(`${config.prefix}/${key}`)
+    return `${config.publicOrigin}${path}?${signed}`
 }
 
 func transportFailure() -> ObjectMetadata {
@@ -142,7 +155,7 @@ export async func download(config: OssConfiguration, source: Credentials, key: s
     defer { let _ = await fs.removeFileAsync(metadataPath) }
     if !await fs.writeBytesNewAsync(bodyPath, bytes.fromString("")) { return transportFailure() }
     let signed = signature.authorize(source, config.region, timestamp(), "GET", resource(config, key), "", [])
-    if !await https.transfer("GET", target(config, key), signed, "", bodyPath, metadataPath, 64 * 1024 * 1024, 0) {
+    if !await https.transfer("GET", target(config, key), signed, "", bodyPath, metadataPath, 4294967296, 0) {
         let _ = await fs.removeFileAsync(bodyPath)
         return transportFailure()
     }
@@ -186,7 +199,7 @@ export async func store(config: OssConfiguration, source: Credentials, key: stri
     defer { let _ = await fs.removeFileAsync(metadataPath) }
     let headers = [Header { name: "content-type", value: mime }, Header { name: "x-oss-object-acl", value: "private" }]
     let signed = signature.authorize(source, config.region, timestamp(), "PUT", resource(config, key), "", headers)
-    if !await https.transfer("PUT", target(config, key), signed, requestPath, "", metadataPath, 64 * 1024 * 1024, 0) {
+    if !await https.transfer("PUT", target(config, key), signed, requestPath, "", metadataPath, 4294967296, 0) {
         return false
     }
     return url.positiveQueryInteger(json.objectGetString(json.parseValue(fs.readText(metadataPath)), "status"), 0) == 200

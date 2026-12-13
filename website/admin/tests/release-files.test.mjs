@@ -9,7 +9,7 @@ const extension = { id: 'three', kind: 'vsix', status: 'ready', filename: 'vj-la
 const toolchain = file => candidateAssociation(file, 'toolchain', version)
 
 test('all supported bundle targets require an exact filename', () => {
-  for (const target of ['linux-x86_64', 'linux-aarch64', 'macos-aarch64', 'macos-x86_64']) {
+  for (const target of ['linux-x86_64', 'linux-aarch64', 'linux-musl-x86_64', 'linux-musl-aarch64', 'macos-aarch64', 'macos-x86_64']) {
     assert.deepEqual(toolchain({ ...bundle, filename: `vj-${version}-${target}.tar.gz` }), {
       assetId: bundle.id, kind: bundle.kind, target,
     })

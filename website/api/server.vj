@@ -1,3 +1,4 @@
+import uploadLimits from "vjblog/src/services/uploadLimits"
 import env from "std.env"
 import db from "std.db"
 import io from "std.io"
@@ -45,7 +46,7 @@ async func run(database: Database, config: AdminConfig, port: int, objectStorage
     await auth.applyCredentials(database, config)
     await assets.cleanup(database, objectStorage)
     let server = await application(database, config, objectStorage).listenOn(ServerConfig {
-        host: "127.0.0.1", port: port, maxRequestBodyBytes: 67108864,
+        host: "127.0.0.1", port: port, maxRequestBodyBytes: uploadLimits.requestBytes("WEBSITE"),
     })
     io.print(`Website API listening on http://127.0.0.1:${port}`)
     let _ = await server.closed()

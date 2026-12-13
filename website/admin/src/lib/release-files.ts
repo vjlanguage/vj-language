@@ -1,6 +1,6 @@
 import type { AdminAsset, ReleaseValues } from './cms-api'
 
-const targets = ['linux-x86_64', 'linux-aarch64', 'macos-aarch64', 'macos-x86_64'] as const
+const targets = ['linux-x86_64', 'linux-aarch64', 'linux-musl-x86_64', 'linux-musl-aarch64', 'macos-aarch64', 'macos-x86_64'] as const
 
 export function candidateAssociation(asset: AdminAsset, product: ReleaseValues['product'], version: string): ReleaseValues['assets'][number] | undefined {
   if (asset.status !== 'ready' || !version) return

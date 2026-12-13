@@ -9,8 +9,8 @@ The admin at `/admin/` uses the VJ website API for sign-in and editing.
 - **Releases** manages toolchain and VS Code extension versions and localized notes. Save a draft, attach ready files from the resource library, then publish or withdraw the release.
 - **Resource library** sends the selected file to the same-origin Website API. The API stores the file in private OSS and returns it through same-origin routes.
 
-Uploads accept 1 byte through 63 MiB. The request times out after 60 seconds
-without progress. **Retry upload** resends the file to the Website API. The
+Uploads accept 1 byte through 4 GiB. The request times out after 60 seconds
+without progress. For files over 128 MiB, the storage step after browser upload allows 1900 seconds. **Retry upload** resends the file to the Website API. The
 browser does not connect to OSS. See [OSS setup](../api/README.md#configure-object-storage)
 for the server-side endpoint and credential settings.
 

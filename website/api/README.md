@@ -91,11 +91,11 @@ listener on loopback so remote clients cannot bypass that trusted boundary.
 | `GET /api/public/{posts,releases}` | Published summaries as `{items}` |
 | `GET /api/public/{posts,releases}/:slug` | Published detail with rendered `bodyHtml` |
 | `GET /api/public/downloads/:product` | Published releases with confirmed files as `{items}` |
-| `GET, HEAD /api/public/releases/:slug/assets/:assetId` | Stream a published release file through the API |
+| `GET, HEAD /api/public/releases/:slug/assets/:assetId` | Redirect to signed OSS when configured or serve the published file through the API |
 | `GET, HEAD /api/public/assets/:assetId` | Stream a referenced media asset through the API |
 
 Use `Content-Type: application/json` for JSON writes. The API accepts JSON
-bodies up to 1 MiB and multipart files up to 63 MiB. Page and site payloads use
+bodies up to 1 MiB and multipart files up to 4 GiB. Page and site payloads use
 the [shared content contract](../content/contracts.ts).
 Each document uses locale `en` or `zh`. Posts use the existing Markdown editor
 and return their English content. Release queries accept `?locale=en` or
@@ -146,11 +146,12 @@ VJ Blog with a website-specific credential scope and cache.
 
 The browser sends a multipart request to the same-origin Website API. The API
 validates the filename, MIME type and size, then writes the object with private
-ACL using its server-side credentials. Media previews, public post images,
-release downloads and admin downloads are streamed back through the API; none
-redirects the browser to OSS. No OSS CORS rule is needed. Keep the API's OSS
+ACL using its server-side credentials. Set `WEBSITE_OSS_PUBLIC_ORIGIN=https://oss.vjlang.com` for the VJLang bucket.
+The public release endpoint checks publication and ownership before issuing
+a 307 redirect signed for the requested method for 30 minutes. Without a
+public origin, the API serves the file itself. Media and admin reads use the API. No OSS CORS rule is needed. Keep the API's OSS
 endpoint private to the deployment network where available. Release files and
-media are limited to 63 MiB per upload.
+media are limited to 4 GiB per upload.
 
 On a versioned bucket, normal object deletes create delete markers. Configure
 noncurrent-version retention for the website's object prefix according to the

@@ -1,3 +1,4 @@
+import uploadLimits from "vjblog/src/services/uploadLimits"
 import boot from "backendBoot"
 import bytes from "std.bytes"
 import clock from "std.clock"
@@ -17,7 +18,7 @@ import { Credentials } from "vjblog/src/services/ossSignature"
 import { pathSegment } from "vjblog/src/services/urlEncoding"
 import { OssConfiguration } from "./oss"
 
-const uploadLifetime: int = 840
+const uploadLifetime: int = 2100
 const columns: string = "id, filename, content_type, size, kind, status, expires_at, object_key, scope, staging_key"
 const cmsReference: string = "(EXISTS (SELECT 1 FROM cms_documents AS d, json_tree(d.content) AS tree WHERE tree.key = 'target' AND tree.type = 'object' AND json_extract(tree.value, '$.kind') = 'asset' AND json_extract(tree.value, '$.assetId') = a.id) OR EXISTS (SELECT 1 FROM cms_documents AS d WHERE d.id = 'site' AND json_extract(d.content, '$.securityDeclarationIconAssetId') = a.id))"
 const postImage: string = "instr(p.body_html, '<img src=\"/api/public/assets/' || a.id || '\"') > 0"
@@ -112,15 +113,24 @@ export async func cleanup(database: Database, config: OssConfiguration) -> void 
     let rows = await db.query(database, "SELECT 1 FROM website_asset_cleanup WHERE scope = ? AND after_seconds <= ? LIMIT 1",
         [SqlValue::String(oss.scope(config)), SqlValue::Integer(clock.now())])
     if rows.length == 0 { return }
-    let source = await oss.resolve(config, 300)
+    let source = await oss.resolve(config, uploadLimits.signatureSeconds("WEBSITE"))
     if source.accessKeyId != "" { await cleanOwned(database, config, source) }
+}
+
+async func uploadPolicy() -> Outcome {
+    return response(200, JsonValue::Object([
+        JsonField { key: "maxUploadMiB", value: JsonValue::Integer(uploadLimits.uploadMiB("WEBSITE")) },
+    ]), [])
 }
 
 async func list(database: Database) -> Outcome {
     let rows = await db.query(database, `SELECT ${columns} FROM website_assets ORDER BY rowid DESC`, [])
     mut output: [JsonValue] = []
     for row in rows { output.append(readAsset(row)) }
-    return response(200, values.items(output), [])
+    return response(200, JsonValue::Object([
+        JsonField { key: "items", value: JsonValue::Array(output) },
+        JsonField { key: "maxUploadMiB", value: JsonValue::Integer(uploadLimits.uploadMiB("WEBSITE")) },
+    ]), [])
 }
 
 async func create(database: Database, config: OssConfiguration, context: Context) -> Outcome {
@@ -143,12 +153,12 @@ async func create(database: Database, config: OssConfiguration, context: Context
     let filename = strings.trim(uploaded.fileName ?? "")
     let mime = strings.trim(uploaded.contentType ?? "application/octet-stream")
     let size = bytes.len(uploaded.bytes)
-    if !validFilename(filename, kind) || !validMime(mime) || size <= 0 || size > 63 * 1024 * 1024 || !kindAllowed(kind) {
-        return problem(400, "invalid_asset", "Provide an asset file up to 63 MiB and a supported kind.")
+    if !validFilename(filename, kind) || !validMime(mime) || size <= 0 || size > uploadLimits.uploadMiB("WEBSITE") * 1024 * 1024 || !kindAllowed(kind) {
+        return problem(400, "invalid_asset", `Provide an asset file up to ${uploadLimits.uploadMiB("WEBSITE")} MiB and a supported kind.`)
     }
     if !config.enabled { return unavailable() }
     await cleanup(database, config)
-    let source = await oss.resolve(config, 300)
+    let source = await oss.resolve(config, uploadLimits.signatureSeconds("WEBSITE"))
     if source.accessKeyId == "" { return unavailable() }
     let id = crypto.uuid()
     let staging = `staging/${id}/${objectName(filename, kind)}`
@@ -193,7 +203,7 @@ async func complete(database: Database, config: OssConfiguration, context: Conte
         return problem(410, "upload_expired", "This upload expired. Request a fresh upload ticket.")
     }
     if !config.enabled || values.text(asset[8]) != oss.scope(config) { return unavailable() }
-    let source = await oss.resolve(config, 300)
+    let source = await oss.resolve(config, uploadLimits.signatureSeconds("WEBSITE"))
     if source.accessKeyId == "" { return unavailable() }
     let staging = values.text(asset[9])
     let metadata = await oss.inspect(config, source, staging)
@@ -273,21 +283,27 @@ export async func fetch(database: Database, config: OssConfiguration, context: C
         rows = await db.query(database, `SELECT a.filename, a.scope, a.object_key, a.content_type FROM website_assets AS a WHERE a.id = ? AND a.status = 'ready' AND a.kind = 'media' AND (${cmsReference} OR EXISTS (SELECT 1 FROM publications AS p WHERE p.kind = 'post' AND p.status = 'published' AND ${postImage}))`, [id])
     }
     if rows.length == 0 { return notFound() }
-    return await access(config, context.request.method, rows[0], release)
+    return await access(config, context.request.method, rows[0], release, release)
 }
 
 async func preview(database: Database, config: OssConfiguration, context: Context) -> Outcome {
     let rows = await db.query(database, "SELECT filename, scope, object_key, content_type FROM website_assets WHERE id = ? AND status = 'ready'",
         [SqlValue::String(boot.parameter(context.parameters, "id"))])
     if rows.length == 0 { return notFound() }
-    return await access(config, context.request.method, rows[0], true)
+    return await access(config, context.request.method, rows[0], true, false)
 }
 
-async func access(config: OssConfiguration, method: string, row: [SqlValue], attachment: bool) -> Outcome {
+async func access(config: OssConfiguration, method: string, row: [SqlValue], attachment: bool, publicRelease: bool) -> Outcome {
     if !config.enabled || values.text(row[1]) != oss.scope(config) { return unavailable() }
-    let source = await oss.resolve(config, 300)
+    let source = await oss.resolve(config, uploadLimits.signatureSeconds("WEBSITE"))
     if source.accessKeyId == "" { return unavailable() }
     let filename = values.text(row[0])
+    if publicRelease && config.publicOrigin != "" {
+        let disposition = `attachment; filename="${filename}"`
+        let location = oss.releaseUrl(config, source, method, values.text(row[2]), disposition)
+        return Outcome::Respond(Response { status: 307, body: "", bodyBytes: null, filePath: "", removeFileAfterOpen: false,
+            headers: [Header { name: "location", value: location }, Header { name: "cache-control", value: "private, no-store" }] })
+    }
     if method == "HEAD" {
         let metadata = await oss.inspect(config, source, values.text(row[2]))
         if metadata.status == 404 { return notFound() }
@@ -311,6 +327,7 @@ async func access(config: OssConfiguration, method: string, row: [SqlValue], att
 
 export func adminRoutes(database: Database, config: OssConfiguration) -> Router {
     let routes = boot.createRouter()
+        .get("/policy", (_context: Context, _next: Next) => uploadPolicy())
         .get("/", (_context: Context, _next: Next) => list(database))
         .post("/", (context: Context, _next: Next) => create(database, config, context))
         .get("/:id/download", (context: Context, _next: Next) => preview(database, config, context))

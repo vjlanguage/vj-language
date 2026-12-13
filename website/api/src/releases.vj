@@ -73,7 +73,8 @@ func isProduct(product: string) -> bool {
 }
 
 func isTarget(target: string) -> bool {
-    return target == "linux-x86_64" || target == "linux-aarch64" || target == "macos-aarch64" || target == "macos-x86_64"
+    return target == "linux-x86_64" || target == "linux-aarch64" || target == "linux-musl-x86_64" || target == "linux-musl-aarch64" ||
+        target == "macos-aarch64" || target == "macos-x86_64"
 }
 
 func semverIdentifiers(value: string, prerelease: bool) -> bool {

@@ -10,14 +10,14 @@ const idleTimeoutMs = 60_000
 async function uploadStep<T>(
   session: AbortSignal,
   message: string,
-  run: (signal: AbortSignal, activity: () => void) => Promise<T>,
+  run: (signal: AbortSignal, activity: (waitingForStorage?: boolean) => void) => Promise<T>,
 ) {
   const deadline = new AbortController()
   const signal = AbortSignal.any([session, deadline.signal])
   let timer: number | undefined
-  const activity = () => {
+  const activity = (waitingForStorage = false) => {
     window.clearTimeout(timer)
-    timer = window.setTimeout(() => deadline.abort(), idleTimeoutMs)
+    timer = window.setTimeout(() => deadline.abort(), waitingForStorage ? 1900_000 : idleTimeoutMs)
   }
   activity()
   try {
@@ -44,6 +44,7 @@ export async function updateAsset(client: QueryClient, asset: AdminAsset) {
 
   const existing = data.items.some(({ id }) => id === asset.id)
   client.setQueryData(assetsQuery.queryKey, {
+    ...data,
     items: existing ? data.items.map((item) => item.id === asset.id ? asset : item) : [asset, ...data.items],
   })
 }
@@ -60,7 +61,7 @@ export async function uploadAsset(
   progress({ stage: 'uploading', loaded: 0, total: file.size })
   const asset = await uploadStep(signal, 'The website API stopped responding.', (step, activity) =>
     uploadAssetFile(file, kind, step, (loaded, total) => {
-      activity()
+      activity(file.size > 128 * 1024 ** 2 && loaded === total)
       progress({ stage: 'uploading', loaded, total })
     }))
   checkOwnership()

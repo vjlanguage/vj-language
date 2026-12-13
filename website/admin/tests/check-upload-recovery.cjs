@@ -22,7 +22,8 @@ async function exercise(browser, scenario) {
     }
     const json = (body, status = 200) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body))
     if (path.endsWith('/session')) return json({ id: 'admin', username: 'editor' })
-    if (path.endsWith('/assets') && request.method === 'GET') return json({ items: assets })
+    if (path === '/api/admin/assets/policy' && request.method === 'GET') return json({ maxUploadMiB: 128 })
+    if (path.endsWith('/assets') && request.method === 'GET') return json({ items: assets, maxUploadMiB: 128 })
     if (path === '/api/admin/assets' && request.method === 'POST') {
       attempts++
       const chunks = []
@@ -59,7 +60,7 @@ async function exercise(browser, scenario) {
     await input.evaluate((element) => {
       const files = new DataTransfer()
       const file = new File(['x'], 'oversize.txt')
-      Object.defineProperty(file, 'size', { value: 63 * 1024 ** 2 + 1 })
+      Object.defineProperty(file, 'size', { value: 128 * 1024 ** 2 + 1 })
       files.items.add(file)
       element.files = files.files
       element.dispatchEvent(new Event('change', { bubbles: true }))

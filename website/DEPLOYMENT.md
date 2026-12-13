@@ -68,7 +68,33 @@ proxy to loopback port 8787. Its public and admin roots point to separate
 `frontend/` and `admin/` directories under the web artifact. Preserve Host and
 overwrite `X-Real-IP` at the trusted proxy boundary. Configure HTTPS for the
 production host. The browser uses same-origin API routes for uploads, media and
-downloads; the API process alone accesses private OSS.
+download authorization. Set `WEBSITE_OSS_PUBLIC_ORIGIN=https://oss.vjlang.com`
+in the service environment after binding that domain to the Website bucket.
+Published downloads receive a 30-minute signed 307 redirect. Preserve the
+original URI and query at the OSS proxy. Allow 4097 MiB request bodies on
+every API proxy for 4 GiB files plus multipart fields.
 
 A static-only host cannot run this application. The language/API documentation
 body is the separate surface intended for a future generated documentation site.
+
+## Refresh default English and Chinese copy
+
+New databases use the embedded CMS documents. After editing
+`content/bootstrap.json`, run `node content/embed-bootstrap.mjs` from
+`website/` before building the API.
+
+Existing databases keep editorial changes across deployments. To adopt the new
+copy, stop the API and back up the SQLite database. From the repository root,
+export the bootstrap file from the previously deployed revision and run the
+update against a copy of the database first.
+
+```sh
+git show "$PREVIOUS_REVISION:website/content/bootstrap.json" > /tmp/previous-website.json
+python3 website/scripts/refresh-default-copy.py "$WEBSITE_API_DB" /tmp/previous-website.json
+```
+
+The command replaces a top-level field only when it still matches the old
+default. A customized section keeps the entire sections array for that page.
+Review reported fields in the CMS, including any customized archive notices.
+Destination URLs change only if they still match the previous URL. Publication
+records, uploaded files and login data are unaffected.
