@@ -36,7 +36,7 @@ import { shareArticle } from "./shareArticle";
 import ridgePhoto from "./assets/ridge-at-dawn.jpg";
 import { AdminPluginControls } from "./AdminPluginControls";
 import { errorMessage, StatusPanel } from "./StatusPanel";
-import { Fragment, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, lazy, Suspense, type ReactNode } from "react";
+import { Fragment, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, lazy, Suspense, type ReactNode } from "react";
 import { createBrowserRouter, createRoutesFromElements, Link, NavLink, Navigate, Outlet, Route, RouterProvider, useBlocker, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ApiError,
@@ -436,6 +436,27 @@ function HomePage() {
   return homeSlug ? <StaticPage slug={homeSlug} homepage /> : <ArticleIndex />;
 }
 
+function ArticleGrid({ posts, showHero }: { posts: PostSummary[]; showHero: boolean }) {
+  const grid = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = grid.current;
+    if (!list || typeof ResizeObserver === "undefined") return;
+    // Measure natural card heights so font and image changes also repack the columns.
+    const observer = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        const item = entry.target as HTMLElement;
+        item.style.gridRowEnd = `span ${Math.ceil(entry.borderBoxSize[0].blockSize / 4)}`;
+      }
+      list.style.gridAutoRows = "4px";
+    });
+    for (const item of list.children) observer.observe(item, { box: "border-box" });
+    return () => observer.disconnect();
+  }, [posts]);
+  return <div ref={grid} className="post-list reader-grid">
+    {posts.map((post, index) => <PostCard key={post.slug} post={post} priority={!showHero && index === 0} />)}
+  </div>;
+}
+
 function ArticleIndex() {
   const { t } = useTranslation();
   const { title: siteTitle, tagline } = useContext(SiteContext);
@@ -468,8 +489,7 @@ function ArticleIndex() {
     {!resource.loading && resource.error !== null && <ReaderLoadError retry={resource.retry} />}
     {!resource.loading && !resource.error && resource.data?.items.length === 0 && <StatusPanel label={t("noPublishedArticles")} />}
     {!resource.loading && !resource.error && resource.data && resource.data.items.length > 0 && <>
-      <div className="post-list reader-grid">{resource.data.items.map((post, index) =>
-        <PostCard key={post.slug} post={post} priority={!showHero && index === 0} />)}</div>
+      <ArticleGrid posts={resource.data.items} showHero={showHero} />
       <Pagination page={Number(resource.data.page)} totalPages={Number(resource.data.total_pages)} createHref={pageHref} />
     </>}
   </section>;
@@ -616,7 +636,18 @@ function useBodyPageScroll(slug: string, page: string | undefined) {
         return;
       }
       const target = document.getElementById(id);
-      if (target && body?.contains(target)) target.scrollIntoView();
+      if (target && body?.contains(target)) {
+        target.scrollIntoView();
+        if (document.fonts?.status === "loading") {
+          // Late font metrics can reflow paragraphs above the selected heading.
+          let active = true;
+          const position = window.scrollY;
+          void document.fonts.ready.then(() => {
+            if (active && Math.abs(window.scrollY - position) < 24) target.scrollIntoView();
+          });
+          return () => { active = false; };
+        }
+      }
     } else if (prior?.slug === slug && prior.page !== page) {
       body?.scrollIntoView();
     }
@@ -642,14 +673,15 @@ function PostPage() {
   const [params] = useSearchParams();
   const bodyPages = params.getAll("body_page");
   const siteTitle = useSiteTitle(); const resource = useResource(() => getPost(slug, bodyPages), JSON.stringify(["post", slug, bodyPages])); useDocumentTitle(resource.data?.post.title ? `${resource.data.post.title} · ${siteTitle}` : `${t("articles")} · ${siteTitle}`);
+  const post = resource.data?.post;
+  const content = useMemo(() => post && articleContent(post.body_html, post.body_image_widths), [post]);
   useBodyPageScroll(slug, resource.loading ? undefined : String(resource.data?.post.body_page ?? 1));
   if (resource.loading) return <section className="content-column"><StatusPanel label={t("loading")} busy /></section>;
   if (isMissingBodyPage(resource.error)) return <NotFoundPage />;
   if (resource.error && isNotFound(resource.error)) return <FormerContentAddress collection="posts" slug={slug} />;
   if (resource.error) return <section className="content-column"><ReaderLoadError retry={resource.retry} /><Link to="/posts">{t("backToPosts")}</Link></section>;
-  if (!resource.data) return <NotFoundPage />;
-  const post = resource.data.post;
-  const { headings, body } = articleContent(post.body_html, post.body_image_widths);
+  if (!post || !content) return <NotFoundPage />;
+  const { headings, body } = content;
   return <article className="content-column post-detail"><PublicContentBackLink />{post.published_at && <p className="date"><ReaderTime value={post.published_at} language={i18n.resolvedLanguage} /></p>}<h1>{post.title}</h1>
     {post.author_display_name && <p className="post-byline">{t("byAuthor", { name: post.author_display_name })}</p>}
     <PostEngagementActions slug={post.slug} title={post.title} views={post.views} likes={post.likes} />
