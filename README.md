@@ -6,7 +6,7 @@
 
 A language distribution for running VJ programs and building standalone executables on Linux and macOS.
 
-[Download v1.0.0-rc.2](https://github.com/vjlanguage/vj-language/releases/tag/v1.0.0-rc.2) · [Quick start](#quick-start) · [Release notes](https://github.com/vjlanguage/vj-language/releases/tag/v1.0.0-rc.2)
+[Download VJ](https://github.com/vjlanguage/vj-language/releases) · [Quick start](#quick-start) · [Release notes](https://github.com/vjlanguage/vj-language/releases)
 
 </div>
 
@@ -14,17 +14,17 @@ A language distribution for running VJ programs and building standalone executab
 
 ## Get VJ
 
-Choose the archive that matches your machine. All packages in this release are built without the LLVM backend and support ahead-of-time (AOT) executables.
+Open the releases page and choose the newest release, then download the archive that matches your machine. The v1.0.0-rc.2 packages are built without the LLVM backend and support ahead-of-time (AOT) executables.
 
-| Platform | Download | Requirements |
+| Platform | Archive suffix | Requirements |
 | :--- | :--- | :--- |
-| Linux · x86-64 · glibc | [Download](https://github.com/vjlanguage/vj-language/releases/download/v1.0.0-rc.2/vj-v1.0.0-rc.2-linux-x86_64.tar.gz) | glibc 2.35+ |
-| Linux · ARM64 · glibc | [Download](https://github.com/vjlanguage/vj-language/releases/download/v1.0.0-rc.2/vj-v1.0.0-rc.2-linux-aarch64.tar.gz) | glibc 2.35+ |
-| Linux · x86-64 · musl | [Download](https://github.com/vjlanguage/vj-language/releases/download/v1.0.0-rc.2/vj-v1.0.0-rc.2-linux-musl-x86_64.tar.gz) | musl-based Linux |
-| Linux · ARM64 · musl | [Download](https://github.com/vjlanguage/vj-language/releases/download/v1.0.0-rc.2/vj-v1.0.0-rc.2-linux-musl-aarch64.tar.gz) | musl-based Linux |
-| macOS · Apple silicon | [Download](https://github.com/vjlanguage/vj-language/releases/download/v1.0.0-rc.2/vj-v1.0.0-rc.2-macos-aarch64.tar.gz) | macOS 13.3+ |
+| Linux · x86-64 · glibc | [`linux-x86_64.tar.gz`](https://github.com/vjlanguage/vj-language/releases) | glibc 2.35+ |
+| Linux · ARM64 · glibc | [`linux-aarch64.tar.gz`](https://github.com/vjlanguage/vj-language/releases) | glibc 2.35+ |
+| Linux · x86-64 · musl | [`linux-musl-x86_64.tar.gz`](https://github.com/vjlanguage/vj-language/releases) | musl-based Linux |
+| Linux · ARM64 · musl | [`linux-musl-aarch64.tar.gz`](https://github.com/vjlanguage/vj-language/releases) | musl-based Linux |
+| macOS · Apple silicon | [`macos-aarch64.tar.gz`](https://github.com/vjlanguage/vj-language/releases) | macOS 13.3+ |
 
-The [release page](https://github.com/vjlanguage/vj-language/releases/tag/v1.0.0-rc.2) also provides SHA-256 checksums and an SPDX software bill of materials for each platform.
+The [releases page](https://github.com/vjlanguage/vj-language/releases) also provides SHA-256 checksums and an SPDX software bill of materials for each platform.
 
 ## Quick start
 
@@ -86,6 +86,6 @@ If you downloaded only one archive, compare its SHA-256 digest with the matching
 
 <div align="center">
 
-[Explore the release →](https://github.com/vjlanguage/vj-language/releases/tag/v1.0.0-rc.2)
+[Explore the release →](https://github.com/vjlanguage/vj-language/releases)
 
 </div>
