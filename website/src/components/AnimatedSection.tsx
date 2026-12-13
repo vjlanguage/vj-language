@@ -1,5 +1,5 @@
 import React, { useRef } from 'react'
-import { motion, useInView } from 'framer-motion'
+import { motion, useInView, useReducedMotion } from 'framer-motion'
 import type { Variants } from 'framer-motion'
 import { cn } from '@/lib/utils'
 
@@ -22,6 +22,7 @@ const AnimatedSection: React.FC<AnimatedSectionProps> = ({
   stagger = 0.1,
   id
 }) => {
+  const reduceMotion = useReducedMotion()
   const ref = useRef(null)
   const isInView = useInView(ref, { 
     once: true, 
@@ -97,8 +98,8 @@ const AnimatedSection: React.FC<AnimatedSectionProps> = ({
     <motion.section
       ref={ref}
       variants={containerVariants}
-      initial="hidden"
-      animate={isInView ? "visible" : "hidden"}
+      initial={reduceMotion ? false : "hidden"}
+      animate={reduceMotion || isInView ? "visible" : "hidden"}
       id={id}
       className={cn("relative", className)}
     >

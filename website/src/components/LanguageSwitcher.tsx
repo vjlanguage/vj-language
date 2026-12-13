@@ -9,13 +9,9 @@ const LanguageSwitcher: React.FC<{ label: string }> = ({ label }) => {
   const location = useLocation()
   const navigate = useNavigate()
 
-  const languages = [
-    { code: 'en', flag: '🇺🇸' },
-    { code: 'zh', flag: '🇨🇳' }
-  ]
+  const currentLang = i18n.resolvedLanguage === 'zh' ? 'zh' : 'en'
 
   const toggleLanguage = () => {
-    const currentLang = i18n.resolvedLanguage
     const newLang = currentLang === 'en' ? 'zh' : 'en'
     const search = new URLSearchParams(location.search)
     if (search.has('locale')) {
@@ -25,12 +21,10 @@ const LanguageSwitcher: React.FC<{ label: string }> = ({ label }) => {
     void i18n.changeLanguage(newLang)
   }
 
-  const currentLang = languages.find(lang => lang.code === i18n.resolvedLanguage) || languages[0]
-
   return (
     <Button variant="ghost" size="sm" onClick={toggleLanguage} aria-label={label} className="h-9 px-3">
       <Globe className="w-4 h-4 mr-2" />
-      <span className="font-medium">{currentLang.flag} {currentLang.code.toUpperCase()}</span>
+      <span className="font-medium">{currentLang.toUpperCase()}</span>
     </Button>
   )
 }

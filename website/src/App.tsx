@@ -47,7 +47,7 @@ function App() {
   }, [i18n.resolvedLanguage])
 
   return (
-    <ThemeProvider defaultTheme="system">
+    <ThemeProvider defaultTheme="dark">
       <Router basename={routerBase}>
         <Layout>
           <Routes>

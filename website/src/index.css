@@ -7,6 +7,11 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+    --color-vj-blue-50: #effaff;
+    --color-vj-blue-500: #1264c3;
+    --color-vj-blue-600: #0c4d9a;
+    --color-vj-purple-500: #6151cb;
+    --color-vj-purple-600: #4e3cb5;
     --radius-sm: calc(var(--radius) - 4px);
     --radius-md: calc(var(--radius) - 2px);
     --radius-lg: var(--radius);
@@ -49,24 +54,24 @@
 
 :root {
     --radius: 1rem;
-    --background: #fafafa;
-    --foreground: #09090b;
+    --background: #edf6ff;
+    --foreground: #061127;
     --card: #ffffff;
-    --card-foreground: #09090b;
+    --card-foreground: #061127;
     --popover: #ffffff;
-    --popover-foreground: #09090b;
-    --primary: #18181b;
-    --primary-foreground: #fafafa;
-    --secondary: #f4f4f5;
-    --secondary-foreground: #09090b;
-    --muted: #f4f4f5;
-    --muted-foreground: #52525b;
-    --accent: #fce7f3;
-    --accent-foreground: #9d174d;
+    --popover-foreground: #061127;
+    --primary: #101f3c;
+    --primary-foreground: #edf6ff;
+    --secondary: #e1ecfc;
+    --secondary-foreground: #061127;
+    --muted: #e1ecfc;
+    --muted-foreground: #405776;
+    --accent: #c4edfa;
+    --accent-foreground: #064770;
     --destructive: oklch(0.58 0.2 28);
-    --border: #d4d4d8;
-    --input: #d4d4d8;
-    --ring: #be185d;
+    --border: #b7cce7;
+    --input: #b7cce7;
+    --ring: #005b91;
     --chart-1: oklch(0.63 0.17 46);
     --chart-2: oklch(0.61 0.13 216);
     --chart-3: oklch(0.46 0.07 252);
@@ -80,33 +85,33 @@
     --sidebar-accent-foreground: oklch(0.24 0.024 44);
     --sidebar-border: oklch(0.87 0.018 72);
     --sidebar-ring: oklch(0.63 0.08 250);
-    --vj-accent: #be185d;
-    --vj-accent-soft: #fce7f3;
-    --vj-ink: #09090b;
+    --vj-accent: #005b91;
+    --vj-accent-soft: #c4edfa;
+    --vj-ink: #061127;
     --vj-panel: #ffffff;
     --vj-panel-strong: #ffffff;
-    --vj-grid: #d4d4d8;
+    --vj-grid: #b7cce7;
 }
 
 .dark {
-    --background: #09090b;
-    --foreground: #fafafa;
-    --card: #18181b;
-    --card-foreground: #fafafa;
-    --popover: #18181b;
-    --popover-foreground: #fafafa;
-    --primary: #fafafa;
-    --primary-foreground: #09090b;
-    --secondary: #27272a;
-    --secondary-foreground: #fafafa;
-    --muted: #27272a;
-    --muted-foreground: #d4d4d8;
-    --accent: #500724;
-    --accent-foreground: #fbcfe8;
+    --background: #061127;
+    --foreground: #edf6ff;
+    --card: #101f3c;
+    --card-foreground: #edf6ff;
+    --popover: #101f3c;
+    --popover-foreground: #edf6ff;
+    --primary: #edf6ff;
+    --primary-foreground: #061127;
+    --secondary: #152b4d;
+    --secondary-foreground: #edf6ff;
+    --muted: #152b4d;
+    --muted-foreground: #b7cce7;
+    --accent: #103a56;
+    --accent-foreground: #a8efff;
     --destructive: oklch(0.69 0.17 24);
-    --border: #3f3f46;
-    --input: #3f3f46;
-    --ring: #f472b6;
+    --border: #284368;
+    --input: #284368;
+    --ring: #71ede6;
     --chart-1: oklch(0.69 0.18 40);
     --chart-2: oklch(0.73 0.13 200);
     --chart-3: oklch(0.82 0.06 88);
@@ -120,12 +125,12 @@
     --sidebar-accent-foreground: oklch(0.95 0.008 80);
     --sidebar-border: oklch(0.34 0.018 255);
     --sidebar-ring: oklch(0.62 0.07 45);
-    --vj-accent: #f472b6;
-    --vj-accent-soft: #500724;
-    --vj-ink: #fafafa;
-    --vj-panel: #18181b;
-    --vj-panel-strong: #18181b;
-    --vj-grid: #3f3f46;
+    --vj-accent: #71ede6;
+    --vj-accent-soft: #103a56;
+    --vj-ink: #edf6ff;
+    --vj-panel: #101f3c;
+    --vj-panel-strong: #101f3c;
+    --vj-grid: #284368;
 }
 
 @layer base {
@@ -855,16 +860,6 @@
     z-index: -1;
     opacity: 0.24;
 }
-.vj-plot {
-    width: 100%;
-    background: #101014;
-    box-shadow: 8px 8px #ec4899;
-}
-.vj-mark {
-    background: #18181b;
-    box-shadow: inset 0 -3px #ec4899;
-    border-radius: 3px;
-}
 .vj-brand-lockup,
 .gradient-text {
     background: none;
@@ -872,12 +867,12 @@
 }
 .vj-home-primary,
 .vj-home-primary:hover {
-    background: #ec4899;
-    color: #09090b;
+    background: #62e2ed;
+    color: #061127;
     border-color: transparent;
 }
 .vj-home-primary:hover {
-    background: #f472b6;
+    background: #71ede6;
 }
 .vj-home-actions a {
     transition: background-color 0.18s;
@@ -917,9 +912,6 @@
     outline-offset: 3px;
 }
 @media (max-width: 800px) {
-    .vj-plot {
-        max-height: 22rem;
-    }
     .vj-feature-index {
         display: none;
     }
@@ -932,3 +924,118 @@
         scroll-behavior: auto;
     }
 }
+
+.vj-site-header {
+    backdrop-filter: blur(24px);
+    border-color: var(--border);
+}
+.vj-site-header button { min-height: 44px; min-width: 44px; }
+.vj-mark {
+    background: linear-gradient(135deg,#008386,#4d3bb7);
+    border-radius: 44% 56% 60% 40%;
+    box-shadow: 0 0 28px #38cde536;
+}
+.vj-home-hero {
+    background: radial-gradient(ellipse at 80% 40%, #4564ff26, transparent 55%),
+                radial-gradient(ellipse at 45% 100%, #00dfed0d, transparent 60%);
+    gap: 1rem;
+}
+.vj-home-hero::before {
+    background: radial-gradient(var(--vj-accent) .8px, transparent 1px) 0 0 / 28px 28px;
+    mask-image: linear-gradient(100deg,transparent 20%,black);
+}
+.vj-home-hero h1 {
+    letter-spacing: -.048em;
+    font-size: clamp(2.45rem,4.35vw,4.25rem);
+    line-height: 1.08;
+    background: linear-gradient(125deg,var(--foreground) 33%,var(--vj-accent));
+    background-clip: text;
+    color: transparent;
+}
+.vj-home-hero:lang(zh) h1 { line-height: 1.22; letter-spacing: -.015em; }
+.vj-home-actions a { border-radius: 99px; transition: transform .24s, box-shadow .24s; }
+.vj-home-actions a:hover { transform: translateY(-3px); box-shadow: 0 9px 32px #38cde52e; }
+.vj-home-primary::after { content: '↗'; margin-inline-start: .8rem; }
+.vj-priority-row { transition: background .25s, padding .25s; }
+.vj-priority-row:is(:hover,:focus-within) { background: var(--vj-accent-soft); padding-inline: 1rem; }
+.flux {
+    position: relative;
+    width: min(100%, 34rem);
+    justify-self: center;
+    aspect-ratio: 1;
+    background: radial-gradient(circle,#304d9f40,transparent 69%);
+}
+.flux::before, .flux::after {
+    content: '';
+    pointer-events: none;
+    position: absolute;
+    inset: 5%;
+    border: 1px dashed color-mix(in srgb,var(--vj-accent) 32%,transparent);
+    border-radius: 50%;
+}
+.flux::after { inset: 13%; border-style: solid; opacity: .45; }
+.flux canvas {
+    width: 100%;
+    height: 100%;
+    position: absolute;
+    inset: 0;
+    filter: drop-shadow(0 0 9px #4375ff70);
+    cursor: crosshair;
+}
+.light .flux canvas { filter: brightness(.54) saturate(2); }
+.flux-controls {
+    display: flex;
+    position: absolute;
+    bottom: 0;
+    left: 50%;
+    translate: -50%;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 99px;
+    z-index: 1;
+}
+.flux-controls button {
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: .65rem;
+    white-space: nowrap;
+    font: 500 .8rem monospace;
+    min-width: 44px;
+    min-height: 44px;
+    padding-inline: .95rem;
+    border-radius: 99px;
+}
+.flux-controls button:hover { background: var(--accent); }
+.flux-controls svg { color: var(--vj-accent); }
+@media (max-width:800px) {
+    .flux { width: min(90%, 22rem); }
+    .vj-home-hero { padding-block: 2rem; }
+    .vj-home-lede { margin-block: 1.1rem; }
+    .vj-home-actions a { padding-inline: .9rem; font-size: .9rem; }
+}
+@media (prefers-reduced-motion:no-preference) {
+    .vj-home-hero-copy > * { animation: signal-in .65s cubic-bezier(.2,.75,.2,1) backwards; }
+    .vj-home-hero-copy h1 { animation-delay: 80ms; }
+    .vj-home-lede { animation-delay: 160ms; }
+    .vj-home-actions { animation-delay: 230ms; }
+    @keyframes signal-in { from { opacity: 0; transform: translateY(18px); } }
+}
+@media (prefers-reduced-motion:reduce) {
+    .vj-priority-row, .vj-home-actions a { transition: none; }
+    .vj-home-actions a:hover { transform: none; }
+}
+@media (forced-colors:active) { .vj-home-hero h1 { color: CanvasText; } }
+
+.vj-heading {
+    background: linear-gradient(110deg, var(--foreground) 10%, var(--vj-accent) 50%, var(--foreground) 90%) 0 50% / 180% 100%;
+    background-clip: text;
+    color: transparent;
+}
+.dark .text-vj-blue-500 { color: #80d8ff; }
+@media (prefers-reduced-motion:no-preference) {
+    .vj-heading-sweep { animation: heading-sweep 2.8s ease-in-out alternate 2; }
+    @keyframes heading-sweep { to { background-position: 100% 50%; } }
+}
+@media (forced-colors:active) { .vj-heading { color: CanvasText; } }

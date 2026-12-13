@@ -1,3 +1,4 @@
+import Flux from '../components/Flux'
 import type { PublicPage } from '../../content/contracts'
 import ManagedLink from '../components/ManagedLink'
 import { section } from '../lib/public-content'
@@ -29,43 +30,7 @@ export default function Homepage({ page }: { page: PublicPage }) {
                         ))}
                     </div>
                 </div>
-                <svg
-                    viewBox="0 0 460 400"
-                    className="vj-plot"
-                    aria-hidden="true"
-                >
-                    <defs>
-                        <pattern
-                            id="plot-grid"
-                            width="20"
-                            height="20"
-                            patternUnits="userSpaceOnUse"
-                        >
-                            <path
-                                d="M20 0H0V20"
-                                fill="none"
-                                stroke="#ffffff"
-                                strokeOpacity=".14"
-                            />
-                        </pattern>
-                    </defs>
-                    <rect width="460" height="400" fill="url(#plot-grid)" />
-                    <g fill="none" strokeLinejoin="round">
-                        {Array.from({ length: 19 }, (_, i) => (
-                            <path
-                                key={i}
-                                transform={`translate(${i * 2.5} ${-i * 3})`}
-                                d="M40 160L125 340 210 160 M245 160H367V274C367 360 252 362 239 288"
-                                stroke={i === 18 ? '#fff' : '#ec4899'}
-                                strokeWidth={i === 18 ? 4 : 1.5}
-                            />
-                        ))}
-                    </g>
-                    <path
-                        d="M20 40h40M40 20v40M400 360h40M420 340v40"
-                        stroke="white"
-                    />
-                </svg>
+                <Flux />
             </section>
             <section className="vj-home-priorities">
                 {priorities.cards.map((card, index) => (
