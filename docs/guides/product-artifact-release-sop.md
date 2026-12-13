@@ -1,0 +1,121 @@
+# VJ Product Artifact Release SOP
+
+This procedure covers Linux deployment artifacts for VJ Blog (`blog.vjlang.com`)
+and the official website (`vjlang.com`). The package scripts assemble artifacts;
+they do not install or deploy them to a live host.
+
+## Release filenames
+
+Use a calendar release version based on the release date in Asia/Singapore and
+name archives consistently across products and destinations:
+
+```text
+vjblog-vYYYY.MM.DD-ubuntu24.04-amd64.tar.gz
+vj-website-vYYYY.MM.DD-ubuntu24.04-amd64.tar.gz
+```
+
+Append `-r2`, `-r3`, and so on before `.tar.gz` for additional same-day builds.
+Never overwrite an existing archive. Use the identical basename in the unique
+evidence directory and the user's Downloads directory.
+
+## Artifact identity
+
+Before building, record the product, version, source revision, target OS and
+architecture, build owner, build image/toolchain, time budget, retained inputs,
+evidence location, and cleanup boundary. Record whether the worktree contains
+changes. Include in-scope dirty source when requested and identify it in the
+artifact evidence. Never silently replace an existing output archive.
+
+For isolated builds, preserve raw logs and the final archive under a unique
+`docs/plan/evidence/` directory. Record archive size, SHA-256, executable
+architecture, package inventory, and the exact validation performed. Retire only
+containers and temporary directories created for that build. Do not remove
+shared caches, prior releases, unrelated containers, or user files.
+
+## VJ Blog
+
+VJ Blog ships a single executable per target with its API commands and React
+frontend embedded. Use the maintained packagers:
+
+```sh
+scripts/product/vjblog/package_single_linux.sh \
+  <amd64-build-root> <frontend-dist> <new-output.tar.gz>
+```
+
+The script builds checked API, migration, and worker programs from the current
+repository sources inside its Ubuntu release image, embeds them with the
+target-matched `vj-run`, frontend, and image-style configuration, and invokes
+the maintained deployment integration test. For separate native packages, use
+`scripts/product/vjblog/package_nodefree_linux.sh` with both architecture build
+roots. Read `scripts/product/vjblog/deployment/single/DEPLOYMENT.md` for the
+service and state requirements. Keep the existing VJ Blog database, keys, OSS
+scope, public origin, and server-owned configuration during an upgrade.
+
+## Official website
+
+Build the public and admin applications from `website/` using the committed
+lockfiles:
+
+```sh
+npm ci
+npm --prefix admin ci
+npm run lint
+npm --prefix admin run lint
+npm run build:all
+```
+
+The combined `website/dist` is the static input to the full deployment packager.
+The package requires an AMD64 compiler root with matching `bin/vj` and
+`bin/vj-run` executables. Build that root for the deployment target with the
+project build wrapper; Linux x86_64 executables use dynamic glibc and disable
+the x86_64 Ice Lake SIMD implementation to match the generic release CPU
+baseline. On a Linux x86_64 builder, select the VJ Zig C++ wrapper for the
+direct-code owner:
+
+```sh
+VJ_DIRECT_CXX_COMPILER="$PWD/scripts/build/tooling/vj_linux_cxx.sh" \
+  scripts/maintenance/vj_build.sh -Doptimize=ReleaseFast \
+  -Dtarget=x86_64-linux-gnu.2.35 -Dllvm=false install-vj-release
+```
+
+Use the artifact root printed by the build and ensure it contains both
+`bin/vj` and `bin/vj-run`. Then package it:
+
+```sh
+scripts/product/website/package_single_linux.sh \
+  <amd64-build-root> website/dist <new-output.tar.gz>
+```
+
+The script compiles `website/api/server.vj` from the same repository revision,
+embeds it in the Linux standalone runner, and packages it with both frontend
+surfaces, Nginx routing, systemd unit, license, and deployment instructions.
+The archive includes `BUILD-INFO.json` with the source revision, worktree state,
+target, and runtime build identity.
+Review `scripts/product/website/deployment/DEPLOYMENT.md` for the Ubuntu 24.04
+host setup. The archive has no production secrets, database snapshot, or TLS
+certificate. Supply a matching `WEBSITE_API_ORIGIN`, admin credentials, and
+optional website-only OSS credentials at install time.
+
+## Acceptance and reporting
+
+Verify the archive can be listed and extracted, the executable is an ELF for
+the declared CPU architecture, and the package contains the current public and
+admin assets, runtime configuration, license, and deployment guide. In an
+Ubuntu 24.04 environment matching the archive architecture, start the bundled
+API with disposable credentials and database, then verify `/api/health`, the
+public site, `/admin/`, and administrator session/login through the packaged
+Nginx routes. For application-level checks, run
+`python3 website/api/tests/check_http.py <matching-vj>`; this checks the API
+source and a checked program and uses disposable state and local OSS fixtures.
+For a packaged website acceptance run, use
+`scripts/product/website/test_ubuntu24_package.sh <package.tar.gz>`; it starts
+the archive's API and Nginx in a disposable Ubuntu 24.04 container, verifies
+the public/admin routes and health endpoint, logs in, and round-trips the
+configurable HTML footer through the packaged API.
+
+Report build success separately from package inspection and Ubuntu runtime
+acceptance. State the tested OS, architecture, compiler/runtime identity, and
+any unavailable external service integration. Container correctness evidence
+does not establish production deployment, TLS configuration, performance, or
+live OSS access. Do not publish, push, restart, or install a live service unless
+the user separately requests that operation.
