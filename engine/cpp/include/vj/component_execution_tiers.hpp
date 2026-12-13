@@ -193,9 +193,11 @@ private:
     // Async continuation heat is indexed by the await-result instruction in
     // each function. Counters are allocated only for functions that actually
     // resume; checked resume positions remain the dispatch key.
-    mutable std::shared_ptr<std::atomic<std::atomic<std::uint32_t>*>[]> trace_async_site_counters_;
-    mutable std::vector<std::shared_ptr<std::atomic<std::uint32_t>[]>,
-        ComponentCandidateAllocator<std::shared_ptr<std::atomic<std::uint32_t>[]>>> retained_trace_async_site_counters_;
+    using SiteCounter = std::atomic<std::uint32_t>;
+    using SiteCounters = std::vector<SiteCounter, ComponentCandidateAllocator<SiteCounter>>;
+    mutable std::shared_ptr<std::atomic<SiteCounters*>[]> trace_async_site_counters_;
+    mutable std::vector<std::shared_ptr<SiteCounters>,
+        ComponentCandidateAllocator<std::shared_ptr<SiteCounters>>> retained_trace_async_site_counters_;
     mutable std::mutex trace_async_site_mutex_;
     std::shared_ptr<std::atomic<bool>[]> promotion_reported_;
     std::shared_ptr<std::atomic<bool>[]> jit_published_;
@@ -253,7 +255,7 @@ private:
           trace_tasks_(ComponentCandidateAllocator<BackgroundTask>{program_->candidate_memory_owner()}),
           trace_(trace), trace_context_(trace_context),
           retained_trace_async_site_counters_(ComponentCandidateAllocator<
-              std::shared_ptr<std::atomic<std::uint32_t>[]>>{program_->candidate_memory_owner()}),
+              std::shared_ptr<SiteCounters>>{program_->candidate_memory_owner()}),
           invocation_count_(program_->functions().size()),
           async_feedback_lineage_(component_candidate_make_shared<AsyncContinuationFeedbackLineage>(
               program_->candidate_memory_owner())), aot_package_(aot_package) {
@@ -297,8 +299,8 @@ private:
             trace_backedges_ = std::allocate_shared<std::atomic<std::uint32_t>[]>(ComponentCandidateAllocator<std::atomic<std::uint32_t>>{program_->candidate_memory_owner()}, invocation_count_);
             trace_async_continuations_ = std::allocate_shared<std::atomic<std::uint32_t>[]>(ComponentCandidateAllocator<std::atomic<std::uint32_t>>{program_->candidate_memory_owner()}, invocation_count_);
             trace_async_site_counters_ = std::allocate_shared<
-                std::atomic<std::atomic<std::uint32_t>*>[]>(
-                ComponentCandidateAllocator<std::atomic<std::atomic<std::uint32_t>*>>{
+                std::atomic<SiteCounters*>[]>(
+                ComponentCandidateAllocator<std::atomic<SiteCounters*>>{
                     program_->candidate_memory_owner()}, invocation_count_);
             promotion_reported_ = std::allocate_shared<std::atomic<bool>[]>(ComponentCandidateAllocator<std::atomic<bool>>{program_->candidate_memory_owner()}, invocation_count_);
             jit_published_ = std::allocate_shared<std::atomic<bool>[]>(ComponentCandidateAllocator<std::atomic<bool>>{program_->candidate_memory_owner()}, invocation_count_);
@@ -506,20 +508,23 @@ private:
         counters = nullptr;
         if (function >= invocation_count_ || instruction_count == 0 || !trace_async_site_counters_)
             return false;
-        counters = trace_async_site_counters_[function].load(std::memory_order_acquire);
-        if (counters) return true;
+        auto* sites = trace_async_site_counters_[function].load(std::memory_order_acquire);
         try {
-            std::lock_guard lock(trace_async_site_mutex_);
-            counters = trace_async_site_counters_[function].load(std::memory_order_relaxed);
-            if (counters) return true;
-            auto owner = std::allocate_shared<std::atomic<std::uint32_t>[]>(
-                ComponentCandidateAllocator<std::atomic<std::uint32_t>>{
-                    program_->candidate_memory_owner()}, instruction_count);
-            for (std::size_t index = 0; index < instruction_count; ++index)
-                owner[index].store(0, std::memory_order_relaxed);
-            counters = owner.get();
-            retained_trace_async_site_counters_.push_back(std::move(owner));
-            trace_async_site_counters_[function].store(counters, std::memory_order_release);
+            if (!sites) {
+                std::lock_guard lock(trace_async_site_mutex_);
+                sites = trace_async_site_counters_[function].load(std::memory_order_relaxed);
+                if (!sites) {
+                    const auto& memory = program_->candidate_memory_owner();
+                    auto owner = std::allocate_shared<SiteCounters>(
+                        ComponentCandidateAllocator<SiteCounters>{memory}, instruction_count,
+                        ComponentCandidateAllocator<SiteCounter>{memory});
+                    sites = owner.get();
+                    retained_trace_async_site_counters_.push_back(std::move(owner));
+                    trace_async_site_counters_[function].store(sites, std::memory_order_release);
+                }
+            }
+            if (sites->size() != instruction_count) return false;
+            counters = sites->data();
             return true;
         } catch (...) {
             counters = nullptr;
@@ -822,7 +827,8 @@ public:
                 const auto resume_instruction = old_body.blocks[resume_index].first_instruction;
                 if (resume_instruction >= old_body.instructions.size() ||
                     resume_instruction >= new_body.instructions.size()) continue;
-                const auto site_observations = previous_counters[resume_instruction].load(
+                if (resume_instruction >= previous_counters->size()) continue;
+                const auto site_observations = (*previous_counters)[resume_instruction].load(
                     std::memory_order_relaxed);
                 if (site_observations != 0)
                     candidate_counters[resume_instruction].store(
