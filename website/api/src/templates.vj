@@ -20,7 +20,7 @@ func template(row: [SqlValue]) -> JsonValue {
 }
 
 async func list(database: Database) -> Outcome {
-    let rows = await db.query(database, "SELECT " + columns + " FROM markdown_templates ORDER BY name COLLATE NOCASE, id", [])
+    let rows = await db.query(database, `SELECT ${columns} FROM markdown_templates ORDER BY name COLLATE NOCASE, id`, [])
     mut items: [JsonValue] = []
     for row in rows { items.append(template(row)) }
     return response(200, values.items(items), [])
@@ -39,7 +39,7 @@ async func create(database: Database, context: Context, _next: Next) -> Outcome 
     }
     let id = crypto.uuid()
     let rows = await db.query(database,
-        "INSERT INTO markdown_templates (id, name, body_source) VALUES (?, ?, ?) ON CONFLICT(name) DO NOTHING RETURNING " + columns,
+        `INSERT INTO markdown_templates (id, name, body_source) VALUES (?, ?, ?) ON CONFLICT(name) DO NOTHING RETURNING ${columns}`,
         [SqlValue::String(id), SqlValue::String(name), SqlValue::String(body)])
     if rows.length == 0 { return problem(409, "duplicate_template", "A template with that name already exists.") }
     return response(201, template(rows[0]), [])
@@ -56,7 +56,7 @@ async func update(database: Database, context: Context, _next: Next) -> Outcome 
         return problem(400, "invalid_template", "Provide the saved template and a name up to 100 characters with Markdown up to 100,000 characters.")
     }
     let rows = await db.query(database,
-        "UPDATE markdown_templates SET name = ?1, body_source = ?2 WHERE id = ?3 AND name = ?4 COLLATE BINARY AND body_source = ?5 AND NOT EXISTS (SELECT 1 FROM markdown_templates AS other WHERE other.name = ?1 AND other.id != ?3) RETURNING " + columns,
+        `UPDATE markdown_templates SET name = ?1, body_source = ?2 WHERE id = ?3 AND name = ?4 COLLATE BINARY AND body_source = ?5 AND NOT EXISTS (SELECT 1 FROM markdown_templates AS other WHERE other.name = ?1 AND other.id != ?3) RETURNING ${columns}`,
         [SqlValue::String(name), SqlValue::String(body), SqlValue::String(id), SqlValue::String(expectedName), SqlValue::String(expectedBody)])
     if rows.length > 0 { return response(200, template(rows[0]), []) }
     let existing = await db.query(database, "SELECT id FROM markdown_templates WHERE id = ?", [SqlValue::String(id)])

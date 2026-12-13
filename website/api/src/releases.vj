@@ -273,14 +273,14 @@ func locked() -> Outcome {
 }
 
 async func adminList(database: Database) -> Outcome {
-    let rows = await db.query(database, "SELECT " + releaseColumns + " FROM website_releases ORDER BY updated_at DESC, rowid DESC", [])
+    let rows = await db.query(database, `SELECT ${releaseColumns} FROM website_releases ORDER BY updated_at DESC, rowid DESC`, [])
     mut items: [JsonValue] = []
     for row in rows { items.append(await adminJson(database, row)) }
     return response(200, values.items(items), [])
 }
 
 async func adminDetail(database: Database, id: string) -> Outcome {
-    let rows = await db.query(database, "SELECT " + releaseColumns + " FROM website_releases WHERE id = ?", [SqlValue::String(id)])
+    let rows = await db.query(database, `SELECT ${releaseColumns} FROM website_releases WHERE id = ?`, [SqlValue::String(id)])
     if rows.length == 0 { return missing() }
     return response(200, await adminJson(database, rows[0]), [])
 }
@@ -330,7 +330,7 @@ async func save(database: Database, context: Context, create: bool) -> Outcome {
     mut legacyVersion = ""
     mut existing: [[SqlValue]] = []
     if !create {
-        existing = await db.queryTransaction(transaction, "SELECT " + releaseColumns + " FROM website_releases WHERE id = ?", [key])
+        existing = await db.queryTransaction(transaction, `SELECT ${releaseColumns} FROM website_releases WHERE id = ?`, [key])
         if existing.length == 0 { return missing() }
         let row = existing[0]
         legacy = values.integer(row[10]) == 1
@@ -361,10 +361,10 @@ async func save(database: Database, context: Context, create: bool) -> Outcome {
             mut changed = 0
             if create {
                 changed = await db.executeTransaction(transaction,
-                    "INSERT INTO website_releases (id, slug, product, version, channel, issuer_evidence, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'draft', " + timestamp + ", " + timestamp + ") ON CONFLICT DO NOTHING", parameters)
+                    `INSERT INTO website_releases (id, slug, product, version, channel, issuer_evidence, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'draft', ${timestamp}, ${timestamp}) ON CONFLICT DO NOTHING`, parameters)
             } else {
                 changed = await db.executeTransaction(transaction,
-                    "UPDATE OR IGNORE website_releases SET slug = ?2, product = ?3, version = ?4, channel = ?5, issuer_evidence = ?6, updated_at = " + timestamp + " WHERE id = ?1", parameters)
+                    `UPDATE OR IGNORE website_releases SET slug = ?2, product = ?3, version = ?4, channel = ?5, issuer_evidence = ?6, updated_at = ${timestamp} WHERE id = ?1`, parameters)
             }
             if changed == 0 { return releaseConflict() }
 
@@ -385,7 +385,7 @@ async func save(database: Database, context: Context, create: bool) -> Outcome {
             }
             await db.commit(transaction)
             committed = true
-            let rows = await db.query(database, "SELECT " + releaseColumns + " FROM website_releases WHERE id = ?", [key])
+            let rows = await db.query(database, `SELECT ${releaseColumns} FROM website_releases WHERE id = ?`, [key])
             mut status = 200
             if create { status = 201 }
             return response(status, await adminJson(database, rows[0]), [])
@@ -415,11 +415,11 @@ async func transition(database: Database, config: OssConfiguration, context: Con
             return problem(409, "release_assets_unavailable", "Confirm at least one binary and make every associated asset available in website storage.")
         }
         let _ = await db.executeTransaction(transaction,
-            "UPDATE website_releases SET status = 'published', published_at = coalesce(published_at, " + timestamp + "), updated_at = " + timestamp + " WHERE id = ?", [key])
+            `UPDATE website_releases SET status = 'published', published_at = coalesce(published_at, ${timestamp}), updated_at = ${timestamp} WHERE id = ?`, [key])
     } else if !publish && current == "draft" {
         return problem(409, "release_is_draft", "Publish a release before withdrawing it.")
     } else if !publish && current == "published" {
-        let _ = await db.executeTransaction(transaction, "UPDATE website_releases SET status = 'withdrawn', updated_at = " + timestamp + " WHERE id = ?", [key])
+        let _ = await db.executeTransaction(transaction, `UPDATE website_releases SET status = 'withdrawn', updated_at = ${timestamp} WHERE id = ?`, [key])
     }
     await db.commit(transaction)
     committed = true
@@ -462,11 +462,10 @@ async func publicList(database: Database, config: OssConfiguration, context: Con
     if downloads {
         let product = boot.parameter(context.parameters, "product")
         if !isProduct(product) { return missing() }
-        rows = await db.query(database, "SELECT " + releaseColumns +
-            " FROM website_releases r WHERE r.status = 'published' AND r.product = ? AND EXISTS (SELECT 1 FROM website_release_assets ra JOIN website_assets a ON a.id = ra.asset_id WHERE ra.release_id = r.id AND ra.kind IN ('bundle','vsix') AND a.scope = ? AND a.status = 'ready') ORDER BY published_at DESC, rowid DESC",
+        rows = await db.query(database, `SELECT ${releaseColumns} FROM website_releases r WHERE r.status = 'published' AND r.product = ? AND EXISTS (SELECT 1 FROM website_release_assets ra JOIN website_assets a ON a.id = ra.asset_id WHERE ra.release_id = r.id AND ra.kind IN ('bundle','vsix') AND a.scope = ? AND a.status = 'ready') ORDER BY published_at DESC, rowid DESC`,
             [SqlValue::String(product), SqlValue::String(scope)])
     } else {
-        rows = await db.query(database, "SELECT " + releaseColumns + " FROM website_releases WHERE status = 'published' ORDER BY published_at DESC, rowid DESC", [])
+        rows = await db.query(database, `SELECT ${releaseColumns} FROM website_releases WHERE status = 'published' ORDER BY published_at DESC, rowid DESC`, [])
     }
     mut items: [JsonValue] = []
     for row in rows {
@@ -479,7 +478,7 @@ async func publicList(database: Database, config: OssConfiguration, context: Con
 async func publicDetail(database: Database, config: OssConfiguration, context: Context) -> Outcome {
     let locale = requestedLocale(context)
     if !values.locale(locale) { return problem(400, "invalid_locale", "Choose English or Chinese.") }
-    let rows = await db.query(database, "SELECT " + releaseColumns + " FROM website_releases WHERE slug = ? AND status = 'published'",
+    let rows = await db.query(database, `SELECT ${releaseColumns} FROM website_releases WHERE slug = ? AND status = 'published'`,
         [SqlValue::String(boot.parameter(context.parameters, "slug"))])
     if rows.length == 0 { return missing() }
     let release = await publicJson(database, rows[0], locale, true, availableScope(config))

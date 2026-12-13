@@ -39,7 +39,7 @@ export async func applyCredentials(database: Database, config: AdminConfig) -> v
 }
 
 func sessionToken(request: Request) -> string {
-    let prefix = cookieName + "="
+    let prefix = `${cookieName}=`
     for part in strings.split(headerValue(request, "cookie"), ";") {
         let field = strings.trim(part)
         if strings.startsWith(field, prefix) {
@@ -66,7 +66,7 @@ export async func sameOrigin(config: AdminConfig, context: Context, next: Next) 
     if method != "GET" && method != "HEAD" && method != "OPTIONS" {
         let origin = headerValue(context.request, "origin")
         mut expected = config.origin
-        if expected == "" { expected = "http://" + headerValue(context.request, "host") }
+        if expected == "" { expected = `http://${headerValue(context.request, "host")}` }
         let fetchSite = headerValue(context.request, "sec-fetch-site")
         if (origin != "" && origin != expected) ||
             (fetchSite != "" && fetchSite != "same-origin" && fetchSite != "none") {

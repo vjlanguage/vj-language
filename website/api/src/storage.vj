@@ -10,7 +10,7 @@ import { textField } from "./http"
 import { ContentDraft, statusName } from "./model"
 
 export async func open(path: string) -> Database {
-    let database = await db.open("sqlite:" + path)
+    let database = await db.open(`sqlite:${path}`)
     mut initialized = false
     defer { if !initialized { await db.close(database) } }
     let _ = await db.execute(database, "CREATE TABLE IF NOT EXISTS publications (id TEXT PRIMARY KEY NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('post', 'release')), slug TEXT NOT NULL, version TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL, body TEXT NOT NULL, body_html TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('draft', 'published')), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, published_at TEXT, UNIQUE (kind, slug), CHECK ((status = 'published') = (published_at IS NOT NULL)))", [])
@@ -64,7 +64,7 @@ func contentJson(row: [SqlValue], view: ContentView) -> JsonValue {
 }
 
 export async func adminList(database: Database) -> JsonValue {
-    let rows = await db.query(database, "SELECT " + contentSummary + " FROM publications WHERE kind = ? ORDER BY updated_at DESC, rowid DESC",
+    let rows = await db.query(database, `SELECT ${contentSummary} FROM publications WHERE kind = ? ORDER BY updated_at DESC, rowid DESC`,
         [SqlValue::String("post")])
     mut items: [JsonValue] = []
     for row in rows { items.append(contentJson(row, ContentView::Summary)) }
@@ -72,7 +72,7 @@ export async func adminList(database: Database) -> JsonValue {
 }
 
 export async func publicList(database: Database) -> JsonValue {
-    let rows = await db.query(database, "SELECT " + contentSummary + " FROM publications WHERE kind = ? AND status = 'published' ORDER BY published_at DESC, rowid DESC",
+    let rows = await db.query(database, `SELECT ${contentSummary} FROM publications WHERE kind = ? AND status = 'published' ORDER BY published_at DESC, rowid DESC`,
         [SqlValue::String("post")])
     mut items: [JsonValue] = []
     for row in rows { items.append(contentJson(row, ContentView::Summary)) }
@@ -80,14 +80,14 @@ export async func publicList(database: Database) -> JsonValue {
 }
 
 export async func adminDetail(database: Database, id: string) -> JsonValue {
-    let rows = await db.query(database, "SELECT " + contentSummary + ", body FROM publications WHERE kind = ? AND id = ?",
+    let rows = await db.query(database, `SELECT ${contentSummary}, body FROM publications WHERE kind = ? AND id = ?`,
         [SqlValue::String("post"), SqlValue::String(id)])
     if rows.length == 0 { return JsonValue::Null }
     return contentJson(rows[0], ContentView::AdminDetail)
 }
 
 export async func publicDetail(database: Database, slug: string) -> JsonValue {
-    let rows = await db.query(database, "SELECT " + contentSummary + ", body_html FROM publications WHERE kind = ? AND slug = ? AND status = 'published'",
+    let rows = await db.query(database, `SELECT ${contentSummary}, body_html FROM publications WHERE kind = ? AND slug = ? AND status = 'published'`,
         [SqlValue::String("post"), SqlValue::String(slug)])
     if rows.length == 0 { return JsonValue::Null }
     return contentJson(rows[0], ContentView::PublicDetail)
@@ -105,7 +105,7 @@ export async func create(database: Database, draft: ContentDraft) -> SavedConten
     mut parameters = draftParameters(draft)
     parameters.append(SqlValue::String(crypto.uuid()))
     parameters.append(SqlValue::String("post"))
-    let rows = await db.query(database, "INSERT INTO publications (slug, version, title, summary, body, body_html, status, id, kind, created_at, updated_at, published_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, " + timestamp + ", " + timestamp + ", CASE WHEN ?7 = 'published' THEN " + timestamp + " END) ON CONFLICT(kind, slug) DO NOTHING RETURNING " + contentSummary + ", body",
+    let rows = await db.query(database, `INSERT INTO publications (slug, version, title, summary, body, body_html, status, id, kind, created_at, updated_at, published_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ${timestamp}, ${timestamp}, CASE WHEN ?7 = 'published' THEN ${timestamp} END) ON CONFLICT(kind, slug) DO NOTHING RETURNING ${contentSummary}, body`,
         parameters)
     if rows.length == 0 { return SavedContent::Conflict }
     return SavedContent::Saved(contentJson(rows[0], ContentView::AdminDetail))
@@ -118,7 +118,7 @@ export async func update(database: Database, draft: ContentDraft, id: string) ->
     let transaction = await db.begin(database)
     mut committed = false
     defer { if !committed { await db.rollback(transaction) } }
-    let rows = await db.queryTransaction(transaction, "UPDATE publications SET slug = ?1, version = ?2, title = ?3, summary = ?4, body = ?5, body_html = ?6, status = ?7, updated_at = " + timestamp + ", published_at = CASE WHEN ?7 = 'published' THEN coalesce(published_at, " + timestamp + ") END WHERE kind = ?8 AND id = ?9 AND NOT EXISTS (SELECT 1 FROM publications AS existing WHERE existing.kind = ?8 AND existing.slug = ?1 AND existing.id <> ?9) RETURNING " + contentSummary + ", body",
+    let rows = await db.queryTransaction(transaction, `UPDATE publications SET slug = ?1, version = ?2, title = ?3, summary = ?4, body = ?5, body_html = ?6, status = ?7, updated_at = ${timestamp}, published_at = CASE WHEN ?7 = 'published' THEN coalesce(published_at, ${timestamp}) END WHERE kind = ?8 AND id = ?9 AND NOT EXISTS (SELECT 1 FROM publications AS existing WHERE existing.kind = ?8 AND existing.slug = ?1 AND existing.id <> ?9) RETURNING ${contentSummary}, body`,
         parameters)
     mut result = SavedContent::Missing
     if rows.length > 0 {

@@ -90,8 +90,7 @@ func timestamp() -> string {
 }
 
 func target(config: OssConfiguration, key: string) -> string {
-    return endpoint.upstreamOrigin(config.endpoint, config.bucket) +
-        endpoint.originPath(config.endpoint, config.bucket, `${config.prefix}/${key}`)
+    return `${endpoint.upstreamOrigin(config.endpoint, config.bucket)}${endpoint.originPath(config.endpoint, config.bucket, `${config.prefix}/${key}`)}`
 }
 
 func resource(config: OssConfiguration, key: string) -> string {
