@@ -163,10 +163,40 @@ def check_web(port, frontend):
     _, article = expect(port, "/posts/hello-vjblog", 200)
     assert b'<meta property="og:title" content="Hello VJ Blog"' in article
     assert f'<link rel="canonical" href="{ORIGIN}/posts/hello-vjblog"'.encode() in article
+    _, session_body = expect(port, "/api/engagement/session", 201, method="POST",
+                             body=b"{}", headers={"Content-Type": "application/json"})
+    visitor = json.loads(session_body)["visitor_token"]
+    _, detail_body = expect(port, "/api/posts/hello-vjblog", 200)
+    detail = json.loads(detail_body)["post"]
+    assert detail["views"] == "0" and detail["likes"] == "0", detail
+    interaction_headers = {"Content-Type": "application/json"}
+    def engage(action, slug="hello-vjblog"):
+        return expect(port, f"/api/posts/{slug}/engagement", 200, method="POST",
+                      body=json.dumps({"action": action, "visitor_token": visitor}).encode(),
+                      headers=interaction_headers)[1]
+    assert json.loads(engage("view"))["views"] == "1"
+    assert json.loads(engage("view"))["views"] == "1"
+    assert json.loads(engage("like"))["likes"] == "1"
+    assert json.loads(engage("like"))["likes"] == "1"
+    assert json.loads(engage("unlike"))["likes"] == "0"
+    assert expect(port, "/api/posts/private-fixture/engagement", 404, method="POST",
+                  body=json.dumps({"action": "like", "visitor_token": visitor}).encode(),
+                  headers=interaction_headers)[1]
+    for path in ("/api/posts?page=1", "/api/feed"):
+        _, listing_body = expect(port, path, 200)
+        listed = json.loads(listing_body)
+        if path == "/api/feed":
+            listed = {"items": listed["items"]}
+        item = next(item for item in listed["items"] if item["slug"] == "hello-vjblog")
+        assert item["views"] == "1" and item["likes"] == "0", (path, item)
     expect(port, "/posts/no-such-post", 404)
     expect(port, "/posts/hello-vjblog?body_page=999", 404)
     expect(port, "/assets/no-such-file.js", 404)
-    expect(port, "/api/no-such-route", 404)
+    for path in ("/api/no-such-route", "/api/health"):
+        _, missing = expect(port, path, 404)
+        assert json.loads(missing)["error"] == "not_found"
+    _, rejected = expect(port, "/api/metadata", 405, method="POST")
+    assert json.loads(rejected)["error"] == "method_not_allowed"
     expect(port, "/admin/login", 200)
     headers, _ = expect(port, "/old-fixture?example=1", 301)
     assert headers["location"] == "/posts/hello-vjblog?example=1"

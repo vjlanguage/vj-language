@@ -4,9 +4,9 @@
   "schemas": {
     "PostSummary": {
       "type": "object",
-      "required": ["id", "slug", "title", "excerpt", "published_at", "author_username", "author_display_name", "cover_media_id", "cover_storage_path", "cover_alt_text", "cover_mime_type", "updated_at"],
+      "required": ["id", "slug", "title", "excerpt", "published_at", "author_username", "author_display_name", "cover_media_id", "cover_storage_path", "cover_alt_text", "cover_mime_type", "updated_at", "views", "likes"],
       "properties": {
-        "id": { "type": "string" }, "slug": { "type": "string" }, "title": { "type": "string" }, "excerpt": { "type": "string" }, "published_at": { "type": "string" }, "author_username": { "type": "string" }, "author_display_name": { "type": "string" }, "cover_media_id": { "type": "string" }, "cover_storage_path": { "type": "string" }, "cover_alt_text": { "type": "string" }, "cover_mime_type": { "type": "string" }, "cover_intrinsic_width": { "type": "string" }, "updated_at": { "type": "string" }
+        "id": { "type": "string" }, "slug": { "type": "string" }, "title": { "type": "string" }, "excerpt": { "type": "string" }, "published_at": { "type": "string" }, "author_username": { "type": "string" }, "author_display_name": { "type": "string" }, "cover_media_id": { "type": "string" }, "cover_storage_path": { "type": "string" }, "cover_alt_text": { "type": "string" }, "cover_mime_type": { "type": "string" }, "cover_intrinsic_width": { "type": "string" }, "updated_at": { "type": "string" }, "views": { "type": "string" }, "likes": { "type": "string" }
       }
     },
     "TaxonomyItem": {
@@ -18,9 +18,9 @@
     },
     "Post": {
       "type": "object",
-      "required": ["id", "slug", "title", "excerpt", "published_at", "author_username", "author_display_name", "cover_media_id", "cover_storage_path", "cover_alt_text", "cover_mime_type", "cover_caption", "updated_at", "body_html", "created_at", "cover_original_name", "cover_size_bytes", "seo_title", "seo_description", "categories", "tags"],
+      "required": ["id", "slug", "title", "excerpt", "published_at", "author_username", "author_display_name", "cover_media_id", "cover_storage_path", "cover_alt_text", "cover_mime_type", "cover_caption", "updated_at", "body_html", "created_at", "cover_original_name", "cover_size_bytes", "seo_title", "seo_description", "categories", "tags", "views", "likes"],
       "properties": {
-        "id": { "type": "string" }, "slug": { "type": "string" }, "title": { "type": "string" }, "excerpt": { "type": "string" }, "published_at": { "type": "string" }, "author_username": { "type": "string" }, "author_display_name": { "type": "string" }, "cover_media_id": { "type": "string" }, "cover_storage_path": { "type": "string" }, "cover_alt_text": { "type": "string" }, "cover_mime_type": { "type": "string" }, "cover_intrinsic_width": { "type": "string" }, "cover_caption": { "type": "string" }, "body_page": { "type": "string" }, "body_total_pages": { "type": "string" }, "body_image_widths": { "type": "object", "additionalProperties": { "type": "number" } }, "updated_at": { "type": "string" }, "body_html": { "type": "string" }, "created_at": { "type": "string" }, "cover_original_name": { "type": "string" }, "cover_size_bytes": { "type": "string" }, "seo_title": { "type": "string" }, "seo_description": { "type": "string" }, "categories": { "type": "array", "items": { "$ref": "#/schemas/TaxonomyItem" } }, "tags": { "type": "array", "items": { "$ref": "#/schemas/TaxonomyItem" } }
+        "id": { "type": "string" }, "slug": { "type": "string" }, "title": { "type": "string" }, "excerpt": { "type": "string" }, "published_at": { "type": "string" }, "author_username": { "type": "string" }, "author_display_name": { "type": "string" }, "cover_media_id": { "type": "string" }, "cover_storage_path": { "type": "string" }, "cover_alt_text": { "type": "string" }, "cover_mime_type": { "type": "string" }, "cover_intrinsic_width": { "type": "string" }, "cover_caption": { "type": "string" }, "body_page": { "type": "string" }, "body_total_pages": { "type": "string" }, "body_image_widths": { "type": "object", "additionalProperties": { "type": "number" } }, "updated_at": { "type": "string" }, "body_html": { "type": "string" }, "created_at": { "type": "string" }, "cover_original_name": { "type": "string" }, "cover_size_bytes": { "type": "string" }, "seo_title": { "type": "string" }, "seo_description": { "type": "string" }, "categories": { "type": "array", "items": { "$ref": "#/schemas/TaxonomyItem" } }, "tags": { "type": "array", "items": { "$ref": "#/schemas/TaxonomyItem" } }, "views": { "type": "string" }, "likes": { "type": "string" }
       }
     },
     "Page": {
@@ -38,7 +38,7 @@
     "PostResponse": { "type": "object", "required": ["post"], "properties": { "post": { "$ref": "#/schemas/Post" } } },
     "PageResponse": { "type": "object", "required": ["page"], "properties": { "page": { "$ref": "#/schemas/Page" } } },
     "TaxonomyResponse": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/schemas/TaxonomyItem" } } } },
-    "SearchResult": {"type": "object", "required": ["id", "slug", "title", "excerpt", "published_at", "author_username", "author_display_name", "cover_media_id", "cover_storage_path", "cover_alt_text", "cover_mime_type", "updated_at", "kind"], "properties": {"id": {"type": "string"}, "slug": {"type": "string"}, "title": {"type": "string"}, "excerpt": {"type": "string"}, "published_at": {"type": "string"}, "author_username": {"type": "string"}, "author_display_name": {"type": "string"}, "cover_media_id": {"type": "string"}, "cover_storage_path": {"type": "string"}, "cover_alt_text": {"type": "string"}, "cover_mime_type": {"type": "string"}, "cover_intrinsic_width": { "type": "string" }, "updated_at": {"type": "string"}, "kind": {"type": "string"}}},
+    "SearchResult": {"type": "object", "required": ["id", "slug", "title", "excerpt", "published_at", "author_username", "author_display_name", "cover_media_id", "cover_storage_path", "cover_alt_text", "cover_mime_type", "updated_at", "kind"], "properties": {"id": {"type": "string"}, "slug": {"type": "string"}, "title": {"type": "string"}, "excerpt": {"type": "string"}, "published_at": {"type": "string"}, "author_username": {"type": "string"}, "author_display_name": {"type": "string"}, "cover_media_id": {"type": "string"}, "cover_storage_path": {"type": "string"}, "cover_alt_text": {"type": "string"}, "cover_mime_type": {"type": "string"}, "cover_intrinsic_width": { "type": "string" }, "updated_at": {"type": "string"}, "kind": {"type": "string"}, "views": {"type": "string"}, "likes": {"type": "string"}}},
     "SearchPayload": {
       "type": "object",
       "required": ["query", "items", "page", "page_size", "total_items", "total_pages"],
@@ -52,7 +52,7 @@
     "ArchivePost": {
       "type": "object",
       "required": ["id", "title", "slug", "excerpt", "published_at", "author_username", "author_display_name", "cover_storage_path", "cover_alt_text", "cover_mime_type"],
-      "properties": { "id": { "type": "string" }, "title": { "type": "string" }, "slug": { "type": "string" }, "excerpt": { "type": "string" }, "published_at": { "type": "string" }, "author_username": { "type": "string" }, "author_display_name": { "type": "string" }, "cover_storage_path": { "type": "string" }, "cover_alt_text": { "type": "string" }, "cover_mime_type": { "type": "string" }, "cover_intrinsic_width": { "type": "string" } }
+      "properties": { "id": { "type": "string" }, "title": { "type": "string" }, "slug": { "type": "string" }, "excerpt": { "type": "string" }, "published_at": { "type": "string" }, "author_username": { "type": "string" }, "author_display_name": { "type": "string" }, "cover_storage_path": { "type": "string" }, "cover_alt_text": { "type": "string" }, "cover_mime_type": { "type": "string" }, "cover_intrinsic_width": { "type": "string" }, "views": { "type": "string" }, "likes": { "type": "string" } }
     },
     "ArchiveIndexPayload": {
       "type": "object",

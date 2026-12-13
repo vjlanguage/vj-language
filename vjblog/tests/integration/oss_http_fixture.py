@@ -111,12 +111,14 @@ def check_sts_signature(request, url):
     return hmac.compare_digest(fields.get("Signature", ""), expected)
 
 
-def fixture_certificate(directory, *, extra_dns_name=None):
+def fixture_certificate(directory, *, extra_dns_name=None, extra_ip=None):
     cert = directory / "cert.pem"
     key = directory / "key.pem"
     names = "DNS:host.docker.internal,DNS:localhost,IP:127.0.0.1"
     if extra_dns_name:
         names += f",DNS:{extra_dns_name}"
+    if extra_ip:
+        names += f",IP:{extra_ip}"
     subprocess.run([
         "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
         "-subj", "/CN=host.docker.internal",

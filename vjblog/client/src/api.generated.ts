@@ -14,6 +14,8 @@ export interface PostSummary {
   cover_mime_type: string;
   cover_intrinsic_width?: string;
   updated_at: string;
+  views: string;
+  likes: string;
 }
 
 export interface TaxonomyItem {
@@ -50,6 +52,8 @@ export interface Post {
   seo_description: string;
   categories: TaxonomyItem[];
   tags: TaxonomyItem[];
+  views: string;
+  likes: string;
 }
 
 export interface Page {
@@ -111,6 +115,8 @@ export interface SearchResult {
   cover_intrinsic_width?: string;
   updated_at: string;
   kind: string;
+  views?: string;
+  likes?: string;
 }
 
 export interface SearchPayload {
@@ -141,6 +147,8 @@ export interface ArchivePost {
   cover_alt_text: string;
   cover_mime_type: string;
   cover_intrinsic_width?: string;
+  views?: string;
+  likes?: string;
 }
 
 export interface ArchiveIndexPayload {

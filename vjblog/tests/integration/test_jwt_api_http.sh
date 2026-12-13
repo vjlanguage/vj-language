@@ -226,6 +226,78 @@ done
 grep -Eiq '^HTTP/[0-9.]+ 200' "$HEADERS" || fail "API did not become ready within 120 seconds"
 pass "real API listener is ready"
 
+code="$(request -H 'Content-Type: application/json' -X POST --data '{}' "$BASE/api/engagement/session")"
+assert_code "$code" 201 "public engagement visitor session"
+visitor_token="$(json_field visitor_token)"
+[[ ${#visitor_token} -ge 32 ]] || fail "visitor session token is too short"
+pass "engagement session issues an opaque visitor token"
+
+code="$(request "$BASE/api/posts/hello-vjblog")"
+assert_code "$code" 200 "published article detail includes engagement counts"
+assert_body '"views":"0"' "new article starts with zero views"
+assert_body '"likes":"0"' "new article starts with zero likes"
+
+engagement_request() {
+    local action="$1" slug="${2:-hello-vjblog}"
+    request -H 'Content-Type: application/json' -X POST \
+        --data "{\"action\":\"$action\",\"visitor_token\":\"$visitor_token\"}" \
+        "$BASE/api/posts/$slug/engagement"
+}
+
+code="$(engagement_request view)"
+assert_code "$code" 200 "first article view is recorded"
+assert_body '"views":"1"' "first article view increments its aggregate"
+code="$(engagement_request view)"
+assert_code "$code" 200 "repeated article view is accepted"
+assert_body '"views":"1"' "repeat view inside 24 hours is deduplicated"
+
+python3 - "$RUNTIME_ROOT/data/vjblog.db" <<'PY'
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("UPDATE post_view_visitors SET last_viewed_at=unixepoch()-86401 WHERE post_id=(SELECT id FROM posts WHERE slug='hello-vjblog')")
+PY
+code="$(engagement_request view)"
+assert_code "$code" 200 "view after the 24-hour window is recorded"
+assert_body '"views":"2"' "expired view window increments the aggregate"
+
+code="$(engagement_request like)"
+assert_code "$code" 200 "article can be liked"
+assert_body '"likes":"1"' "first like increments the aggregate"
+assert_body '"liked_by_visitor":true' "like response marks the visitor as liking the article"
+code="$(engagement_request like)"
+assert_code "$code" 200 "repeated like is accepted"
+assert_body '"likes":"1"' "repeated like remains idempotent"
+code="$(engagement_request unlike)"
+assert_code "$code" 200 "article can be unliked"
+assert_body '"likes":"0"' "unlike decrements the aggregate once"
+code="$(engagement_request like)"
+assert_code "$code" 200 "article can be liked after unlike"
+
+python3 - "$RUNTIME_ROOT/data/vjblog.db" <<'PY'
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("INSERT INTO posts(title,slug,status,is_private) VALUES('Draft social fixture','draft-social-fixture','draft',0)")
+    db.execute("INSERT INTO posts(title,slug,status,is_private) VALUES('Private social fixture','private-social-fixture','published',1)")
+PY
+for hidden_slug in draft-social-fixture private-social-fixture; do
+    code="$(engagement_request view "$hidden_slug")"
+    assert_code "$code" 404 "$hidden_slug cannot receive a public view"
+    code="$(engagement_request like "$hidden_slug")"
+    assert_code "$code" 404 "$hidden_slug cannot receive a public like"
+done
+code="$(request "$BASE/api/posts?page=1")"
+assert_code "$code" 200 "article list returns engagement totals"
+assert_body '"views":"2"' "article list reflects the updated view aggregate"
+assert_body '"likes":"1"' "article list reflects the updated like aggregate"
+archive_year="$(date +%Y)"
+for list_path in "/api/feed" "/api/search?q=Hello" "/api/archive/$archive_year" "/api/categories/general" "/api/tags/foundation"; do
+    code="$(request "$BASE$list_path")"
+    assert_code "$code" 200 "$list_path exposes public article engagement counts"
+    assert_body '"views":"2"' "$list_path includes article views"
+    assert_body '"likes":"1"' "$list_path includes article likes"
+done
+pass "engagement HTTP behavior covers view expiry, retries, likes, and visibility"
+
 for _ in $(seq 1 101); do
     code="$(request "$BASE/health")"
     [[ "$code" = 200 ]] || fail "API gateway limited a request without a configured threshold"

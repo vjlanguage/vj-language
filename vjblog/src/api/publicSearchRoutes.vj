@@ -80,6 +80,8 @@ func summary(row: [SqlValue]) -> JsonValue {
         field("updated_at", text(row[11])),
         field("kind", text(row[14])),
         field("cover_intrinsic_width", text(row[15])),
+        field("views", text(row[16])),
+        field("likes", text(row[17])),
     ])
 }
 
@@ -97,7 +99,7 @@ LIMIT (SELECT size FROM params) OFFSET (SELECT (page - 1) * size FROM stats CROS
 SELECT selected.id, COALESCE(posts.title, pages.title), COALESCE(posts.slug, pages.slug), COALESCE(posts.excerpt, pages.excerpt), \
 selected.sort_key, COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, pages.cover_media_id, 0), \
 COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, pages.updated_at, ''), \
-stats.total, stats.page, selected.kind, COALESCE(CAST(media.intrinsic_width AS TEXT), '') FROM stats LEFT JOIN selected ON 1 \
+stats.total, stats.page, selected.kind, COALESCE(CAST(media.intrinsic_width AS TEXT), ''), CASE WHEN selected.kind='post' THEN COALESCE((SELECT views FROM post_engagement WHERE post_id=posts.id),0) ELSE 0 END, CASE WHEN selected.kind='post' THEN COALESCE((SELECT likes FROM post_engagement WHERE post_id=posts.id),0) ELSE 0 END FROM stats LEFT JOIN selected ON 1 \
 LEFT JOIN posts ON selected.kind = 'post' AND posts.id = selected.id \
 LEFT JOIN pages ON selected.kind = 'page' AND pages.id = selected.id \
 LEFT JOIN media ON media.id = COALESCE(posts.cover_media_id, pages.cover_media_id) \

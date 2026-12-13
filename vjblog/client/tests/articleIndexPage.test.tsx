@@ -27,6 +27,7 @@ test("renders paginated articles and preserves unrelated query parameters in pag
           id: "post-12", slug: "paged-story", title: "Paged story", excerpt: "A story on the second page.",
           published_at: "2026-11-22", author_username: "author", author_display_name: "Author",
           cover_media_id: "0", cover_storage_path: "", cover_alt_text: "", cover_mime_type: "", updated_at: "2026-11-22",
+          views: "128", likes: "9",
         }],
         page: "2", page_size: "10", total_items: "25", total_pages: "3",
       };
@@ -49,6 +50,8 @@ test("renders paginated articles and preserves unrelated query parameters in pag
   expect(await screen.findByRole("heading", { name: "Articles" })).toBeTruthy();
   expect(await screen.findByRole("link", { name: "Paged story" })).toBeTruthy();
   expect(screen.getByText("A story on the second page.")).toBeTruthy();
+  expect(screen.getByText("128 views")).toBeTruthy();
+  expect(screen.getByText("9 likes")).toBeTruthy();
   const nextPage = screen.getByRole("link", { name: "Next" });
   const nextUrl = new URL(nextPage.getAttribute("href")!, "http://vjblog.test");
   expect(nextUrl.pathname).toBe("/posts");

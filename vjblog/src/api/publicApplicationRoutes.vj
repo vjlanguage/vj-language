@@ -3,6 +3,7 @@ import { Database } from "std.db"
 import { Route } from "std.httpRouter"
 import archive from "vjblog/src/api/publicArchiveRoutes"
 import comments from "vjblog/src/api/publicCommentRoutes"
+import engagement from "vjblog/src/api/publicEngagementRoutes"
 import details from "vjblog/src/api/publicDetailRoutes"
 import feed from "vjblog/src/api/publicFeedRoutes"
 import discovery from "vjblog/src/api/publicDiscoveryRoutes"
@@ -38,6 +39,7 @@ export func publicApplicationRoutes(database: Database, rootDir: string, environ
         routes.append(route)
     }
     for route in comments.publicCommentRoutes(database, environment, origin) { routes.append(route); }
+    for route in engagement.publicEngagementRoutes(database) { routes.append(route); }
     for route in search.publicSearchRoutes(database) {
         routes.append(route)
     }

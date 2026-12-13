@@ -128,7 +128,7 @@ test.each([
   await waitFor(() => expect(uploadRequests).toHaveLength(1));
   expect(transferRequests).toHaveLength(0);
   if (code === "plugin_disabled") {
-    expect(await screen.findAllByText(message, { exact: true })).toHaveLength(2);
+    await waitFor(() => expect(screen.getAllByText(message, { exact: true })).toHaveLength(2));
     expect(importerRequests).toBeGreaterThan(1);
   } else {
     expect(await screen.findByText(message, { exact: true })).toBeTruthy();

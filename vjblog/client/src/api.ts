@@ -424,6 +424,33 @@ export function getPost(slug: string, bodyPages: string[] = []): Promise<PostRes
   return getJson<PostResponse>(`/api/posts/${encodeURIComponent(slug)}${bodyPages.length ? `?${new URLSearchParams(bodyPages.map((page) => ["body_page", page])).toString()}` : ""}`);
 }
 
+export interface PostEngagement { views: string; likes: string; liked_by_visitor: boolean; }
+
+const engagementVisitorKey = "vjblog.engagement.visitor";
+
+async function engagementVisitor(): Promise<string> {
+  const saved = window.localStorage.getItem(engagementVisitorKey);
+  if (saved) return saved;
+  const session = await getJson<{ visitor_token: string }>("/api/engagement/session", {});
+  window.localStorage.setItem(engagementVisitorKey, session.visitor_token);
+  return session.visitor_token;
+}
+
+export async function recordPostView(slug: string): Promise<PostEngagement> {
+  const visitor_token = await engagementVisitor();
+  return getJson(`/api/posts/${encodeURIComponent(slug)}/engagement`, { action: "view", visitor_token });
+}
+
+export async function getPostEngagement(slug: string): Promise<PostEngagement> {
+  const visitor_token = await engagementVisitor();
+  return getJson(`/api/posts/${encodeURIComponent(slug)}/engagement?${new URLSearchParams({ visitor_token })}`);
+}
+
+export async function setPostLiked(slug: string, liked: boolean): Promise<PostEngagement> {
+  const visitor_token = await engagementVisitor();
+  return getJson(`/api/posts/${encodeURIComponent(slug)}/engagement`, { action: liked ? "like" : "unlike", visitor_token });
+}
+
 export function getContentRedirect(collection: "posts" | "pages", slug: string): Promise<{ kind: "post" | "page"; slug: string }> {
   const query = new URLSearchParams({ path: `/${collection}/${slug}` });
   return getJson(`/api/legacy-redirect?${query}`);

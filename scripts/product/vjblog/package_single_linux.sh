@@ -9,6 +9,7 @@ fi
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/../../.." && pwd)"
 compiler="$(cd "$1" && pwd)"
+compiler_mount="$(python3 "$script_dir/../compiler_mount.py" "$compiler")"
 frontend="$(cd "$2" && pwd)"
 output_dir="$(cd "$(dirname "$3")" && pwd)"
 output="$output_dir/$(basename "$3")"
@@ -27,13 +28,13 @@ cp "$repo_root/LICENSE" "$stage/LICENSE"
 printf 'amd64\n' > "$stage/ARCHITECTURE"
 
 docker run --rm --platform linux/amd64 --network none --user "$(id -u):$(id -g)" \
-    -v "$repo_root:/workspace:ro" -v "$compiler:/compiler:ro" -v "$scratch/programs:/programs" \
-    -w /workspace -e VJ_ARTIFACT_ROOT=/compiler -e VJBLOG_PACKAGE_ROOT=/workspace/vjblog \
+    -v "$repo_root:/workspace:ro" -v "$compiler:$compiler_mount:ro" -v "$scratch/programs:/programs" \
+    -w /workspace -e VJ_ARTIFACT_ROOT="$compiler_mount" -e VJBLOG_PACKAGE_ROOT=/workspace/vjblog \
     "$image" sh -ec '
         test "$(uname -m)" = x86_64
-        /compiler/bin/vj run --no-env /workspace/vjblog/tests/integration/testOssSignature.vj
+        "$VJ_ARTIFACT_ROOT/bin/vj" run --no-env /workspace/vjblog/tests/integration/testOssSignature.vj
         for entry in api migrate worker; do
-            /compiler/bin/vj build --no-env "/workspace/vjblog/$entry.vj" --emit program -o "/programs/$entry.vjp"
+            "$VJ_ARTIFACT_ROOT/bin/vj" build --no-env "/workspace/vjblog/$entry.vj" --emit program -o "/programs/$entry.vjp"
         done
     '
 python3 "$script_dir/embed_release.py" "$compiler/bin/vj-run" "$scratch/programs" "$frontend" \

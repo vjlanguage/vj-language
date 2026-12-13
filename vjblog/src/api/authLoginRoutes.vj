@@ -238,7 +238,7 @@ func verifyAccessToken(config: LoginConfig, token: string, now: int) -> Principa
     }
     let headerText = crypto.base64UrlDecode(parts[0]) ?? ""
     let payloadText = crypto.base64UrlDecode(parts[1]) ?? ""
-    if headerText == "" || payloadText == "" {
+    if !json.isValid(headerText) || payloadText == "" {
         return invalidPrincipal(false)
     }
     let header = json.parseValue(headerText)
@@ -279,7 +279,7 @@ func verifyAccessToken(config: LoginConfig, token: string, now: int) -> Principa
         key = config.previousVerificationKey
     }
     let signingInput = `${parts[0]}.${parts[1]}`
-    if !crypto.verifyEd25519(key, signingInput, parts[2]) {
+    if !crypto.verifyEd25519(key, signingInput, parts[2]) || !json.isValid(payloadText) {
         return invalidPrincipal(false)
     }
 

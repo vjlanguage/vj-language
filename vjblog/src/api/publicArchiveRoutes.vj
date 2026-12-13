@@ -94,6 +94,8 @@ export func archivePost(row: [SqlValue]) -> JsonValue {
         field("cover_alt_text", text(row[8])),
         field("cover_mime_type", text(row[9])),
         field("cover_intrinsic_width", text(row[10])),
+        field("views", text(row[11])),
+        field("likes", text(row[12])),
     ])
 }
 
@@ -181,7 +183,7 @@ async func handleArchivePeriod(database: Database, request: Request, year: strin
     let offset = (page - 1) * pageSize
     mut listSql = `SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), \
 COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(media.storage_path, ''), \
-COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), '') FROM posts \
+COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), ''), COALESCE((SELECT views FROM post_engagement WHERE post_id=posts.id),0), COALESCE((SELECT likes FROM post_engagement WHERE post_id=posts.id),0) FROM posts \
 LEFT JOIN users ON users.id = posts.author_id LEFT JOIN media ON media.id = posts.cover_media_id \
 WHERE ${feed.publicFeedPostCondition()} AND strftime('%Y', COALESCE(posts.published_at, posts.created_at)) = ?`
     if hasMonth {

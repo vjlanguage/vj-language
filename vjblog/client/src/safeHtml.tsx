@@ -98,8 +98,7 @@ function sanitizeElement(element: Element, privateImages: boolean, imageWidths?:
   }
 }
 
-export function sanitizeTrustedHtml(html: string, openLinksInNewTab = false, privateImages = false, imageWidths?: Readonly<Record<string, number>>) {
-  if (typeof document === "undefined") return "";
+function sanitizedTemplate(html: string, openLinksInNewTab: boolean, privateImages: boolean, imageWidths?: Readonly<Record<string, number>>) {
   const template = document.createElement("template");
   template.innerHTML = html;
   for (const element of Array.from(template.content.querySelectorAll("*"))) sanitizeElement(element, privateImages, imageWidths);
@@ -110,7 +109,45 @@ export function sanitizeTrustedHtml(html: string, openLinksInNewTab = false, pri
       link.setAttribute("rel", "noopener noreferrer");
     }
   }
-  return template.innerHTML;
+  return template;
+}
+
+export function sanitizeTrustedHtml(html: string, openLinksInNewTab = false, privateImages = false, imageWidths?: Readonly<Record<string, number>>) {
+  if (typeof document === "undefined") return "";
+  return sanitizedTemplate(html, openLinksInNewTab, privateImages, imageWidths).innerHTML;
+}
+
+export type ArticleHeading = { id: string; title: string; nested: boolean };
+
+export function articleContent(html: string, imageWidths?: Readonly<Record<string, number>>) {
+  const template = sanitizedTemplate(html, false, false, imageWidths);
+  const headings: ArticleHeading[] = [];
+  const elements = [...template.content.querySelectorAll("h1[id], h2[id], h3[id], h4[id], h5[id], h6[id]")];
+  // Older posts can repeat "section" for every non-Latin heading. Reserve existing
+  // fragments first so a generated suffix never takes another heading's permalink.
+  const reserved = new Set(elements.map(element => element.id));
+  const used = new Set<string>();
+  const nextSuffix = new Map<string, number>();
+  for (const element of elements) {
+    const original = element.id;
+    if (!original) continue;
+    const readerTarget = /^(?:root|main-content|content-body|comments|comment-(?:[0-9]+|name|text|website))$/.test(original);
+    const base = readerTarget ? `article-${original}` : original;
+    let id = base;
+    if (used.has(id) || (readerTarget && reserved.has(id))) {
+      let suffix = nextSuffix.get(base) ?? 2;
+      do { id = `${base}-${suffix++}`; } while (reserved.has(id) || used.has(id));
+      nextSuffix.set(base, suffix);
+    }
+    used.add(id);
+    element.id = id;
+    const title = element.textContent?.trim();
+    if (title && (element.tagName === "H2" || element.tagName === "H3")) {
+      headings.push({ id, title, nested: element.tagName === "H3" });
+    }
+  }
+  const body = <div onErrorCapture={recoverArticleImage} dangerouslySetInnerHTML={{ __html: template.innerHTML }} />;
+  return { headings, body };
 }
 
 export function SafeHtml({ html, className, openLinksInNewTab, imageWidths }: { html: string; className?: string; openLinksInNewTab?: boolean; imageWidths?: Readonly<Record<string, number>> }): ReactElement {

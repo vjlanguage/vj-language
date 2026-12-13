@@ -23,18 +23,20 @@ import { NativeSelect, NativeSelectOption } from "./components/ui/native-select"
 import { Textarea } from "./components/ui/textarea";
 import { Button as ShadcnButton } from "./components/ui/button";
 import { executeCommentModeration, moderationAction, moderationActions, moderationSelectionAfterResults, moderationSummary, type ModerationAction } from "./commentModeration";
-import { ArrowDown, ArrowRight, Archive, BookOpen, Ellipsis, Hash, Layers, Menu, Rss, X } from "lucide-react";
+import { ArrowDown, ArrowRight, Archive, BookOpen, Ellipsis, Eye, Hash, Heart, Layers, Menu, Rss, Share2, X } from "lucide-react";
 import { Badge } from "./components/ui/badge";
 import { Card } from "./components/ui/card";
 import { Input } from "./components/ui/input";
+import { DatePicker, DateTimePicker } from "./components/ui/date-picker";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { ReaderLanguageMenu } from "./ReaderLanguageMenu";
 import { ReaderSearch } from "./ReaderSearch";
+import { shareArticle } from "./shareArticle";
 import ridgePhoto from "./assets/ridge-at-dawn.jpg";
 import { AdminPluginControls } from "./AdminPluginControls";
 import { errorMessage, StatusPanel } from "./StatusPanel";
-import { Fragment, createContext, useCallback, useContext, useEffect, useId, useRef, useState, useSyncExternalStore, lazy, Suspense, type ReactNode } from "react";
+import { Fragment, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, lazy, Suspense, type ReactNode } from "react";
 import { createBrowserRouter, createRoutesFromElements, Link, NavLink, Navigate, Outlet, Route, RouterProvider, useBlocker, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ApiError,
@@ -47,6 +49,9 @@ import {
   getContentRedirect,
   getPage,
   getPost,
+  getPostEngagement,
+  recordPostView,
+  setPostLiked,
   getPostComments,
   submitPostComment,
   setAdminPostDiscussion,
@@ -126,7 +131,7 @@ import { TaxonomyPicker } from "./TaxonomyPicker";
 import { MediaImagePicker } from "./MediaImagePicker";
 import { useResource } from "./useResource";
 import { articleThumbnailQuery, cardThumbnailQuery, compactArticleImageQuery, compactCardImageQuery, narrowMediaImage, restoreOriginalMediaImage, responsiveMediaWidths, styledMediaImage } from "./mediaImages";
-import { isUploadedMediaPath, PrivateHtml, SafeHtml } from "./safeHtml";
+import { articleContent, type ArticleHeading, isUploadedMediaPath, PrivateHtml, SafeHtml } from "./safeHtml";
 import "./styles.css";
 import "./reader.css";
 
@@ -206,7 +211,7 @@ function ContentCover({ item, card = false, priority = !card }: {
 }
 
 type PostCardSummary = Pick<PostSummary, "title" | "slug" | "excerpt" | "published_at" | "author_display_name" |
-  "cover_storage_path" | "cover_alt_text" | "cover_mime_type" | "cover_intrinsic_width">;
+  "cover_storage_path" | "cover_alt_text" | "cover_mime_type" | "cover_intrinsic_width"> & Partial<Pick<PostSummary, "views" | "likes">>;
 
 function ReaderTime({ value, language, className, includeTime = false }: {
   value: string; language?: string; className?: string; includeTime?: boolean;
@@ -250,6 +255,10 @@ function PostCard({ post, preview = false, collection = "posts", priority = fals
     <h2><Link ref={resultLink} to={href} state={preview ? undefined : { returnList }} target={preview ? "_blank" : undefined}
       rel={preview ? "noreferrer" : undefined}>{post.title}</Link></h2>
     {post.excerpt && <p>{post.excerpt}</p>}
+    {collection === "posts" && <p className="reader-post-engagement">
+      <span><Eye aria-hidden="true" />{t("viewCount", { number: post.views ?? "0" })}</span>
+      <span><Heart aria-hidden="true" />{t("likeCount", { number: post.likes ?? "0" })}</span>
+    </p>}
     {post.author_display_name && <p className="post-byline">{post.author_display_name}</p>}
   </Card></article>;
 }
@@ -594,7 +603,7 @@ function isMissingBodyPage(error: unknown) {
 function useBodyPageScroll(slug: string, page: string | undefined) {
   const previous = useRef<{ slug: string; page: string }>(undefined);
   const { hash } = useLocation();
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (page === undefined) return;
     const prior = previous.current;
     previous.current = { slug, page };
@@ -614,22 +623,15 @@ function useBodyPageScroll(slug: string, page: string | undefined) {
   }, [slug, page, hash]);
 }
 
-function ArticleOutline({ html }: { html: string }) {
+function ArticleOutline({ headings }: { headings: ArticleHeading[] }) {
   const { t } = useTranslation();
   const { pathname, search, state } = useLocation();
-  const template = document.createElement("template");
-  template.innerHTML = html;
-  const headings = [...template.content.querySelectorAll("h2[id], h3[id]")]
-    .map((heading) => ({ id: heading.id, title: heading.textContent?.trim(), nested: heading.tagName === "H3" }))
-    .filter(({ id, title }) => id && title);
   if (headings.length < 2) return null;
   return <nav className="reader-outline" aria-label={t("articleOutline")}>
     <h2>{t("inThisArticle")}</h2>
     <ul>{headings.map(({ id, title, nested }) =>
       <li key={id} className={nested ? "reader-outline-nested" : undefined}><Link to={{ pathname, search, hash: `#${encodeURIComponent(id)}` }} state={state}
-        onClick={() => {
-          if (window.location.hash === `#${encodeURIComponent(id)}`) document.getElementById(id)?.scrollIntoView();
-        }}>{title}</Link></li>)}</ul>
+        onClick={() => document.getElementById(id)?.scrollIntoView({ block: "start" })}>{title}</Link></li>)}</ul>
   </nav>;
 }
 
@@ -640,23 +642,60 @@ function PostPage() {
   const [params] = useSearchParams();
   const bodyPages = params.getAll("body_page");
   const siteTitle = useSiteTitle(); const resource = useResource(() => getPost(slug, bodyPages), JSON.stringify(["post", slug, bodyPages])); useDocumentTitle(resource.data?.post.title ? `${resource.data.post.title} · ${siteTitle}` : `${t("articles")} · ${siteTitle}`);
-  useBodyPageScroll(slug, resource.loading ? undefined : resource.data?.post.body_page);
+  useBodyPageScroll(slug, resource.loading ? undefined : String(resource.data?.post.body_page ?? 1));
   if (resource.loading) return <section className="content-column"><StatusPanel label={t("loading")} busy /></section>;
   if (isMissingBodyPage(resource.error)) return <NotFoundPage />;
   if (resource.error && isNotFound(resource.error)) return <FormerContentAddress collection="posts" slug={slug} />;
   if (resource.error) return <section className="content-column"><ReaderLoadError retry={resource.retry} /><Link to="/posts">{t("backToPosts")}</Link></section>;
   if (!resource.data) return <NotFoundPage />;
   const post = resource.data.post;
+  const { headings, body } = articleContent(post.body_html, post.body_image_widths);
   return <article className="content-column post-detail"><PublicContentBackLink />{post.published_at && <p className="date"><ReaderTime value={post.published_at} language={i18n.resolvedLanguage} /></p>}<h1>{post.title}</h1>
     {post.author_display_name && <p className="post-byline">{t("byAuthor", { name: post.author_display_name })}</p>}
+    <PostEngagementActions slug={post.slug} title={post.title} views={post.views} likes={post.likes} />
     <Link className="reader-discussion-jump" to={{ pathname, search, hash: "#comments" }} state={state}>{t("comments")}</Link>
-    {post.excerpt && <p className="lede">{post.excerpt}</p>}<ContentCover item={post} /><ArticleOutline html={post.body_html} /><div id="content-body"><SafeHtml html={post.body_html} imageWidths={post.body_image_widths} /></div><BodyPagination content={post} />
+    {post.excerpt && <p className="lede">{post.excerpt}</p>}<ContentCover item={post} /><ArticleOutline headings={headings} /><div id="content-body">{body}</div><BodyPagination content={post} />
     {(post.categories.length > 0 || post.tags.length > 0) && <nav className="article-taxonomy" aria-label={t("articleTaxonomy")}>
       {post.categories.map((term) => <Link key={term.id} to={`/categories/${encodeURIComponent(term.slug)}`}><Badge>{term.name}</Badge></Link>)}
       {post.tags.map((term) => <Link key={term.id} to={`/tags/${encodeURIComponent(term.slug)}`}><Badge>#{term.name}</Badge></Link>)}
     </nav>}
     <PostComments key={post.slug} slug={post.slug} />
   </article>;
+}
+
+function PostEngagementActions({ slug, title, views, likes }: { slug: string; title: string; views: string; likes: string }) {
+  const { t } = useTranslation();
+  const [engagement, setEngagement] = useState({ views, likes, liked_by_visitor: false });
+  const [pending, setPending] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    let current = true;
+    void recordPostView(slug).then((value) => { if (current) setEngagement(value); })
+      .catch(() => getPostEngagement(slug).then((value) => { if (current) setEngagement(value); }).catch(() => undefined));
+    return () => { current = false; };
+  }, [slug]);
+  const toggleLike = async () => {
+    if (pending) return;
+    setPending(true);
+    setError(false);
+    try { setEngagement(await setPostLiked(slug, !engagement.liked_by_visitor)); }
+    catch { setError(true); }
+    finally { setPending(false); }
+  };
+  const share = async () => {
+    setError(false);
+    try {
+      setCopied(await shareArticle(title, window.location.href) === "copied");
+    } catch { setError(true); }
+  };
+  return <div className="reader-engagement" aria-label={t("articleEngagement")}>
+    <span className="reader-engagement-count"><Eye aria-hidden="true" />{t("viewCount", { number: engagement.views })}</span>
+    <button type="button" className="reader-engagement-action" aria-pressed={engagement.liked_by_visitor} disabled={pending}
+      onClick={() => void toggleLike()}><Heart aria-hidden="true" fill={engagement.liked_by_visitor ? "currentColor" : "none"} />{t("likeCount", { number: engagement.likes })}</button>
+    <button type="button" className="reader-engagement-action" onClick={() => void share()}><Share2 aria-hidden="true" />{copied ? t("linkCopied") : t("shareArticle")}</button>
+    {error && <span role="status">{t("engagementError")}</span>}
+  </div>;
 }
 
 function PagePage() {
@@ -1027,7 +1066,13 @@ function AdminListFilters({ query, apply, filters, dateField, taxonomy = false, 
   const filterId = useId();
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState(false);
+  const [dateFrom, setDateFrom] = useState(query.get(`${dateField}_from`) ?? "");
+  const [dateThrough, setDateThrough] = useState(query.get(`${dateField}_through`) ?? "");
   const key = JSON.stringify(["q", "page_size", "category_id", "tag_id", "author_id", "post_id", `${dateField}_from`, `${dateField}_through`, ...filters.map(({ name }) => name)].map((name) => query.get(name)));
+  useEffect(() => {
+    setDateFrom(query.get(`${dateField}_from`) ?? "");
+    setDateThrough(query.get(`${dateField}_through`) ?? "");
+  }, [key]);
   return <form className="cms-filters" key={key} onSubmit={(event) => {
     event.preventDefault();
     if (applying) return;
@@ -1051,10 +1096,10 @@ function AdminListFilters({ query, apply, filters, dateField, taxonomy = false, 
     </Field>}
     {dateField && <>
       <Field className="cms-filter-field"><FieldLabel htmlFor={`${filterId}-${dateField}-from`}>{t(filterDateLabels[dateField][0])}</FieldLabel>
-        <Input id={`${filterId}-${dateField}-from`} type="date" name={`${dateField}_from`} defaultValue={query.get(`${dateField}_from`) ?? ""} />
+        <DatePicker id={`${filterId}-${dateField}-from`} name={`${dateField}_from`} label={t(filterDateLabels[dateField][0])} value={dateFrom} onChange={setDateFrom} />
       </Field>
       <Field className="cms-filter-field"><FieldLabel htmlFor={`${filterId}-${dateField}-through`}>{t(filterDateLabels[dateField][1])}</FieldLabel>
-        <Input id={`${filterId}-${dateField}-through`} type="date" name={`${dateField}_through`} defaultValue={query.get(`${dateField}_through`) ?? ""} />
+        <DatePicker id={`${filterId}-${dateField}-through`} name={`${dateField}_through`} label={t(filterDateLabels[dateField][1])} value={dateThrough} onChange={setDateThrough} />
       </Field>
     </>}
     {taxonomy && <>
@@ -4723,8 +4768,7 @@ function AdminContentForm({ kind, id, item, recovered, author }: {
         </small>}
         </>}
         {isPost && form.status === "scheduled" && <>
-          <Label htmlFor="post-publish-time">Publish time ({Intl.DateTimeFormat().resolvedOptions().timeZone})</Label>
-          <Input id="post-publish-time" type="datetime-local" step="1" required value={form.published_at} onChange={(event) => update("published_at", event.target.value)} />
+          <DateTimePicker id="post-publish-time" label="Publish time" timezone={Intl.DateTimeFormat().resolvedOptions().timeZone} value={form.published_at} onChange={(value) => update("published_at", value)} />
         </>}
         {isPost && <>
           <Label htmlFor="post-comments">{t("comments")}</Label>

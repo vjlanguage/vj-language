@@ -110,7 +110,7 @@ async func handleTerm(database: Database, kind: TaxonomyKind, request: Request, 
     for parameter in paging.directoryParameters(options, total) { listParameters.append(parameter); }
     let postRows = await db.query(database,
         `SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), \
-COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), '')\
+COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), ''), COALESCE((SELECT views FROM post_engagement WHERE post_id=posts.id),0), COALESCE((SELECT likes FROM post_engagement WHERE post_id=posts.id),0)\
 ${query.joins} LEFT JOIN users ON users.id = posts.author_id LEFT JOIN media ON media.id = posts.cover_media_id${eligibility}\
  ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT ? OFFSET ?`,
         listParameters)

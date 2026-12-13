@@ -5,6 +5,20 @@ import { chromium } from "playwright-core";
 const origin = new URL(process.env.VJBLOG_BROWSER_URL ?? "http://127.0.0.1:3101");
 assert.ok(["127.0.0.1", "localhost"].includes(origin.hostname), "Run against a local fixture");
 
+async function chooseDate(page, picker, value) {
+  await picker.click();
+  const calendar = page.locator('[data-slot="popover-content"]').last();
+  const [year, month, day] = value.split("-");
+  await calendar.getByLabel("Choose the Year").selectOption(year);
+  await calendar.getByLabel("Choose the Month").selectOption(String(Number(month) - 1));
+  await calendar.locator(`[data-day="${Number(month)}/${Number(day)}/${year}"]`).click();
+}
+
+async function clearDate(page, picker) {
+  await picker.click();
+  await page.locator('[data-slot="popover-content"]').last().getByRole("button", { name: "Clear date", exact: true }).click();
+}
+
 test("pastes an image, previews it, and reopens the saved Markdown draft", { timeout: 45_000 }, async () => {
   const browser = await chromium.launch({ executablePath: process.env.VJBLOG_BROWSER_EXECUTABLE });
   try {
@@ -70,12 +84,12 @@ test("pastes an image, previews it, and reopens the saved Markdown draft", { tim
     await coverLibrary.getByText("没有匹配的图片。", { exact: true }).waitFor();
     const from = coverLibrary.getByLabel("上传起始日期（UTC）", { exact: true });
     const through = coverLibrary.getByLabel("上传截止日期（UTC）", { exact: true });
-    await from.fill("2026-01-02");
-    await through.fill("2026-01-01");
+    await chooseDate(page, from, "2026-01-02");
+    await chooseDate(page, through, "2026-01-01");
     await coverLibrary.getByText("上传截止日期不能早于起始日期。", { exact: true }).waitFor();
     assert.equal(await coverLibrary.getByRole("button", { name: "搜索", exact: true }).isDisabled(), true);
-    await from.fill("");
-    await through.fill("");
+    await clearDate(page, from);
+    await clearDate(page, through);
     await imageSearch.fill("");
     await coverLibrary.getByRole("button", { name: "搜索", exact: true }).click();
     await coverLibrary.getByRole("button", { name: /\.png$/i }).click();

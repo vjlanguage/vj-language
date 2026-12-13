@@ -1,0 +1,147 @@
+import crypto from "std.crypto"
+import db from "std.db"
+import { Database, SqlValue } from "std.db"
+import { Header, Request, Response } from "std.http"
+import { JsonField, JsonValue } from "std.jsonValue"
+import json from "std.json"
+import { PathParameter, Route, parameter } from "std.httpRouter"
+import strings from "std.string"
+import url from "std.url"
+import feed from "vjblog/src/api/publicFeedRoutes"
+
+func text(value: SqlValue) -> string {
+    match value {
+        SqlValue::String(value) => { return value; }
+        SqlValue::Integer(value) => { return strings.fromInt(value); }
+        SqlValue::Bool(value) => { if value { return "1"; } return "0"; }
+        _ => { return ""; }
+    }
+}
+
+func response(status: int, body: string) -> Response { return Response { bodyBytes: null,
+        filePath: "", removeFileAfterOpen: false, status: status,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: body,
+    }
+}
+
+func field(value: JsonValue, name: string) -> string {
+    match value {
+        JsonValue::Object(fields) => {
+            for item in fields {
+                if item.key == name {
+                    match item.value {
+                        JsonValue::String(value) => { return strings.trim(value); }
+                        _ => { return ""; }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    return ""
+}
+
+func engagementJson(row: [SqlValue], liked: bool) -> string {
+    mut likedValue = "false"
+    if liked { likedValue = "true"; }
+    return `{"views":"${text(row[0])}","likes":"${text(row[1])}","liked_by_visitor":${likedValue}}`
+}
+
+async func createVisitor(database: Database, _request: Request) -> Response {
+    let token = crypto.randomToken(48)
+    let rows = await db.queryOrNull(database,
+        "INSERT INTO engagement_visitors(token) VALUES (?) RETURNING token",
+        [SqlValue::String(token)])
+    if rows == null || (rows ?? []).length != 1 {
+        return response(503, "{\"error\":\"service_unavailable\",\"message\":\"A visitor session could not be created.\"}")
+    }
+    return response(201, `{"visitor_token":"${text((rows ?? [])[0][0])}"}`)
+}
+
+async func currentEngagement(database: Database, slug: string, token: string) -> Response {
+    let rows = await db.queryOrNull(database,
+        `SELECT stats.views, stats.likes, EXISTS(SELECT 1 FROM post_likes WHERE post_id = posts.id AND visitor_token = ?) \
+FROM posts LEFT JOIN post_engagement AS stats ON stats.post_id = posts.id \
+WHERE posts.slug = ? AND ${feed.publicFeedPostCondition()} LIMIT 1`,
+        [SqlValue::String(token), SqlValue::String(slug)])
+    if rows == null { return response(500, "{\"error\":\"internal_error\",\"message\":\"Engagement could not be loaded.\"}"); }
+    let result = rows ?? []
+    if result.length == 0 { return response(404, "{\"error\":\"not_found\",\"message\":\"Post not found.\"}"); }
+    return response(200, engagementJson(result[0], text(result[0][2]) == "1"))
+}
+
+async func readEngagement(database: Database, request: Request, parameters: [PathParameter]) -> Response {
+    let token = url.first(url.parseQuery(request.query), "visitor_token")
+    if token != "" && strings.len(token) > 128 {
+        return response(400, "{\"error\":\"invalid_visitor\",\"message\":\"Visitor token is invalid.\"}")
+    }
+    return await currentEngagement(database, parameter(parameters, "slug"), token)
+}
+
+async func mutateEngagement(database: Database, request: Request, parameters: [PathParameter]) -> Response {
+    if strings.byteLen(request.body) > 2048 || !json.isValid(request.body) {
+        return response(400, "{\"error\":\"invalid_request\",\"message\":\"A valid engagement request is required.\"}")
+    }
+    let payload = json.parseValue(request.body)
+    let action = field(payload, "action")
+    let token = field(payload, "visitor_token")
+    let slug = parameter(parameters, "slug")
+    if strings.len(token) < 32 || strings.len(token) > 128 ||
+        (action != "view" && action != "like" && action != "unlike") {
+        return response(400, "{\"error\":\"invalid_request\",\"message\":\"A visitor token and supported action are required.\"}")
+    }
+    let known = await db.queryOrNull(database,
+        "SELECT 1 FROM engagement_visitors WHERE token = ?", [SqlValue::String(token)])
+    if known == null { return response(503, "{\"error\":\"service_unavailable\",\"message\":\"Engagement is temporarily unavailable.\"}"); }
+    if (known ?? []).length == 0 { return response(401, "{\"error\":\"invalid_visitor\",\"message\":\"Visitor session is invalid.\"}"); }
+    if action == "view" {
+        let viewed = await db.queryOrNull(database,
+            `INSERT INTO post_view_visitors(post_id, visitor_token, last_viewed_at) \
+SELECT posts.id, ?, unixepoch() FROM posts WHERE posts.slug = ? AND ${feed.publicFeedPostCondition()} \
+AND EXISTS (SELECT 1 FROM engagement_visitors WHERE token = ?) \
+ON CONFLICT(post_id, visitor_token) DO UPDATE SET last_viewed_at = unixepoch() \
+WHERE post_view_visitors.last_viewed_at <= unixepoch() - 86400 RETURNING post_id`,
+            [SqlValue::String(token), SqlValue::String(slug), SqlValue::String(token)])
+        if viewed == null { return response(500, "{\"error\":\"internal_error\",\"message\":\"View could not be recorded.\"}"); }
+        if (viewed ?? []).length == 0 {
+            let exists = await db.queryOrNull(database,
+                `SELECT 1 FROM posts WHERE slug = ? AND ${feed.publicFeedPostCondition()}`, [SqlValue::String(slug)])
+            if exists == null { return response(500, "{\"error\":\"internal_error\",\"message\":\"View could not be recorded.\"}"); }
+            if (exists ?? []).length == 0 { return response(404, "{\"error\":\"not_found\",\"message\":\"Post not found.\"}"); }
+        }
+    } else if action == "like" {
+        let liked = await db.queryOrNull(database,
+            `INSERT INTO post_likes(post_id, visitor_token) \
+SELECT posts.id, ? FROM posts WHERE posts.slug = ? AND ${feed.publicFeedPostCondition()} \
+AND EXISTS (SELECT 1 FROM engagement_visitors WHERE token = ?) \
+ON CONFLICT(post_id, visitor_token) DO NOTHING RETURNING post_id`,
+            [SqlValue::String(token), SqlValue::String(slug), SqlValue::String(token)])
+        if liked == null { return response(500, "{\"error\":\"internal_error\",\"message\":\"Like could not be saved.\"}"); }
+        if (liked ?? []).length == 0 {
+            let exists = await db.queryOrNull(database,
+                `SELECT 1 FROM posts WHERE slug = ? AND ${feed.publicFeedPostCondition()}`, [SqlValue::String(slug)])
+            if exists == null { return response(500, "{\"error\":\"internal_error\",\"message\":\"Like could not be saved.\"}"); }
+            if (exists ?? []).length == 0 { return response(404, "{\"error\":\"not_found\",\"message\":\"Post not found.\"}"); }
+        }
+    } else {
+        let unliked = await db.queryOrNull(database,
+            `DELETE FROM post_likes WHERE visitor_token = ? AND post_id = (SELECT posts.id FROM posts WHERE posts.slug = ? AND ${feed.publicFeedPostCondition()}) RETURNING post_id`,
+            [SqlValue::String(token), SqlValue::String(slug)])
+        if unliked == null { return response(500, "{\"error\":\"internal_error\",\"message\":\"Like could not be removed.\"}"); }
+        if (unliked ?? []).length == 0 {
+            let exists = await db.queryOrNull(database,
+                `SELECT 1 FROM posts WHERE slug = ? AND ${feed.publicFeedPostCondition()}`, [SqlValue::String(slug)])
+            if exists == null { return response(500, "{\"error\":\"internal_error\",\"message\":\"Like could not be removed.\"}"); }
+            if (exists ?? []).length == 0 { return response(404, "{\"error\":\"not_found\",\"message\":\"Post not found.\"}"); }
+        }
+    }
+    return await currentEngagement(database, slug, token)
+}
+
+export func publicEngagementRoutes(database: Database) -> [Route] {
+    return [
+        Route { method: "POST", pattern: "/api/engagement/session", handler: (request: Request, _parameters: [PathParameter]) => createVisitor(database, request) },
+        Route { method: "GET", pattern: "/api/posts/:slug/engagement", handler: (request: Request, parameters: [PathParameter]) => readEngagement(database, request, parameters) },
+        Route { method: "POST", pattern: "/api/posts/:slug/engagement", handler: (request: Request, parameters: [PathParameter]) => mutateEngagement(database, request, parameters) },
+    ]
+}

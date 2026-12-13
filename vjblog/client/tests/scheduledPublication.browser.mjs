@@ -6,7 +6,20 @@ import { chromium } from "playwright-core";
 const origin = new URL(process.env.VJBLOG_BROWSER_URL ?? "http://127.0.0.1:3101");
 assert.ok(["127.0.0.1", "localhost"].includes(origin.hostname), "Run against a local fixture");
 
-test("schedules a post and records the due publication without publishing it twice", { timeout: 45_000 }, async () => {
+async function chooseDate(page, field, value) {
+  await field.click();
+  const calendar = page.locator('[data-slot="popover-content"]').last();
+  const [year, month, day] = value.split("-");
+  await calendar.getByLabel("Choose the Year").selectOption(year);
+  await calendar.getByLabel("Choose the Month").selectOption(String(Number(month) - 1));
+  await calendar.locator(`[data-day="${Number(month)}/${Number(day)}/${year}"]`).click();
+}
+
+async function chooseTime(page, field, value) {
+  await field.selectOption(value);
+}
+
+test("schedules a post and records the due publication without publishing it twice", { timeout: 120_000 }, async () => {
   const browser = await chromium.launch({ executablePath: process.env.VJBLOG_BROWSER_EXECUTABLE });
   try {
     const admin = await browser.newPage({ locale: "en-US", timezoneId: "Asia/Singapore", viewport: { width: 390, height: 844 } });
@@ -24,13 +37,17 @@ test("schedules a post and records the due publication without publishing it twi
     await admin.getByLabel("Slug", { exact: true }).fill(slug);
     await admin.getByLabel("Body (Markdown)").fill("## Scheduled browser body");
     await admin.getByLabel("Status", { exact: true }).selectOption("scheduled");
-    const due = Date.now() + 8000;
+    const due = Date.now() + 60_000;
     const singaporeLocalTime = new Date(due + 8 * 60 * 60 * 1000).toISOString().slice(0, 19);
     const publishTime = admin.getByLabel("Publish time (Asia/Singapore)");
     await publishTime.waitFor();
     const dateBounds = await publishTime.boundingBox();
     assert.ok(dateBounds && dateBounds.x >= 0 && dateBounds.x + dateBounds.width <= 390);
-    await publishTime.fill(singaporeLocalTime);
+    const [publishDate, publishClock] = singaporeLocalTime.split("T");
+    const [publishHour, publishMinute] = publishClock.split(":");
+    await chooseDate(admin, publishTime.locator("#post-publish-time-date"), publishDate);
+    await chooseTime(admin, publishTime.locator("#post-publish-time-hour"), publishHour);
+    await chooseTime(admin, publishTime.locator("#post-publish-time-minute"), publishMinute);
     await admin.getByRole("button", { name: "Schedule publication", exact: true }).click();
     await admin.waitForURL(/\/admin\/posts\/\d+$/);
     assert.equal((await reader.goto(publicUrl)).status(), 404);

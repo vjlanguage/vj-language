@@ -9,7 +9,7 @@ import { PathParameter, Route } from "std.httpRouter"
 import url from "std.url"
 import strings from "std.string"
 
-const PUBLIC_POST_LIST_COLUMNS: string = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), '')"
+const PUBLIC_POST_LIST_COLUMNS: string = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), ''), COALESCE((SELECT views FROM post_engagement WHERE post_id = posts.id), 0), COALESCE((SELECT likes FROM post_engagement WHERE post_id = posts.id), 0)"
 const PUBLIC_POST_LIST_ORDER: string = " ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC"
 func integer(value: SqlValue) -> int {
     match value {
@@ -93,7 +93,7 @@ async func countPublicPosts(database: Database) -> int {
 
 func response(rows: [[SqlValue]], page: int, pageSize: int, total: int) -> Response { mut totalPages = 1
     if total > 0 { totalPages = (total + pageSize - 1) / pageSize; }
-    let keys: [string] = ["id", "title", "slug", "excerpt", "published_at", "author_username", "author_display_name", "cover_media_id", "cover_storage_path", "cover_alt_text", "cover_mime_type", "updated_at", "cover_intrinsic_width"]
+    let keys: [string] = ["id", "title", "slug", "excerpt", "published_at", "author_username", "author_display_name", "cover_media_id", "cover_storage_path", "cover_alt_text", "cover_mime_type", "updated_at", "cover_intrinsic_width", "views", "likes"]
     mut items: [JsonValue] = []
     for row in rows {
         items.append(summary(row, keys))
@@ -123,7 +123,7 @@ async func handlePosts(database: Database, requestedPage: int, requestedSize: in
     mut rows = await queryPage(database, pageSize, requestedPage)
     mut total = 0
     if rows.length > 0 {
-        total = integer(rows[0][13])
+        total = integer(rows[0][15])
     } else if requestedPage > 1 {
         total = await countPublicPosts(database)
     }
@@ -174,16 +174,16 @@ async func projectedPostsPage(database: Database, pagination: PostPagination, sq
     mut rows = await db.queryOrNull(database, sql,
         [SqlValue::Integer(size), SqlValue::Integer(pagination.page)]) ?? []
     if rows.length == 0 { return await handlePosts(database, pagination.page, pagination.pageSize); }
-    if integer(rows[0][15]) == 0 {
-        size = legacyPageSize(rows[0][16])
+    if integer(rows[0][17]) == 0 {
+        size = legacyPageSize(rows[0][18])
         rows = await db.queryOrNull(database, sql,
             [SqlValue::Integer(size), SqlValue::Integer(pagination.page)]) ?? []
         if rows.length == 0 { return await handlePosts(database, pagination.page, pagination.pageSize); }
     }
-    size = integer(rows[0][15])
-    match rows[0][13] {
+    size = integer(rows[0][17])
+    match rows[0][15] {
         SqlValue::Integer(total) => {
-            let page = integer(rows[0][14])
+            let page = integer(rows[0][16])
             if total == 0 { return response([], page, size, total); }
             return response(rows, page, size, total);
         }
@@ -209,7 +209,7 @@ ${postSizeSetting} AS raw_size, `
     let postSnapshotSelect: string = " AS total FROM version WHERE key<>?1), selected AS MATERIALIZED ("
     // Keep the hit marker on a separate branch so it bypasses the page joins and sort.
     let postSnapshotColumns: string = `)\
-SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,1 FROM version WHERE key=?1 UNION ALL SELECT * FROM (SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), ''), metadata.key, metadata.raw_size, metadata.total, 0 FROM metadata LEFT JOIN selected ON 1 LEFT JOIN posts ON posts.id=selected.id LEFT JOIN media ON media.id=posts.cover_media_id LEFT JOIN users ON users.id=posts.author_id ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC)`
+SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,1 FROM version WHERE key=?1 UNION ALL SELECT * FROM (SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), ''), COALESCE((SELECT views FROM post_engagement WHERE post_id=posts.id),0), COALESCE((SELECT likes FROM post_engagement WHERE post_id=posts.id),0), metadata.key, metadata.raw_size, metadata.total, 0 FROM metadata LEFT JOIN selected ON 1 LEFT JOIN posts ON posts.id=selected.id LEFT JOIN media ON media.id=posts.cover_media_id LEFT JOIN users ON users.id=posts.author_id ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC)`
     let exactPostSize: string = `CASE WHEN raw_size IS NULL THEN 10 \
 WHEN typeof(raw_size)='text' AND CAST(raw_size AS INTEGER) BETWEEN 1 AND 50 \
 AND raw_size COLLATE BINARY=CAST(CAST(raw_size AS INTEGER) AS TEXT) \
@@ -285,7 +285,7 @@ ${projectedPostPageEnd}`
 
     let packedPostFields: string =
         `WITH raw(id,title,slug,excerpt,published_at,author_username,author_display_name,cover_media_id,\
-cover_storage_path,cover_alt_text,cover_mime_type,updated_at,cover_intrinsic_width,`
+cover_storage_path,cover_alt_text,cover_mime_type,updated_at,cover_intrinsic_width,views,likes,`
     let packedPostPageStart: string = `${packedPostFields}total,page,size,raw_size) AS (`
     // Match summary's text, integer, and NULL conversions. Let the row path
     // handle other storage classes, including real numbers in integer columns.
@@ -296,14 +296,14 @@ typeof(excerpt) NOT IN ('text','null') OR typeof(published_at) NOT IN ('text','n
 typeof(author_username) NOT IN ('text','null') OR typeof(author_display_name) NOT IN ('text','null') OR \
 typeof(cover_media_id) NOT IN ('integer','null') OR typeof(cover_storage_path) NOT IN ('text','null') OR \
 typeof(cover_alt_text) NOT IN ('text','null') OR typeof(cover_mime_type) NOT IN ('text','null') OR \
-typeof(updated_at) NOT IN ('text','null'))`
+typeof(updated_at) NOT IN ('text','null') OR typeof(views)!='integer' OR typeof(likes)!='integer')`
     let packedPostBody: string =
         `json_object('items',json_group_array(json_object('id',CAST(id AS TEXT),'title',COALESCE(title,''),'slug',COALESCE(slug,''),\
 'excerpt',COALESCE(excerpt,''),'published_at',COALESCE(published_at,''),'author_username',COALESCE(author_username,''),\
 'author_display_name',COALESCE(author_display_name,''),'cover_media_id',COALESCE(CAST(cover_media_id AS TEXT),''),\
 'cover_storage_path',COALESCE(cover_storage_path,''),'cover_alt_text',COALESCE(cover_alt_text,''),\
 'cover_mime_type',COALESCE(cover_mime_type,''),'updated_at',COALESCE(updated_at,''),\
-'cover_intrinsic_width',COALESCE(cover_intrinsic_width,'')) ORDER BY published_at DESC,id) FILTER (WHERE id IS NOT NULL),\
+'cover_intrinsic_width',COALESCE(cover_intrinsic_width,''),'views',CAST(views AS TEXT),'likes',CAST(likes AS TEXT)) ORDER BY published_at DESC,id) FILTER (WHERE id IS NOT NULL),\
 'page',CAST(page AS TEXT),'page_size',CAST(size AS TEXT),'total_items',CAST(total AS TEXT),\
 'total_pages',CAST(MAX(1,(total+size-1)/size) AS TEXT))`
     let packedPostPageEnd: string = `) SELECT CASE WHEN ${packedPostCompatible} THEN \

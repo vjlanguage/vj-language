@@ -2,6 +2,7 @@ import { Label } from "./components/ui/label";
 import { Button as ShadcnButton } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
+import { DatePicker } from "./components/ui/date-picker";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listAdminCollection, type AdminMedia } from "./api";
@@ -41,8 +42,8 @@ export function MediaImagePicker({ label, disabled, version = 0, onSelect }: {
             applySearch();
           }
         }} /></Label>
-      <Label>{t("uploadedDateFrom")} <Input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></Label>
-      <Label>{t("uploadedDateThrough")} <Input type="date" value={through} onChange={(event) => setThrough(event.target.value)} /></Label>
+      <DatePicker id="media-uploaded-from" label={t("uploadedDateFrom")} value={from} onChange={setFrom} />
+      <DatePicker id="media-uploaded-through" label={t("uploadedDateThrough")} value={through} onChange={setThrough} />
       <ShadcnButton type="button" onClick={applySearch} disabled={invalidDates}>{t("search")}</ShadcnButton>
       <Label>{t("mediaStorage")}
         <NativeSelect aria-label={t("mediaStorage")} value={search.provider} onChange={(event) => {

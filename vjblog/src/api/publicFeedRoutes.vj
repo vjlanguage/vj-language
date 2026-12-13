@@ -45,6 +45,8 @@ func postSummary(row: [SqlValue]) -> JsonValue {
         field("cover_mime_type", text(row[10])),
         field("updated_at", text(row[11])),
         field("cover_intrinsic_width", text(row[12])),
+        field("views", text(row[13])),
+        field("likes", text(row[14])),
     ])
 }
 
@@ -58,7 +60,7 @@ async func handleFeed(database: Database, _request: Request) -> Response { let s
         siteDescription = text(settings[0][1])
     }
     let rows = await db.query(database,
-        `SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), '') FROM posts LEFT JOIN users ON users.id = posts.author_id LEFT JOIN media ON media.id = posts.cover_media_id WHERE ${PUBLIC_POST} ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT 20`,
+        `SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), ''), COALESCE((SELECT views FROM post_engagement WHERE post_id = posts.id), 0), COALESCE((SELECT likes FROM post_engagement WHERE post_id = posts.id), 0) FROM posts LEFT JOIN users ON users.id = posts.author_id LEFT JOIN media ON media.id = posts.cover_media_id WHERE ${PUBLIC_POST} ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT 20`,
         [])
     mut items: [JsonValue] = []
     for row in rows {

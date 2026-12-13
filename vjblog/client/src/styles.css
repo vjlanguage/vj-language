@@ -229,6 +229,12 @@ button:not([data-slot]):hover, .button-link:hover { background: #111827; }
 .settings-preview { border: 1px solid #bac7d7; border-radius: .5rem; margin-block: 1rem; padding: 1rem; }
 .settings-preview .site-header img { object-fit: contain; vertical-align: middle; }
 .post-comments { border-top: 1px solid #bac7d7; margin-block-start: 2rem; padding-block-start: 1rem; }
+.reader-post-engagement, .reader-engagement { align-items: center; display: flex; flex-wrap: wrap; gap: .75rem 1rem; }
+.reader-post-engagement span, .reader-engagement-count, .reader-engagement-action { align-items: center; display: inline-flex; gap: .35rem; }
+.reader-post-engagement svg, .reader-engagement svg { height: 1rem; width: 1rem; }
+.reader-engagement-action { background: transparent; border: 0; color: inherit; cursor: pointer; font: inherit; padding: .25rem; }
+.reader-engagement-action:disabled { cursor: wait; opacity: .6; }
+.reader-engagement-action[aria-pressed="true"] { color: #b4234b; }
 .post-comments ol { list-style: none; padding-inline-start: 0; }
 .post-comments ol ol { border-inline-start: 2px solid #bac7d7; padding-inline-start: 1rem; }
 .comment-body { padding-block: .5rem; }

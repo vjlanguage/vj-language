@@ -5,6 +5,15 @@ import { chromium } from "playwright-core";
 const origin = new URL(process.env.VJBLOG_BROWSER_URL ?? "http://127.0.0.1:3101");
 assert.ok(["127.0.0.1", "localhost"].includes(origin.hostname), "Run against a local fixture");
 
+async function chooseDate(page, label, value) {
+  await page.getByLabel(label, { exact: true }).click();
+  const calendar = page.locator('[data-slot="popover-content"]').last();
+  const [year, month, day] = value.split("-");
+  await calendar.getByLabel("Choose the Year").selectOption(year);
+  await calendar.getByLabel("Choose the Month").selectOption(String(Number(month) - 1));
+  await calendar.locator(`[data-day="${Number(month)}/${Number(day)}/${year}"]`).click();
+}
+
 test("filters posts, reopens a page, and persists the admin page-size preference", { timeout: 45_000 }, async () => {
   const browser = await chromium.launch({ executablePath: process.env.VJBLOG_BROWSER_EXECUTABLE });
   try {
@@ -82,8 +91,8 @@ test("filters posts, reopens a page, and persists the admin page-size preference
     await page.waitForURL((url) => (url.searchParams.get("page") ?? "1") === "1" && url.searchParams.get("q") === "Pagination sample");
     const fromDate = page.getByLabel("发布起始日期（UTC）", { exact: true });
     const throughDate = page.getByLabel("发布截止日期（UTC）", { exact: true });
-    await fromDate.fill("2000-01-02");
-    await throughDate.fill("2000-01-04");
+    await chooseDate(page, "发布起始日期（UTC）", "2000-01-02");
+    await chooseDate(page, "发布截止日期（UTC）", "2000-01-04");
     await page.getByRole("button", { name: "筛选", exact: true }).click();
     await page.waitForURL((url) =>
       url.searchParams.get("published_from") === "2000-01-02" &&
@@ -91,8 +100,8 @@ test("filters posts, reopens a page, and persists the admin page-size preference
     await chinesePager.getByText("共 3 条结果", { exact: true }).waitFor();
     await page.reload();
     await chinesePager.getByText("共 3 条结果", { exact: true }).waitFor();
-    assert.equal(await fromDate.inputValue(), "2000-01-02");
-    assert.equal(await throughDate.inputValue(), "2000-01-04");
+    assert.equal(await page.locator('input[name="published_from"]').inputValue(), "2000-01-02");
+    assert.equal(await page.locator('input[name="published_through"]').inputValue(), "2000-01-04");
     const categories = page.getByRole("group", { name: "分类", exact: true });
     await categories.getByRole("button", { name: "查找分类", exact: true }).click();
     await categories.getByRole("checkbox", { name: "Browser discovery category", exact: true }).check();

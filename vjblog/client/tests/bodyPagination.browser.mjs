@@ -94,3 +94,61 @@ test("follows article body pages and outline anchors without losing the selected
     await browser.close();
   }
 });
+
+test("a published multilingual outline targets the selected heading across viewport sizes and history", { timeout: 60_000 }, async () => {
+  const browser = await chromium.launch({ executablePath: process.env.VJBLOG_BROWSER_EXECUTABLE });
+  try {
+    const admin = await browser.newPage({ locale: "en-US" });
+    admin.setDefaultTimeout(8_000);
+    await admin.goto(new URL("/admin/posts/new", origin).href);
+    await admin.getByLabel("Username").fill(process.env.VJBLOG_BROWSER_ADMIN ?? "admin");
+    await admin.getByLabel("Password").fill(process.env.VJBLOG_BROWSER_PASSWORD ?? "admin");
+    await admin.getByRole("button", { name: "Sign in", exact: true }).click();
+    const slug = `article-outline-${Date.now()}`;
+    const titles = ["开头", "详情", "Section 2", "Comments", "摘要", "摘要"];
+    const paragraph = "Some text to separate these headings. ".repeat(70);
+    const markdown = titles.map((title, index) => `${index % 2 ? "###" : "##"} ${title}\n\n${paragraph}`).join("\n\n");
+    await admin.getByLabel("Title", { exact: true }).fill("Article outline coverage");
+    await admin.getByLabel("Slug", { exact: true }).fill(slug);
+    await admin.getByLabel("Body (Markdown)").fill(markdown);
+    await admin.getByLabel("Status", { exact: true }).selectOption("published");
+    await admin.getByRole("button", { name: "Publish", exact: true }).click();
+    await admin.waitForURL(/\/admin\/posts\/\d+$/);
+
+    for (const width of [1280, 360]) {
+      const reader = await browser.newPage({ locale: "en-US", viewport: { width, height: 780 } });
+      reader.setDefaultTimeout(8_000);
+      await reader.goto(new URL(`/posts/${slug}?ref=mail`, origin).href);
+      const links = reader.getByRole("navigation", { name: "Article outline" }).getByRole("link");
+      await links.first().waitFor();
+      assert.deepEqual(await links.allTextContents(), titles);
+      const hrefs = await links.evaluateAll(items => items.map(link => link.href));
+      assert.equal(new Set(hrefs).size, titles.length);
+      assert.ok(hrefs.every(href => new URL(href).search === "?ref=mail" && new URL(href).hash !== "#comments"));
+      const assertTarget = async index => {
+        await reader.waitForURL(hrefs[index]);
+        await reader.waitForFunction(i => {
+          const heading = document.querySelectorAll("#content-body h2, #content-body h3")[i];
+          if (!heading || document.getElementById(decodeURIComponent(location.hash.slice(1))) !== heading) return false;
+          const { top, bottom } = heading.getBoundingClientRect();
+          return top >= 0 && top < 48 && bottom <= innerHeight;
+        }, index);
+      };
+      for (const index of titles.keys()) {
+        await links.nth(index).click();
+        await assertTarget(index);
+      }
+      await reader.goBack();
+      await assertTarget(titles.length - 2);
+      await reader.goForward();
+      await assertTarget(titles.length - 1);
+      await reader.reload();
+      await assertTarget(titles.length - 1);
+      await links.last().click();
+      await assertTarget(titles.length - 1);
+      await reader.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});

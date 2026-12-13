@@ -5,6 +5,11 @@ VALUES (1, 1, 0, 'local', '');
 INSERT OR IGNORE INTO post_discussion(post_id)
 SELECT id FROM posts WHERE slug = 'hello-vjblog';
 
+INSERT OR IGNORE INTO posts(title, slug, body_html, status, published_at)
+VALUES ('Article outline browser fixture', 'outline-browser-fixture',
+        '<p>Introduction.</p><h2 id="section">First repeated heading</h2><p>First section.</p><h2 id="section">Second repeated heading</h2><p>Second section, followed by enough content to scroll.</p><p>Additional article content.</p><p>Additional article content.</p><p>Additional article content.</p><p>Additional article content.</p><p>Additional article content.</p><p>Additional article content.</p><p>Additional article content.</p><p>Additional article content.</p><p>Additional article content.</p><p>Additional article content.</p>',
+        'published', CURRENT_TIMESTAMP);
+
 WITH RECURSIVE sample(number) AS (
   SELECT 1 UNION ALL SELECT number + 1 FROM sample WHERE number < 55
 )

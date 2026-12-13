@@ -37,6 +37,7 @@
     "./src/api/publicDiscoveryRoutes": "src/api/publicDiscoveryRoutes.vj",
     "./src/api/publicPostListRoutes": "src/api/publicPostListRoutes.vj",
     "./src/api/publicCommentRoutes": "src/api/publicCommentRoutes.vj",
+    "./src/api/publicEngagementRoutes": "src/api/publicEngagementRoutes.vj",
     "./src/api/publicDetailRoutes": "src/api/publicDetailRoutes.vj",
     "./src/api/publicSearchRoutes": "src/api/publicSearchRoutes.vj",
     "./src/api/publicHealthRoutes": "src/api/publicHealthRoutes.vj",

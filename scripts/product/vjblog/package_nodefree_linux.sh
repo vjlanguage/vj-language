@@ -27,6 +27,8 @@ cp "$script_dir/deployment/DEPLOYMENT.md" "$scratch/handoff/DEPLOYMENT.md"
 
 package_target() {
     local architecture="$1" machine="$2" build_root="$3" stage
+    local compiler_mount
+    compiler_mount="$(python3 "$script_dir/../compiler_mount.py" "$build_root")" || return
     stage="$scratch/$architecture/vjblog"
     local programs="$scratch/$architecture/programs"
     mkdir -p "$programs" "$stage/runtime/bin" "$stage/.vjbuild" "$stage/client" "$stage/deploy" "$stage/config" || return
@@ -38,17 +40,17 @@ package_target() {
     docker run --rm --platform "linux/$architecture" --network none \
         --user "$(id -u):$(id -g)" \
         -v "$repo_root:/workspace:ro" \
-        -v "$build_root:/compiler:ro" \
+        -v "$build_root:$compiler_mount:ro" \
         -v "$programs:/programs" \
         -w /workspace \
-        -e VJ_ARTIFACT_ROOT=/compiler \
+        -e VJ_ARTIFACT_ROOT="$compiler_mount" \
         -e VJBLOG_PACKAGE_ROOT=/workspace/vjblog \
         "$image" sh -ec '
             test "$(uname -m)" = "$1"
-            /compiler/bin/vj run --no-env /workspace/vjblog/tests/integration/testOssSignature.vj
-            /compiler/bin/vj build --no-env /workspace/vjblog/api.vj --emit program -o /programs/api.vjp
-            /compiler/bin/vj build --no-env /workspace/vjblog/migrate.vj --emit program -o /programs/migrate.vjp
-            /compiler/bin/vj build --no-env /workspace/vjblog/worker.vj --emit program -o /programs/worker.vjp
+            "$VJ_ARTIFACT_ROOT/bin/vj" run --no-env /workspace/vjblog/tests/integration/testOssSignature.vj
+            "$VJ_ARTIFACT_ROOT/bin/vj" build --no-env /workspace/vjblog/api.vj --emit program -o /programs/api.vjp
+            "$VJ_ARTIFACT_ROOT/bin/vj" build --no-env /workspace/vjblog/migrate.vj --emit program -o /programs/migrate.vjp
+            "$VJ_ARTIFACT_ROOT/bin/vj" build --no-env /workspace/vjblog/worker.vj --emit program -o /programs/worker.vjp
         ' package-vjblog "$machine" || return
 
     # The checked programs are data files consumed by the bundled runtime.
