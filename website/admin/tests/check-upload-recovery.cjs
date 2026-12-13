@@ -11,8 +11,6 @@ const filename = 'private-media.txt'
 async function exercise(browser, scenario) {
   let active = scenario
   let attempts = 0
-  let stalledResolve
-  const stalled = new Promise((resolve) => { stalledResolve = resolve })
   const assets = []
   const admin = createServer(async (request, response) => {
     const path = request.url
@@ -30,9 +28,9 @@ async function exercise(browser, scenario) {
       const chunks = []
       for await (const chunk of request) chunks.push(chunk)
       const body = Buffer.concat(chunks)
+      assert.ok(body.includes(payload), 'The same-origin API request contains the selected file bytes.')
       if (active === 'stalled' && attempts === 1) return
       if (active !== 'healthy' && attempts === 1) return json({ message: 'Website API is unavailable.' }, 503)
-      assert.ok(body.includes(payload), 'The same-origin API request contains the selected file bytes.')
       assert.match(request.headers['content-type'], /^multipart\/form-data; boundary=/)
       const asset = { id: String(attempts), filename, contentType: 'text/plain', size: payload.length, kind: 'media', status: 'ready' }
       assets.unshift(asset)
@@ -68,11 +66,11 @@ async function exercise(browser, scenario) {
     })
     assert.equal(await submit.isDisabled(), true)
     await input.setInputFiles({ name: filename, mimeType: 'text/plain', buffer: payload })
-    const responsePromise = page.waitForResponse((response) => response.url() === origin + '/api/admin/assets'
+    const responsePromise = scenario === 'stalled' ? null : page.waitForResponse((response) => response.url() === origin + '/api/admin/assets'
       && response.request().method() === 'POST')
     await submit.click()
     if (scenario === 'stalled') {
-      await page.getByText(`Uploaded ${payload.length} bytes`, { exact: true }).waitFor()
+      await page.getByLabel('Upload progress 100%', { exact: true }).waitFor()
       await page.clock.fastForward(90_000)
       await page.getByRole('alert').getByText('The website API stopped responding.').waitFor()
     } else {
@@ -96,7 +94,6 @@ async function exercise(browser, scenario) {
     console.error('FAIL', scenario, { attempts, assets, external }, await page.locator('form').innerText())
     throw error
   } finally {
-    stalledResolve()
     await page.close()
     admin.closeAllConnections()
     admin.close()
