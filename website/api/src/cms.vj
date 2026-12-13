@@ -1,6 +1,7 @@
 import boot from "backendBoot"
 import db from "std.db"
 import json from "std.json"
+import strings from "std.string"
 import validation from "./cmsValidation"
 import values from "./values"
 import { seedData } from "./cmsSeeds"
@@ -192,6 +193,19 @@ async func document(database: Database, site: bool, publicView: bool, context: C
     let stored = rows[0][0]
     let value = json.parseValue(values.text(stored))
     if !publicView { return response(200, value, []) }
+    if site {
+        let other = await db.query(database, "SELECT content FROM cms_documents WHERE id = 'site' AND locale <> ?", [SqlValue::String(locale)])
+        if other.length > 0 {
+            let fallback = json.parseValue(values.text(other[0][0]))
+            mut localized = value
+            for key in ["securityDeclaration", "securityDeclarationIconAssetId"] {
+                if strings.trim(json.objectGetString(value, key)) == "" {
+                    localized = json.objectSet(localized, key, JsonValue::String(strings.trim(json.objectGetString(fallback, key))))
+                }
+            }
+            return await publicDocument(database, localized, stored)
+        }
+    }
     return await publicDocument(database, value, stored)
 }
 

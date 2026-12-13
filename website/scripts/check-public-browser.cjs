@@ -35,14 +35,18 @@ async function localizedPages(page) {
   assert.equal(pages.length, 22)
   for (const locale of ['en', 'zh']) {
     const settings = await (await page.request.get(url('/api/public/site/' + locale))).json()
-    for (const { id } of pages.filter(entry => entry.locale === locale)) {
+    for (const { id, hero, seo } of pages.filter(entry => entry.locale === locale)) {
       const path = id === 'home' ? '/' : '/' + id
       const document = await (await page.request.get(url('/api/public/pages/' + id + '/' + locale))).json()
       const response = await page.goto(url(path), { waitUntil: 'domcontentloaded' })
       assert.equal(response.status(), 200)
+      assert.equal(document.hero.title, hero.title)
+      assert.deepEqual(document.seo, seo)
+      await page.getByRole('heading', { name: hero.title, exact: true }).first().waitFor()
       await page.locator('main h1').first().waitFor()
       await page.locator('footer').waitFor()
       await page.waitForFunction(title => window.document.title === title, document.seo.title)
+      assert.equal(await page.locator('meta[name="description"]').getAttribute('content'), seo.description)
       assert.equal(await page.locator('link[rel="canonical"]').getAttribute('href'), url(path))
       assert.equal(await page.locator('html').getAttribute('lang'), locale === 'en' ? 'en' : 'zh-CN')
       assert.equal(await page.locator('[role="alert"]').count(), 0)

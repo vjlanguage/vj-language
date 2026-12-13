@@ -17,7 +17,10 @@ import subprocess
 import tempfile
 import time
 
-from oss_fixture import endpoint
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
+
+from oss_fixture import check_presign, endpoint
 
 ENTRY = Path(__file__).resolve().parents[1] / "server.vj"
 ADMIN = "/api/admin"
@@ -176,9 +179,12 @@ def exercise_cms(api):
             "blog", "roadmap", "contributing", "features", "examples",
         )
     }
+    bootstrap = json.loads((ENTRY.parents[1] / "content/bootstrap.json").read_text())
+    expected = {(page["id"], page["locale"]): page for page in bootstrap["pages"]}
     for entry in pages:
         suffix = f'/pages/{entry["id"]}/{entry["locale"]}'
         raw, _ = api.request("GET", ADMIN + suffix, 200)
+        assert raw == expected[entry["id"], entry["locale"]], suffix
         try:
             assert api.request("PUT", ADMIN + suffix, 200, raw)[0] == raw
         except AssertionError as error:
@@ -298,7 +304,7 @@ def exercise_releases(api, fixture, certificate):
     assert api.request("GET", PUBLIC + "/downloads/toolchain", 200)[0]["items"] == []
     zero = b"VJ fixture block\x00" * 4096
     version = "v1.0.0-rc.1"
-    filename = f"vj-{version}-macos-aarch64.tar.gz"
+    filename = f"vj-{version}-linux-musl-aarch64.tar.gz"
     mime = "application/octet-stream"
     asset, _ = upload(api, fixture, certificate, zero, filename, mime, "bundle")
     aid = asset["id"]
@@ -307,7 +313,7 @@ def exercise_releases(api, fixture, certificate):
         {"locale": "en", "title": "Candidate test notes", "summary": "", "notes": "# Candidate\n\nArtifact fixture"},
         {"locale": "zh", "title": "候选版本", "summary": "仅用于验证", "notes": "**测试**"},
     ]
-    association = {"assetId": aid, "kind": "bundle", "target": "macos-aarch64"}
+    association = {"assetId": aid, "kind": "bundle", "target": "linux-musl-aarch64"}
     release = {
         "product": "toolchain", "version": version, "channel": "candidate", "slug": "fixture-candidate",
         "translations": translations, "assets": [association], "issuerEvidence": "Private operator evidence",
@@ -339,7 +345,7 @@ def exercise_releases(api, fixture, certificate):
     assert detail["locale"] == "zh" and detail["title"] == "候选版本"
     assert "<strong>测试</strong>" in detail["bodyHtml"] and "issuerEvidence" not in detail
     files = detail["assets"]
-    assert files == [{"id": aid, "kind": "bundle", "target": "macos-aarch64", "filename": filename,
+    assert files == [{"id": aid, "kind": "bundle", "target": "linux-musl-aarch64", "filename": filename,
                       "contentType": mime, "size": len(zero), "href": asset_path}]
     listings, _ = api.request("GET", PUBLIC + "/downloads/toolchain?locale=en", 200)
     assert [entry["assets"] for entry in listings["items"]] == [files]
@@ -381,6 +387,20 @@ def exercise_releases(api, fixture, certificate):
     public_site, _ = api.request("GET", PUBLIC + "/site/en", 200)
     assert public_site["securityDeclarationIconAssetId"] == mid
     assert public_site["securityDeclaration"] == site["securityDeclaration"]
+    zh_site, _ = api.request("GET", ADMIN + "/site/zh", 200)
+    assert zh_site["securityDeclaration"] == zh_site["securityDeclarationIconAssetId"] == ""
+    zh_public, _ = api.request("GET", PUBLIC + "/site/zh", 200)
+    assert zh_public["securityDeclaration"] == site["securityDeclaration"]
+    assert zh_public["securityDeclarationIconAssetId"] == mid
+    assert zh_public["siteName"] == zh_site["siteName"]
+    api.request("PUT", ADMIN + "/site/zh", 200, dict(zh_site, securityDeclaration="安全声明"))
+    zh_public, _ = api.request("GET", PUBLIC + "/site/zh", 200)
+    assert zh_public["securityDeclaration"] == "安全声明"
+    assert zh_public["securityDeclarationIconAssetId"] == mid
+    api.request("PUT", ADMIN + "/site/en", 200, dict(site, securityDeclaration=""))
+    assert api.request("GET", PUBLIC + "/site/en", 200)[0]["securityDeclaration"] == "安全声明"
+    api.request("PUT", ADMIN + "/site/zh", 200, zh_site)
+    assert api.request("GET", PUBLIC + "/site/en", 200)[0]["securityDeclaration"] == ""
     assert api.request("GET", media_public, 200)[0] == small
     api.request("DELETE", media_admin, 409)
     site["securityDeclarationIconAssetId"] = ""
@@ -446,6 +466,8 @@ def exercise(vj, entry, work, password, hash_value, replacement_password, replac
         api.request("POST", ADMIN + "/login", 400, credentials, {"Content-Type": "text/plain"})
         origin = f"http://127.0.0.1:{api.port}"
         api.login(password, origin=origin)
+        assert api.request("GET", ADMIN + "/assets", 200)[0]["maxUploadMiB"] == 4096
+        assert api.request("GET", ADMIN + "/assets/policy", 200)[0]["maxUploadMiB"] == 4096
         api.request("POST", ADMIN + "/templates", 400, {"name": "", "bodySource": "# Empty name"})
         template, _ = api.request("POST", ADMIN + "/templates", 201, {
             "name": "Reusable article intro", "bodySource": "## Background\n\nShared text.",
@@ -512,6 +534,10 @@ def exercise(vj, entry, work, password, hash_value, replacement_password, replac
             assert database.execute("SELECT status FROM website_releases WHERE slug = 'fixture-candidate'").fetchone() == ("withdrawn",)
             assert database.execute("SELECT count(*) FROM website_asset_cleanup WHERE after_seconds <= ?", (int(time.time()),)).fetchone() == (0,)
 
+    env.update(WEBSITE_MAX_UPLOAD_MB="1", WEBSITE_MAX_REQUEST_BODY_MB="2")
+    if entry != ENTRY:
+        env["WEBSITE_OSS_SIGN_EXPIRES"] = "600"
+    env["WEBSITE_OSS_PUBLIC_ORIGIN"] = "https://oss.example.test"
     env["WEBSITE_API_SECURE_COOKIE"] = "1"
     env["WEBSITE_API_ORIGIN"] = "https://website.example.test"
     with server(vj, entry, work, env) as api:
@@ -530,6 +556,21 @@ def exercise(vj, entry, work, password, hash_value, replacement_password, replac
         assert api.request("GET", release_path, 200)[0]["status"] == "withdrawn"
         api.request("GET", PUBLIC + "/releases/fixture-candidate", 404)
         api.request("GET", asset_path, 404)
+        assert api.request("GET", ADMIN + "/assets", 200)[0]["maxUploadMiB"] == 1
+        assert api.request("GET", ADMIN + "/assets/policy", 200)[0]["maxUploadMiB"] == 1
+        api.upload(ADMIN + "/assets", b"z" * 1048577, "big.txt", "text/plain", "media", 400)
+        extension = api.request("GET", PUBLIC + "/downloads/vscode", 200)[0]["items"][0]["assets"][0]
+        for method in ("GET", "HEAD"):
+            _, headers = api.request(method, extension["href"], 307)
+            assert headers["cache-control"] == "private, no-store"
+            location = urlsplit(headers["location"])
+            assert location.scheme == "https" and location.netloc == "oss.example.test"
+            assert location.path.startswith("/" + env["WEBSITE_OSS_PREFIX"] + "/objects/")
+            query = parse_qs(location.query)
+            assert query["x-oss-expires"] == [env.get("WEBSITE_OSS_SIGN_EXPIRES", "1800")]
+            assert query["response-content-disposition"] == [f'attachment; filename="{extension["filename"]}"']
+            canonical = location._replace(path="/" + env["WEBSITE_OSS_BUCKET"] + location.path)
+            assert check_presign(SimpleNamespace(command=method, headers={}), canonical, bool(env.get("WEBSITE_OSS_ROLE_ARN")))
         api.request("POST", ADMIN + "/logout", 403, extra={"Origin": origin})
         api.request("GET", ADMIN + "/session", 200)
         _, logout_headers = api.request("POST", ADMIN + "/logout", 204,

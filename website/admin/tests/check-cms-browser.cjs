@@ -166,6 +166,15 @@ async function siteAndDestinations(page, reader, work) {
   const iconLeft = await publishedIcon.evaluate((image) => image.getBoundingClientRect().left)
   const declarationLeft = await declaration.evaluate((element) => element.getBoundingClientRect().left)
   assert.ok(iconLeft < declarationLeft, { iconLeft, declarationLeft })
+  for (const locale of ['zh', 'en']) {
+    await reader.evaluate(lang => localStorage.setItem('i18nextLng', lang), locale)
+    await reader.reload()
+    await declaration.waitFor()
+    await publishedIcon.evaluate(image => image.decode())
+    const text = await footer.innerText()
+    assert.ok(text.includes('京ICP备15053742号-7'))
+    assert.ok(text.indexOf('京ICP备15053742号-7') < text.indexOf('Security declaration marker'))
+  }
 
   await link(page, 'Destinations').click()
   const repositoryTrigger = page.getByRole('button', { name: /^repository (?:Visible|Hidden)/ }).first()

@@ -17,7 +17,6 @@ import {
 } from 'lucide-react'
 import AnimatedSection from '../components/AnimatedSection'
 import GradientText from '../components/GradientText'
-import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card'
 import type { PublicPage } from '../../content/contracts'
@@ -44,38 +43,38 @@ const ownerSources: DocLinkCard[] = [
     labelZh: '文档总索引',
     actionId: 'docsIndex',
     icon: Map,
-    description: 'Start from the checked-in docs entrypoint that explains the real structure under `docs/`.',
-    descriptionZh: '从仓库里的 `docs/README.md` 开始，先看 `docs/` 的真实结构入口。',
+    description: 'Find documentation by topic in docs/README.md.',
+    descriptionZh: '在 docs/README.md 中按主题查找文档。',
   },
   {
-    label: 'Release Owner',
-    labelZh: '发布 owner 文档',
+    label: 'Release guide',
+    labelZh: '发布指南',
     actionId: 'releaseOwner',
     icon: Flag,
-    description: 'Owns release identity, maturity boundary, public platform support, and artifact contract.',
-    descriptionZh: '它负责版本身份、成熟度边界、公开平台支持与发布资产合同。',
+    description: 'Check release packaging and platform requirements.',
+    descriptionZh: '查看发布包结构和平台要求。',
   },
   {
     label: 'First-Time Setup',
     labelZh: '首次搭建指南',
     actionId: 'firstTimeSetup',
     icon: Rocket,
-    description: 'Owns the real onboarding path for bundle users and source-checkout contributors.',
-    descriptionZh: '它负责真实的上手路径，包括 release bundle 用户与源码 checkout 贡献者。',
+    description: 'Prepare a toolchain or a development environment.',
+    descriptionZh: '准备工具链或开发环境。',
   },
   {
     label: 'Language Reference',
     labelZh: '语言参考',
     actionId: 'languageReference',
     icon: Library,
-    description: 'Reference surface for language constructs, syntax, and semantics.',
-    descriptionZh: '语言结构、语法与语义的参考入口。',
+    description: 'Look up syntax and language semantics.',
+    descriptionZh: '查询语法与语言语义。',
   },
 ]
 
 const documentationSections: DocSection[] = [
   {
-    title: 'Reference & API Surfaces',
+    title: 'Language and API reference',
     titleZh: '参考与 API 入口',
     entries: [
       {
@@ -83,24 +82,24 @@ const documentationSections: DocSection[] = [
         labelZh: 'API 参考',
         actionId: 'apiReference',
         icon: FileCode2,
-        description: 'General checked-in API reference material for the project surface.',
-        descriptionZh: '项目表面的通用 API 参考资料。',
+        description: 'Look up API usage and examples.',
+        descriptionZh: '查看 API 用法与示例。',
       },
       {
         label: 'Stdlib Reference',
         labelZh: '标准库参考',
         actionId: 'stdlibReference',
         icon: BookOpen,
-        description: 'Language/library reference material for the current standard-library surface.',
-        descriptionZh: '当前标准库表面的语言/库参考资料。',
+        description: 'Explore standard library modules and functions.',
+        descriptionZh: '查找标准库模块与函数。',
       },
       {
         label: 'API Directory Index',
         labelZh: 'API 目录索引',
         actionId: 'apiDirectory',
         icon: Boxes,
-        description: 'Narrower API-specific docs such as the native linker API live here.',
-        descriptionZh: '更窄的 API 专项文档在这里，例如 native linker API。',
+        description: 'Find detailed guides for individual APIs.',
+        descriptionZh: '查看特定 API 的详细说明。',
       },
     ],
   },
@@ -113,54 +112,54 @@ const documentationSections: DocSection[] = [
         labelZh: '指南索引',
         actionId: 'guidesIndex',
         icon: Map,
-        description: 'Entry to setup, troubleshooting, modules, tooling, and contributor-focused guides.',
-        descriptionZh: '进入 setup、troubleshooting、modules、tooling 与贡献者指南。',
+        description: 'Find guides for setup, modules and development tools.',
+        descriptionZh: '查找安装、模块与开发工具指南。',
       },
       {
         label: 'Troubleshooting',
         labelZh: '故障排查',
         actionId: 'troubleshootingGuide',
         icon: Wrench,
-        description: 'Current troubleshooting path for practical build/runtime/documentation issues.',
-        descriptionZh: '面向真实构建、运行与文档问题的当前排查入口。',
+        description: 'Investigate build and runtime errors.',
+        descriptionZh: '排查构建和运行错误。',
       },
       {
         label: 'Testing Guide',
         labelZh: '测试指南',
         actionId: 'testingGuide',
         icon: Scale,
-        description: 'Checked-in testing workflow and boundaries.',
-        descriptionZh: '仓库内置的测试流程与边界说明。',
+        description: 'Choose tests for the code you changed.',
+        descriptionZh: '为修改的代码选择合适的测试。',
       },
     ],
   },
   {
-    title: 'Architecture, Planning, and Stage Truth',
-    titleZh: '架构、规划与阶段真相',
+    title: 'Architecture and project history',
+    titleZh: '架构与项目历史',
     entries: [
       {
         label: 'Architecture Overview',
         labelZh: '架构总览',
         actionId: 'architectureOverview',
         icon: FolderTree,
-        description: 'High-level architecture owner for the current VJ compilation/runtime stack.',
-        descriptionZh: '当前 VJ 编译/运行时栈的高层架构 owner。',
+        description: 'Explore compiler and runtime components.',
+        descriptionZh: '了解编译器与运行时组件。',
       },
       {
         label: 'Stages Index',
         labelZh: '阶段索引',
         actionId: 'stagesIndex',
         icon: Flag,
-        description: 'Roadmap and stage-status entrypoint, separate from release-owner truth.',
-        descriptionZh: '路线图与阶段状态入口，与 release owner 真相分开。',
+        description: 'Read historical project milestones.',
+        descriptionZh: '查阅项目历史里程碑。',
       },
       {
         label: 'Contributing',
         labelZh: '贡献指南',
         actionId: 'contributingGuide',
         icon: BookOpen,
-        description: 'Contribution workflow, repo expectations, and working rules.',
-        descriptionZh: '贡献流程、仓库约定与协作规则。',
+        description: 'Review the contribution process.',
+        descriptionZh: '了解参与开发的流程。',
       },
     ],
   },
@@ -173,14 +172,14 @@ const DocsEntryPage: React.FC<{ page: PublicPage }> = ({ page }) => {
 
   const structureFacts = isChinese
     ? [
-        '当前公开文档入口的 owner 是 `docs/README.md`，不是网站里单独维护的一套虚构目录。',
-        'API 材料目前分散在 `docs/reference/` 与 `docs/api/`，还不是一个完整生成的单页 API catalog。',
-        'release、成熟度、平台支持与资产合同必须回到 `docs/project/RELEASE.md`，不能混进泛化 API 页面。',
+        'docs/reference/ 收录语言和标准库参考。',
+        'docs/api/ 提供具体接口的说明。',
+        'docs/guides/ 包含环境搭建、测试和故障排查指南。',
       ]
     : [
-        'The checked-in owner for the docs entrypoint is `docs/README.md`, not a separately invented website taxonomy.',
-        'API material is currently split across `docs/reference/` and `docs/api/`, not a single complete generated API catalog.',
-        'Release identity, maturity, platform support, and artifact contract must route back to `docs/project/RELEASE.md` rather than being folded into a generic API page.',
+        'docs/reference/ covers the language and standard library.',
+        'docs/api/ describes individual interfaces.',
+        'docs/guides/ covers setup, testing and troubleshooting.',
       ]
 
   return (
@@ -190,18 +189,6 @@ const DocsEntryPage: React.FC<{ page: PublicPage }> = ({ page }) => {
           <div className="max-w-5xl mx-auto">
             <AnimatedSection animation="fade">
               <div className="flex flex-col gap-6 text-center">
-                <div className="flex flex-wrap items-center justify-center gap-3">
-                  <Badge variant="vj" className="text-sm">
-                    {isChinese ? 'Stage 10 文档入口对齐' : 'Stage 10 docs-entry alignment'}
-                  </Badge>
-                  <Badge variant="outline" className="text-sm">
-                    {isChinese ? 'owner: docs/README.md' : 'Owner: docs/README.md'}
-                  </Badge>
-                  <Badge variant="outline" className="text-sm">
-                    {isChinese ? '不是完整生成 API catalog' : 'Not a full generated API catalog'}
-                  </Badge>
-                </div>
-
                 <h1 className="text-4xl md:text-5xl font-bold">
                   <GradientText animate={true}>
                     {page.hero.title}
@@ -209,9 +196,7 @@ const DocsEntryPage: React.FC<{ page: PublicPage }> = ({ page }) => {
                 </h1>
 
                 <p className="mx-auto max-w-3xl text-lg text-muted-foreground">
-                  {isChinese
-                    ? '这个页面现在只做一件真实的事：把网站用户送进仓库中已经存在的文档结构。它不再假装自己拥有一份完整的标准库 API 搜索目录，而是如实反映 `docs/` 当前的入口、reference、guide、release owner 与架构文档。'
-                    : 'This page now does one truthful job: send users into the documentation structure that already exists in the repository. It no longer pretends to own a complete searchable standard-library API catalog; it reflects the current `docs/` entrypoints, reference pages, guides, release owner, and architecture docs as they actually exist.'}
+                  {isChinese ? '查阅语言、标准库和开发工具的使用说明。部分链接需要仓库访问权限。' : 'Explore language, library and tooling guides. Some links require repository access.'}
                 </p>
 
                 <div className="flex flex-wrap items-center justify-center gap-3">
@@ -258,12 +243,10 @@ const DocsEntryPage: React.FC<{ page: PublicPage }> = ({ page }) => {
             <Card className="border-border/70 bg-card/90">
               <CardHeader>
                 <CardTitle className="text-2xl">
-                  {isChinese ? '这个入口当前真实反映的结构' : 'What this entry now truthfully reflects'}
+                  {isChinese ? '按目录查找' : 'Find files by directory'}
                 </CardTitle>
                 <CardDescription>
-                  {isChinese
-                    ? '网站上的 “Docs & API” 入口必须先反映仓库里已经存在的文档组织方式，而不是补造一个尚不存在的统一 API 门户。'
-                    : 'The website’s Docs & API entry should reflect the documentation organization that already exists in the repo before inventing a unified API portal that does not yet exist.'}
+                  {isChinese ? '请阅读与你的工具链版本对应的文档。' : 'Use the documentation for your toolchain version.'}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
@@ -286,9 +269,7 @@ const DocsEntryPage: React.FC<{ page: PublicPage }> = ({ page }) => {
                 <div className="space-y-2">
                   <h2 className="text-3xl font-bold">{isChinese ? section.titleZh : section.title}</h2>
                   <p className="text-muted-foreground">
-                    {isChinese
-                      ? '以下链接全部对应仓库里当前存在的文档位置。'
-                      : 'Every link below points at a documentation location that currently exists in the repository.'}
+                    {isChinese ? '从以下文档中选择一个主题。' : 'Choose a topic to explore.'}
                   </p>
                 </div>
 
@@ -325,12 +306,10 @@ const DocsEntryPage: React.FC<{ page: PublicPage }> = ({ page }) => {
             <Card className="border-border/70 bg-card/90">
               <CardHeader>
                 <CardTitle className="text-2xl">
-                  {isChinese ? '从网站继续往下走' : 'Continue from the website'}
+                  {isChinese ? '相关页面' : 'Related pages'}
                 </CardTitle>
                 <CardDescription>
-                  {isChinese
-                    ? '文档入口负责把结构说清楚；安装、版本与路线图则继续在各自页面收紧真相。'
-                    : 'This page owns the structure handoff; install, release, and roadmap truth tighten on their own pages.'}
+                  {isChinese ? '下载工具链、查看版本说明或了解开发计划。' : 'Download a toolchain, check release notes or explore development plans.'}
                 </CardDescription>
               </CardHeader>
               <CardContent className="flex flex-wrap gap-3">
