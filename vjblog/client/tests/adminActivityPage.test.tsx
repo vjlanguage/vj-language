@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { pickDate } from "./pickDate";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
@@ -57,7 +58,7 @@ test("filters publication activity and renders the recorded status transition", 
   expect(await screen.findByText("Release notes")).toBeTruthy();
   await user.selectOptions(screen.getByLabelText("Content type"), "page");
   await user.selectOptions(screen.getByLabelText("Resulting status"), "published");
-  await user.type(screen.getByLabelText("Recorded from (UTC)"), "2026-11-01");
+  await pickDate("Recorded from (UTC)", "2026-11-01");
   await user.click(screen.getByRole("button", { name: "Filter" }));
 
   await waitFor(() => expect(activityRequests.length).toBeGreaterThan(1));

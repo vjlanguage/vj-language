@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { pickDate } from "./pickDate";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
@@ -54,8 +55,8 @@ test("filters the image library and returns the selected media item", async () =
   expect(onSelect).toHaveBeenCalledExactlyOnceWith(media);
 
   await user.type(screen.getByRole("searchbox", { name: "Search images" }), "  ridge dawn  ");
-  await user.type(screen.getByLabelText("Uploaded from (UTC)"), "2026-11-01");
-  await user.type(screen.getByLabelText("Uploaded through (UTC)"), "2026-11-22");
+  await pickDate("Uploaded from (UTC)", "2026-11-01");
+  await pickDate("Uploaded through (UTC)", "2026-11-22");
   await user.selectOptions(screen.getByRole("combobox", { name: "Storage" }), "oss");
   await user.click(screen.getByRole("button", { name: "Search", exact: true }));
 
@@ -74,8 +75,8 @@ test("blocks a reversed upload date range without issuing a filtered request", a
   render(<MediaImagePicker label="Choose an inline image" onSelect={vi.fn()} />);
   await screen.findByRole("button", { name: "ridge.png" });
 
-  await user.type(screen.getByLabelText("Uploaded from (UTC)"), "2026-11-22");
-  await user.type(screen.getByLabelText("Uploaded through (UTC)"), "2026-11-01");
+  await pickDate("Uploaded from (UTC)", "2026-11-22");
+  await pickDate("Uploaded through (UTC)", "2026-11-01");
 
   expect(screen.getByRole("alert").textContent).toBe("The end date cannot be before the start date.");
   expect((screen.getByRole("button", { name: "Search", exact: true }) as HTMLButtonElement).disabled).toBe(true);

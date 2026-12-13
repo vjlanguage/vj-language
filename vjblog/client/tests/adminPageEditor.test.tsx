@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { pickDate } from "./pickDate";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
@@ -567,7 +568,7 @@ test("rejects a scheduled post with a past publication time before calling the A
   fireEvent.change(await screen.findByLabelText("Title", { exact: true }), { target: { value: "Past scheduled post" } });
   fireEvent.change(screen.getByLabelText("Slug"), { target: { value: "past-scheduled-post" } });
   fireEvent.change(screen.getByTestId("post-status"), { target: { value: "scheduled" } });
-  fireEvent.change(screen.getByLabelText(/Publish time/), { target: { value: "2000-01-01T00:00" } });
+  await pickDate("Date", "2000-01-01");
   fireEvent.click(screen.getByRole("button", { name: "Schedule publication" }));
 
   expect(await screen.findByText("Choose a future publish time.", { exact: true })).toBeTruthy();
@@ -596,7 +597,10 @@ test("schedules a post with a future publication time converted to UTC", async (
   await user.clear(screen.getByLabelText("Slug"));
   await user.type(screen.getByLabelText("Slug"), "scheduled-post");
   await user.selectOptions(screen.getByTestId("post-status"), "scheduled");
-  await user.type(screen.getByLabelText(/Publish time/), "2099-06-15T09:30");
+  const future = `${new Date().getFullYear() + 1}-06-15`;
+  await pickDate("Date", future);
+  await user.selectOptions(screen.getByLabelText("Hour"), "09");
+  await user.selectOptions(screen.getByLabelText("Minute"), "30");
   await user.click(screen.getByRole("button", { name: "Schedule publication" }));
 
   await waitFor(() => expect(postCreateRequests).toHaveLength(1));
@@ -607,7 +611,7 @@ test("schedules a post with a future publication time converted to UTC", async (
       title: "Scheduled post",
       slug: "scheduled-post",
       status: "scheduled",
-      published_at: new Date("2099-06-15T09:30").toISOString().slice(0, 19).replace("T", " "),
+      published_at: new Date(`${future}T09:30`).toISOString().slice(0, 19).replace("T", " "),
     },
   });
 });
