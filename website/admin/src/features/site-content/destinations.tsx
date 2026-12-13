@@ -46,8 +46,8 @@ export function Destinations() {
       {query.isError && <Failure error={query.error} retry={() => void query.refetch()} />}
       {query.data && !query.data.items.some(matches) && <p className='text-sm text-muted-foreground'>{keyword ? 'No matching destinations.' : 'No destinations yet.'}</p>}
       <Accordion type='multiple' className='grid gap-2'>
-      {query.data?.items.filter(matches).map((destination) => (
-        <AccordionItem value={destination.id} key={destination.id} className='rounded-xl border bg-card px-4 shadow-xs'>
+      {query.data?.items.map((destination) => (
+        <AccordionItem hidden={!matches(destination)} value={destination.id} key={destination.id} className='rounded-xl border bg-card px-4 shadow-xs'>
           <AccordionTrigger className='py-3'>
             <span className='ml-2 inline-flex max-w-[90%] flex-wrap items-center gap-x-3 gap-y-1 align-middle'>
               <span className='font-medium wrap-anywhere'>{destination.id}</span>
