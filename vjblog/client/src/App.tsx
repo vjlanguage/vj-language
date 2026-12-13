@@ -33,7 +33,7 @@ import type { TFunction } from "i18next";
 import { ReaderLanguageMenu } from "./ReaderLanguageMenu";
 import { ReaderSearch } from "./ReaderSearch";
 import { shareArticle } from "./shareArticle";
-import ridgePhoto from "./assets/ridge-at-dawn.jpg";
+import Landscape from "./Landscape";
 import { AdminPluginControls } from "./AdminPluginControls";
 import { errorMessage, StatusPanel } from "./StatusPanel";
 import { Fragment, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, lazy, Suspense, type ReactNode } from "react";
@@ -464,19 +464,39 @@ function ArticleIndex() {
   const [params] = useSearchParams();
   const page = requestedPublicPage(params);
   const resource = useResource(() => listPosts(page), `posts:${page}`);
+  const explore = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const bar = explore.current;
+    const shell = bar?.closest<HTMLElement>(".public-reader");
+    const header = shell?.querySelector<HTMLElement>(".site-header");
+    if (!bar || !shell || !header || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      shell.style.setProperty("--header-height", `${header.offsetHeight}px`);
+      shell.style.setProperty("--explore-height", `${bar.offsetHeight}px`);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(header, { box: "border-box" });
+    observer.observe(bar, { box: "border-box" });
+    return () => {
+      observer.disconnect();
+      shell.style.removeProperty("--header-height");
+      shell.style.removeProperty("--explore-height");
+    };
+  }, []);
   const showHero = pathname === "/" && page === 1;
   useDocumentTitle(pathname === "/" ? siteTitle : `${t("articles")} · ${siteTitle}`);
   const pageHref = usePublicPageLinks(resource.data?.page);
   return <section className="content-column blog-index reader-index">
     {showHero ? <div className="reader-hero">
-      <img src={ridgePhoto} alt="" className="reader-hero-photo" fetchPriority="high" />
+      <Landscape />
       <div className="reader-hero-copy">
         <h1>{siteTitle}</h1>
         {tagline && <p>{tagline}</p>}
         <ShadcnButton asChild><a href="#latest-articles">{t("readLatest")} <ArrowDown size={17} aria-hidden="true" /></a></ShadcnButton>
       </div>
     </div> : <h1>{t("articles")}</h1>}
-    <nav className="reader-explore" aria-label={t("exploreBlog")}>
+    <nav ref={explore} className="reader-explore" aria-label={t("exploreBlog")}>
       {([{ name: t("archive"), target: "/archive", icon: Archive },
         { name: t("categories"), target: "/categories", icon: Layers },
         { name: t("tags"), target: "/tags", icon: Hash }]).map(({ name, target, icon: Icon }) =>
@@ -723,9 +743,9 @@ function PostEngagementActions({ slug, title, views, likes }: { slug: string; ti
   };
   return <div className="reader-engagement" aria-label={t("articleEngagement")}>
     <span className="reader-engagement-count"><Eye aria-hidden="true" />{t("viewCount", { number: engagement.views })}</span>
-    <button type="button" className="reader-engagement-action" aria-pressed={engagement.liked_by_visitor} disabled={pending}
-      onClick={() => void toggleLike()}><Heart aria-hidden="true" fill={engagement.liked_by_visitor ? "currentColor" : "none"} />{t("likeCount", { number: engagement.likes })}</button>
-    <button type="button" className="reader-engagement-action" onClick={() => void share()}><Share2 aria-hidden="true" />{copied ? t("linkCopied") : t("shareArticle")}</button>
+    <ShadcnButton variant="outline" type="button" className="reader-engagement-action" aria-pressed={engagement.liked_by_visitor} disabled={pending}
+      onClick={() => void toggleLike()}><Heart aria-hidden="true" fill={engagement.liked_by_visitor ? "currentColor" : "none"} />{t("likeCount", { number: engagement.likes })}</ShadcnButton>
+    <ShadcnButton variant="outline" type="button" className="reader-engagement-action" onClick={() => void share()}><Share2 aria-hidden="true" />{copied ? t("linkCopied") : t("shareArticle")}</ShadcnButton>
     {error && <span role="status">{t("engagementError")}</span>}
   </div>;
 }

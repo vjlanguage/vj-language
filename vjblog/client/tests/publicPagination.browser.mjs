@@ -56,3 +56,36 @@ test("public article pages use distinct backend results and survive refresh", { 
     await browser.close();
   }
 });
+
+test("homepage navigation and explore links remain reachable after scrolling and resizing", { timeout: 45_000 }, async () => {
+  const browser = await chromium.launch({ executablePath: process.env.VJBLOG_BROWSER_EXECUTABLE });
+  try {
+    const page = await browser.newPage({ locale: "en-US", reducedMotion: "reduce" });
+    await page.goto(origin.href);
+    await page.locator(".reader-grid article").first().waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [1360, 390, 768]) {
+      await page.setViewportSize({ width, height: 740 });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.locator('a[href="#latest-articles"]').click();
+      await page.waitForFunction(() => {
+        const header = document.querySelector(".site-header").getBoundingClientRect();
+        const bar = document.querySelector(".reader-explore").getBoundingClientRect();
+        const heading = document.querySelector("#latest-articles").getBoundingClientRect();
+        return Math.abs(header.top) < 1 && Math.abs(bar.top - header.bottom) <= 1 &&
+          heading.top >= bar.bottom && heading.bottom <= innerHeight;
+      }, null, { timeout: 4000 });
+      await page.evaluate(() => window.scrollBy(0, 320));
+      const positions = await page.evaluate(() => {
+        const header = document.querySelector(".site-header").getBoundingClientRect();
+        const bar = document.querySelector(".reader-explore").getBoundingClientRect();
+        return [header.top, bar.top - header.bottom, document.documentElement.scrollWidth - innerWidth];
+      });
+      assert.ok(positions.every(value => Math.abs(value) <= 1), JSON.stringify({ width, positions }));
+    }
+    await page.locator('.reader-explore a[href="/categories"]').click();
+    await page.waitForURL(url => url.pathname === "/categories");
+  } finally {
+    await browser.close();
+  }
+});
