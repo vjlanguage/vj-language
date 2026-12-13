@@ -1,0 +1,4 @@
+interface:
+  display_name: "VJ Language Release"
+  short_description: "Build and verify versioned VJ Linux and macOS packages"
+  default_prompt: "Use $vj-language-release to build and test the versioned VJ compiler archives for Linux glibc and musl on both architectures and macOS ARM64."

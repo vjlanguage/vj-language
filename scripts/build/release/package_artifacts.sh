@@ -147,6 +147,10 @@ else
     done
 fi
 
+for target in "${selected_targets[@]}"; do
+    bash scripts/checks/release/check_release_stage_content_contract.sh "$stage_root/vj-$release_identity-$target"
+done
+
 for target_spec in "${targets[@]}"; do
     IFS=: read -r target archive_ext executable_name <<< "$target_spec"
     bundle_name="vj-$release_identity-$target"
@@ -157,28 +161,35 @@ for target_spec in "${targets[@]}"; do
         echo "release stage did not produce $bundle_root" >&2
         exit 1
     fi
-    bash scripts/checks/release/check_release_stage_content_contract.sh "$bundle_root"
 
     create_release_archive "$stage_root" "$archive_path" "$bundle_name"
     tar -tzf "$archive_path" | grep -Fx "$bundle_name/bin/$executable_name" >/dev/null
     for runtime_file in "${release_private_runtime_files[@]}"; do
         tar -tzf "$archive_path" | grep -Fx "$bundle_name/$runtime_file" >/dev/null
     done
+    linker_required=true
+    if grep -Fxq 'capability llvm-backend disabled' "$bundle_root/RUNTIME-DEPENDENCIES.txt"; then
+        linker_required=false
+    fi
     case "$target" in
         macos-*) linker_name=ld64.lld ;;
         linux-*)
             linker_name=ld.lld
-            tar -tzf "$archive_path" | awk -v bundle="$bundle_name" '
-                index($0, bundle "/lib/libLLVM") == 1 ||
-                index($0, bundle "/libexec/vj-linker/lib/libLLVM") == 1 { found = 1 }
-                END { exit !found }
-            '
+            if [ "$linker_required" = true ]; then
+                tar -tzf "$archive_path" | awk -v bundle="$bundle_name" '
+                    index($0, bundle "/lib/libLLVM") == 1 ||
+                    index($0, bundle "/libexec/vj-linker/lib/libLLVM") == 1 { found = 1 }
+                    END { exit !found }
+                '
+            fi
             ;;
         *) echo "unsupported release target $target" >&2; exit 1 ;;
     esac
-    tar -tzf "$archive_path" | grep -Fx "$bundle_name/libexec/vj-linker/bin/$linker_name" >/dev/null
+    if [ "$linker_required" = true ]; then
+        tar -tzf "$archive_path" | grep -Fx "$bundle_name/libexec/vj-linker/bin/$linker_name" >/dev/null
+    fi
     tar -tzf "$archive_path" | grep -Fx "$bundle_name/VERSION" >/dev/null
-    tar -tzf "$archive_path" | grep -Fx "$bundle_name/VERSION-NOTES.md" >/dev/null
+    tar -tzf "$archive_path" | grep -Fx "$bundle_name/stdlib/stdlib.vjsi" >/dev/null
     python3 scripts/build/tooling/generate_release_sbom.py \
         --bundle "$bundle_root" \
         --archive "$archive_path" \

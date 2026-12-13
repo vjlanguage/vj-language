@@ -484,9 +484,11 @@ pub fn addSteps(context: *const Context) Result {
     // claiming native baseline support would produce an artifact whose AOT
     // operation relocations can never be exercised.
     const direct_cross_compiler = b.graph.environ_map.get("VJ_DIRECT_CXX_COMPILER") != null;
-    const direct_baseline_host = (builtin.os.tag == .linux and
-        builtin.cpu.arch == .x86_64 and target.result.os.tag == .linux and
-        target.result.cpu.arch == .x86_64) or
+    const direct_baseline_host = (builtin.os.tag == .macos and
+        builtin.cpu.arch == .aarch64 and target.result.os.tag == .macos and
+        target.result.cpu.arch == .aarch64) or (builtin.os.tag == .linux and
+        target.result.os.tag == .linux and builtin.cpu.arch == target.result.cpu.arch and
+        (target.result.cpu.arch == .x86_64 or target.result.cpu.arch == .aarch64)) or
         (direct_cross_compiler and target.result.os.tag == .linux and
             (target.result.cpu.arch == .x86_64 or target.result.cpu.arch == .aarch64));
     const component_baseline = direct_baseline_host or (llvm_available and

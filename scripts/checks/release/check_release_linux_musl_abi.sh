@@ -24,7 +24,6 @@ esac
 
 command -v readelf >/dev/null
 test -x "$stage_root/bin/vj"
-test -x "$stage_root/libexec/vj-linker/bin/ld.lld"
 
 check_artifact() {
     local artifact="$1"
@@ -56,8 +55,10 @@ while IFS= read -r artifact; do
 done < <(
     find "$stage_root/bin" -type f -perm -u+x -print
     find "$stage_root/lib" -type f -name '*.so*' -print
-    find "$stage_root/libexec/vj-linker/bin" -type f -perm -u+x -print
-    find "$stage_root/libexec/vj-linker/lib" -type f -name '*.so*' -print
+    if [ -d "$stage_root/libexec/vj-linker" ]; then
+        find "$stage_root/libexec/vj-linker/bin" -type f -perm -u+x -print
+        find "$stage_root/libexec/vj-linker/lib" -type f -name '*.so*' -print
+    fi
 )
 
 echo "release Linux musl ABI passed: $target"

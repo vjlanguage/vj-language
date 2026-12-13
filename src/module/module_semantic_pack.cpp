@@ -1,3 +1,4 @@
+#include "../module/binary_stdlib.hpp"
 #include "vj/checked_artifact_format.hpp"
 #include "vj/module.hpp"
 #include "vj/package_compilation.hpp"
@@ -635,6 +636,11 @@ bool resolve_identity(const VJModuleLoader* loader, const std::string& identity,
         return resolve_declared_dependency(loader, std::string_view(identity).substr(11), *resolved);
     std::vector<std::filesystem::path> candidates;
     if (identity.rfind("std/", 0) == 0 && loader->config.std_lib_path) {
+        if (vj_binary_stdlib(loader->config.std_lib_path) &&
+            std::filesystem::path(identity).filename() == identity.substr(4) && identity.ends_with(".vj")) {
+            *resolved = (std::filesystem::path(loader->config.std_lib_path) / identity.substr(4)).string();
+            return true;
+        }
         candidates.emplace_back(std::filesystem::path(loader->config.std_lib_path) /
                                 identity.substr(4));
     } else if (identity.rfind("project/", 0) == 0 && loader->config.project_root) {
@@ -3371,10 +3377,15 @@ bool module_semantic_pack_load_for_entry(
         // Metadata cannot authorize a checked generation: an edit can preserve
         // both size and mtime. Authenticate the same source bytes against every
         // recorded content identity, including relocated installed providers.
-        const bool source_matches =
+        const auto std_root = std::filesystem::path(resolved).parent_path();
+        const bool binary_provider = kind == VJSemanticPackKind::INSTALLED_DEPENDENCIES &&
+            identity.starts_with("std/") && vj_binary_stdlib(std_root) &&
+            std::filesystem::equivalent(pack_path, std_root.parent_path() / "stdlib.vjsi") &&
+            std::filesystem::equivalent(aggregate_path, std_root.parent_path() / "stdlib.vjp");
+        const bool source_matches = binary_provider || (
             file_fingerprint(resolved, &source_hash, &source_size, &observed_digest) &&
             source_size == expected_source_size && source_hash == expected_source_hash &&
-            observed_digest == source_digest;
+            observed_digest == source_digest);
         source_metadata_ms += std::chrono::duration<double, std::milli>(
                                   std::chrono::steady_clock::now() - metadata_start)
                                   .count();

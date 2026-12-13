@@ -38,7 +38,7 @@ pub const Toolchain = native_compile.Toolchain;
 
 pub fn resolve(b: *std.Build, sdk_root: ?[]const u8, archiver_path: ?[]const u8) Toolchain {
     const sdk = sdk_root orelse @panic("native macOS host linking requires an explicit SDK");
-    const archiver = archiver_path orelse @panic("native macOS host linking requires LLVM llvm-libtool-darwin");
+    const archiver = archiver_path orelse nativeTool(b, "libtool");
     if (!std.fs.path.isAbsolute(archiver)) @panic("host archiver requires an absolute path");
     const result = std.process.run(b.allocator, b.graph.io, .{
         .argv = &.{ "python3", "scripts/build/tooling/macos_sdk_identity.py", sdk },

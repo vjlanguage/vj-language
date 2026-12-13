@@ -49,15 +49,19 @@ if [ -e "$stage_root/libexec/vj-toolchain" ]; then
     echo "release stage must not include a Zig toolchain" >&2
     exit 1
 fi
-if [ "$(uname -s)" = "Darwin" ]; then
+if grep -Fxq 'capability llvm-backend disabled' "$stage_root/RUNTIME-DEPENDENCIES.txt"; then
+    test ! -e "$stage_root/libexec/vj-linker"
+elif [ "$(uname -s)" = "Darwin" ]; then
     test -x "$stage_root/libexec/vj-linker/bin/ld64.lld"
 else
     test -x "$stage_root/libexec/vj-linker/bin/ld.lld"
 fi
 
 cat > "$smoke_root/app.vj" <<'EOF'
+import io from "std.io"
 func main() -> int {
-    return 0;
+    io.print("binary-stdlib-ok")
+    return 0
 }
 EOF
 
@@ -68,16 +72,20 @@ printf 'not a valid archive\n' > "$smoke_root/fixture-target/deps/libsodium/lib/
 
 (
     cd "$smoke_root"
-    run_release_tool "$stage_root/bin/vj" run app.vj >/dev/null
+    output=$(run_release_tool "$stage_root/bin/vj" run app.vj)
+    test "$output" = binary-stdlib-ok
     run_release_tool "$stage_root/bin/vj" build app.vj -o native-app >/dev/null
     test -f native-app
-    run_release_tool "$stage_root/bin/vj" run native-app >/dev/null
+    output=$(run_release_tool "$stage_root/bin/vj" run native-app)
+    test "$output" = binary-stdlib-ok
     run_release_tool "$stage_root/bin/vj" build app.vj --emit executable -o native-executable >/dev/null
     test -x native-executable
-    run_release_tool ./native-executable >/dev/null
+    output=$(run_release_tool ./native-executable)
+    test "$output" = binary-stdlib-ok
     run_release_tool "$stage_root/bin/vj" build app.vj --emit executable --aot -o native-aot-executable >/dev/null
     test -x native-aot-executable
-    run_release_tool ./native-aot-executable >/dev/null
+    output=$(run_release_tool ./native-aot-executable)
+    test "$output" = binary-stdlib-ok
 )
 
 echo "release stage stable-tool smoke passed: $stage_root"

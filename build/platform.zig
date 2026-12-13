@@ -152,7 +152,7 @@ pub fn detectLLVM(
         else
             "LLVM backend explicitly disabled (-Dllvm=false)";
         std.debug.print("LLVM native codegen unavailable: {s}\n", .{skip_reason.?});
-        std.debug.print("Native emission commands will reject asm, LLVM IR, object, and executable output.\n", .{});
+        std.debug.print("LLVM native backend emission is unavailable.\n", .{});
     }
 
     return .{

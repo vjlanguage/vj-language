@@ -25,7 +25,7 @@ fi
 test -d "$stage_root/bin" || fail "missing bin directory"
 test -d "$stage_root/lib" || fail "missing lib directory"
 test -d "$stage_root/stdlib" || fail "missing stdlib directory"
-test -d "$stage_root/docs" || fail "missing docs directory"
+python3 "$repo_root/scripts/checks/release/check_binary_distribution.py" "$stage_root"
 
 for tool in "${release_tools[@]}"; do
     test -x "$stage_root/bin/$tool" || fail "missing executable bin/$tool"
@@ -81,9 +81,6 @@ elif command -v sha256sum >/dev/null; then
 else
     fail "need shasum or sha256sum to verify optional module integrity manifest"
 fi
-for document_dir in "${release_documentation[@]}"; do
-    test -d "$stage_root/docs/$document_dir" || fail "missing documentation docs/$document_dir"
-done
 for metadata in "${release_metadata[@]}"; do
     test -f "$stage_root/$metadata" || fail "missing release metadata $metadata"
 done
@@ -92,48 +89,17 @@ if [ -z "$release_identity" ] || [ "$bundle_name" != "vj-$release_identity-$rele
     fail "bundle directory name does not match VERSION ($release_identity)"
 fi
 test -f "$stage_root/RUNTIME-DEPENDENCIES.txt" || fail "missing runtime dependency inventory"
-if [ -e "$stage_root/include/vj/net_backend_libhv_impl.hpp" ]; then
-    fail "retired libhv implementation header is shipped"
-fi
-
-for entry in "$stage_root"/stdlib/*; do
-    if test -f "$entry"; then
-        case "$(basename "$entry")" in
-            stdlib.vjp|stdlib.vjsi) ;;
-            *) fail "forbidden stdlib root file $(basename "$entry")" ;;
-        esac
-        continue
-    fi
-    test -d "$entry" || fail "invalid stdlib root entry $(basename "$entry")"
-    module_name="$(basename "$entry")"
-    case " ${release_public_stdlib[*]} " in
-        *" $module_name "*) ;;
-        *) fail "undeclared public stdlib module $module_name" ;;
-    esac
-done
-for module_name in "${release_public_stdlib[@]}"; do
-    test -d "$stage_root/stdlib/$module_name" || fail "missing public stdlib module $module_name"
-done
-while IFS= read -r staged_file; do
-    relative_file="${staged_file#"$stage_root/stdlib/"}"
-    case "$relative_file" in
-        stdlib.vjp|stdlib.vjsi) continue ;;
-    esac
-    case " ${release_public_stdlib_files[*]} " in
-        *" $relative_file "*) ;;
-        *) fail "undeclared public stdlib file $relative_file" ;;
-    esac
-done < <(find "$stage_root/stdlib" -type f -print)
-for module_file in "${release_public_stdlib_files[@]}"; do
-    test -f "$stage_root/stdlib/$module_file" || fail "missing public stdlib file $module_file"
-done
-
 case "$bundle_name" in
     *-linux-*) linker_name="ld.lld" ;;
     *-macos-*) linker_name="ld64.lld" ;;
     *) fail "cannot determine platform from $bundle_name" ;;
 esac
-test -x "$stage_root/libexec/vj-linker/bin/$linker_name" || fail "missing private linker $linker_name"
+if grep -Fxq 'capability llvm-backend disabled' "$stage_root/RUNTIME-DEPENDENCIES.txt"; then
+    [[ "$release_target" == linux-* || "$release_target" == macos-aarch64 ]] || fail "LLVM-disabled release is not a supported target"
+    test ! -e "$stage_root/libexec/vj-linker" || fail "LLVM-disabled release contains a private linker"
+else
+    test -x "$stage_root/libexec/vj-linker/bin/$linker_name" || fail "missing private linker $linker_name"
+fi
 
 if find "$stage_root" -type f \( -name zig -o -name zig.exe \) -print -quit | grep -q .; then
     fail "contains a Zig executable"

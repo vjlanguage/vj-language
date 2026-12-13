@@ -12,13 +12,14 @@ stage_root="$1"
 output_file="$2"
 test -d "$stage_root/bin"
 test -d "$stage_root/lib"
-test -d "$stage_root/libexec/vj-linker"
 
 collect_artifacts() {
     find "$stage_root/bin" -type f -print
     find "$stage_root/lib" -type f \( -name '*.dylib' -o -name '*.so' -o -name '*.so.*' \) -print
-    find "$stage_root/libexec/vj-linker/bin" -type f -print
-    find "$stage_root/libexec/vj-linker/lib" -type f \( -name '*.dylib' -o -name '*.so' -o -name '*.so.*' \) -print
+    if [ -d "$stage_root/libexec/vj-linker" ]; then
+        find "$stage_root/libexec/vj-linker/bin" -type f -print
+        find "$stage_root/libexec/vj-linker/lib" -type f \( -name '*.dylib' -o -name '*.so' -o -name '*.so.*' \) -print
+    fi
 }
 
 {

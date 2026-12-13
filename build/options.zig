@@ -33,6 +33,7 @@ pub const Options = struct {
 };
 
 pub fn parse(b: *std.Build, target_os: std.Target.Os.Tag) Options {
+    const enable_llvm = b.option(bool, "llvm", "Enable LLVM native code generation (default: auto-detect)") orelse true;
     const release_subpath = b.option(
         []const u8,
         "release_subpath",
@@ -69,13 +70,11 @@ pub fn parse(b: *std.Build, target_os: std.Target.Os.Tag) Options {
         .install_profiler_backend = b.option(bool, "install_profiler_backend", "Install the optional native profiler backend") orelse false,
         .release_subpath = release_subpath,
         .strip = b.option(bool, "strip", "Strip symbols from vj and vj-run (default: true for release, false for Debug)"),
-        // A release only requires LLVM when its target has a qualified native
-        // emitter.  Linux currently ships the checked typed-slot runtime with
-        // an explicit native/AOT capability fallback, so cross-target package
-        // creation must not be blocked by the host's LLVM slice.
+        // macOS release builds require detected LLVM unless it is explicitly
+        // disabled. Linux release builds may use the direct native emitter.
         .require_llvm = b.option(bool, "require_llvm", "Fail when target-compatible LLVM native codegen is unavailable") orelse
-            (release_subpath != null and target_os == .macos),
-        .enable_llvm = b.option(bool, "llvm", "Enable LLVM native code generation (default: auto-detect)") orelse true,
+            (enable_llvm and release_subpath != null and target_os == .macos),
+        .enable_llvm = enable_llvm,
         .native_pipeline_trace = b.option(bool, "native_pipeline_trace", "Emit native pipeline stage diagnostics from build-time VJ invocations") orelse false,
         .stdlib_lto = b.option(bool, "stdlib_lto", "Build and install the optional native stdlib LLVM bitcode artifact") orelse false,
     };

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "module/binary_stdlib.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -133,6 +134,10 @@ struct Frontend final {
             for (const auto& candidate : candidates) {
                 const auto normalized = std::filesystem::weakly_canonical(candidate, path_error);
                 path_error.clear();
+                if (vj_binary_stdlib(normalized)) {
+                    stdlib_path = normalized.string();
+                    break;
+                }
                 if (!std::filesystem::is_regular_file(normalized / "io.vj", path_error) || path_error) {
                     path_error.clear();
                     continue;
@@ -145,7 +150,7 @@ struct Frontend final {
                 break;
             }
             if (stdlib_path.empty()) {
-                std::fprintf(stderr, "Error: VJ compiler executable has no adjacent standard-library source root: %s\n",
+                std::fprintf(stderr, "Error: VJ compiler executable has no adjacent standard library: %s\n",
                     compiler_executable_path);
                 return false;
             }

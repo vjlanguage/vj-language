@@ -60,13 +60,9 @@ release_private_linker=(libexec/vj-linker/bin)
 # Target-matched dependencies referenced by libvj_native_link.a. Formal
 # bundles place these only in the private linker sysroot.
 release_vendor_link_archives=()
-# Public VJ modules are an explicit file-level contract. Do not copy an
-# entire source directory into a release: test fixtures and internal helpers
-# must remain available to repository tests without becoming public stdlib.
-release_public_stdlib=(std)
+# Private inputs to the compiled standard-library producer.
 release_public_stdlib_files=()
 while IFS= read -r release_stdlib_file; do
     release_public_stdlib_files+=("$release_stdlib_file")
 done < "$(dirname "${BASH_SOURCE[0]}")/public_stdlib.txt"
-release_documentation=(reference guides)
-release_metadata=(README.md LICENSE CHANGELOG.md VERSION VERSION-NOTES.md)
+release_metadata=(LICENSE VERSION)

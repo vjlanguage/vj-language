@@ -308,6 +308,13 @@ for target in "${targets[@]}"; do
             exit 1
         fi
     done
+    linker_required=true
+    if [[ "$target" == linux-* || "$target" == macos-aarch64 ]]; then
+        llvm_available="$("$raw_root/bin/vj" build-info | python3 -c 'import json,sys; print(str(json.load(sys.stdin)["buildConfiguration"]["llvmAvailable"]).lower())')"
+        if [ "$llvm_available" = false ]; then
+            linker_required=false
+        fi
+    fi
     # macOS system Bash treats empty arrays as unset under nounset.
     for library in ${release_static_libraries[@]+"${release_static_libraries[@]}"}; do
         if [ ! -f "$raw_root/lib/$library" ]; then
@@ -329,60 +336,42 @@ for target in "${targets[@]}"; do
             exit 1
         fi
     done < <(release_optional_backend_libraries_for_target "$target")
-    for linker_path in "${release_private_linker[@]}"; do
-        if [ ! -e "$raw_root/$linker_path" ]; then
-            echo "release target $target is missing bundled linker payload $raw_root/$linker_path" >&2
-            exit 1
-        fi
-    done
-    for module_file in "${release_public_stdlib_files[@]}"; do
-        if [ ! -f "$raw_root/cpp-runtime/stdlib/$module_file" ]; then
-            echo "release target $target is missing public stdlib file $raw_root/cpp-runtime/stdlib/$module_file" >&2
-            exit 1
-        fi
-    done
-
+    if [ "$linker_required" = true ]; then
+        for linker_path in "${release_private_linker[@]}"; do
+            if [ ! -e "$raw_root/$linker_path" ]; then
+                echo "release target $target is missing bundled linker payload $raw_root/$linker_path" >&2
+                exit 1
+            fi
+        done
+    fi
     rm -rf "$bundle_root"
-    mkdir -p "$bundle_root/bin" "$bundle_root/lib/vj" "$bundle_root/libexec" "$bundle_root/stdlib" "$bundle_root/docs" "$bundle_root/include/vj"
+    mkdir -p "$bundle_root/bin" "$bundle_root/lib/vj" "$bundle_root/libexec" "$bundle_root/stdlib"
     for tool in "${release_tools[@]}"; do
         cp "$raw_root/bin/$tool" "$bundle_root/bin/$tool"
     done
     for runtime_file in "${release_private_runtime_files[@]}"; do
         cp "$raw_root/$runtime_file" "$bundle_root/$runtime_file"
     done
-    # Native introspection registration emitted by `vj build` includes the
-    # public C++ runtime type contract. Keep the checked-in header surface
-    # beside the executable so clean extracted bundles can compile the
-    # generated object without relying on the source checkout.
-    for source_header in "$repo_root"/include/vj/*; do
-        cp -R "$source_header" "$bundle_root/include/vj/"
-    done
-    cp -R "$raw_root/libexec/vj-linker" "$bundle_root/libexec/vj-linker"
-    mkdir -p "$bundle_root/libexec/vj-linker/sysroot/lib"
+    if [ "$linker_required" = true ]; then
+        cp -R "$raw_root/libexec/vj-linker" "$bundle_root/libexec/vj-linker"
+        mkdir -p "$bundle_root/libexec/vj-linker/sysroot/lib"
+    fi
     for library in ${release_static_libraries[@]+"${release_static_libraries[@]}"}; do
         cp "$raw_root/lib/$library" "$bundle_root/lib/$library"
     done
     for archive in ${release_private_link_archives[@]+"${release_private_link_archives[@]}"}; do
         cp "$raw_root/lib/$archive" "$bundle_root/libexec/vj-linker/sysroot/lib/$archive"
     done
-    stage_target_vendor_link_archives "$target" "$bundle_root"
-    stage_llvm_runtime "$target" "$bundle_root"
-    for module_file in "${release_public_stdlib_files[@]}"; do
-        module_dir="$(dirname "$module_file")"
-        mkdir -p "$bundle_root/stdlib/$module_dir"
-        cp "$raw_root/cpp-runtime/stdlib/$module_file" "$bundle_root/stdlib/$module_file"
-    done
-    # Native release builds publish the authenticated execution and semantic
-    # packages beside the public modules. Cross-target builds may not execute
-    # their target CLI, so absence remains explicit until that target has a
-    # host-side package producer.
+    if [ "$linker_required" = true ]; then
+        stage_target_vendor_link_archives "$target" "$bundle_root"
+        stage_llvm_runtime "$target" "$bundle_root"
+    elif [[ "$target" == linux-musl-* ]]; then
+        gcc_runtime="$(gcc -print-file-name=libgcc_s.so.1)"
+        test -f "$gcc_runtime" || { echo "missing musl libgcc_s.so.1" >&2; exit 1; }
+        cp -L "$gcc_runtime" "$bundle_root/lib/libgcc_s.so.1"
+    fi
     for package_file in stdlib.vjp stdlib.vjsi; do
-        if [ -f "$raw_root/stdlib/$package_file" ]; then
-            cp "$raw_root/stdlib/$package_file" "$bundle_root/stdlib/$package_file"
-        fi
-    done
-    for document_dir in "${release_documentation[@]}"; do
-        cp -R "docs/$document_dir" "$bundle_root/docs/$document_dir"
+        cp "$raw_root/stdlib/$package_file" "$bundle_root/stdlib/$package_file"
     done
     cp "${release_metadata[@]}" "$bundle_root/"
     cp "$repo_root/src/vendor/quickjs-regexp/LICENSE" "$bundle_root/LICENSE.quickjs-regexp"
@@ -397,59 +386,68 @@ for target in "${targets[@]}"; do
         while IFS= read -r dynamic_library; do
             codesign --force --sign "$codesign_identity" "$dynamic_library"
         done < <(find "$bundle_root/lib" -type f -name '*.dylib' -print)
-        while IFS= read -r dynamic_library; do
-            codesign --force --sign "$codesign_identity" "$dynamic_library"
-        done < <(find "$bundle_root/libexec/vj-linker/lib" -type f -name '*.dylib' -print)
+        if [ "$linker_required" = true ]; then
+            while IFS= read -r dynamic_library; do
+                codesign --force --sign "$codesign_identity" "$dynamic_library"
+            done < <(find "$bundle_root/libexec/vj-linker/lib" -type f -name '*.dylib' -print)
+        fi
         for tool in "${release_tools[@]}"; do
             codesign --force --sign "$codesign_identity" "$bundle_root/bin/$tool"
         done
         for runtime_file in "${release_private_runtime_files[@]}"; do
             codesign --force --sign "$codesign_identity" "$bundle_root/$runtime_file"
         done
-        codesign --force --sign "$codesign_identity" "$bundle_root/libexec/vj-linker/bin/ld64.lld"
+        if [ "$linker_required" = true ]; then
+            codesign --force --sign "$codesign_identity" "$bundle_root/libexec/vj-linker/bin/ld64.lld"
+        fi
         while IFS= read -r dynamic_library; do
             codesign --verify --strict "$dynamic_library"
         done < <(find "$bundle_root/lib" -type f -name '*.dylib' -print)
-        while IFS= read -r dynamic_library; do
-            codesign --verify --strict "$dynamic_library"
-        done < <(find "$bundle_root/libexec/vj-linker/lib" -type f -name '*.dylib' -print)
+        if [ "$linker_required" = true ]; then
+            while IFS= read -r dynamic_library; do
+                codesign --verify --strict "$dynamic_library"
+            done < <(find "$bundle_root/libexec/vj-linker/lib" -type f -name '*.dylib' -print)
+        fi
         for tool in "${release_tools[@]}"; do
             codesign --verify --strict "$bundle_root/bin/$tool"
         done
         for runtime_file in "${release_private_runtime_files[@]}"; do
             codesign --verify --strict "$bundle_root/$runtime_file"
         done
-        codesign --verify --strict "$bundle_root/libexec/vj-linker/bin/ld64.lld"
+        if [ "$linker_required" = true ]; then
+            codesign --verify --strict "$bundle_root/libexec/vj-linker/bin/ld64.lld"
+        fi
         if [ "$require_developer_id" = "1" ]; then
             while IFS= read -r signed_artifact; do
                 codesign -dv "$signed_artifact" 2>&1 | grep -F 'Authority=Developer ID Application:' >/dev/null
             done < <(
                 find "$bundle_root/lib" -type f -name '*.dylib' -print
-                find "$bundle_root/libexec/vj-linker/lib" -type f -name '*.dylib' -print
+                if [ "$linker_required" = true ]; then
+                    find "$bundle_root/libexec/vj-linker/lib" -type f -name '*.dylib' -print
+                    printf '%s\n' "$bundle_root/libexec/vj-linker/bin/ld64.lld"
+                fi
                 find "$bundle_root/bin" -type f -print
-                printf '%s\n' "$bundle_root/libexec/vj-linker/bin/ld64.lld"
             )
         fi
     fi
 
-    while IFS= read -r unexpected_stdlib_file; do
-        case "$(basename "$unexpected_stdlib_file")" in
-            stdlib.vjp|stdlib.vjsi) ;;
-            *) echo "release stage $target contains forbidden stdlib root file: $unexpected_stdlib_file" >&2; exit 1 ;;
-        esac
-    done < <(find "$bundle_root/stdlib" -maxdepth 1 -type f -print)
     bash "$repo_root/scripts/distribution/write_release_dependency_inventory.sh" \
         "$bundle_root" "$bundle_root/RUNTIME-DEPENDENCIES.txt"
+    if [ "$linker_required" = false ]; then
+        printf 'capability llvm-backend disabled\n' >> "$bundle_root/RUNTIME-DEPENDENCIES.txt"
+    fi
     python3 "$repo_root/scripts/checks/release/check_release_cli_module_boundary.py" "$bundle_root"
-    python3 "$repo_root/scripts/checks/release/check_release_linker_runtime_dedup.py" "$bundle_root"
+    if [ "$linker_required" = true ]; then
+        python3 "$repo_root/scripts/checks/release/check_release_linker_runtime_dedup.py" "$bundle_root"
+    fi
     if [[ "$target" == linux-musl-* ]]; then
         bash "$repo_root/scripts/checks/release/check_release_linux_musl_abi.sh" "$bundle_root" "$target"
     fi
     bash "$repo_root/scripts/build/tooling/write_optional_module_manifest.sh" \
         "$bundle_root" ${optional_backend_libraries[@]+"${optional_backend_libraries[@]}"}
-    (
-        cd "$stage_root"
-        find "$bundle_name" -type f -print | LC_ALL=C sort > "$bundle_root/MANIFEST"
-    )
+    bash "$repo_root/scripts/checks/release/check_release_stage_content_contract.sh" "$bundle_root"
+    if [ "$linker_required" = false ]; then
+        bash "$repo_root/scripts/checks/release/check_release_stage_tool_smoke.sh" "$bundle_root"
+    fi
     echo "==> staged $bundle_name"
 done

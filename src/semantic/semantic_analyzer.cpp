@@ -7,6 +7,7 @@
  */
 
 // Include ast.hpp FIRST to get full type definitions before semantic_analyzer.h forward declarations
+#include "../module/binary_stdlib.hpp"
 #include "../utils/vj_alloc.hpp"
 #include "vj/ast.hpp"
 using enum ASTDeclType;
@@ -366,6 +367,7 @@ static bool semantic_stdlib_dir_has_core_modules(const char* stdlib_dir) {
         return false;
     }
     const std::filesystem::path root(stdlib_dir);
+    if (vj_binary_stdlib(root)) return true;
     std::error_code error;
     if (!std::filesystem::is_directory(root, error) || error) return false;
     const bool has_io = std::filesystem::is_regular_file(root / "io.vj", error) && !error;
@@ -420,6 +422,9 @@ static const char* semantic_find_project_root(Arena* arena, const char* source_p
 static const char* semantic_project_root_from_stdlib(Arena* arena, const char* stdlib_path) {
     if (!arena || !stdlib_path || stdlib_path[0] == '\0') return nullptr;
     std::filesystem::path candidate(stdlib_path);
+    if (vj_binary_stdlib(candidate)) {
+        return semantic_arena_strdup(arena, candidate.parent_path().parent_path().string().c_str());
+    }
     // The configured path owns the final `std/` directory. Walk upward until
     // the enclosing source/package root exposes its release or workspace
     // marker. This covers both repository `stdlib/std` and self-contained
@@ -470,7 +475,7 @@ static const char* semantic_resolve_default_stdlib_path(Arena* arena, const char
                 return resolved;
             }
 #ifdef VJ_CPP_PRODUCT_EXECUTION
-            // A staged public release bundle keeps the source tree at
+            // A binary release uses a virtual module root at
             // `<bundle>/stdlib/std`, while the repository-backed image uses
             // `<bundle>/cpp-runtime/stdlib/std`.
             const std::filesystem::path sibling = std::filesystem::path(candidate).parent_path().parent_path().parent_path() / "stdlib/std";

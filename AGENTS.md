@@ -9,3 +9,7 @@ Before isolated build or measurement work, record its owner, target, budget, ret
 Use lowerCamelCase for VJ names and PascalCase for VJ types where the camelCase checker does not cover the source. Write project documentation in English and preserve literals required by tests, contracts, or product copy.
 
 Create persistent repository indexes only when requested.
+
+## Public VJ language distributions
+
+Build from source privately. Ship only bin/vj, bin/vj-run, required compiled libraries, linker and binary standard-library packages, version, licenses and runtime inventory. Never distribute implementation source, headers, examples, syntax references, tutorials, repository docs or source archives, including inside other payloads. Publish learning material separately on the documentation site. Reject unapproved files before packaging and publication. Verify each extracted archive outside the checkout with no source tree available. Block release on failure.

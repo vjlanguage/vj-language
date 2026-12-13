@@ -1,3 +1,4 @@
+#include "../module/binary_stdlib.hpp"
 #include "vj/semantic_body_store.hpp"
 #include "semantic_pack_owner.hpp"
 /**
@@ -2257,6 +2258,10 @@ bool module_resolve_path(const VJModuleResolverConfig* config, // NOLINT(readabi
             // standard library. A missing canonical module is a migration
             // error; falling through to a legacy search path would mix
             // incompatible host contracts in one product graph.
+            if (vj_binary_stdlib(config->std_lib_path)) {
+                snprintf(out_path, out_path_size, "%s", std_path);
+                return true;
+            }
             FILE* f = fopen(std_path, "r");
             if (f) {
                 fclose(f);
