@@ -95,6 +95,7 @@ export type SiteDocument<A extends Action = Action> = {
   headerLinks: A[]
   footerGroups: { id: string; title: string; links: A[] }[]
   copyright: string
+  securityDeclaration: string
   legalLinks: A[]
   notices: Partial<Record<RouteId, string>>
   menuLabels: { open: string; close: string; language: string; theme: string }

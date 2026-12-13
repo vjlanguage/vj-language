@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Menu, X, Download, BookOpen, Code, FileText, Github, Rss } from 'lucide-react'
 import type { PublicSite, ResolvedAction } from '../../content/contracts'
@@ -19,12 +20,9 @@ function icon(action: ResolvedAction) {
     : Code
 }
 
-export default function Navigation({ site, menuOpen, onMenuChange }: {
-  site: PublicSite
-  menuOpen: boolean
-  onMenuChange: (open: boolean) => void
-}) {
-  const closeMenu = () => onMenuChange(false)
+export default function Navigation({ site }: { site: PublicSite }) {
+  const [menuOpen, setMenuOpen] = useState(false)
+  const closeMenu = () => setMenuOpen(false)
   const navigationItems = site.navigation.filter(action => action.href)
   const headerLinks = site.headerLinks.filter(action => action.href)
 
@@ -32,7 +30,7 @@ export default function Navigation({ site, menuOpen, onMenuChange }: {
     <header className="vj-site-header sticky top-0 z-50 w-full border-b backdrop-blur">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="flex min-h-[4.75rem] items-center justify-between gap-4 xl:gap-6">
-          <Link to="/" title={site.tagline} className="flex min-w-0 items-center gap-3 xl:gap-4">
+          <Link onClick={closeMenu} to="/" title={site.tagline} className="flex min-w-0 items-center gap-3 xl:gap-4">
             <div className="vj-mark flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-semibold text-white">VJ</div>
             <div className="min-w-0 space-y-0.5">
               <span className="vj-brand-lockup block truncate text-lg font-semibold tracking-tight">{site.siteName}</span>
@@ -71,7 +69,7 @@ export default function Navigation({ site, menuOpen, onMenuChange }: {
 
           <Button variant="ghost" size="sm" className="lg:hidden"
             aria-label={menuOpen ? site.menuLabels.close : site.menuLabels.open}
-            aria-expanded={menuOpen} onClick={() => onMenuChange(!menuOpen)}>
+            aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
             {menuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </Button>
         </div>

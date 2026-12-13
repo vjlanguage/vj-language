@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react'
+import { MarkdownEditor } from "./markdown-editor"
+import { useBlocker } from "@tanstack/react-router"
+import { useEffect, useRef, useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
@@ -84,8 +86,14 @@ export function ContentEditor({ collection, entry }: { collection: Collection; e
     defaultValues: entry ? entryFields(entry) : emptyContent,
     resolver: zodResolver(editorSchema()),
   })
+  const [uploading, setUploading] = useState(false)
+  const leaving = useRef(false)
   const { reset } = form
   const { isDirty } = form.formState
+  useBlocker({
+    disabled: !isDirty && !uploading,
+    shouldBlockFn: () => !leaving.current && !window.confirm('Leave this post and discard unsaved changes?'),
+  })
   useEffect(() => {
     if (entry && !isDirty) reset(entryFields(entry))
   }, [entry, isDirty, reset])
@@ -104,6 +112,14 @@ export function ContentEditor({ collection, entry }: { collection: Collection; e
     },
   })
 
+  function submit(values: ContentValues) {
+    if (uploading || save.isPending) return
+    save.mutate(values, () => {
+      leaving.current = true
+      void navigate({ to: '/$collection', params: { collection } })
+    })
+  }
+
   return (
     <section className='mx-auto grid max-w-4xl gap-5'>
       <BackLink collection={collection} />
@@ -115,9 +131,7 @@ export function ContentEditor({ collection, entry }: { collection: Collection; e
         <form
           noValidate
           className='grid gap-6 rounded-xl border bg-card p-4 shadow-xs sm:p-6'
-          onSubmit={form.handleSubmit((values) => save.mutate(values, () => {
-            void navigate({ to: '/$collection', params: { collection } })
-          }))}
+          onSubmit={event => void form.handleSubmit(submit)(event)}
         >
           <fieldset disabled={save.isPending} className='grid min-w-0 gap-5'>
             {fields.map(({ name, label, hint, multiline }) => (
@@ -129,12 +143,11 @@ export function ContentEditor({ collection, entry }: { collection: Collection; e
                   <FormItem>
                     <FormLabel>{label}</FormLabel>
                     <FormControl>
-                      {multiline ? (
-                        <Textarea
-                          {...field}
-                          aria-required={name === 'body'}
-                          className={name === 'body' ? 'min-h-52 resize-y field-sizing-fixed font-mono leading-relaxed sm:min-h-64' : 'resize-y'}
-                        />
+                      {name === 'body' ? (
+                        <MarkdownEditor name={field.name} value={field.value} onBlur={field.onBlur}
+                          onChange={field.onChange} onBusy={setUploading} />
+                      ) : multiline ? (
+                        <Textarea {...field} className='resize-y' />
                       ) : (
                         <Input
                           {...field}
@@ -176,13 +189,13 @@ export function ContentEditor({ collection, entry }: { collection: Collection; e
           {save.error && <Failure error={save.error} />}
           <div className='flex flex-wrap items-center justify-between gap-3 border-t pt-4'>
             <div>
-              {entry && <DeleteEntry collection={collection} entry={entry} disabled={save.isPending} />}
+              {entry && <DeleteEntry collection={collection} entry={entry} disabled={save.isPending || uploading || isDirty} />}
             </div>
             <div className='ml-auto flex gap-2'>
               <Button asChild variant='outline'>
                 <Link to='/$collection' params={{ collection }}>Cancel</Link>
               </Button>
-              <Button type='submit' disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save'}</Button>
+              <Button type='submit' disabled={save.isPending || uploading}>{save.isPending ? 'Saving…' : 'Save'}</Button>
             </div>
           </div>
         </form>

@@ -1,0 +1,92 @@
+import boot from "backendBoot"
+import crypto from "std.crypto"
+import db from "std.db"
+import json from "std.json"
+import strings from "std.string"
+import values from "./values"
+import { empty, notFound, problem, requestObject, response, textField } from "./http"
+import { Context, Next, Outcome, Router } from "backendBoot"
+import { Database, SqlValue } from "std.db"
+import { JsonValue } from "std.jsonValue"
+
+const columns: string = "id, name, body_source"
+
+func template(row: [SqlValue]) -> JsonValue {
+    return JsonValue::Object([
+        textField("id", values.text(row[0])),
+        textField("name", values.text(row[1])),
+        textField("bodySource", values.text(row[2])),
+    ])
+}
+
+async func list(database: Database) -> Outcome {
+    let rows = await db.query(database, "SELECT " + columns + " FROM markdown_templates ORDER BY name COLLATE NOCASE, id", [])
+    mut items: [JsonValue] = []
+    for row in rows { items.append(template(row)) }
+    return response(200, values.items(items), [])
+}
+
+func valid(name: string, body: string) -> bool {
+    return name != "" && strings.len(name) <= 100 && strings.trim(body) != "" && strings.len(body) <= 100000
+}
+
+async func create(database: Database, context: Context, _next: Next) -> Outcome {
+    let input = await requestObject(context.request)
+    let name = strings.trim(json.objectGetString(input, "name"))
+    let body = json.objectGetString(input, "bodySource")
+    if !valid(name, body) {
+        return problem(400, "invalid_template", "Provide a template name up to 100 characters and Markdown up to 100,000 characters.")
+    }
+    let id = crypto.uuid()
+    let rows = await db.query(database,
+        "INSERT INTO markdown_templates (id, name, body_source) VALUES (?, ?, ?) ON CONFLICT(name) DO NOTHING RETURNING " + columns,
+        [SqlValue::String(id), SqlValue::String(name), SqlValue::String(body)])
+    if rows.length == 0 { return problem(409, "duplicate_template", "A template with that name already exists.") }
+    return response(201, template(rows[0]), [])
+}
+
+async func update(database: Database, context: Context, _next: Next) -> Outcome {
+    let id = boot.parameter(context.parameters, "id")
+    let input = await requestObject(context.request)
+    let name = strings.trim(json.objectGetString(input, "name"))
+    let body = json.objectGetString(input, "bodySource")
+    let expectedName = json.objectGetString(input, "expectedName")
+    let expectedBody = json.objectGetString(input, "expectedBodySource")
+    if !valid(name, body) || expectedName == "" || strings.trim(expectedBody) == "" {
+        return problem(400, "invalid_template", "Provide the saved template and a name up to 100 characters with Markdown up to 100,000 characters.")
+    }
+    let rows = await db.query(database,
+        "UPDATE markdown_templates SET name = ?1, body_source = ?2 WHERE id = ?3 AND name = ?4 COLLATE BINARY AND body_source = ?5 AND NOT EXISTS (SELECT 1 FROM markdown_templates AS other WHERE other.name = ?1 AND other.id != ?3) RETURNING " + columns,
+        [SqlValue::String(name), SqlValue::String(body), SqlValue::String(id), SqlValue::String(expectedName), SqlValue::String(expectedBody)])
+    if rows.length > 0 { return response(200, template(rows[0]), []) }
+    let existing = await db.query(database, "SELECT id FROM markdown_templates WHERE id = ?", [SqlValue::String(id)])
+    if existing.length == 0 { return notFound() }
+    return problem(409, "template_conflict", "The template changed or the name is already in use. Reload the template before saving.")
+}
+
+async func remove(database: Database, context: Context, _next: Next) -> Outcome {
+    let id = boot.parameter(context.parameters, "id")
+    let input = await requestObject(context.request)
+    let expectedName = json.objectGetString(input, "expectedName")
+    let expectedBody = json.objectGetString(input, "expectedBodySource")
+    if expectedName == "" || strings.trim(expectedBody) == "" {
+        return problem(400, "invalid_template", "Provide the saved template before deleting it.")
+    }
+    let changed = await db.execute(database,
+        "DELETE FROM markdown_templates WHERE id = ? AND name = ? COLLATE BINARY AND body_source = ?",
+        [SqlValue::String(id), SqlValue::String(expectedName), SqlValue::String(expectedBody)])
+    if changed == 1 { return empty([]) }
+    let existing = await db.query(database, "SELECT id FROM markdown_templates WHERE id = ?", [SqlValue::String(id)])
+    if existing.length == 0 { return notFound() }
+    return problem(409, "template_conflict", "The template changed or was removed. Reload the template list.")
+}
+
+export func adminRoutes(database: Database) -> Router {
+    let routes = boot.createRouter()
+        .get("/", (_context: Context, _next: Next) => list(database))
+        .post("/", (context: Context, next: Next) => create(database, context, next))
+    let _ = routes.route("/:id")
+        .put((context: Context, next: Next) => update(database, context, next))
+        .on("DELETE", (context: Context, next: Next) => remove(database, context, next))
+    return routes
+}

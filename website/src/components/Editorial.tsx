@@ -1,18 +1,29 @@
-import { useLayoutEffect } from 'react'
 import { ArrowLeft, ArrowUpRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router-dom'
 import {
   editorialCollections,
-  usePublicResource,
   type EditorialCollection,
   type EditorialEntry,
   type EditorialSummary,
 } from '../lib/public-editorial'
+import { usePublicResource } from '../lib/use-public-resource'
 import PageMetadata from './PageMetadata'
 import { ReleaseAssetLinks } from './ReleaseDownloads'
 import { useLocale, useSite } from '../lib/public-content'
 import { Button } from './ui/button'
+
+function validPublication(item: EditorialSummary) {
+  return typeof item.slug === 'string' && typeof item.title === 'string' && Number.isFinite(Date.parse(item.publishedAt))
+}
+
+function validFeed(data: { items: EditorialSummary[] }) {
+  return Array.isArray(data.items) && data.items.every(validPublication)
+}
+
+function validEntry(data: EditorialEntry) {
+  return validPublication(data) && typeof data.bodyHtml === 'string' && (!data.assets || Array.isArray(data.assets))
+}
 
 interface EditorialProps {
   collection: EditorialCollection
@@ -44,14 +55,16 @@ export function EditorialFeed({ collection, emptyLabel }: EditorialProps & { emp
   const site = useSite()
   const locale = useLocale()
   const { apiPath, pagePath } = editorialCollections[collection]
-  const { resource, retry } = usePublicResource<{ items: EditorialSummary[] }>(`${apiPath}?locale=${locale}`)
+  const { resource, retry } = usePublicResource<{ items: EditorialSummary[] }>(`${apiPath}?locale=${locale}`, validFeed)
   const framing = site?.editorial[collection]
+
+  if (!framing) return null
 
   return (
     <section className="vj-shell px-4 py-14 sm:px-6 sm:py-20" aria-labelledby="editorial-title">
       <div className="mx-auto max-w-4xl">
-        <h1 id="editorial-title" className="vj-display text-5xl sm:text-7xl">{framing?.title}</h1>
-        <p className="mt-4 max-w-xl text-base leading-relaxed text-muted-foreground">{framing?.description}</p>
+        <h1 id="editorial-title" className="vj-display text-5xl sm:text-7xl">{framing.title}</h1>
+        <p className="mt-4 max-w-xl text-base leading-relaxed text-muted-foreground">{framing.description}</p>
 
         <div className="mt-8 border-t sm:mt-10" aria-busy={resource.status === 'loading'}>
           {resource.status === 'ready' && resource.value.items.length > 0 ? (
@@ -99,26 +112,24 @@ export function EditorialDetail({ collection }: EditorialProps) {
   const { slug = '' } = useParams<'slug'>()
   const encodedSlug = encodeURIComponent(slug)
   const { apiPath, pagePath } = editorialCollections[collection]
-  const { resource, retry } = usePublicResource<EditorialEntry>(`${apiPath}/${encodedSlug}?locale=${locale}`)
+  const { resource, retry } = usePublicResource<EditorialEntry>(`${apiPath}/${encodedSlug}?locale=${locale}`, validEntry)
   const entry = resource.status === 'ready' ? resource.value : null
 
-  useLayoutEffect(() => {
-    window.scrollTo({ top: 0, behavior: 'instant' })
-  }, [collection, slug])
+  if (!framing) return null
 
   return (
     <section className="px-4 py-12 sm:px-6 sm:py-16">
       <PageMetadata
         canonicalPath={`${pagePath}/${encodedSlug}`}
         ogType={entry ? 'article' : 'website'}
-        title={[entry?.title ?? framing?.title, site?.siteName].filter(Boolean).join(' · ')}
-        description={entry?.summary || framing?.description || ''}
+        title={[entry?.title ?? framing.title, site?.siteName].filter(Boolean).join(' · ')}
+        description={entry?.summary || framing.description || ''}
         siteName={site?.siteName}
       />
       <div className="mx-auto max-w-3xl">
         <Link to={pagePath} className="inline-flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground hover:underline hover:underline-offset-4">
           <ArrowLeft className="size-4" aria-hidden="true" />
-          {framing?.back}
+          {framing.back}
         </Link>
 
         {entry ? (
@@ -142,7 +153,7 @@ export function EditorialDetail({ collection }: EditorialProps) {
           <div className="mt-8" aria-busy={resource.status === 'loading'}>
             {resource.status === 'loading' && <p role="status" className="text-sm text-muted-foreground">{t('editorial.loading')}</p>}
             {resource.status === 'error' && <LoadError retry={retry} />}
-            {resource.status === 'missing' && <h1 className="vj-section-title">{framing?.missing}</h1>}
+            {resource.status === 'missing' && <h1 className="vj-section-title">{framing.missing}</h1>}
           </div>
         )}
       </div>

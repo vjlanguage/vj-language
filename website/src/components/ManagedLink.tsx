@@ -10,18 +10,13 @@ type ManagedLinkProps = Omit<ComponentPropsWithRef<'a'>, 'href' | 'target' | 're
 export default function ManagedLink({ action, children, ...props }: ManagedLinkProps) {
   if (!action?.href) return null
 
-  if (action.target.kind === 'route' && !action.newTab) {
-    return <Link {...props} to={action.href}>{children ?? action.label}</Link>
+  const attributes = {
+    ...props,
+    target: action.newTab ? '_blank' : undefined,
+    rel: action.newTab ? 'noopener noreferrer' : undefined,
   }
-
-  return (
-    <a
-      {...props}
-      href={action.href}
-      target={action.newTab ? '_blank' : undefined}
-      rel={action.newTab ? 'noopener noreferrer' : undefined}
-    >
-      {children ?? action.label}
-    </a>
-  )
+  const label = children ?? action.label
+  return action.target.kind === 'route'
+    ? <Link {...attributes} to={action.href}>{label}</Link>
+    : <a {...attributes} href={action.href}>{label}</a>
 }

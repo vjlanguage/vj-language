@@ -45,7 +45,7 @@ async func run(database: Database, config: AdminConfig, port: int, objectStorage
     await auth.applyCredentials(database, config)
     await assets.cleanup(database, objectStorage)
     let server = await application(database, config, objectStorage).listenOn(ServerConfig {
-        host: "127.0.0.1", port: port, maxRequestBodyBytes: 1048576,
+        host: "127.0.0.1", port: port, maxRequestBodyBytes: 67108864,
     })
     io.print(`Website API listening on http://127.0.0.1:${port}`)
     let _ = await server.closed()
@@ -76,7 +76,7 @@ async func main() -> int {
     let persistence: Plugin<Database> = Plugin {
         name: "website-sqlite",
         start: () => storage.open(path),
-        stop: db.close,
+        stop: (database: Database) => db.close(database),
     }
     await withPlugin(persistence, (database: Database) => run(database, config, port, objectStorage))
     return 0

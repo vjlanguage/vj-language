@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link, useBlocker, useNavigate } from '@tanstack/react-router'
 import { ArrowLeftIcon, ArrowUpRightIcon, DownloadIcon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { locales, type Locale } from '../../../content/contracts'
 import { ConfirmAction } from '@/components/confirm-action'
@@ -11,8 +11,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useAdminMutation } from '@/hooks/use-admin-mutation'
 import {
   assetDownloadUrl, assetsQuery, deleteRelease, releaseQuery, releasesQuery, saveRelease, setReleaseStatus,
-  type AdminAsset, type AdminRelease, type ReleaseValues,
+  type AdminRelease, type ReleaseValues,
 } from '@/lib/cms-api'
+import { candidateAssociation, incompatibleFiles } from '@/lib/release-files'
 import { isCurrentSession } from '@/lib/query'
 import { SelectField, TextField } from './site-content/editor-fields'
 import { contentPanel, localeLabels, twoColumns } from './site-content/field-labels'
@@ -129,12 +130,18 @@ function useReleaseCache() {
   }
 }
 
+function useAssetCatalog(enabled: boolean) {
+  return useQuery({ ...assetsQuery, enabled })
+}
+
 function ReleaseForm({ release }: { release?: AdminRelease }) {
   const navigate = useNavigate()
   const client = useQueryClient()
   const updateRelease = useReleaseCache()
   const [draft, setDraft] = useState<ReleaseValues | null>(null)
   const value = draft ?? (release ? releaseValues(release) : emptyRelease)
+  const files = useAssetCatalog(!release?.legacy)
+  const incompatible = !release?.legacy && files.data ? incompatibleFiles(value, files.data.items) : []
   const published = release?.status === 'published'
   const identityLocked = release?.publishedAt != null || release?.legacy
   const save = useAdminMutation({
@@ -151,6 +158,11 @@ function ReleaseForm({ release }: { release?: AdminRelease }) {
     successMessage: (result) => result.status === 'published' ? 'Release published.' : 'Release withdrawn.',
   })
   const pending = save.isPending || publication.isPending
+  const manifestOnly = value.assets.length > 0 && value.assets.every(({ kind }) => kind === 'checksum-manifest')
+  useBlocker({
+    disabled: !draft,
+    shouldBlockFn: () => !window.confirm('Discard unsaved release changes?'),
+  })
 
   function updateTranslation(locale: Locale, field: 'title' | 'summary' | 'notes', text: string) {
     const current = value.translations.find((entry) => entry.locale === locale) ?? { locale, title: '', summary: '', notes: '' }
@@ -173,7 +185,7 @@ function ReleaseForm({ release }: { release?: AdminRelease }) {
       {release?.legacy && <p className='text-sm text-muted-foreground'>Legacy release note. Create a versioned release to attach verified downloads.</p>}
       <form className='grid min-w-0 gap-4' onSubmit={(event) => {
         event.preventDefault()
-        if (!draft || pending) return
+        if (!draft || pending || incompatible.length) return
         save.mutate({
           ...draft,
           slug: draft.slug.trim(),
@@ -181,7 +193,8 @@ function ReleaseForm({ release }: { release?: AdminRelease }) {
           translations: draft.translations.filter((entry) => entry.title.trim() || entry.summary.trim() || entry.notes.trim()),
         }, (saved) => {
           setDraft(null)
-          if (!release) void navigate({ to: '/releases/$id', params: { id: saved.id } })
+          publication.reset()
+          if (!release) void navigate({ to: '/releases/$id', params: { id: saved.id }, ignoreBlocker: true })
         })
       }}>
         <fieldset disabled={pending} className='grid min-w-0 gap-4'>
@@ -208,14 +221,18 @@ function ReleaseForm({ release }: { release?: AdminRelease }) {
             )
           })}
           {!release?.legacy && (
-            <ReleaseFiles value={value} releaseId={release?.id} locked={published} onChange={(assets) => setDraft({ ...value, assets })} />
+            <ReleaseFiles query={files} value={value} releaseId={release?.id} locked={published} onChange={(assets) => setDraft({ ...value, assets })} />
           )}
         </fieldset>
+        {incompatible.length > 0 && (
+          <p role='alert' className='text-sm text-destructive'>Attached files do not match the current version or are unavailable. Restore the version or detach the affected files before saving.</p>
+        )}
+        {manifestOnly && <p className='text-sm text-muted-foreground'>Attach a toolchain bundle or remove the checksum manifest before publishing. You can still save this draft.</p>}
         {save.error && <Failure error={save.error} />}
         {publication.error && <Failure error={publication.error} />}
         <div className='sticky bottom-0 flex flex-wrap items-center justify-end gap-2 rounded-xl border bg-card p-3 shadow-xs'>
           {release?.status === 'draft' && <ConfirmAction
-            trigger={<Button type='button' variant='ghost' disabled={pending} className='mr-auto text-destructive'><Trash2Icon aria-hidden='true' /> Delete draft</Button>}
+            trigger={<Button type='button' variant='ghost' disabled={pending || Boolean(draft)} className='mr-auto text-destructive'><Trash2Icon aria-hidden='true' /> Delete draft</Button>}
             title='Delete this release draft?' description={`The draft for “${release.version}” will be deleted. Its files remain in the resource library.`}
             label='Delete draft' mutationFn={() => deleteRelease(release.id)}
             onSuccess={async () => {
@@ -225,11 +242,11 @@ function ReleaseForm({ release }: { release?: AdminRelease }) {
             onMountedSuccess={() => void navigate({ to: '/releases' })}
             successMessage='Release draft deleted.' />}
           {draft && <Button type='button' variant='ghost' disabled={pending} onClick={() => { setDraft(null); save.reset() }}>Discard changes</Button>}
-          <Button type='submit' disabled={!draft || pending} variant={release ? 'outline' : 'default'}>
+          <Button type='submit' disabled={!draft || pending || incompatible.length > 0} variant={release ? 'outline' : 'default'}>
             {save.isPending ? 'Saving…' : release ? 'Save changes' : 'Save draft'}
           </Button>
           {release && (
-            <Button type='button' disabled={pending || Boolean(draft)} variant={published ? 'outline' : 'default'}
+            <Button type='button' disabled={pending || Boolean(draft) || (manifestOnly && !published)} variant={published ? 'outline' : 'default'}
               onClick={() => publication.mutate(published ? 'withdraw' : 'publish')}>
               {publication.isPending ? (published ? 'Withdrawing…' : 'Publishing…') : published ? 'Withdraw release' : 'Publish release'}
             </Button>
@@ -240,28 +257,13 @@ function ReleaseForm({ release }: { release?: AdminRelease }) {
   )
 }
 
-const targets = ['linux-x86_64', 'linux-aarch64', 'macos-aarch64', 'macos-x86_64'] as const
-
-function candidateAssociation(asset: AdminAsset, product: ReleaseValues['product'], version: string): ReleaseValues['assets'][number] | undefined {
-  if (asset.status !== 'ready' || !version) return
-  if (product === 'vscode') {
-    if (asset.kind === 'vsix' && asset.filename === `vj-language-${version}.vsix`) return { assetId: asset.id, kind: asset.kind }
-    return
-  }
-  if (asset.kind === 'checksum-manifest' && asset.filename === 'SHA256SUMS') return { assetId: asset.id, kind: asset.kind }
-  if (asset.kind === 'bundle') {
-    const target = targets.find((target) => asset.filename === `vj-${version}-${target}.tar.gz`)
-    if (target) return { assetId: asset.id, kind: asset.kind, target }
-  }
-}
-
-function ReleaseFiles({ value, releaseId, locked, onChange }: {
+function ReleaseFiles({ query, value, releaseId, locked, onChange }: {
+  query: ReturnType<typeof useAssetCatalog>
   value: ReleaseValues
   releaseId?: string
   locked: boolean
   onChange: (assets: ReleaseValues['assets']) => void
 }) {
-  const query = useQuery(assetsQuery)
   const ownership = useQuery({ ...releasesQuery, enabled: !locked })
   const catalog = query.data?.items ?? []
   const assignedElsewhere = new Set(ownership.data?.items.filter(({ id }) => id !== releaseId)

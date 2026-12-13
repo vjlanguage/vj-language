@@ -1,10 +1,15 @@
-import type { ReactNode } from 'react'
+import { useLayoutEffect, type ReactNode } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { routePaths, type PublicPage, type RouteId } from '../../content/contracts'
 import { useLocale, useSite } from '../lib/public-content'
-import { usePublicResource } from '../lib/public-editorial'
+import { usePublicResource } from '../lib/use-public-resource'
 import PageMetadata from './PageMetadata'
 import { Button } from './ui/button'
+
+function validManagedPage(page: PublicPage) {
+  return typeof page.seo?.title === 'string' && typeof page.hero?.title === 'string' && Array.isArray(page.sections)
+}
 
 export function ContentStatus({ status, retry }: { status: string; retry: () => void }) {
   const { t } = useTranslation()
@@ -20,19 +25,35 @@ export function ContentStatus({ status, retry }: { status: string; retry: () => 
   )
 }
 
-export default function ManagedPage({ id, children, detail }: {
+export function MissingPage() {
+  const { t } = useTranslation()
+  return (
+    <section className="mx-auto grid max-w-5xl gap-5 px-6 py-16">
+      <PageMetadata title={t('content.missing')} description={t('content.missing')} />
+      <h1 className="vj-section-title">{t('content.missing')}</h1>
+      <Link className="w-fit underline" to={routePaths.home}>{t('content.home')}</Link>
+    </section>
+  )
+}
+
+export default function ManagedPage({ id, children }: {
   id: RouteId
   children: (page: PublicPage) => ReactNode
-  detail?: boolean
 }) {
   const locale = useLocale()
   const site = useSite()
-  const { resource, retry } = usePublicResource<PublicPage>(`/api/public/pages/${id}/${locale}`)
+  const { resource, retry } = usePublicResource<PublicPage>(`/api/public/pages/${id}/${locale}`, validManagedPage)
+  const { hash } = useLocation()
+  useLayoutEffect(() => {
+    if (resource.status !== 'ready' || !hash || !site) return
+    document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: 'instant' })
+  }, [hash, resource.status, site])
+  if (resource.status === 'missing') return <MissingPage />
   if (resource.status !== 'ready') return <ContentStatus status={resource.status} retry={retry} />
 
   return (
     <>
-      {!detail && <PageMetadata canonicalPath={routePaths[id]} title={resource.value.seo.title} description={resource.value.seo.description} siteName={site?.siteName} />}
+      <PageMetadata canonicalPath={routePaths[id]} title={resource.value.seo.title} description={resource.value.seo.description} siteName={site?.siteName} />
       {children(resource.value)}
     </>
   )

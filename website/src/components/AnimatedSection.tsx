@@ -25,7 +25,7 @@ const AnimatedSection: React.FC<AnimatedSectionProps> = ({
   const ref = useRef(null)
   const isInView = useInView(ref, { 
     once: true, 
-    amount: 0.1,
+    amount: 'some',
     margin: '-100px'
   })
 

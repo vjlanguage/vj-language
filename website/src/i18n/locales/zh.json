@@ -1,5 +1,7 @@
 {
   "content": {
+    "missing": "找不到此页面",
+    "home": "返回首页",
     "loading": "正在加载内容…",
     "unavailable": "网站内容暂时无法加载。"
   },

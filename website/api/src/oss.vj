@@ -33,6 +33,7 @@ export struct ObjectMetadata {
     status: int,
     headers: JsonValue,
     body: string,
+    file: string,
 }
 
 func setting(name: string) -> string {
@@ -51,8 +52,8 @@ export func configuration() -> OssConfiguration {
     let source = Credentials {
         accessKeyId: setting("ACCESS_KEY_ID"), secret: setting("ACCESS_KEY_SECRET"), securityToken: setting("STS_TOKEN"),
     }
-    let configured = bucket != "" || prefix != "" || region != "" || setting("ENDPOINT") != "" ||
-        role != "" || stsEndpoint != "" || scratch != "" || source.accessKeyId != "" ||
+    let configured = bucket != "" || region != "" || setting("ENDPOINT") != "" ||
+        role != "" || stsEndpoint != "" || source.accessKeyId != "" ||
         source.secret != "" || source.securityToken != ""
     if configured {
         let hostChars = "abcdefghijklmnopqrstuvwxyz0123456789-"
@@ -105,7 +106,7 @@ export func signedUrl(config: OssConfiguration, source: Credentials, method: str
 }
 
 func transportFailure() -> ObjectMetadata {
-    return ObjectMetadata { status: 503, headers: JsonValue::Null, body: "" }
+    return ObjectMetadata { status: 503, headers: JsonValue::Null, body: "", file: "" }
 }
 
 async func request(config: OssConfiguration, source: Credentials, method: string, key: string,
@@ -130,7 +131,26 @@ async func request(config: OssConfiguration, source: Credentials, method: string
     let status = url.positiveQueryInteger(json.objectGetString(result, "status"), 503)
     mut body = ""
     if readBody { body = fs.readText(bodyPath) }
-    return ObjectMetadata { status: status, headers: json.objectGet(result, "headers"), body: body }
+    return ObjectMetadata { status: status, headers: json.objectGet(result, "headers"), body: body, file: "" }
+}
+
+export async func download(config: OssConfiguration, source: Credentials, key: string) -> ObjectMetadata {
+    if !await fs.createDirectoryAsync(config.scratch) { return transportFailure() }
+    let base = `${config.scratch}/${crypto.uuid()}`
+    let metadataPath = `${base}.result`
+    let bodyPath = `${base}.download`
+    if !await fs.writeBytesNewAsync(metadataPath, bytes.fromString("")) { return transportFailure() }
+    defer { let _ = await fs.removeFileAsync(metadataPath) }
+    if !await fs.writeBytesNewAsync(bodyPath, bytes.fromString("")) { return transportFailure() }
+    let signed = signature.authorize(source, config.region, timestamp(), "GET", resource(config, key), "", [])
+    if !await https.transfer("GET", target(config, key), signed, "", bodyPath, metadataPath, 64 * 1024 * 1024, 0) {
+        let _ = await fs.removeFileAsync(bodyPath)
+        return transportFailure()
+    }
+    let result = json.parseValue(fs.readText(metadataPath))
+    let status = url.positiveQueryInteger(json.objectGetString(result, "status"), 503)
+    if status != 200 { let _ = await fs.removeFileAsync(bodyPath); return ObjectMetadata { status: status, headers: json.objectGet(result, "headers"), body: "", file: "" } }
+    return ObjectMetadata { status: status, headers: json.objectGet(result, "headers"), body: "", file: bodyPath }
 }
 
 export async func inspect(config: OssConfiguration, source: Credentials, key: string) -> ObjectMetadata {
@@ -154,4 +174,21 @@ export async func copy(config: OssConfiguration, source: Credentials, staging: s
 export async func remove(config: OssConfiguration, source: Credentials, key: string) -> bool {
     let result = await request(config, source, "DELETE", key, [], false)
     return result.status == 204 || result.status == 404
+}
+
+export async func store(config: OssConfiguration, source: Credentials, key: string, mime: string, payload: Bytes) -> bool {
+    if !await fs.createDirectoryAsync(config.scratch) { return false }
+    let base = `${config.scratch}/${crypto.uuid()}`
+    let requestPath = `${base}.upload`
+    let metadataPath = `${base}.result`
+    if !await fs.writeBytesNewAsync(requestPath, payload) { return false }
+    defer { let _ = await fs.removeFileAsync(requestPath) }
+    if !await fs.writeBytesNewAsync(metadataPath, bytes.fromString("")) { return false }
+    defer { let _ = await fs.removeFileAsync(metadataPath) }
+    let headers = [Header { name: "content-type", value: mime }, Header { name: "x-oss-object-acl", value: "private" }]
+    let signed = signature.authorize(source, config.region, timestamp(), "PUT", resource(config, key), "", headers)
+    if !await https.transfer("PUT", target(config, key), signed, requestPath, "", metadataPath, 64 * 1024 * 1024, 0) {
+        return false
+    }
+    return url.positiveQueryInteger(json.objectGetString(json.parseValue(fs.readText(metadataPath)), "status"), 0) == 200
 }

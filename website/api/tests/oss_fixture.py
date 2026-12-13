@@ -1,9 +1,10 @@
-"""Loopback TLS OSS protocol fixture for the website's direct-upload path."""
+"""Loopback TLS OSS protocol fixture for server-mediated private asset transfers."""
 from contextlib import contextmanager
 from hashlib import md5
 import hmac
 from http.client import HTTPSConnection
 from http.server import ThreadingHTTPServer
+import ipaddress
 from pathlib import Path
 import ssl
 import sys
@@ -45,10 +46,40 @@ class Request(OssRequest):
     def send_response(self, code, message=None):
         self.server.requests.append((self.command, urlsplit(self.path).path, code))
         super().send_response(code, message)
+        if self.server.browser_origin and self.headers.get("Origin") == self.server.browser_origin:
+            self.send_header("Access-Control-Allow-Origin", self.server.browser_origin)
+            self.send_header("Vary", "Origin")
+
+    def do_OPTIONS(self):
+        headers = {item.strip().lower() for item in self.headers.get("Access-Control-Request-Headers", "").split(",") if item}
+        if (not self.server.browser_origin or self.headers.get("Origin") != self.server.browser_origin
+                or self.headers.get("Access-Control-Request-Method") != "PUT"
+                or headers - {"content-type", "x-oss-object-acl"}):
+            self.send_reply(403)
+            return
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Methods", "PUT")
+        self.send_header("Access-Control-Allow-Headers", "content-type, x-oss-object-acl")
+        self.end_headers()
+
+    def request_body(self):
+        if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
+            chunks = []
+            while True:
+                size = int(self.rfile.readline().split(b";", 1)[0].strip(), 16)
+                if size == 0:
+                    while self.rfile.readline() not in (b"\r\n", b"\n", b""):
+                        pass
+                    return b"".join(chunks)
+                chunks.append(self.rfile.read(size))
+                self.rfile.read(2)
+        return self.rfile.read(int(self.headers.get("Content-Length", "0")))
 
     def serve(self):
         url = urlsplit(self.path)
         presigned = "x-oss-signature=" in url.query
+        if presigned:
+            self.server.presigned_requests.append((self.command, url.path))
         checker = check_presign if presigned else check_signature
         if not checker(self, url, self.server.expect_role):
             self.server.rejected.append((self.command, url.path))
@@ -61,10 +92,16 @@ class Request(OssRequest):
         staging = key.startswith(f"/{BUCKET}/{PREFIX}/staging/")
         objects = self.server.objects
         if self.command == "PUT" and staging and presigned:
-            size = int(self.headers["Content-Length"])
             mime = self.headers["Content-Type"]
             assert self.headers["x-oss-object-acl"] == "private"
-            objects[key] = (self.rfile.read(size), mime)
+            objects[key] = (self.request_body(), mime)
+            self.send_reply(200)
+        elif self.command == "PUT" and not staging and not presigned and "x-oss-copy-source" not in self.headers:
+            data = self.request_body()
+            mime = self.headers["Content-Type"]
+            assert self.headers["x-oss-object-acl"] == "private"
+            objects[key] = (data, mime)
+            self.server.private_puts.append((key, data, self.headers["x-oss-object-acl"]))
             self.send_reply(200)
         elif self.command == "PUT" and not staging and not presigned:
             source = unquote(self.headers["x-oss-copy-source"])
@@ -115,11 +152,14 @@ class Request(OssRequest):
 
 
 @contextmanager
-def endpoint(directory, expect_role=False):
-    origin = ThreadingHTTPServer(("127.0.0.1", 0), Request)
+def endpoint(directory, expect_role=False, *, browser_origin=None, bind_host="127.0.0.1", advertised_host="127.0.0.1", port=0):
+    origin = ThreadingHTTPServer((bind_host, port), Request)
+    origin.browser_origin = browser_origin
     origin.objects = {}
     origin.rejected = []
     origin.copies = []
+    origin.private_puts = []
+    origin.presigned_requests = []
     origin.requests = []
     origin.replace_before_copy = None
     origin.parallel_copy = None
@@ -127,14 +167,22 @@ def endpoint(directory, expect_role=False):
     origin.assumed_roles = 0
     origin.assume_role_delay = 0
     origin.assume_role_lock = Lock()
-    cert, key = fixture_certificate(directory)
+    if advertised_host in {"127.0.0.1", "host.docker.internal", "localhost"}:
+        cert, key = fixture_certificate(directory)
+    else:
+        try:
+            ipaddress.ip_address(advertised_host)
+        except ValueError:
+            cert, key = fixture_certificate(directory, extra_dns_name=advertised_host)
+        else:
+            cert, key = fixture_certificate(directory, extra_ip=advertised_host)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(cert, key)
     origin.socket = tls.wrap_socket(origin.socket, server_side=True)
     thread = Thread(target=origin.serve_forever, daemon=True)
     thread.start()
     try:
-        host = f"127.0.0.1:{origin.server_port}"
+        host = f"{advertised_host}:{origin.server_port}"
         environment = {
             "SSL_CERT_FILE": str(cert),
             "WEBSITE_OSS_ENDPOINT": f"https://{host}",

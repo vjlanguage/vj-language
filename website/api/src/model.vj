@@ -2,13 +2,10 @@ import strings from "std.string"
 import { JsonValue } from "std.jsonValue"
 import { stringValue } from "./http"
 
-export enum ContentKind { Post, Release }
 export enum PublicationStatus { Draft, Published }
 
 export struct ContentDraft {
-    kind: ContentKind,
     slug: string,
-    version: string,
     title: string,
     summary: string,
     body: string,
@@ -16,13 +13,6 @@ export struct ContentDraft {
 }
 
 export enum ContentInput { Valid(ContentDraft), Invalid(string) }
-
-export func kindName(kind: ContentKind) -> string {
-    match kind {
-        ContentKind::Post => { return "post" },
-        ContentKind::Release => { return "release" },
-    }
-}
 
 export func statusName(status: PublicationStatus) -> string {
     match status {
@@ -38,7 +28,11 @@ export func validSlug(slug: string) -> bool {
         !strings.contains(slug, "--")
 }
 
-export func readContent(kind: ContentKind, input: JsonValue) -> ContentInput {
+export func validBody(body: string) -> bool {
+    return strings.trim(body) != "" && strings.len(body) <= 100000
+}
+
+export func readContent(input: JsonValue) -> ContentInput {
     let slug = stringValue(input, "slug") ?? ""
     if !validSlug(slug) {
         return ContentInput::Invalid("Use up to 100 lowercase letters and digits separated by single hyphens for the slug.")
@@ -53,7 +47,7 @@ export func readContent(kind: ContentKind, input: JsonValue) -> ContentInput {
         return ContentInput::Invalid("Enter a summary of up to 500 characters.")
     }
     let body = stringValue(input, "body") ?? ""
-    if strings.trim(body) == "" || strings.len(body) > 100000 {
+    if !validBody(body) {
         return ContentInput::Invalid("Enter a Markdown body of 1 to 100,000 characters.")
     }
     mut status = PublicationStatus::Draft
@@ -63,15 +57,8 @@ export func readContent(kind: ContentKind, input: JsonValue) -> ContentInput {
     } else if requestedStatus != "draft" {
         return ContentInput::Invalid("Choose draft or published.")
     }
-    mut version = ""
-    if kindName(kind) == "release" {
-        version = strings.trim(stringValue(input, "version") ?? "")
-        if version == "" || strings.len(version) > 80 {
-            return ContentInput::Invalid("Enter a release version of 1 to 80 characters.")
-        }
-    }
     return ContentInput::Valid(ContentDraft {
-        kind: kind, slug: slug, version: version, title: title,
+        slug: slug, title: title,
         summary: summaryText, body: body, status: status,
     })
 }

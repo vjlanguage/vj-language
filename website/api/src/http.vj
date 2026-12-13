@@ -1,4 +1,6 @@
 import json from "std.json"
+import encoding from "std.encoding"
+import { readBodyBytes } from "backendBoot/request"
 import strings from "std.string"
 import { JsonField, JsonValue } from "std.jsonValue"
 import { Header, Outcome, Request, Response } from "backendBoot"
@@ -52,12 +54,14 @@ export func headerValue(request: Request, name: string) -> string {
     return ""
 }
 
-export func requestObject(request: Request) -> JsonValue {
+export async func requestObject(request: Request) -> JsonValue {
     let mediaType = strings.split(strings.toLower(headerValue(request, "content-type")), ";")
-    if strings.trim(mediaType[0]) != "application/json" || !json.isValid(request.body) {
+    if strings.trim(mediaType[0]) != "application/json" {
         return JsonValue::Null
     }
-    let body = json.parseValue(request.body)
+    let text = encoding.decode(await readBodyBytes(request), "utf-8") ?? ""
+    if !json.isValid(text) { return JsonValue::Null; }
+    let body = json.parseValue(text)
     match body {
         JsonValue::Object(_) => { return body },
         _ => { return JsonValue::Null },
@@ -69,4 +73,8 @@ export func stringValue(body: JsonValue, key: string) -> string? {
         JsonValue::String(value) => { return value },
         _ => { return null },
     }
+}
+
+export func notFound() -> Outcome {
+    return problem(404, "not_found", "The requested resource does not exist.")
 }

@@ -1,3 +1,5 @@
+import { contentId } from '@/lib/content-id'
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { iconIds, type Card, type Example, type IconId, type Intro, type RouteId, type Section, type Snippet } from '../../../../content/contracts'
 import { ActionList, type ActionCatalog } from './action-editor'
 import { OrderedFields, SelectField, TextField, TextList } from './editor-fields'
@@ -53,7 +55,7 @@ function SnippetFields({ value, onChange }: EditorProps<Snippet>) {
 function Snippets({ value = [], onChange }: EditorProps<Snippet[] | undefined>) {
   return (
     <OrderedFields<Snippet> title='Code snippets' itemLabel='snippet' values={value} onChange={onChange}
-      create={() => ({ id: crypto.randomUUID(), language: 'text', code: '' })} identify={(snippet) => snippet.id}
+      create={() => ({ id: contentId(), language: 'text', code: '' })} identify={(snippet) => snippet.id}
       render={(snippet, set) => <SnippetFields value={snippet} onChange={set} />} />
   )
 }
@@ -130,7 +132,7 @@ function SectionItems({ value, onChange, catalog, page }: EditorProps<Section> &
     case 'facts':
     case 'steps':
       return <OrderedFields title={fieldLabel(value.kind)} itemLabel={cardLabels[value.kind]} values={value.cards}
-        onChange={(cards) => onChange({ ...value, cards })} create={() => ({ id: crypto.randomUUID(), title: '' })}
+        onChange={(cards) => onChange({ ...value, cards })} create={() => ({ id: contentId(), title: '' })}
         identify={(card) => card.id} render={(card, set) => <CardFields value={card} onChange={set} catalog={catalog} slotId={value.id} />} />
     case 'code':
       return <Snippets value={value.snippets} onChange={(snippets) => onChange({ ...value, snippets: snippets ?? [] })} />
@@ -138,7 +140,7 @@ function SectionItems({ value, onChange, catalog, page }: EditorProps<Section> &
       return <OrderedFields<Example> title='Examples' itemLabel='example' values={value.items}
         onChange={(items) => onChange({ ...value, items })}
         create={() => ({
-          id: crypto.randomUUID(), title: '', category: '', description: '', icon: 'Code2',
+          id: contentId(), title: '', category: '', description: '', icon: 'Code2',
           snippet: { language: 'vj', code: '' },
         })}
         identify={(example) => example.id} render={(example, set) => <ExampleFields value={example} onChange={set} />} />
@@ -158,23 +160,23 @@ function fixedPlacements(page: RouteId, id: string) {
 
 export function Sections({ value, onChange, catalog, page }: EditorProps<Section[]> & { catalog: ActionCatalog; page: RouteId }) {
   return (
-    <div className='grid min-w-0 gap-3'>
+    <Accordion type='multiple' className='grid min-w-0 gap-3'>
       {value.map((section, index) => {
         const set = (updated: Section) => onChange(value.map((current, i) => i === index ? updated : current))
 
         return (
-          <details key={section.id} className='min-w-0 rounded-lg border bg-card shadow-xs'>
-            <summary className='cursor-pointer rounded-lg px-4 py-3 font-medium focus-visible:outline-2 focus-visible:outline-ring'>
+          <AccordionItem value={section.id} key={section.id} className='min-w-0 rounded-lg border bg-card px-4 shadow-xs'>
+            <AccordionTrigger className='py-3'>
               {fieldLabel(section.id)}
-            </summary>
-            <div className='grid min-w-0 gap-5 border-t p-3 sm:p-4'>
+            </AccordionTrigger>
+            <AccordionContent className='grid min-w-0 gap-5 border-t p-3 sm:p-4'>
               {section.intro && <IntroFields value={section.intro} onChange={(intro) => set({ ...section, intro })} catalog={catalog} />}
               <FixedFields value={section.fields} onChange={(fields) => set({ ...section, fields })} />
               <SectionItems value={section} onChange={set} catalog={catalog} page={page} />
-            </div>
-          </details>
+            </AccordionContent>
+          </AccordionItem>
         )
       })}
-    </div>
+    </Accordion>
   )
 }

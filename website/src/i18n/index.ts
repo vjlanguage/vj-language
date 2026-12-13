@@ -26,7 +26,8 @@ i18n
     debug: import.meta.env.DEV,
 
     detection: {
-      order: ['localStorage', 'navigator'],
+      order: ['querystring', 'localStorage', 'navigator'],
+      lookupQuerystring: 'locale',
       caches: ['localStorage'],
     },
 

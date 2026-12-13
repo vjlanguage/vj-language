@@ -1,0 +1,92 @@
+import boot from "backendBoot"
+import markdown from "std.markdown"
+import model from "./model"
+import storage from "./storage"
+import { ContentInput } from "./model"
+import { SavedContent } from "./storage"
+import { empty, notFound, problem, requestObject, response, stringValue, textField } from "./http"
+import { Database } from "std.db"
+import { JsonValue } from "std.jsonValue"
+import { Context, Next, Outcome, Router } from "backendBoot"
+
+func found(value: JsonValue) -> Outcome {
+    match value {
+        JsonValue::Null => { return notFound() },
+        _ => { return response(200, value, []) },
+    }
+}
+
+func saveResult(status: int, result: SavedContent) -> Outcome {
+    match result {
+        SavedContent::Saved(value) => { return response(status, value, []) },
+        SavedContent::Conflict => { return problem(409, "duplicate_slug", "This slug is already in use.") },
+        SavedContent::Missing => { return notFound() },
+    }
+}
+
+async func preview(context: Context, _next: Next) -> Outcome {
+    let input = await requestObject(context.request)
+    let body = stringValue(input, "body") ?? ""
+    if !model.validBody(body) {
+        return problem(400, "invalid_input", "Enter a Markdown body of 1 to 100,000 characters.")
+    }
+    return response(200, JsonValue::Object([textField("bodyHtml", markdown.renderHtml(body))]), [])
+}
+
+async func create(database: Database, context: Context) -> Outcome {
+    match model.readContent(await requestObject(context.request)) {
+        ContentInput::Invalid(message) => { return problem(400, "invalid_input", message) },
+        ContentInput::Valid(draft) => { return saveResult(201, await storage.create(database, draft)) },
+    }
+}
+
+async func update(database: Database, context: Context) -> Outcome {
+    match model.readContent(await requestObject(context.request)) {
+        ContentInput::Invalid(message) => { return problem(400, "invalid_input", message) },
+        ContentInput::Valid(draft) => {
+            let id = boot.parameter(context.parameters, "id")
+            return saveResult(200, await storage.update(database, draft, id))
+        },
+    }
+}
+
+async func remove(database: Database, context: Context) -> Outcome {
+    let id = boot.parameter(context.parameters, "id")
+    if await storage.remove(database, id) { return empty([]) }
+    return notFound()
+}
+
+async func adminList(database: Database) -> Outcome {
+    return response(200, await storage.adminList(database), [])
+}
+
+async func adminDetail(database: Database, context: Context) -> Outcome {
+    return found(await storage.adminDetail(database, boot.parameter(context.parameters, "id")))
+}
+
+async func publicList(database: Database) -> Outcome {
+    return response(200, await storage.publicList(database), [])
+}
+
+async func publicDetail(database: Database, context: Context) -> Outcome {
+    return found(await storage.publicDetail(database, boot.parameter(context.parameters, "slug")))
+}
+
+export func adminRoutes(database: Database) -> Router {
+    let routes = boot.createRouter()
+    let _ = routes.post("/preview", preview)
+    let _ = routes.route("/")
+        .get((_context: Context, _next: Next) => adminList(database))
+        .post((context: Context, _next: Next) => create(database, context))
+    let _ = routes.route("/:id")
+        .get((context: Context, _next: Next) => adminDetail(database, context))
+        .put((context: Context, _next: Next) => update(database, context))
+        .on("DELETE", (context: Context, _next: Next) => remove(database, context))
+    return routes
+}
+
+export func publicRoutes(database: Database) -> Router {
+    return boot.createRouter()
+        .get("/", (_context: Context, _next: Next) => publicList(database))
+        .get("/:slug", (context: Context, _next: Next) => publicDetail(database, context))
+}

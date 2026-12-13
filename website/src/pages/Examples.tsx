@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import ManagedPage from '../components/ManagedPage'
 import AnimatedSection from '../components/AnimatedSection'
 import CodeBlock from '../components/CodeBlock'
 import GradientText from '../components/GradientText'
@@ -9,7 +8,8 @@ import { ContentIcon } from '../components/ContentIcon'
 import type { PublicPage } from '../../content/contracts'
 import { section } from '../lib/public-content'
 
-function Examples({ page, selectedExample, setSelectedExample }: { page: PublicPage; selectedExample: string; setSelectedExample: (id: string) => void }) {
+export default function Examples({ page }: { page: PublicPage }) {
+  const [selectedExample, setSelectedExample] = useState('')
   const pickerSection = section(page, 'picker', 'group')
   const examples = section(pickerSection, 'examples', 'examples').items
   const currentExample = examples.find(example => example.id === selectedExample) ?? examples[0]
@@ -116,14 +116,5 @@ function Examples({ page, selectedExample, setSelectedExample }: { page: PublicP
         </div>
       </AnimatedSection>
     </div>
-  )
-}
-
-export default function ExamplesRoute() {
-  const [selectedExample, setSelectedExample] = useState('')
-  return (
-    <ManagedPage id="examples">
-      {page => <Examples page={page} selectedExample={selectedExample} setSelectedExample={setSelectedExample} />}
-    </ManagedPage>
   )
 }

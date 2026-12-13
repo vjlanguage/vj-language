@@ -1,3 +1,4 @@
+import { contentId } from '@/lib/content-id'
 import {
   pageAnchors, routePaths, type Action, type Destination, type RouteId, type Target,
 } from '../../../../content/contracts'
@@ -27,7 +28,7 @@ export type ActionCatalog = {
 }
 
 function createAction(): Action {
-  return { id: crypto.randomUUID(), label: '', target: { kind: 'route', routeId: 'home' } }
+  return { id: contentId(), label: '', target: { kind: 'route', routeId: 'home' } }
 }
 
 export function ActionFields({ action, onChange, catalog }: {

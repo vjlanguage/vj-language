@@ -1,12 +1,26 @@
-import { useState, type ReactNode } from 'react'
+import { useLayoutEffect, type ReactNode } from 'react'
+import DOMPurify from 'dompurify'
 import { useLocation } from 'react-router-dom'
 import type { PublicSite, RouteId } from '../../content/contracts'
 import Navigation from './Navigation'
 import ManagedLink from './ManagedLink'
 import { ContentStatus } from './ManagedPage'
 import { SiteContext, useLocale } from '../lib/public-content'
-import { usePublicResource } from '../lib/public-editorial'
+import { usePublicResource } from '../lib/use-public-resource'
 import { SITE_PATHS } from '../lib/site-map'
+
+function sanitizeFooterHtml(html: string) {
+  return DOMPurify.sanitize(html, {
+    USE_PROFILES: { html: true },
+    FORBID_TAGS: ['style'],
+    FORBID_ATTR: ['style'],
+  })
+}
+
+function validLayout(site: PublicSite) {
+  return Boolean(site.editorial?.posts && site.editorial.releases && site.menuLabels && site.notices)
+    && [site.navigation, site.headerLinks, site.footerGroups, site.legalLinks].every(Array.isArray)
+}
 
 export function HistoricalPageNotice({ notice }: { notice: string }) {
   return (
@@ -45,7 +59,12 @@ function SiteFooter({ site }: { site: PublicSite }) {
           ))}
         </div>
         <div className="mt-10 flex flex-wrap justify-between gap-3 border-t pt-6 text-sm text-muted-foreground">
-          <p>{site.copyright}</p>
+          <div className="grid gap-2">
+            <div dangerouslySetInnerHTML={{ __html: sanitizeFooterHtml(site.copyright) }} />
+            {site.securityDeclaration && (
+              <div dangerouslySetInnerHTML={{ __html: sanitizeFooterHtml(site.securityDeclaration) }} />
+            )}
+          </div>
           {site.legalLinks.map(link => (
             <ManagedLink key={link.id} action={link} lang={link.id === 'icp' ? 'zh-CN' : undefined} className="underline underline-offset-4 hover:text-foreground" />
           ))}
@@ -56,19 +75,21 @@ function SiteFooter({ site }: { site: PublicSite }) {
 }
 
 export default function Layout({ children }: { children: ReactNode }) {
-  const [menuOpen, setMenuOpen] = useState(false)
   const locale = useLocale()
   const { pathname } = useLocation()
+  useLayoutEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' })
+  }, [pathname])
   const path = pathname.replace(/\/+$/, '') || '/'
   const route = Object.keys(SITE_PATHS).find(id => SITE_PATHS[id as RouteId] === path) as RouteId | undefined
-  const { resource, retry } = usePublicResource<PublicSite>(`/api/public/site/${locale}`)
+  const { resource, retry } = usePublicResource<PublicSite>(`/api/public/site/${locale}`, validLayout)
   const site = resource.status === 'ready' ? resource.value : null
   const notice = site && route ? site.notices[route] : undefined
 
   return (
     <SiteContext.Provider value={site}>
       <div className="flex min-h-screen flex-col bg-background antialiased">
-        {site ? <Navigation site={site} menuOpen={menuOpen} onMenuChange={setMenuOpen} /> : <ContentStatus status={resource.status} retry={retry} />}
+        {site ? <Navigation key={pathname} site={site} /> : <ContentStatus status={resource.status} retry={retry} />}
         <main className="relative grow">
           {notice && <HistoricalPageNotice notice={notice} />}
           {children}

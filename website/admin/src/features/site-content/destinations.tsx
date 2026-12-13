@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { PlusIcon, Trash2Icon } from 'lucide-react'
 import type { Destination } from '../../../../content/contracts'
 import { ConfirmAction } from '@/components/confirm-action'
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { Failure, Loading } from '@/components/status'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -20,7 +21,7 @@ export function Destinations() {
   const [adding, setAdding] = useState(false)
   const [search, setSearch] = useState('')
   const keyword = search.trim().toLowerCase()
-  const matching = query.data?.items.filter(({ id, url }) => (id + ' ' + url).toLowerCase().includes(keyword))
+  const matches = ({ id, url }: Destination) => (id + ' ' + url).toLowerCase().includes(keyword)
 
   return (
     <section className='grid gap-5'>
@@ -43,19 +44,21 @@ export function Destinations() {
         aria-label='Search destinations' placeholder='Search by identifier or URL' className='max-w-md' />
       {query.isPending && <Loading>Loading destinations…</Loading>}
       {query.isError && <Failure error={query.error} retry={() => void query.refetch()} />}
-      {matching?.length === 0 && <p className='text-sm text-muted-foreground'>{keyword ? 'No matching destinations.' : 'No destinations yet.'}</p>}
-      {matching?.map((destination) => (
-        <details key={destination.id} className='rounded-xl border bg-card shadow-xs'>
-          <summary className='cursor-pointer rounded-xl px-4 py-3 focus-visible:outline-2 focus-visible:outline-ring'>
+      {query.data && !query.data.items.some(matches) && <p className='text-sm text-muted-foreground'>{keyword ? 'No matching destinations.' : 'No destinations yet.'}</p>}
+      <Accordion type='multiple' className='grid gap-2'>
+      {query.data?.items.filter(matches).map((destination) => (
+        <AccordionItem value={destination.id} key={destination.id} className='rounded-xl border bg-card px-4 shadow-xs'>
+          <AccordionTrigger className='py-3'>
             <span className='ml-2 inline-flex max-w-[90%] flex-wrap items-center gap-x-3 gap-y-1 align-middle'>
               <span className='font-medium wrap-anywhere'>{destination.id}</span>
               <Badge variant={destination.enabled ? 'outline' : 'secondary'}>{destination.enabled ? 'Visible' : 'Hidden'}</Badge>
               <span className='text-xs wrap-anywhere text-muted-foreground'>{destination.url}</span>
             </span>
-          </summary>
-          <div className='border-t p-4 sm:p-6'><DestinationForm value={destination} existing /></div>
-        </details>
+          </AccordionTrigger>
+          <AccordionContent className='border-t pt-4'><DestinationForm value={destination} existing /></AccordionContent>
+        </AccordionItem>
       ))}
+      </Accordion>
     </section>
   )
 }
@@ -101,6 +104,8 @@ function DestinationForm({ value, existing = false, onCancel }: { value: Destina
           label='Delete destination' mutationFn={() => deleteDestination(value.id)}
           onSuccess={() => client.invalidateQueries({ queryKey: destinationsQuery.queryKey, exact: true })}
           successMessage='Destination deleted.' />}
+        {existing && edit && <Button type='button' variant='ghost' disabled={save.isPending}
+          onClick={() => { setEdit(null); save.reset() }}>Discard changes</Button>}
         {onCancel && <Button type='button' variant='outline' disabled={save.isPending} onClick={onCancel}>Cancel</Button>}
         <Button type='submit' disabled={save.isPending || !edit || !destination.id.trim() || !destination.url.trim()}>
           {save.isPending ? 'Saving…' : 'Save destination'}

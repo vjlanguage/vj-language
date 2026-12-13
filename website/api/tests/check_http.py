@@ -3,22 +3,21 @@
 import argparse
 from base64 import b64decode
 import contextlib
-from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import http.client
 import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import signal
 import socket
 import sqlite3
 import subprocess
 import tempfile
-from threading import Barrier
 import time
 
-from oss_fixture import endpoint, upstream
+from oss_fixture import endpoint
 
 ENTRY = Path(__file__).resolve().parents[1] / "server.vj"
 ADMIN = "/api/admin"
@@ -27,10 +26,13 @@ USERNAME = "editor"
 
 
 def password_hash(password):
-    output = subprocess.check_output(
-        ["htpasswd", "-niBC", "10", USERNAME], input=password + "\n", text=True,
-    )
-    return output.strip().split(":", 1)[1]
+    if shutil.which("htpasswd"):
+        output = subprocess.check_output(
+            ["htpasswd", "-niBC", "10", USERNAME], input=password + "\n", text=True,
+        )
+        return output.strip().split(":", 1)[1]
+    import crypt
+    return crypt.crypt(password, crypt.mksalt(crypt.METHOD_BLOWFISH, rounds=2**10))
 
 
 def available_port():
@@ -59,11 +61,36 @@ class Client:
             reply = conn.getresponse()
             payload = reply.read()
             assert reply.status == status, (method, path, status, reply.status, len(payload))
+            response_headers = dict(reply.getheaders())
             if method == "HEAD":
-                return None, dict(reply.getheaders())
+                return None, response_headers
             if status >= 400:
                 assert set(json.loads(payload)) == {"error", "message"}, payload
-            return json.loads(payload) if payload else None, dict(reply.getheaders())
+            value = json.loads(payload) if payload and response_headers.get("content-type", "").startswith("application/json") else payload
+            return value, response_headers
+        finally:
+            conn.close()
+
+    def upload(self, path, data, filename, mime, kind, status=201):
+        boundary = "vjwebsite-boundary"
+        body = b"".join([
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"kind\"\r\n\r\n{kind}\r\n".encode(),
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\nContent-Type: {mime}\r\n\r\n".encode(),
+            data, f"\r\n--{boundary}--\r\n".encode(),
+        ])
+        headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
+        if self.cookie:
+            headers["Cookie"] = self.cookie
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=40)
+        try:
+            conn.request("POST", path, body, headers)
+            reply = conn.getresponse()
+            payload = reply.read()
+            assert reply.status == status, ("POST", path, status, reply.status, payload[:500])
+            if status >= 400:
+                assert set(json.loads(payload)) == {"error", "message"}, payload
+                return json.loads(payload), dict(reply.getheaders())
+            return json.loads(payload), dict(reply.getheaders())
         finally:
             conn.close()
 
@@ -86,7 +113,7 @@ def server(vj, entry, work, environment):
     log = work / "server.log"
     with log.open("w+") as output:
         process = subprocess.Popen(
-            [vj, "run", "--no-env", str(entry)], cwd=work, env=environment,
+            [vj, "run", "--no-env", str(entry)], cwd=ENTRY.parents[2], env=environment,
             stdout=output, stderr=subprocess.STDOUT,
         )
         client = Client(int(environment["WEBSITE_API_PORT"]))
@@ -117,7 +144,7 @@ def server(vj, entry, work, environment):
                     raise
             if process.returncode:
                 output.flush()
-                raise AssertionError(log.read_text())
+                raise AssertionError((process.returncode, log.read_text()))
 
 
 def legacy_database(db_path):
@@ -163,7 +190,16 @@ def exercise_cms(api):
         suffix = "/site/" + locale
         site, _ = api.request("GET", ADMIN + suffix, 200)
         assert site["siteName"] == "Saved legacy site"
+        if locale == "en":
+            site["copyright"] = "© <strong>2026 VJ Language</strong>"
+            site["securityDeclaration"] = '<a href="https://example.test/security">Security</a>'
         assert api.request("PUT", ADMIN + suffix, 200, site)[0] == site
+        if locale == "en":
+            public, _ = api.request("GET", PUBLIC + suffix, 200)
+            assert public["copyright"] == site["copyright"]
+            assert public["securityDeclaration"] == site["securityDeclaration"]
+            site["securityDeclaration"] = ""
+            assert api.request("PUT", ADMIN + suffix, 200, site)[0] == site
     api.request("GET", PUBLIC + "/pages/invalid/en", 404)
     api.request("GET", PUBLIC + "/site/ja", 404)
     en, _ = api.request("GET", ADMIN + "/pages/home/en", 200)
@@ -212,22 +248,46 @@ def exercise_cms(api):
 
 
 def upload(api, fixture, certificate, data, filename, mime, kind, *, confirm=True):
-    pending, _ = api.request("POST", ADMIN + "/assets", 201, {
-        "filename": filename, "contentType": mime, "size": len(data), "kind": kind,
+    asset, _ = api.upload(ADMIN + "/assets", data, filename, mime, kind)
+    assert asset["status"] == "ready" and asset["size"] == len(data)
+    assert "stagingKey" not in asset and "objectKey" not in asset and "upload" not in asset
+    assert fixture.private_puts[-1][1] == data
+    assert fixture.private_puts[-1][2] == "private"
+    return asset, None
+
+
+def exercise_post_images(api, media_admin, media_public, expected, certificate):
+    template, _ = api.request("POST", ADMIN + "/templates", 201, {
+        "name": "Media reference template", "bodySource": f'![Cover]({media_public})',
     })
-    asset = pending["asset"]
-    assert asset["status"] == "pending" and asset["size"] == len(data)
-    assert set(pending["upload"]["headers"]) == {"content-type", "x-oss-object-acl"}
-    assert "stagingKey" not in asset and "objectKey" not in asset
-    receipt = pending["upload"]
-    complete = ADMIN + f'/assets/{asset["id"]}/complete'
-    api.request("GET", PUBLIC + f'/assets/{asset["id"]}', 404)
-    api.request("POST", complete, 409)
-    if confirm:
-        upstream("PUT", receipt["url"], 200, certificate, data, receipt["headers"])
-        asset, _ = api.request("POST", complete, 200)
-        assert asset["status"] == "ready"
-    return asset, receipt
+    api.request("DELETE", media_admin, 409)
+    api.request("DELETE", ADMIN + f'/templates/{template["id"]}', 204, {
+        "expectedName": template["name"], "expectedBodySource": template["bodySource"],
+    })
+    body = f'![Cover]({media_public} "Image title")'
+    post = dict(slug="asset-reference", title="Image fixture", summary="", body=body, status="draft")
+    preview, _ = api.request("POST", ADMIN + "/posts/preview", 200, {"body": body})
+    assert f'<img src="{media_public}"' in preview["bodyHtml"]
+    api.request("GET", media_public, 404)
+    created, _ = api.request("POST", ADMIN + "/posts", 201, post)
+    path = ADMIN + "/posts/" + created["id"]
+    api.request("DELETE", media_admin, 409)
+    api.request("GET", media_public, 404)
+    assert api.request("GET", media_admin + "/download", 200)[0] == expected
+    api.request("PUT", path, 200, dict(post, status="published"))
+    assert api.request("GET", media_public, 200)[0] == expected
+    api.request("HEAD", media_public, 200)
+    api.request("DELETE", media_admin, 409)
+    api.request("PUT", path, 200, post)
+    api.request("GET", media_public, 404)
+    api.request("DELETE", media_admin, 409)
+    api.request("DELETE", path, 204)
+    api.request("GET", media_public, 404)
+    examples = f'`{body}`\n\n[link]({media_public})\n\n![Other]({media_public}suffix)'
+    decoy, _ = api.request("POST", ADMIN + "/posts", 201, dict(post, body=examples, status="published"))
+    api.request("GET", media_public, 404)
+    api.request("DELETE", media_admin, 204)
+    api.request("DELETE", ADMIN + "/posts/" + decoy["id"], 204)
 
 
 def exercise_releases(api, fixture, certificate):
@@ -235,19 +295,12 @@ def exercise_releases(api, fixture, certificate):
     assert legacy["id"] == "legacy-entry" and legacy["legacy"] is True
     assert legacy["version"] == "0.7 archive" and legacy["locale"] == "en" and not legacy["assets"]
     assert api.request("GET", PUBLIC + "/downloads/toolchain", 200)[0]["items"] == []
-    zero = b"VJ fixture block\x00" * 2**22
-    assert len(zero) > 64 * 1024**2
+    zero = b"VJ fixture block\x00" * 4096
     version = "v1.0.0-rc.1"
     filename = f"vj-{version}-macos-aarch64.tar.gz"
     mime = "application/octet-stream"
-    pending, receipt = upload(api, fixture, certificate, zero, filename, mime, "bundle", confirm=False)
-    aid = pending["id"]
-    completion = ADMIN + f"/assets/{aid}/complete"
-    upstream("PUT", receipt["url"], 403, certificate, b"bad type",
-             dict(receipt["headers"], **{"content-type": "text/plain"}))
-    upstream("PUT", receipt["url"], 200, certificate, b"wrong size", receipt["headers"])
-    api.request("POST", completion, 409)
-    upstream("PUT", receipt["url"], 200, certificate, zero, receipt["headers"])
+    asset, _ = upload(api, fixture, certificate, zero, filename, mime, "bundle")
+    aid = asset["id"]
 
     translations = [
         {"locale": "en", "title": "Candidate test notes", "summary": "", "notes": "# Candidate\n\nArtifact fixture"},
@@ -258,16 +311,8 @@ def exercise_releases(api, fixture, certificate):
         "product": "toolchain", "version": version, "channel": "candidate", "slug": "fixture-candidate",
         "translations": translations, "assets": [association], "issuerEvidence": "Private operator evidence",
     }
-    api.request("POST", ADMIN + "/releases", 400, release)
     api.request("POST", ADMIN + "/releases", 400, dict(release, version="v1.0.0"))
-    fixture.replace_before_copy = b"replaced before copy"
-    api.request("POST", completion, 409)
-    assert not fixture.copies
-    upstream("PUT", receipt["url"], 200, certificate, zero, receipt["headers"])
-    ready, _ = api.request("POST", completion, 200)
-    assert ready["status"] == "ready" and ready["size"] == len(zero)
-    assert api.request("POST", completion, 200)[0] == ready
-    assert len(fixture.copies) == 1
+    api.request("POST", ADMIN + f"/assets/{aid}/complete", 404)
     release_path = PUBLIC + "/releases/fixture-candidate"
     asset_path = release_path + f"/assets/{aid}"
     api.request("GET", asset_path, 404)
@@ -299,16 +344,11 @@ def exercise_releases(api, fixture, certificate):
     assert [entry["assets"] for entry in listings["items"]] == [files]
     assert api.request("GET", PUBLIC + "/downloads/vscode", 200)[0]["items"] == []
     api.request("GET", PUBLIC + f"/releases/historical-note/assets/{aid}", 404)
-    _, head_redirect = api.request("HEAD", asset_path, 307)
-    _, head = upstream("HEAD", head_redirect["location"], 200, certificate)
+    _, head = api.request("HEAD", asset_path, 200)
     assert head["content-length"] == str(len(zero))
-    upstream("PUT", receipt["url"], 200, certificate, b"replayed staging PUT", receipt["headers"])
-    _, redirect = api.request("GET", asset_path, 307)
-    downloaded, headers = upstream("GET", redirect["location"], 200, certificate)
-    assert headers["content-disposition"] == f'attachment; filename="{filename}"'
+    downloaded, headers = api.request("GET", asset_path, 200)
+    assert headers.get("content-disposition") == f'attachment; filename="{filename}"', headers
     assert downloaded == zero
-    assert redirect["cache-control"] == "no-store"
-    assert len(fixture.rejected) == 1 and fixture.rejected[0][0] == "PUT"
     assert api.request("POST", path + "/withdraw", 200)[0]["status"] == "withdrawn"
     api.request("GET", release_path, 404)
     api.request("GET", asset_path, 404)
@@ -326,8 +366,7 @@ def exercise_releases(api, fixture, certificate):
     mid = media["id"]
     media_admin = ADMIN + f"/assets/{mid}"
     media_public = PUBLIC + f"/assets/{mid}"
-    _, redirect = api.request("GET", media_admin + "/download", 307)
-    downloaded, download_headers = upstream("GET", redirect["location"], 200, certificate)
+    downloaded, download_headers = api.request("GET", media_admin + "/download", 200)
     assert downloaded == small
     disposition = "attachment; filename*=UTF-8''%E6%88%AA%E5%9B%BE%202026.png"
     assert download_headers["content-disposition"] == disposition
@@ -338,35 +377,17 @@ def exercise_releases(api, fixture, certificate):
         {"id": "fixtureMedia", "label": "Download sample", "target": {"kind": "asset", "assetId": mid}}
     )
     api.request("PUT", page_path, 200, page)
-    _, redirect = api.request("GET", media_public, 307)
-    downloaded, download_headers = upstream("GET", redirect["location"], 200, certificate)
-    assert downloaded == small and download_headers["content-disposition"] == disposition
+    downloaded, public_headers = api.request("GET", media_public, 200)
+    assert downloaded == small and public_headers["content-disposition"] == "inline"
     api.request("DELETE", media_admin, 409)
     page["hero"]["actions"].pop()
     api.request("PUT", page_path, 200, page)
     api.request("GET", media_public, 404)
-    api.request("DELETE", media_admin, 204)
-    upstream("GET", redirect["location"], 404, certificate)
+    exercise_post_images(api, media_admin, media_public, small, certificate)
     vsix_bytes = b"PK fixture extension"
-    vsix, upload_ticket = upload(api, fixture, certificate, vsix_bytes,
-                                 "vj-language-0.2.156.vsix", "application/zip", "vsix", confirm=False)
+    vsix, _ = upload(api, fixture, certificate, vsix_bytes,
+                     "vj-language-0.2.156.vsix", "application/zip", "vsix")
     vsix_id = vsix["id"]
-    upstream("PUT", upload_ticket["url"], 200, certificate, vsix_bytes, upload_ticket["headers"])
-    fixture.parallel_copy = (vsix_id, Barrier(2))
-
-    def finish():
-        other = Client(api.port)
-        other.cookie = api.cookie
-        return other.request("POST", ADMIN + f"/assets/{vsix_id}/complete", 200)[0]
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        first = pool.submit(finish)
-        second = pool.submit(finish)
-        assert first.result() == second.result()
-    fixture.parallel_copy = None
-    candidate_keys = [key for _, key in fixture.copies if vsix_id in key]
-    assert len(candidate_keys) == 2
-    assert sum(key in fixture.objects for key in candidate_keys) == 1
 
     vsix_release, _ = api.request("POST", ADMIN + "/releases", 201, dict(
         release, product="vscode", version="0.2.156", channel="production", slug="fixture-vsix",
@@ -377,8 +398,8 @@ def exercise_releases(api, fixture, certificate):
     record = vsix_records[0]
     assert record["version"] == "0.2.156" and record["locale"] == "en"
     assert record["assets"][0]["filename"] == "vj-language-0.2.156.vsix"
-    _, signed_vsix = api.request("GET", record["assets"][0]["href"], 307)
-    assert upstream("GET", signed_vsix["location"], 200, certificate)[0] == vsix_bytes
+    assert api.request("GET", record["assets"][0]["href"], 200)[0] == vsix_bytes
+    assert not fixture.copies and not fixture.presigned_requests
     return path, asset_path, len(zero)
 
 
@@ -394,9 +415,12 @@ def exercise(vj, entry, work, password, hash_value, replacement_password, replac
     post = dict(slug="hello-vj", title="Hello, 问剑", summary="", status="draft",
                 body="# Welcome\n\n**Markdown**\n\n<script>alert(1)</script>\n\n[bad](javascript:alert%281%29)")
     with server(vj, entry, work, env) as api:
-        for path in ("/session", "/posts", "/releases", "/site/en", "/pages", "/assets", "/destinations"):
+        for path in ("/session", "/posts", "/releases", "/site/en", "/pages", "/assets", "/destinations", "/templates"):
             api.request("GET", ADMIN + path, 401)
         api.request("POST", ADMIN + "/posts", 401, post)
+        api.request("POST", ADMIN + "/posts/preview", 401, post)
+        api.request("POST", ADMIN + "/templates", 401, {"name": "Unauthorized", "bodySource": "# Private"})
+        api.upload(ADMIN + "/assets", b"private", "private.txt", "text/plain", "media", 401)
         api.request("PUT", ADMIN + "/site/en", 401, {})
         api.request("POST", ADMIN + "/login", 400, ["not", "an", "object"])
         api.request("POST", ADMIN + "/login", 401, {"username": USERNAME, "password": "incorrect"})
@@ -407,9 +431,35 @@ def exercise(vj, entry, work, password, hash_value, replacement_password, replac
         api.request("POST", ADMIN + "/login", 400, credentials, {"Content-Type": "text/plain"})
         origin = f"http://127.0.0.1:{api.port}"
         api.login(password, origin=origin)
+        api.request("POST", ADMIN + "/templates", 400, {"name": "", "bodySource": "# Empty name"})
+        template, _ = api.request("POST", ADMIN + "/templates", 201, {
+            "name": "Reusable article intro", "bodySource": "## Background\n\nShared text.",
+        })
+        template_path = ADMIN + f'/templates/{template["id"]}'
+        assert api.request("GET", ADMIN + "/templates", 200)[0] == {"items": [template]}
+        api.request("POST", ADMIN + "/templates", 409, {"name": "reusable ARTICLE intro", "bodySource": "# Duplicate"})
+        edited_template, _ = api.request("PUT", template_path, 200, {
+            "name": "Reusable article intro", "bodySource": "## Context\n\nUpdated shared text.",
+            "expectedName": template["name"], "expectedBodySource": template["bodySource"],
+        })
+        api.request("PUT", template_path, 409, {
+            "name": "Stale edit", "bodySource": "# Stale", "expectedName": template["name"],
+            "expectedBodySource": template["bodySource"],
+        })
+        api.request("DELETE", template_path, 409, {
+            "expectedName": template["name"], "expectedBodySource": template["bodySource"],
+        })
+        api.request("DELETE", template_path, 204, {
+            "expectedName": edited_template["name"], "expectedBodySource": edited_template["bodySource"],
+        })
+        assert api.request("GET", ADMIN + "/templates", 200)[0] == {"items": []}
         api.request("POST", ADMIN + "/posts", 400, dict(post, slug="wrong--slug"))
         api.request("POST", ADMIN + "/posts", 400, dict(post, summary=None))
         api.request("POST", ADMIN + "/releases", 400, post)
+        for body in [None, "  ", "a" * 100001]:
+            api.request("POST", ADMIN + "/posts/preview", 400, {"body": body})
+        preview, _ = api.request("POST", ADMIN + "/posts/preview", 200, {"body": post["body"]})
+        assert api.request("GET", ADMIN + "/posts", 200)[0] == {"items": []}
         created, _ = api.request("POST", ADMIN + "/posts", 201, post)
         assert created["publishedAt"] is None and created["body"] == post["body"]
         post_path = ADMIN + "/posts/" + created["id"]
@@ -429,6 +479,7 @@ def exercise(vj, entry, work, password, hash_value, replacement_password, replac
         published, _ = api.request("PUT", post_path, 200, dict(post, status="published"))
         assert published["publishedAt"] and published["status"] == "published"
         detail, _ = api.request("GET", PUBLIC + "/posts/hello-vj", 200)
+        assert preview == {"bodyHtml": detail["bodyHtml"]}
         assert "<h1" in detail["bodyHtml"] and "<strong>Markdown</strong>" in detail["bodyHtml"], detail
         assert "body" not in detail and "<script" not in detail["bodyHtml"] and "javascript:" not in detail["bodyHtml"]
         listing = api.request("GET", PUBLIC + "/posts", 200)[0]["items"]
@@ -515,8 +566,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="vj-website-api-") as directory:
         root = Path(directory)
         program = root / "website.vjp"
-        subprocess.run([vj, "build", str(ENTRY), "--emit", "program", "-o", str(program)],
-                       cwd=root, check=True, timeout=90)
+        subprocess.run([vj, "build", "--no-env", str(ENTRY), "--emit", "program", "-o", str(program)],
+                       cwd=ENTRY.parents[2], check=True, timeout=90)
         for name, entry in (("source", ENTRY), ("program", program)):
             work = root / name
             work.mkdir()

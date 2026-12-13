@@ -1,11 +1,35 @@
 import { CancelledError, type QueryClient } from '@tanstack/react-query'
-import { assetsQuery, completeAsset, reserveAsset, type AdminAsset, type AssetKind } from '@/lib/cms-api'
+import { assetsQuery, uploadAssetFile, type AdminAsset, type AssetKind } from '@/lib/cms-api'
 import { isCurrentSession, sessionSignal } from '@/lib/query'
 
 export type UploadProgress =
-  | { stage: 'reserving' }
   | { stage: 'uploading'; loaded: number; total: number }
-  | { stage: 'verifying' }
+
+const idleTimeoutMs = 60_000
+
+async function uploadStep<T>(
+  session: AbortSignal,
+  message: string,
+  run: (signal: AbortSignal, activity: () => void) => Promise<T>,
+) {
+  const deadline = new AbortController()
+  const signal = AbortSignal.any([session, deadline.signal])
+  let timer: number | undefined
+  const activity = () => {
+    window.clearTimeout(timer)
+    timer = window.setTimeout(() => deadline.abort(), idleTimeoutMs)
+  }
+  activity()
+  try {
+    return await run(signal, activity)
+  } catch (error) {
+    if (session.aborted) throw new CancelledError()
+    if (deadline.signal.aborted) throw new Error(message, { cause: error })
+    throw error
+  } finally {
+    window.clearTimeout(timer)
+  }
+}
 
 export async function updateAsset(client: QueryClient, asset: AdminAsset) {
   const filter = { queryKey: assetsQuery.queryKey, exact: true }
@@ -33,49 +57,12 @@ export async function uploadAsset(
     if (signal.aborted || !isCurrentSession(client)) throw new CancelledError()
   }
 
-  progress({ stage: 'reserving' })
-  const { asset, upload } = await reserveAsset({
-    filename: file.name, contentType: file.type || 'application/octet-stream', kind, size: file.size,
-  }, signal)
-  checkOwnership()
-  await updateAsset(client, asset)
-  checkOwnership()
-
   progress({ stage: 'uploading', loaded: 0, total: file.size })
-  await putFile(upload, file, signal, (loaded, total) => progress({ stage: 'uploading', loaded, total }))
+  const asset = await uploadStep(signal, 'The website API stopped responding.', (step, activity) =>
+    uploadAssetFile(file, kind, step, (loaded, total) => {
+      activity()
+      progress({ stage: 'uploading', loaded, total })
+    }))
   checkOwnership()
-
-  progress({ stage: 'verifying' })
-  return completeAsset(asset.id, signal)
-}
-
-function putFile(
-  upload: { url: string; headers: Record<string, string> },
-  file: File,
-  signal: AbortSignal,
-  progress: (loaded: number, total: number) => void,
-) {
-  return new Promise<void>((resolve, reject) => {
-    const xhr = new XMLHttpRequest()
-    const abort = () => xhr.abort()
-
-    xhr.addEventListener('loadend', () => signal.removeEventListener('abort', abort), { once: true })
-    xhr.addEventListener('load', () => {
-      if (xhr.status >= 200 && xhr.status < 300) resolve()
-      else reject(new Error(`Object storage rejected the upload (${xhr.status}).`))
-    })
-    xhr.addEventListener('error', () => reject(new Error('Could not upload the file to object storage.')))
-    xhr.addEventListener('abort', () => reject(new CancelledError()))
-    xhr.upload.addEventListener('progress', (event) => progress(event.loaded, event.lengthComputable ? event.total : file.size))
-
-    xhr.open('PUT', upload.url)
-    for (const [header, value] of Object.entries(upload.headers)) xhr.setRequestHeader(header, value)
-    signal.addEventListener('abort', abort, { once: true })
-    try {
-      xhr.send(file)
-    } catch (error) {
-      signal.removeEventListener('abort', abort)
-      reject(error)
-    }
-  })
+  return asset
 }

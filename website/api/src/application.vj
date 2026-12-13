@@ -1,33 +1,21 @@
 import boot from "backendBoot"
+import { website } from "./webIngress"
+import posts from "./posts"
 import io from "std.io"
 import auth from "./auth"
-import model from "./model"
-import storage from "./storage"
 import assets from "./assets"
 import cms from "./cms"
 import releases from "./releases"
+import templates from "./templates"
 import { OssConfiguration } from "./oss"
 import { AdminConfig } from "./auth"
-import { ContentInput, ContentKind } from "./model"
-import { SavedContent } from "./storage"
-import { empty, problem, requestObject, response } from "./http"
+import { notFound, problem, response } from "./http"
 import { Database } from "std.db"
 import { JsonField, JsonValue } from "std.jsonValue"
 import { Context, FrameworkError, Next, Outcome, Router } from "backendBoot"
 
-func found(value: JsonValue) -> Outcome {
-    match value {
-        JsonValue::Null => { return notFound() },
-        _ => { return response(200, value, []) },
-    }
-}
-
 async func notFoundRoute(_context: Context, _next: Next) -> Outcome {
     return notFound()
-}
-
-func notFound() -> Outcome {
-    return problem(404, "not_found", "The requested resource does not exist.")
 }
 
 async func routeError(error: FrameworkError, _context: Context, _next: Next) -> Outcome {
@@ -38,78 +26,13 @@ async func routeError(error: FrameworkError, _context: Context, _next: Next) -> 
     return problem(500, "internal_error", "The website API could not complete the request.")
 }
 
-func saveResult(status: int, result: SavedContent) -> Outcome {
-    match result {
-        SavedContent::Saved(value) => { return response(status, value, []) },
-        SavedContent::Conflict => { return problem(409, "duplicate_slug", "This slug is already in use.") },
-        SavedContent::Missing => { return notFound() },
-    }
-}
-
-async func create(database: Database, kind: ContentKind, context: Context) -> Outcome {
-    match model.readContent(kind, requestObject(context.request)) {
-        ContentInput::Invalid(message) => { return problem(400, "invalid_input", message) },
-        ContentInput::Valid(draft) => { return saveResult(201, await storage.create(database, draft)) },
-    }
-}
-
-async func update(database: Database, kind: ContentKind, context: Context) -> Outcome {
-    match model.readContent(kind, requestObject(context.request)) {
-        ContentInput::Invalid(message) => { return problem(400, "invalid_input", message) },
-        ContentInput::Valid(draft) => {
-            let id = boot.parameter(context.parameters, "id")
-            return saveResult(200, await storage.update(database, draft, id))
-        },
-    }
-}
-
-async func remove(database: Database, kind: ContentKind, context: Context) -> Outcome {
-    let id = boot.parameter(context.parameters, "id")
-    if await storage.remove(database, kind, id) { return empty([]) }
-    return notFound()
-}
-
-async func adminList(database: Database, kind: ContentKind) -> Outcome {
-    return response(200, await storage.adminList(database, kind), [])
-}
-
-async func adminDetail(database: Database, kind: ContentKind, context: Context) -> Outcome {
-    return found(await storage.adminDetail(database, kind, boot.parameter(context.parameters, "id")))
-}
-
-async func publicList(database: Database, kind: ContentKind) -> Outcome {
-    return response(200, await storage.publicList(database, kind), [])
-}
-
-async func publicDetail(database: Database, kind: ContentKind, context: Context) -> Outcome {
-    return found(await storage.publicDetail(database, kind, boot.parameter(context.parameters, "slug")))
-}
-
-func adminPublications(database: Database, kind: ContentKind) -> Router {
-    let routes = boot.createRouter()
-    let _ = routes.route("/")
-        .get((_context: Context, _next: Next) => adminList(database, kind))
-        .post((context: Context, _next: Next) => create(database, kind, context))
-    let _ = routes.route("/:id")
-        .get((context: Context, _next: Next) => adminDetail(database, kind, context))
-        .put((context: Context, _next: Next) => update(database, kind, context))
-        .on("DELETE", (context: Context, _next: Next) => remove(database, kind, context))
-    return routes
-}
-
-func publicPublications(database: Database, kind: ContentKind) -> Router {
-    return boot.createRouter()
-        .get("/", (_context: Context, _next: Next) => publicList(database, kind))
-        .get("/:slug", (context: Context, _next: Next) => publicDetail(database, kind, context))
-}
-
 async func health(_context: Context, _next: Next) -> Outcome {
     return response(200, JsonValue::Object([JsonField { key: "ok", value: JsonValue::Bool(true) }]), [])
 }
 
 export func application(database: Database, config: AdminConfig, objectStorage: OssConfiguration) -> Router {
     let publicRoutes = boot.createRouter()
-        .mount("/posts", publicPublications(database, ContentKind::Post))
+        .mount("/posts", posts.publicRoutes(database))
         .mount("/", cms.publicRoutes(database))
         .mount("/", releases.publicRoutes(database, objectStorage))
     let admin = boot.createRouter()
@@ -118,14 +41,15 @@ export func application(database: Database, config: AdminConfig, objectStorage: 
         .post("/logout", (context: Context, _next: Next) => auth.logout(database, config, context.request))
         .useMiddleware((context: Context, next: Next) => auth.authenticate(database, context, next))
         .get("/session", (_context: Context, _next: Next) => auth.session(config))
-        .mount("/posts", adminPublications(database, ContentKind::Post))
+        .mount("/posts", posts.adminRoutes(database))
         .mount("/releases", releases.adminRoutes(database, objectStorage))
         .mount("/assets", assets.adminRoutes(database, objectStorage))
+        .mount("/templates", templates.adminRoutes(database))
         .mount("/", cms.adminRoutes(database))
     let api = boot.createRouter()
         .get("/health", health)
         .mount("/admin", admin)
         .mount("/public", publicRoutes)
         .useMiddleware(notFoundRoute)
-    return boot.createApp().mount("/api", api).useError(routeError)
+    return website(api).useError(routeError)
 }

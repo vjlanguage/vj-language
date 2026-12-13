@@ -58,7 +58,8 @@ const editorial = z.object({ title: z.string(), description: z.string(), back: z
 const siteSchema: z.ZodType<SiteDocument> = z.object({
   locale: localeSchema, siteName: z.string(), languageLabel: z.string(), tagline: z.string(),
   description: z.string(), navigation: actions, primaryAction: actionSchema, headerLinks: actions,
-  footerGroups: z.array(z.object({ id, title: z.string(), links: actions })), copyright: z.string(), legalLinks: actions,
+  footerGroups: z.array(z.object({ id, title: z.string(), links: actions })),
+  copyright: z.string(), securityDeclaration: z.string(), legalLinks: actions,
   notices: z.partialRecord(routeSchema, z.string()),
   menuLabels: z.object({ open: z.string(), close: z.string(), language: z.string(), theme: z.string() }),
   editorial: z.object({ posts: editorial, releases: editorial }),
@@ -72,7 +73,6 @@ const assetMetadata = z.object({
 const assetSchema = assetMetadata.extend({
   id, kind: assetKindSchema, status: z.enum(['pending', 'ready']), expiresAt: z.string().optional(),
 })
-const uploadTicket = z.object({ asset: assetSchema, upload: z.object({ url: z.string(), headers: fields }) })
 const releaseAsset = z.object({ assetId: id, kind: releaseAssetKind, target: z.string().optional() })
 const releaseTranslation = z.object({
   locale: localeSchema, title: z.string(), summary: z.string(), notes: z.string(),
@@ -143,12 +143,35 @@ export const assetsQuery = queryOptions({
   queryFn: ({ signal }) => adminRequest('/assets', list(assetSchema), { signal }),
 })
 
-export function reserveAsset(asset: AssetMetadata, signal: AbortSignal) {
-  return adminRequest('/assets', uploadTicket, { method: 'POST', body: asset, signal })
-}
-
-export function completeAsset(id: string, signal: AbortSignal) {
-  return adminRequest(`/assets/${encodeURIComponent(id)}/complete`, assetSchema, { method: 'POST', signal })
+export function uploadAssetFile(
+  file: File, kind: AssetKind, signal: AbortSignal, onProgress: (loaded: number, total: number) => void,
+): Promise<AdminAsset> {
+  const form = new FormData()
+  form.set('kind', kind)
+  form.set('file', file, file.name)
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    const abort = () => xhr.abort()
+    xhr.addEventListener('loadend', () => signal.removeEventListener('abort', abort), { once: true })
+    xhr.addEventListener('load', () => {
+      const data: unknown = (() => { try { return JSON.parse(xhr.responseText) } catch { return undefined } })()
+      if (xhr.status < 200 || xhr.status >= 300) {
+        const error = z.object({ message: z.string() }).safeParse(data)
+        reject(new Error(error.success ? error.data.message : `Upload failed (${xhr.status}).`))
+        return
+      }
+      const parsed = assetSchema.safeParse(data)
+      if (!parsed.success) reject(new Error('The website API returned an unexpected response.'))
+      else resolve(parsed.data)
+    })
+    xhr.addEventListener('error', () => reject(new Error('Could not reach the website API.')))
+    xhr.addEventListener('abort', () => reject(new DOMException('Upload cancelled.', 'AbortError')))
+    xhr.upload.addEventListener('progress', (event) => onProgress(event.loaded, event.lengthComputable ? event.total : file.size))
+    xhr.open('POST', '/api/admin/assets')
+    xhr.timeout = 0
+    signal.addEventListener('abort', abort, { once: true })
+    try { xhr.send(form) } catch (error) { signal.removeEventListener('abort', abort); reject(error) }
+  })
 }
 
 export function deleteAsset(id: string) {

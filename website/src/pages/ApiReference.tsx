@@ -1,7 +1,6 @@
 import ActionButtons from '../components/ActionButtons'
 import ManagedLink from '../components/ManagedLink'
 import React from 'react'
-import { useTranslation } from 'react-i18next'
 import {
   ArrowRight,
   BookOpen,
@@ -170,8 +169,7 @@ const documentationSections: DocSection[] = [
 const DocsEntryPage: React.FC<{ page: PublicPage }> = ({ page }) => {
   const documentationActions = section(page, 'documentationLinks', 'actions').actions
   const siteActions = section(page, 'relatedPages', 'actions').actions
-  const { i18n } = useTranslation()
-  const isChinese = i18n.language.startsWith('zh')
+  const isChinese = page.locale === 'zh'
 
   const structureFacts = isChinese
     ? [

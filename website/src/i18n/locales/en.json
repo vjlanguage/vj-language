@@ -1,5 +1,7 @@
 {
   "content": {
+    "missing": "Page not found",
+    "home": "Back to homepage",
     "loading": "Loading content…",
     "unavailable": "Website content is temporarily unavailable."
   },

@@ -7,7 +7,16 @@ The admin at `/admin/` uses the VJ website API for sign-in and editing.
 - **Destinations** controls the shared URLs and visibility used across the site.
 - **Blog posts** edits and publishes the site's editorial articles.
 - **Releases** manages toolchain and VS Code extension versions and localized notes. Save a draft, attach ready files from the resource library, then publish or withdraw the release.
-- **Resource library** sends the selected file directly to OSS using a signed upload. Wait until the API verifies the resource and marks it ready before attaching it to a release or website link.
+- **Resource library** sends the selected file to the same-origin Website API. The API stores the file in private OSS and returns it through same-origin routes.
+
+Uploads accept 1 byte through 63 MiB. The request times out after 60 seconds
+without progress. **Retry upload** resends the file to the Website API. The
+browser does not connect to OSS. See [OSS setup](../api/README.md#configure-object-storage)
+for the server-side endpoint and credential settings.
+
+Changing the version keeps attached files visible and blocks saving until
+their names match the version again or the files are detached. A checksum
+manifest can be saved in a draft. Publishing it requires a toolchain bundle.
 
 ## Development
 
@@ -27,18 +36,23 @@ npm run lint
 npm run build
 ```
 
-Serve `dist/` at `/admin/` and use `dist/index.html` as the fallback for admin routes. Reverse proxy `/api/admin/` and `/api/public/` to the VJ service on the same origin so the browser can use its session cookie.
+The Website build writes this app to `website/dist/admin/`. The release keeps it at `web/admin/`, separate from `web/frontend/`, and maps `/admin/` plus `/admin/assets/` to that tree. Reverse proxy `/api/admin/` and `/api/public/` to the VJ service on the same origin so the browser can use its session cookie.
 
 ## Browser verification
 
-Build the public site and admin and serve the combined bundle with a disposable
-Website API database and the loopback TLS fixture in
-[`../api/tests/oss_fixture.py`](../api/tests/oss_fixture.py). Configure fixture
-CORS for the browser origin and signed PUT headers. Run
-`node tests/check-cms-browser.cjs` with `ADMIN_ORIGIN`, `ADMIN_PASSWORD`, and
-`OSS_FIXTURE_ORIGIN`. The test uses a synthetic `editor` account and writes
-test-only content and objects. Set `PLAYWRIGHT_PATH` and `CHROME_PATH` to use a
-local Playwright and Chrome installation.
+Build the public site and admin and serve both independent asset trees with a
+disposable Website API database and the loopback TLS fixture in
+[`../api/tests/oss_fixture.py`](../api/tests/oss_fixture.py). Run
+`node tests/check-cms-browser.cjs` with `ADMIN_ORIGIN` and `ADMIN_PASSWORD`.
+The test uses a synthetic `editor` account, writes test-only content and
+objects, and checks browser uploads remain same-origin. Set `PLAYWRIGHT_PATH`
+and `CHROME_PATH` to use a local Playwright and Chrome installation.
+
+Run `node --test tests/release-files.test.mjs` on Node 24 to check artifact
+eligibility and version changes. With the admin preview running, set
+`ADMIN_ORIGIN` to its origin and run `node tests/check-upload-recovery.cjs`.
+The test starts a local Website API mock to exercise API failures, stalled
+uploads and retry behavior without browser requests to OSS.
 
 ## Upstream
 

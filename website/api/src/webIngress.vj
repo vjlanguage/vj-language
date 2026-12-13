@@ -1,0 +1,44 @@
+import boot from "backendBoot"
+import env from "std.env"
+import strings from "std.string"
+import url from "std.url"
+import { Action, Context, Next, Outcome, Router } from "backendBoot"
+import { response } from "backendBoot/response"
+import { sendFile, fileOptions } from "backendBoot/files"
+
+async func page(root: string, context: Context, next: Next) -> Outcome {
+    let request = context.request
+    if request.method != "GET" && request.method != "HEAD" {
+        return await next(Action::Continue(context))
+    }
+    let path = url.decodePathSegment(request.path) ?? ""
+    if path == "" || strings.startsWith(path, "/assets/") || strings.startsWith(path, "/admin/assets/") {
+        return await next(Action::Continue(context))
+    }
+    let draft = response(context).set("Cache-Control", "no-cache")
+    if path == "/admin" {
+        let suffix = request.query == "" ? "" : `?${request.query}`
+        return draft.redirect(308, `/admin/${suffix}`)
+    }
+    if strings.contains(path, ".") && !strings.startsWith(path, "/blog/") && !strings.startsWith(path, "/releases/") {
+        return await next(Action::Continue(context))
+    }
+    let index = strings.startsWith(path, "/admin/") ? "admin/index.html" : "frontend/index.html"
+    return sendFile(draft, `${root}/${index}`, fileOptions())
+}
+
+export func website(api: Router) -> Router {
+    let app = boot.createApp()
+    let resources = env.get("VJ_BUNDLE_RESOURCES")
+    if resources == "" { return app.mount("/api", api) }
+    let root = `${resources}/web`
+    let publicFiles = boot.staticFiles(`${root}/frontend`)
+    let adminFiles = boot.staticFiles(`${root}/admin`)
+    let pages = (context: Context, next: Next) => page(root, context, next)
+    return app.get("/api", pages)
+        .mount("/api", api)
+        .get("/admin", pages)
+        .at("/admin", adminFiles)
+        .useMiddleware(publicFiles)
+        .useMiddleware(pages)
+}

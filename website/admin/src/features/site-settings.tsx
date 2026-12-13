@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { contentId } from '@/lib/content-id'
+import { Link, useSearch } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { locales, routePaths, type Locale, type RouteId, type SiteDocument } from '../../../content/contracts'
+import { locales, routePaths, type RouteId, type SiteDocument } from '../../../content/contracts'
 import { Failure, Loading } from '@/components/status'
 import { Button } from '@/components/ui/button'
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { saveSite, siteQuery } from '@/lib/cms-api'
 import { ActionFields, ActionList, type ActionCatalog } from './site-content/action-editor'
 import { OrderedFields, TextField } from './site-content/editor-fields'
@@ -24,7 +26,7 @@ const menuFields = {
 } as const
 
 export function SiteSettings() {
-  const [locale, setLocale] = useState<Locale>('en')
+  const { locale = 'en' } = useSearch({ from: '/_admin/settings' })
   const query = useQuery(siteQuery(locale))
   const { catalog, isPending, error, retry } = useActionCatalog()
 
@@ -37,9 +39,10 @@ export function SiteSettings() {
         </div>
         <div className='flex gap-2' role='group' aria-label='Site language'>
           {locales.map((language) => (
-            <Button key={language} type='button' variant={locale === language ? 'secondary' : 'outline'}
-              size='sm' aria-pressed={locale === language} onClick={() => setLocale(language)}>
-              {localeLabels[language]}
+            <Button key={language} asChild variant={locale === language ? 'secondary' : 'outline'} size='sm'>
+              <Link to='/settings' search={{ locale: language }} aria-current={language === locale ? 'page' : undefined}>
+                {localeLabels[language]}
+              </Link>
             </Button>
           ))}
         </div>
@@ -70,9 +73,10 @@ function SiteForm({ document, catalog }: { document: SiteDocument; catalog: Acti
               onChange={(text) => draft.set({ ...site, [key]: text })} />
           ))}
         </section>
-        <details className='rounded-xl border bg-card shadow-xs'>
-          <summary className='cursor-pointer rounded-xl px-4 py-4 font-semibold focus-visible:outline-2 focus-visible:outline-ring'>Header and navigation</summary>
-          <div className='grid min-w-0 gap-5 border-t p-4 sm:p-6'>
+        <Accordion type='multiple' className='grid gap-2'>
+        <AccordionItem value='0' className='rounded-xl border bg-card px-4 shadow-xs'>
+          <AccordionTrigger className='py-4'>Header and navigation</AccordionTrigger>
+          <AccordionContent className='grid min-w-0 gap-5 border-t p-4 sm:p-6'>
             <ActionList actions={site.navigation} title='Navigation menu' catalog={catalog}
               onChange={(navigation) => draft.set({ ...site, navigation })} />
             <ActionList actions={site.headerLinks} title='Header links' catalog={catalog}
@@ -82,13 +86,13 @@ function SiteForm({ document, catalog }: { document: SiteDocument; catalog: Acti
               <ActionFields action={site.primaryAction} catalog={catalog}
                 onChange={(primaryAction) => draft.set({ ...site, primaryAction })} />
             </fieldset>
-          </div>
-        </details>
-        <details className='rounded-xl border bg-card shadow-xs'>
-          <summary className='cursor-pointer rounded-xl px-4 py-4 font-semibold focus-visible:outline-2 focus-visible:outline-ring'>Footer</summary>
-          <div className='grid min-w-0 gap-5 border-t p-4 sm:p-6'>
+          </AccordionContent>
+        </AccordionItem>
+        <AccordionItem value='1' className='rounded-xl border bg-card px-4 shadow-xs'>
+          <AccordionTrigger className='py-4'>Footer</AccordionTrigger>
+          <AccordionContent className='grid min-w-0 gap-5 border-t p-4 sm:p-6'>
             <OrderedFields title='Footer groups' itemLabel='group' values={site.footerGroups}
-              create={() => ({ id: crypto.randomUUID(), title: '', links: [] })}
+              create={() => ({ id: contentId(), title: '', links: [] })}
               identify={(group) => group.id} onChange={(footerGroups) => draft.set({ ...site, footerGroups })}
               render={(group, set) => (
                 <>
@@ -96,23 +100,32 @@ function SiteForm({ document, catalog }: { document: SiteDocument; catalog: Acti
                   <ActionList actions={group.links} catalog={catalog} onChange={(links) => set({ ...group, links })} />
                 </>
               )} />
-            <TextField label='Copyright' value={site.copyright} onChange={(copyright) => draft.set({ ...site, copyright })} />
+            <div className='grid gap-2'>
+              <TextField label='Copyright HTML' value={site.copyright} multiline code
+                onChange={(copyright) => draft.set({ ...site, copyright })} />
+              <p className='text-sm text-muted-foreground'>HTML formatting is supported. Scripts, inline styles, and unsafe attributes are removed when displayed.</p>
+            </div>
+            <div className='grid gap-2'>
+              <TextField label='Security declaration HTML' value={site.securityDeclaration} multiline code
+                onChange={(securityDeclaration) => draft.set({ ...site, securityDeclaration })} />
+              <p className='text-sm text-muted-foreground'>HTML formatting is supported. Scripts, inline styles, and unsafe attributes are removed when displayed.</p>
+            </div>
             <ActionList title='Legal and ICP links' actions={site.legalLinks} catalog={catalog}
               onChange={(legalLinks) => draft.set({ ...site, legalLinks })} />
-          </div>
-        </details>
-        <details className='rounded-xl border bg-card shadow-xs'>
-          <summary className='cursor-pointer rounded-xl px-4 py-4 font-semibold focus-visible:outline-2 focus-visible:outline-ring'>Accessibility labels</summary>
-          <div className={`${twoColumns} border-t p-4 sm:p-6`}>
+          </AccordionContent>
+        </AccordionItem>
+        <AccordionItem value='2' className='rounded-xl border bg-card px-4 shadow-xs'>
+          <AccordionTrigger className='py-4'>Accessibility labels</AccordionTrigger>
+          <AccordionContent className={`${twoColumns} border-t p-4 sm:p-6`}>
             {(Object.keys(menuFields) as (keyof typeof menuFields)[]).map((key) => (
               <TextField key={key} label={menuFields[key]} value={site.menuLabels[key]}
                 onChange={(text) => draft.set({ ...site, menuLabels: { ...site.menuLabels, [key]: text } })} />
             ))}
-          </div>
-        </details>
-        <details className='rounded-xl border bg-card shadow-xs'>
-          <summary className='cursor-pointer rounded-xl px-4 py-4 font-semibold focus-visible:outline-2 focus-visible:outline-ring'>Editorial labels</summary>
-          <div className='grid min-w-0 gap-4 border-t p-4 sm:p-6'>
+          </AccordionContent>
+        </AccordionItem>
+        <AccordionItem value='3' className='rounded-xl border bg-card px-4 shadow-xs'>
+          <AccordionTrigger className='py-4'>Editorial labels</AccordionTrigger>
+          <AccordionContent className='grid min-w-0 gap-4 border-t p-4 sm:p-6'>
             {(['posts', 'releases'] as const).map((group) => (
               <fieldset key={group} className={`${twoColumns} rounded-lg border p-4`}>
                 <legend className='px-1 font-medium'>{group === 'posts' ? 'Blog posts' : 'Releases'}</legend>
@@ -124,17 +137,18 @@ function SiteForm({ document, catalog }: { document: SiteDocument; catalog: Acti
                 ))}
               </fieldset>
             ))}
-          </div>
-        </details>
-        <details className='rounded-xl border bg-card shadow-xs'>
-          <summary className='cursor-pointer rounded-xl px-4 py-4 font-semibold focus-visible:outline-2 focus-visible:outline-ring'>Page notices</summary>
-          <div className={`${twoColumns} border-t p-4 sm:p-6`}>
+          </AccordionContent>
+        </AccordionItem>
+        <AccordionItem value='4' className='rounded-xl border bg-card px-4 shadow-xs'>
+          <AccordionTrigger className='py-4'>Page notices</AccordionTrigger>
+          <AccordionContent className={`${twoColumns} border-t p-4 sm:p-6`}>
             {(Object.keys(routePaths) as RouteId[]).map((id) => (
               <TextField key={id} label={routePaths[id]} value={site.notices[id] ?? ''} multiline
                 onChange={(text) => draft.set({ ...site, notices: { ...site.notices, [id]: text || undefined } })} />
             ))}
-          </div>
-        </details>
+          </AccordionContent>
+        </AccordionItem>
+        </Accordion>
       </fieldset>
       {draft.error && <Failure error={draft.error} />}
       <div className='sticky bottom-0 flex flex-wrap items-center justify-end gap-2 rounded-xl border bg-card p-3 shadow-xs'>

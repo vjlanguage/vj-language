@@ -322,7 +322,7 @@ async func save(database: Database, context: Context, create: bool) -> Outcome {
     mut id = boot.parameter(context.parameters, "id")
     if create { id = crypto.uuid() }
     let key = SqlValue::String(id)
-    let input = requestObject(context.request)
+    let input = await requestObject(context.request)
     let transaction = await db.begin(database)
     mut committed = false
     defer { if !committed { await db.rollback(transaction) } }

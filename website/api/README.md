@@ -82,20 +82,21 @@ listener on loopback so remote clients cannot bypass that trusted boundary.
 | `GET, POST /api/admin/releases` | List as `{items}` or create a release draft |
 | `GET, PUT, DELETE /api/admin/releases/:id` | Read or edit a release. A draft can be deleted. |
 | `POST /api/admin/releases/:id/{publish,withdraw}` | Change publication status and return the saved release |
-| `GET, POST /api/admin/assets` | List as `{items}` or issue a browser upload ticket |
-| `POST /api/admin/assets/:id/complete` | Verify the uploaded object and return the ready asset |
-| `GET, HEAD /api/admin/assets/:id/download` | Redirect to a ready asset for the signed-in administrator |
+| `GET /api/admin/assets` | List as `{items}` |
+| `POST /api/admin/assets` | Accept a multipart file and store it in private OSS from the API process |
+| `GET, HEAD /api/admin/assets/:id/download` | Stream a ready asset through the authenticated API |
 | `DELETE /api/admin/assets/:id` | Remove an unreferenced asset and retire its final object |
 | `GET /api/public/pages/:page/:locale` | Localized page document with resolved actions |
 | `GET /api/public/site/:locale` | Localized site shell with resolved actions |
 | `GET /api/public/{posts,releases}` | Published summaries as `{items}` |
 | `GET /api/public/{posts,releases}/:slug` | Published detail with rendered `bodyHtml` |
 | `GET /api/public/downloads/:product` | Published releases with confirmed files as `{items}` |
-| `GET, HEAD /api/public/releases/:slug/assets/:assetId` | Short-lived redirect for a published release association |
-| `GET, HEAD /api/public/assets/:assetId` | Short-lived redirect for a media asset referenced by a public CMS document |
+| `GET, HEAD /api/public/releases/:slug/assets/:assetId` | Stream a published release file through the API |
+| `GET, HEAD /api/public/assets/:assetId` | Stream a referenced media asset through the API |
 
-Use `Content-Type: application/json` for writes. The API accepts JSON bodies
-up to 1 MiB. Page and site payloads use the [shared content contract](../content/contracts.ts).
+Use `Content-Type: application/json` for JSON writes. The API accepts JSON
+bodies up to 1 MiB and multipart files up to 63 MiB. Page and site payloads use
+the [shared content contract](../content/contracts.ts).
 Each document uses locale `en` or `zh`. Posts use the existing Markdown editor
 and return their English content. Release queries accept `?locale=en` or
 `?locale=zh`; English is the default and the returned `locale` identifies
@@ -113,8 +114,14 @@ The publisher supplies build evidence and the checksum manifest.
 
 All API errors use `{error, message}`. Invalid input returns 400, missing
 authentication 401, rejected origins 403, missing public resources 404, state
-conflicts 409, expired upload tickets 410, excessive login attempts 429, and
-object storage failures 503.
+conflicts 409, excessive login attempts 429, and object storage failures 503.
+
+Post images use Markdown such as `![Cover](/api/public/assets/<id>)`.
+A rendered image in a draft or published post prevents deletion. Only published
+references or public CMS documents enable public access. Code examples and
+ordinary links do not grant access. Unpublishing removes the post's authorization
+for new requests. The browser receives media and release bytes from the Website
+origin; OSS credentials and object URLs remain on the API process.
 
 ## Configure object storage
 
@@ -124,7 +131,7 @@ service-managed environment variables.
 
 | Variable | Value |
 | --- | --- |
-| `WEBSITE_OSS_ENDPOINT` | Browser-reachable HTTPS OSS regional endpoint, such as `https://oss-cn-hangzhou.aliyuncs.com`. The API derives the bucket host. |
+| `WEBSITE_OSS_ENDPOINT` | HTTPS OSS endpoint reachable by the API process, preferably through the deployment's private network. The API derives the bucket host. |
 | `WEBSITE_OSS_BUCKET` | Private OSS bucket name |
 | `WEBSITE_OSS_PREFIX` | Website-owned prefix, such as `vj-website` |
 | `WEBSITE_OSS_REGION` | Region, such as `cn-hangzhou` |
@@ -137,34 +144,18 @@ Grant `oss:GetObject`, `oss:PutObject`, and `oss:DeleteObject` for the
 website prefix. The API uses the same V4 signing and AssumeRole protocol as
 VJ Blog with a website-specific credential scope and cache.
 
-For a customer-managed KMS key, CopyObject also needs `kms:GenerateDataKey`
-and `kms:Decrypt` on that key. Supply a credential pair, or externally issued
-temporary credentials, with those permissions and omit `WEBSITE_OSS_ROLE_ARN`.
-The built-in AssumeRole session policy restricts access to OSS object actions;
-adding KMS permissions to the role alone does not expand that session policy.
+The browser sends a multipart request to the same-origin Website API. The API
+validates the filename, MIME type and size, then writes the object with private
+ACL using its server-side credentials. Media previews, public post images,
+release downloads and admin downloads are streamed back through the API; none
+redirects the browser to OSS. No OSS CORS rule is needed. Keep the API's OSS
+endpoint private to the deployment network where available. Release files and
+media are limited to 63 MiB per upload.
 
-On the bucket, configure a CORS rule for the exact admin browser origin. Allow
-`PUT` and the request headers `content-type` and `x-oss-object-acl`.
-The browser sends the selected file directly to the signed URL and calls
-the API once the PUT finishes. A new ticket is available for failed or expired
-uploads. Each PUT supports up to 5 GiB. The API checks the staged object via
-HEAD and uses an ETag-conditioned same-bucket copy to produce the final object.
-Final objects live at `<prefix>/objects/`; upload URLs authorize only their
-single key under `<prefix>/staging/`. Media downloads preserve the original
-filename, including spaces and Unicode. Use the release producer's bundle
-filenames and manifest for release publication.
-
-Set a lifecycle rule on `<prefix>/staging/` to expire temporary uploads
-after one day. In a versioned bucket include noncurrent versions of staged
-objects. The API records abandoned final copy cleanup before copying.
-It retries owned cleanup at startup and while issuing new tickets.
-On a versioned bucket, normal object deletes create delete markers.
-Configure noncurrent-version retention for the website's object prefix
-according to the bucket's recovery policy.
-
-A stable website download URL checks the current publication and issues a
-signed URL valid for two minutes. Withdrawal stops issuance immediately.
-A previously issued link remains usable until its signed expiry.
+On a versioned bucket, normal object deletes create delete markers. Configure
+noncurrent-version retention for the website's object prefix according to the
+bucket's recovery policy. The release producer's bundle filenames and manifest
+remain the source for release publication.
 
 ## Verify
 
@@ -175,7 +166,7 @@ Run the TCP, SQLite and loopback TLS OSS checks with `htpasswd` and
 python3 website/api/tests/check_http.py "$vj"
 ```
 
-The test exercises both source and independently emitted VJP launches with
-disposable databases. Its local TLS fixture verifies signed headers, STS
-credential scope, a direct upload over 64 MiB, conditional copy, exact
-download bytes, asset references and release withdrawal.
+The test exercises source and independently emitted VJP launches with
+disposable databases. Its loopback TLS fixture verifies server-signed private
+PUT/GET operations, STS credential scope, exact upload and download bytes,
+absence of presigned browser requests, asset references and release withdrawal.

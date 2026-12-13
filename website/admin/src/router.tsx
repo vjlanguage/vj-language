@@ -36,6 +36,22 @@ const indexRoute = createRoute({
   },
 })
 
+const adminDocumentRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: '/index.html',
+  beforeLoad: () => {
+    throw redirect({ to: '/$collection', params: { collection: 'posts' }, replace: true })
+  },
+})
+
+const mediaRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: '/media',
+  beforeLoad: () => {
+    throw redirect({ to: '/resources', replace: true })
+  },
+})
+
 const collectionRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: '/$collection',
@@ -79,6 +95,10 @@ const editRoute = createRoute({
 const settingsRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: '/settings',
+  validateSearch: (raw): { locale?: 'en' | 'zh' } => {
+    const locale = localeSchema.safeParse(raw.locale)
+    return locale.success ? { locale: locale.data } : {}
+  },
   component: lazyRouteComponent(() => import('@/features/site-settings'), 'SiteSettings'),
 })
 
@@ -142,7 +162,7 @@ const editReleaseRoute = createRoute({
 export const router = createRouter({
   routeTree: rootRoute.addChildren([
     adminRoute.addChildren([
-      indexRoute,
+      indexRoute, adminDocumentRoute, mediaRoute,
       collectionRoute.addChildren([listRoute, newRoute, editRoute]),
       pagesRoute, pageEditRoute, settingsRoute, destinationsRoute, resourcesRoute,
       releasesRoute, newReleaseRoute, editReleaseRoute,

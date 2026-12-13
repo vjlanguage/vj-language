@@ -2,9 +2,13 @@ import { Link } from 'react-router-dom'
 import { Download } from 'lucide-react'
 import type { PublicAsset, PublicRelease, ResolvedAction, Section } from '../../content/contracts'
 import { useLocale } from '../lib/public-content'
-import { usePublicResource } from '../lib/public-editorial'
+import { usePublicResource } from '../lib/use-public-resource'
 import { SITE_PATHS } from '../lib/site-map'
 import { ContentStatus } from './ManagedPage'
+
+function validReleaseDownloads(data: { items: PublicRelease[] }) {
+  return Array.isArray(data.items) && data.items.every(item => Array.isArray(item.assets))
+}
 
 export function ReleaseAssetLinks({ assets }: { assets: PublicAsset[] }) {
   return (
@@ -24,7 +28,7 @@ export function ReleaseAssetLinks({ assets }: { assets: PublicAsset[] }) {
 
 export default function ReleaseDownloads({ content }: { content: Extract<Section<ResolvedAction>, { kind: 'downloads' }> }) {
   const locale = useLocale()
-  const { resource, retry } = usePublicResource<{ items: PublicRelease[] }>(`/api/public/downloads/${content.product}?locale=${locale}`)
+  const { resource, retry } = usePublicResource<{ items: PublicRelease[] }>(`/api/public/downloads/${content.product}?locale=${locale}`, validReleaseDownloads)
   return (
     <section className="mx-auto w-full max-w-6xl px-4 py-12" aria-busy={resource.status === 'loading'}>
       <h2 className="text-3xl font-bold">{content.intro?.title}</h2>

@@ -29,7 +29,7 @@ export function ContentList({ collection }: { collection: Collection }) {
   const visible = items.filter((entry) =>
     (status === 'all' || entry.status === status) &&
     (entry.title.toLowerCase().includes(keyword) ||
-      entry.slug.includes(keyword)),
+      entry.slug.includes(keyword) || entry.summary.toLowerCase().includes(keyword)),
   )
 
   return (
@@ -103,8 +103,9 @@ export function ContentList({ collection }: { collection: Collection }) {
                 {visible.map((entry) => (
                   <TableRow key={entry.id}>
                     <TableCell className='max-w-0 w-full px-4 py-3 whitespace-normal sm:px-6'>
-                      <div className='truncate font-medium'>{entry.title}</div>
-                      <div className='mt-0.5 truncate font-mono text-xs text-muted-foreground'>/{entry.slug}</div>
+                      <Link to='/$collection/$id' params={{ collection, id: entry.id }}
+                        className='block truncate font-medium hover:underline'>{entry.title}</Link>
+                      <div className='mt-0.5 truncate font-mono text-xs text-muted-foreground'>/blog/{entry.slug}</div>
                     </TableCell>
                     <TableCell>
                       <Badge

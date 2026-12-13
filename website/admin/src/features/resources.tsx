@@ -6,6 +6,7 @@ import { Failure, Loading } from '@/components/status'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Progress as ProgressBar } from '@/components/ui/progress'
 import { Label } from '@/components/ui/label'
 import { useAdminMutation } from '@/hooks/use-admin-mutation'
 import { updateAsset, uploadAsset, type UploadProgress } from '@/lib/asset-upload'
@@ -81,6 +82,7 @@ function UploadForm() {
   const [file, setFile] = useState<File | null>(null)
   const [kind, setKind] = useState<AssetKind>('media')
   const [progress, setProgress] = useState<UploadProgress | null>(null)
+  const invalidSize = file !== null && (file.size === 0 || file.size > 63 * 1024 ** 2)
   const upload = useAdminMutation({
     mutationFn: ({ file, kind }: { file: File; kind: AssetKind }) => uploadAsset(client, file, kind, setProgress),
     onSuccess: (asset) => updateAsset(client, asset),
@@ -89,7 +91,7 @@ function UploadForm() {
   return (
     <form className={contentPanel} onSubmit={(event) => {
       event.preventDefault()
-      if (!file || file.size === 0 || upload.isPending) return
+      if (!file || invalidSize || upload.isPending) return
       upload.mutate({ file, kind }, () => {
         setFile(null)
         setProgress(null)
@@ -98,20 +100,21 @@ function UploadForm() {
     }}>
       <h2 className='font-semibold'>Upload file</h2>
       <fieldset className='grid min-w-0 gap-4 sm:grid-cols-2' disabled={upload.isPending}>
-        <SelectField label='Resource type' value={kind} options={kinds} onChange={(newKind) => { setKind(newKind); upload.reset() }} />
+        <SelectField label='Resource type' value={kind} options={kinds} onChange={(newKind) => { setKind(newKind); setProgress(null); upload.reset() }} />
         <div className='grid min-w-0 gap-2'>
           <Label htmlFor='resource-file'>File</Label>
           <Input id='resource-file' ref={input} type='file' onChange={(event) => {
             setFile(event.target.files?.item(0) ?? null)
+            setProgress(null)
             upload.reset()
           }} />
         </div>
       </fieldset>
       {file && <p className='text-sm wrap-anywhere text-muted-foreground'>{file.name} · {formatSize(file.size)}</p>}
-      {file?.size === 0 && <p role='alert' className='text-sm text-destructive'>Choose a file with content.</p>}
+      {invalidSize && <p role='alert' className='text-sm text-destructive'>Choose a file between 1 byte and 63 MiB.</p>}
       {upload.isPending && progress && <Progress value={progress} />}
       {upload.error && <Failure error={upload.error} />}
-      <Button type='submit' disabled={!file || file.size === 0 || upload.isPending} className='w-fit justify-self-end'>
+      <Button type='submit' disabled={!file || invalidSize || upload.isPending} className='w-fit justify-self-end'>
         <UploadIcon aria-hidden='true' /> {upload.isPending ? 'Uploading…' : upload.error ? 'Retry upload' : 'Upload file'}
       </Button>
     </form>
@@ -119,14 +122,11 @@ function UploadForm() {
 }
 
 function Progress({ value }: { value: UploadProgress }) {
-  if (value.stage === 'reserving') return <Loading>Preparing upload…</Loading>
-  if (value.stage === 'verifying') return <Loading>Verifying file in object storage…</Loading>
-
   const percent = Math.min(100, Math.round(value.loaded * 100 / value.total))
   return (
     <div className='grid gap-2'>
       <Label htmlFor='resource-progress'>Sending file to object storage ({percent}%)</Label>
-      <progress id='resource-progress' className='h-2 w-full accent-primary' value={percent} max={100} />
+      <ProgressBar id='resource-progress' value={percent} aria-label={`Upload progress ${percent}%`} />
     </div>
   )
 }

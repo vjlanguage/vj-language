@@ -5021,7 +5021,8 @@
           "back": "Back to releases",
           "missing": "Release announcement unavailable"
         }
-      }
+      },
+      "securityDeclaration": ""
     },
     {
       "locale": "zh",
@@ -5236,7 +5237,8 @@
           "back": "返回版本公告",
           "missing": "版本公告不可用"
         }
-      }
+      },
+      "securityDeclaration": ""
     }
   ],
   "destinations": [

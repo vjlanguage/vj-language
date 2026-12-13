@@ -1,8 +1,10 @@
 import { useId, type ChangeEvent, type ReactNode } from 'react'
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 
@@ -55,18 +57,13 @@ export function SelectField<T extends string>({
   return (
     <div className='grid min-w-0 gap-2'>
       <Label htmlFor={id}>{label}</Label>
-      <select
-        id={id}
-        className='h-9 w-full rounded-md border border-input bg-background px-2 text-base shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50 md:text-sm'
-        disabled={disabled}
-        value={value}
-        onChange={(event) => {
-          const option = options.find((item) => item.value === event.target.value)
-          if (option && !option.disabled) onChange(option.value)
-        }}
-      >
-        {options.map((option) => <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}
-      </select>
+      <Select disabled={disabled} value={value} onValueChange={(next) => {
+        const option = options.find((item) => item.value === next)
+        if (option && !option.disabled) onChange(option.value)
+      }}>
+        <SelectTrigger id={id} className='w-full'><SelectValue /></SelectTrigger>
+        <SelectContent>{options.map((option) => <SelectItem key={option.value} value={option.value} disabled={option.disabled}>{option.label}</SelectItem>)}</SelectContent>
+      </Select>
     </div>
   )
 }
@@ -81,7 +78,7 @@ export function CheckField({
   const id = useId()
   return (
     <div className='flex items-center gap-2'>
-      <input id={id} type='checkbox' className='size-4 accent-primary' checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <Checkbox id={id} checked={checked} onCheckedChange={(next) => onChange(next === true)} />
       <Label htmlFor={id}>{label}</Label>
     </div>
   )

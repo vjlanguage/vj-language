@@ -14,6 +14,8 @@ export default defineConfig({
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
   build: {
+    outDir: '../dist/admin',
+    emptyOutDir: true,
     rolldownOptions: {
       output: {
         codeSplitting: {

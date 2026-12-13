@@ -22,13 +22,27 @@ async func insertDocument(database: Database, id: string, value: JsonValue) -> v
         [SqlValue::String(id), SqlValue::String(json.objectGetString(value, "locale")), SqlValue::String(json.stringifyValue(value))])
 }
 
+async func ensureSecurityDeclaration(database: Database, site: JsonValue) -> void {
+    let locale = json.objectGetString(site, "locale")
+    let rows = await db.query(database, "SELECT content FROM cms_documents WHERE id = 'site' AND locale = ?", [SqlValue::String(locale)])
+    if rows.length == 0 { return }
+    let current = json.parseValue(values.text(rows[0][0]))
+    if json.objectHas(current, "securityDeclaration") { return }
+    let updated = json.objectSet(current, "securityDeclaration", json.objectGet(site, "securityDeclaration"))
+    let _ = await db.execute(database, "UPDATE cms_documents SET content = ? WHERE id = 'site' AND locale = ?",
+        [SqlValue::String(json.stringifyValue(updated)), SqlValue::String(locale)])
+}
+
 export async func initialize(database: Database) -> void {
     let _ = await db.execute(database, "CREATE TABLE IF NOT EXISTS cms_documents (id TEXT NOT NULL, locale TEXT NOT NULL CHECK (locale IN ('en','zh')), content TEXT NOT NULL, PRIMARY KEY (id, locale))", [])
     let _ = await db.execute(database, "CREATE TABLE IF NOT EXISTS cms_destinations (id TEXT PRIMARY KEY NOT NULL, url TEXT NOT NULL, enabled INTEGER NOT NULL CHECK (enabled IN (0,1)), new_tab INTEGER NOT NULL CHECK (new_tab IN (0,1)))", [])
     let _ = await db.execute(database, "CREATE TABLE IF NOT EXISTS cms_seed_versions (version INTEGER PRIMARY KEY)", [])
+    let initial = seeds()
+    for site in values.array(json.objectGet(initial, "sites")) {
+        await ensureSecurityDeclaration(database, site)
+    }
     let done = await db.query(database, "SELECT version FROM cms_seed_versions WHERE version = 1", [])
     if done.length > 0 { return }
-    let initial = seeds()
     for page in values.array(json.objectGet(initial, "pages")) {
         await insertDocument(database, json.objectGetString(page, "id"), page)
     }
@@ -85,7 +99,7 @@ async func destination(database: Database, context: Context) -> Outcome {
 }
 
 async func saveDestination(database: Database, context: Context, create: bool) -> Outcome {
-    let input = requestObject(context.request)
+    let input = await requestObject(context.request)
     let id = json.objectGetString(input, "id")
     if !validation.destination(input) || (!create && boot.parameter(context.parameters, "id") != id) {
         return problem(400, "invalid_destination", "Supply a stable destination ID, an HTTPS URL and both link settings.")
@@ -166,15 +180,19 @@ async func document(database: Database, site: bool, publicView: bool, context: C
     let rows = await db.query(database, "SELECT content FROM cms_documents WHERE id = ? AND locale = ?",
         [SqlValue::String(id), SqlValue::String(locale)])
     if rows.length == 0 { return notFound() }
-    let row = rows[0]
-    let value = json.parseValue(values.text(row[0]))
+    let stored = rows[0][0]
+    let value = json.parseValue(values.text(stored))
     if !publicView { return response(200, value, []) }
-    let destinations = await db.query(database, "SELECT id, url, enabled, new_tab FROM cms_destinations WHERE enabled = 1", [])
+    return await publicDocument(database, value, stored)
+}
+
+async func publicDocument(database: Database, value: JsonValue, stored: SqlValue) -> Outcome {
+    let destinations = await db.query(database, "SELECT id, url, enabled, new_tab FROM cms_destinations WHERE enabled = 1 AND id IN (SELECT atom FROM json_tree(?) WHERE key = 'destinationId')", [stored])
     mut links: [JsonField] = []
     for row in destinations {
         links.append(JsonField { key: values.text(row[0]), value: destinationJson(row) })
     }
-    let mediaRows = await db.query(database, "SELECT id FROM website_assets WHERE status = 'ready' AND kind = 'media'", [])
+    let mediaRows = await db.query(database, "SELECT id FROM website_assets WHERE status = 'ready' AND kind = 'media' AND id IN (SELECT atom FROM json_tree(?) WHERE key = 'assetId')", [stored])
     mut media: [JsonField] = []
     for row in mediaRows {
         media.append(JsonField { key: values.text(row[0]), value: JsonValue::Bool(true) })
@@ -195,7 +213,7 @@ async func saveDocument(database: Database, seed: JsonValue, site: bool, context
     let id = documentId(context, site)
     let locale = boot.parameter(context.parameters, "locale")
     if id == "" || !values.locale(locale) { return notFound() }
-    let input = requestObject(context.request)
+    let input = await requestObject(context.request)
     mut valid = false
     if site {
         valid = validation.site(input, locale)

@@ -105,7 +105,7 @@ function PageForm({ document, catalog }: { document: PageDocument; catalog: Retu
         <Badge variant='outline'>{draft.dirty ? 'Unpublished changes' : 'Published'}</Badge>
         <Button type='button' size='sm' variant='outline' onClick={() => setPreview(!preview)}>{preview ? 'Back to editor' : 'Preview changes'}</Button>
         <Button asChild size='sm' variant='ghost' className='ml-auto'>
-          <a href={routePaths[page.id]} target='_blank' rel='noreferrer'>View published page <ExternalLinkIcon aria-hidden='true' /></a>
+          <a href={`${routePaths[page.id]}?locale=${page.locale}`} target='_blank' rel='noreferrer'>View published page <ExternalLinkIcon aria-hidden='true' /></a>
         </Button>
       </div>
       {page.id === 'api' && <p className='text-sm text-muted-foreground'>Edit the Language &amp; API links and search metadata.</p>}

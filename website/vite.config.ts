@@ -20,6 +20,7 @@ export default defineConfig({
     include: ['react', 'react-dom', 'react-router-dom']
   },
   build: {
+    outDir: 'dist/frontend',
     rollupOptions: {
       output: {
         manualChunks: {

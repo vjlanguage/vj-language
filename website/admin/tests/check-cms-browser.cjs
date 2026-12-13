@@ -6,17 +6,31 @@ const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright')
 
 const origin = process.env.ADMIN_ORIGIN
 const password = process.env.ADMIN_PASSWORD
-const ossOrigin = process.env.OSS_FIXTURE_ORIGIN
 const evidence = process.env.ADMIN_EVIDENCE_DIRECTORY
-assert.ok(origin && password && ossOrigin, 'Provide an isolated website origin, editor password, and TLS OSS fixture origin.')
+const ossOrigin = process.env.OSS_ORIGIN
+assert.ok(origin && password && ossOrigin, 'Provide isolated website and OSS origins and an editor password.')
 
 const heading = (page, name) => page.getByRole('heading', { name, exact: true })
 const button = (root, name) => root.getByRole('button', { name, exact: true })
 const field = (root, name) => root.getByLabel(name, { exact: true })
+async function choose(page, label, value) {
+  const control = field(page, label)
+  if (await control.getAttribute('aria-expanded') !== 'true') await control.click()
+  const labels = {
+    media: 'Website media', bundle: 'Toolchain bundle', 'checksum-manifest': 'Checksum manifest',
+    vsix: 'VS Code extension', vscode: 'VS Code extension', toolchain: 'VJ toolchain',
+    candidate: 'Candidate', production: 'Production',
+  }
+  const option = typeof value === 'object'
+    ? page.getByRole('option', { name: value.label, exact: true })
+    : labels[value] ? page.getByRole('option', { name: labels[value], exact: true })
+      : page.getByRole('option').filter({ hasText: value.slice(0, 8) }).first()
+  await option.click()
+}
 const link = (root, name) => root.getByRole('link', { name, exact: true })
 const adminUrl = (path) => origin + '/admin' + path
 const apiUrl = (path) => origin + '/api' + path
-const fixturePut = (url) => url.origin === ossOrigin && url.searchParams.has('x-oss-signature') && url.pathname.includes('/staging/')
+const assetUpload = (request) => request.method() === 'POST' && request.url() === apiUrl('/admin/assets')
 
 function deferred() {
   let resolve
@@ -32,7 +46,7 @@ async function screenshot(page, name) {
 
 async function signIn(page) {
   await heading(page, 'Sign in').waitFor()
-  await field(page, 'Username').fill('editor')
+  await field(page, 'Username').fill(process.env.ADMIN_USERNAME || 'editor')
   await field(page, 'Password').fill(password)
   await button(page, 'Sign in').click()
 }
@@ -41,6 +55,9 @@ async function publishedHome(page, reader) {
   await page.goto(adminUrl('/pages'))
   await signIn(page)
   await heading(page, 'Pages').waitFor()
+  await page.reload()
+  await heading(page, 'Pages').waitFor()
+  console.log('PASS reloading a nested admin route serves the CMS entry point')
   await link(page, 'Edit / in English').waitFor()
   assert.equal(await page.getByRole('link', { name: /^Edit .* in English$/ }).count(), 11)
   assert.equal(await page.getByRole('link', { name: /^Edit .* in 简体中文$/ }).count(), 11)
@@ -58,15 +75,18 @@ async function publishedHome(page, reader) {
   const title = field(hero, 'Title')
   await title.fill('Managed homepage title')
   await page.getByText('Priorities', { exact: true }).click()
-  const priorities = page.locator('details').filter({ has: page.locator('summary', { hasText: /^Priorities$/ }) })
+  const priorities = page.getByRole('region', { name: 'Priorities' })
+  const initialCards = await priorities.getByRole('listitem').count()
+  assert.ok(initialCards > 0)
   await button(priorities, 'Add card').click()
+  assert.equal(await priorities.getByRole('listitem').count(), initialCards + 1)
   const added = priorities.getByRole('listitem').last()
-  await field(added, 'Title').fill('Managed priority card')
+  await field(added, 'Title').fill('Browser managed priority card')
   await field(added, 'Description').fill('Published from the Pages console.')
-  await button(priorities, 'Move card 3 up').click()
+  await button(priorities, `Move card ${initialCards + 1} up`).click()
   await button(page, 'Preview changes').click()
   await heading(page, 'Managed homepage title').waitFor()
-  await heading(page, 'Managed priority card').waitFor()
+  await heading(page, 'Browser managed priority card').waitFor()
   const existing = await reader.request.get(apiUrl('/public/pages/home/en'))
   assert.notEqual((await existing.json()).hero.title, 'Managed homepage title')
   await button(page, 'Publish page').click()
@@ -75,7 +95,7 @@ async function publishedHome(page, reader) {
   await reader.goto(origin + '/')
   await heading(reader, 'Managed homepage title').waitFor()
   const priorityCards = await reader.locator('article h2').allTextContents()
-  assert.equal(priorityCards[1], 'Managed priority card')
+  assert.equal(priorityCards[initialCards - 1], 'Browser managed priority card')
 
   await button(page, 'Back to editor').click()
   await link(page, '简体中文').click()
@@ -125,8 +145,9 @@ async function siteAndDestinations(page, reader) {
   await reader.locator('header').getByText('Managed VJ site title', { exact: true }).waitFor()
 
   await link(page, 'Destinations').click()
-  const repository = page.locator('details').filter({ has: page.getByText('repository', { exact: true }) })
-  await repository.locator('summary').click()
+  const repositoryTrigger = page.getByRole('button', { name: /^repository (?:Visible|Hidden)/ }).first()
+  const repository = page.locator('[data-slot=accordion-item]').filter({ has: repositoryTrigger })
+  await repositoryTrigger.click()
   const previous = await field(repository, 'Destination URL').inputValue()
   const managed = 'https://example.com/vj-cms-repository'
   await field(repository, 'Destination URL').fill(managed)
@@ -143,7 +164,7 @@ async function siteAndDestinations(page, reader) {
   await reader.locator(`header a[href="${managed}"]`).filter({ visible: true }).waitFor()
   await reader.setViewportSize({ width: 1365, height: 900 })
 
-  await field(repository, 'Visible on the website').uncheck()
+  await field(repository, 'Visible on the website').click()
   const hide = page.waitForResponse((response) => response.url() === apiUrl('/admin/destinations/repository') && response.request().method() === 'PUT')
   await button(repository, 'Save destination').click()
   assert.equal((await hide).status(), 200)
@@ -151,7 +172,7 @@ async function siteAndDestinations(page, reader) {
   await reader.locator('header').getByText('Managed VJ site title', { exact: true }).waitFor()
   assert.equal(await reader.locator(`a[href="${managed}"]`).count(), 0)
   await field(repository, 'Destination URL').fill(previous)
-  await field(repository, 'Visible on the website').check()
+  await field(repository, 'Visible on the website').click()
   const restore = page.waitForResponse((response) => response.url() === apiUrl('/admin/destinations/repository') && response.request().method() === 'PUT')
   await button(repository, 'Save destination').click()
   assert.equal((await restore).status(), 200)
@@ -159,13 +180,12 @@ async function siteAndDestinations(page, reader) {
 }
 
 async function upload(page, path, kind) {
-  await field(page, 'Resource type').selectOption(kind)
+  await choose(page, 'Resource type', kind)
   await field(page, 'File').setInputFiles(path)
-  const completed = page.waitForResponse((response) => response.request().method() === 'POST'
-    && /\/api\/admin\/assets\/[^/]+\/complete$/.test(response.url()))
+  const completed = page.waitForResponse((response) => assetUpload(response.request()))
   await button(page, 'Upload file').click()
   const response = await completed
-  assert.equal(response.status(), 200)
+  assert.equal(response.status(), 201)
   await button(page, 'Upload file').waitFor()
   return response.json()
 }
@@ -209,15 +229,21 @@ async function resourcesAndRelease(page, reader, work) {
   const bytes = Buffer.alloc(256 * 1024, 'VJ website browser TLS fixture\n')
   await writeFile(binaryPath, bytes)
   await link(page, 'Resource library').click()
-  const failFirstPut = (route) => route.request().method() === 'PUT' ? route.abort('failed') : route.continue()
-  await page.route(fixturePut, failFirstPut)
-  await field(page, 'Resource type').selectOption('bundle')
+  await page.reload()
+  await heading(page, 'Resource library').waitFor()
+  console.log('PASS reloading the nested resource library route restores the CMS screen')
+  let failed = false
+  const failFirstUpload = (route) => {
+    if (!failed && assetUpload(route.request())) { failed = true; return route.abort('failed') }
+    return route.continue()
+  }
+  await page.route(apiUrl('/admin/assets'), failFirstUpload)
+  await choose(page, 'Resource type', 'bundle')
   await field(page, 'File').setInputFiles(binaryPath)
   await button(page, 'Upload file').click()
-  await page.getByRole('alert').getByText('Could not upload the file to object storage.').waitFor()
-  await page.unroute(fixturePut, failFirstPut)
-  const bundleResponse = page.waitForResponse((response) => response.request().method() === 'POST'
-    && /\/api\/admin\/assets\/[^/]+\/complete$/.test(response.url()) && response.ok())
+  await page.getByRole('alert').getByText('Could not reach the website API.').waitFor()
+  await page.unroute(apiUrl('/admin/assets'), failFirstUpload)
+  const bundleResponse = page.waitForResponse((response) => assetUpload(response.request()) && response.ok())
   await button(page, 'Retry upload').click()
   const bundle = await (await bundleResponse).json()
   await page.getByText(filename + ' is ready.', { exact: true }).waitFor()
@@ -241,7 +267,11 @@ async function resourcesAndRelease(page, reader, work) {
   await field(en, 'Notes (Markdown)').fill('Fixture **candidate** notes.')
   await field(zh, 'Title').fill('浏览器验证候选版本')
   await field(zh, 'Notes (Markdown)').fill('浏览器验证说明。')
-  await field(page, 'Attach a verified file').selectOption({ label: `${filename} · ${bundle.id.slice(0, 8)}` })
+  await choose(page, 'Attach a verified file', { label: `${filename} · ${bundle.id.slice(0, 8)}` })
+  await field(page, 'Version').fill('v9.8.8-rc.1')
+  await page.getByRole('alert').getByText(/Attached files do not match/).waitFor()
+  assert.equal(await button(page, 'Save draft').isDisabled(), true)
+  await field(page, 'Version').fill('v9.8.7-rc.1')
   await button(page, 'Save draft').click()
   await heading(page, 'Edit release').waitFor()
   assert.equal((await reader.request.get(apiUrl('/public/releases/' + slug))).status(), 404)
@@ -273,7 +303,7 @@ async function resourcesAndRelease(page, reader, work) {
   await button(ready, 'Delete ' + filename).click()
   const dialog = page.getByRole('alertdialog')
   await button(dialog, 'Delete resource').click()
-  await dialog.getByRole('alert').getByText('Remove this asset from its releases and pages before deleting it.').waitFor()
+  await dialog.getByRole('alert').getByText('Remove this asset from its releases, pages, posts and templates before deleting it.').waitFor()
   await button(dialog, 'Cancel').click()
 
   await link(page, 'Releases').click()
@@ -292,11 +322,12 @@ async function resourcesAndRelease(page, reader, work) {
   }
   await button(page, 'Detach macos-aarch64').click()
   const picker = field(page, 'Attach a verified file')
-  await picker.selectOption(bundle.id)
-  const manifestOptions = picker.locator('option').filter({ hasText: 'SHA256SUMS' })
+  await choose(page, 'Attach a verified file', bundle.id)
+  await picker.click()
+  const manifestOptions = page.getByRole('option').filter({ hasText: 'SHA256SUMS' })
   assert.deepEqual((await manifestOptions.allTextContents()).sort(), [firstManifest, secondManifest]
     .map((asset) => `SHA256SUMS · ${asset.id.slice(0, 8)}`).sort())
-  await picker.selectOption(firstManifest.id)
+  await choose(page, 'Attach a verified file', firstManifest.id)
   const releaseUrl = apiUrl('/admin/releases/' + page.url().split('/').at(-1))
   const saved = page.waitForResponse((response) => response.url() === releaseUrl && response.request().method() === 'PUT')
   await button(page, 'Save changes').click()
@@ -313,14 +344,24 @@ async function resourcesAndRelease(page, reader, work) {
   await field(page, 'Release slug').fill('browser-next-release-rc-1')
   await field(en, 'Title').fill('Next browser candidate release')
   await field(en, 'Notes (Markdown)').fill('Second release with a separate manifest.')
-  await picker.locator(`option[value="${secondManifest.id}"]`).waitFor({ state: 'attached' })
-  assert.deepEqual(await manifestOptions.evaluateAll((options) => options.map((option) => option.value)), [secondManifest.id])
-  await picker.selectOption(secondManifest.id)
+  await picker.click()
+  assert.deepEqual((await page.getByRole('option').allTextContents()).filter((text) => text.startsWith('SHA256SUMS ·')),
+    [`SHA256SUMS · ${secondManifest.id.slice(0, 8)}`])
+  await choose(page, 'Attach a verified file', secondManifest.id)
   const created = page.waitForResponse((response) => response.url() === apiUrl('/admin/releases') && response.request().method() === 'POST')
   await button(page, 'Save draft').click()
   const nextRelease = await created
   assert.equal(nextRelease.status(), 201)
-  assert.deepEqual((await nextRelease.json()).assets.map(({ assetId }) => assetId), [secondManifest.id])
+  const savedDraft = await nextRelease.json()
+  assert.deepEqual(savedDraft.assets.map(({ assetId }) => assetId), [secondManifest.id])
+  await heading(page, 'Edit release').waitFor()
+  assert.equal(await button(page, 'Publish release').isDisabled(), true)
+  await button(page, 'Delete draft').click()
+  await button(page.getByRole('alertdialog'), 'Delete draft').click()
+  await heading(page, 'Releases').waitFor()
+  assert.equal((await page.request.get(apiUrl('/admin/releases/' + savedDraft.id))).status(), 404)
+  const library = await (await page.request.get(apiUrl('/admin/assets'))).json()
+  assert.ok(library.items.some(({ id, status }) => id === secondManifest.id && status === 'ready'))
   console.log('PASS withdrawn identity stays locked, its attachments remain editable, and each release gets its own SHA256SUMS')
 }
 
@@ -337,8 +378,8 @@ async function extensionVersion(page, reader, work) {
   const replacement = await upload(page, duplicatePath, 'vsix')
   await link(page, 'Releases').click()
   await link(page, 'New release').click()
-  await field(page, 'Product').selectOption('vscode')
-  await field(page, 'Channel').selectOption('production')
+  await choose(page, 'Product', 'vscode')
+  await choose(page, 'Channel', 'production')
   await field(page, 'Version').fill('9.8.7')
   await field(page, 'Release slug').fill('browser-extension')
   const notes = page.getByRole('region', { name: 'English release notes' })
@@ -346,12 +387,12 @@ async function extensionVersion(page, reader, work) {
   await field(notes, 'Notes (Markdown)').fill('Fixture extension version notes.')
   const picker = field(page, 'Attach a verified file')
   const replacementLabel = `${filename} · ${replacement.id.slice(0, 8)}`
-  await picker.locator(`option[value="${replacement.id}"]`).waitFor({ state: 'attached' })
-  const options = picker.locator('option').filter({ hasText: filename })
+  await picker.click()
+  const options = page.getByRole('option').filter({ hasText: filename })
   assert.deepEqual((await options.allTextContents()).sort(), [
     `${filename} · ${original.id.slice(0, 8)}`, replacementLabel,
   ].sort())
-  await picker.selectOption({ label: replacementLabel })
+  await choose(page, 'Attach a verified file', { label: replacementLabel })
   await button(page, 'Save draft').click()
   await heading(page, 'Edit release').waitFor()
   await button(page, 'Publish release').click()
@@ -367,56 +408,69 @@ async function sessionOwnedUpload(page, work) {
   const path = join(work, 'session-ownership.txt')
   await writeFile(path, 'The old session owns this asset reservation.')
   await page.goto(adminUrl('/resources'))
-  const staged = deferred()
+  const stored = deferred()
   const release = deferred()
   const delivered = deferred()
-  let completions = 0
+  let uploads = 0
   const track = (request) => {
-    if (request.method() === 'POST' && /\/api\/admin\/assets\/[^/]+\/complete$/.test(request.url())) completions += 1
+    if (assetUpload(request)) uploads += 1
   }
   page.on('request', track)
-  await page.route(fixturePut, async (route) => {
-    if (route.request().method() !== 'PUT') return route.continue()
+  await page.route(apiUrl('/admin/assets'), async (route) => {
+    if (!assetUpload(route.request())) return route.continue()
     try {
-      const response = await route.fetch()
-      assert.equal(response.status(), 200)
-      staged.resolve()
+      const response = await page.request.post(apiUrl('/admin/assets'), {
+        multipart: {
+          kind: 'media',
+          file: { name: 'session-ownership.txt', mimeType: 'text/plain', buffer: await readFile(path) },
+        },
+      })
+      assert.equal(response.status(), 201)
+      stored.resolve()
       await release.promise
-      await route.fulfill({ response }).catch(() => {})
+      await route.fulfill({ status: response.status(), headers: response.headers(), body: await response.body() }).catch(() => {})
     } finally {
       delivered.resolve()
     }
   })
   await field(page, 'File').setInputFiles(path)
   await button(page, 'Upload file').click()
-  await staged.promise
+  await stored.promise
   await button(page, 'Sign out').click()
   await signIn(page)
   await heading(page, 'Resource library').waitFor()
   release.resolve()
   await delivered.promise
-  await page.unroute(fixturePut)
+  await page.unroute(apiUrl('/admin/assets'))
   await page.reload()
   const row = page.getByRole('listitem').filter({ has: heading(page, 'session-ownership.txt') })
-  await row.getByText('Pending', { exact: true }).waitFor()
-  assert.equal(completions, 0)
+  await row.getByText('Ready', { exact: true }).waitFor()
+  assert.equal(uploads, 1)
   assert.equal(await page.getByText('session-ownership.txt is ready.', { exact: true }).count(), 0)
   page.off('request', track)
   await page.setViewportSize({ width: 390, height: 844 })
   await screenshot(page, 'admin-library-mobile.png')
-  console.log('PASS logout retires a staged old upload without completing it under the new cookie')
+  console.log('PASS logout during upload does not publish stale session state; stored asset remains readable after sign-in')
 }
 
 async function main() {
   const work = await mkdtemp(join(tmpdir(), 'website-admin-browser-'))
-  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true })
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true, args: ['--no-sandbox', '--host-resolver-rules=MAP host.docker.internal 127.0.0.1'] })
   const context = await browser.newContext({ viewport: { width: 1365, height: 900 }, ignoreHTTPSErrors: true })
   const page = await context.newPage()
   const reader = await context.newPage()
   page.setDefaultTimeout(12000)
   reader.setDefaultTimeout(12000)
   const errors = []
-  for (const tab of [page, reader]) tab.on('pageerror', (error) => errors.push(error.message))
+  const unexpectedOssRequests = new Set()
+  const expectedOssOrigin = new URL(ossOrigin).origin
+  for (const tab of [page, reader]) {
+    tab.on('pageerror', (error) => errors.push(error.message))
+    tab.on('request', (request) => {
+      const requestOrigin = new URL(request.url()).origin
+      if (requestOrigin === expectedOssOrigin) unexpectedOssRequests.add(request.url())
+    })
+  }
 
   try {
     await publishedHome(page, reader)
@@ -426,6 +480,7 @@ async function main() {
     await extensionVersion(page, reader, work)
     await sessionOwnedUpload(page, work)
     assert.deepEqual(errors, [])
+    assert.deepEqual([...unexpectedOssRequests], [])
   } catch (error) {
     console.error('Admin UI:', page.url(), await page.locator('body').innerText())
     console.error('Public UI:', reader.url(), await reader.locator('body').innerText())
