@@ -1,3 +1,4 @@
+import uploadLimits from "vjblog/src/services/uploadLimits"
 import string from "std.string";
 
 export func parsePositiveInt(value: string) -> int {
@@ -15,12 +16,12 @@ export func parsePositiveInt(value: string) -> int {
     return result;
 }
 
-export func supportedUploadSummary() -> string { return "PNG, JPEG, WEBP, GIF, PDF, ZIP, TXT, JSON, CSV, MP3, WAV, OGG, MP4, WEBM, MOV up to 10 MB"; }
+export func supportedUploadSummary() -> string { return `PNG, JPEG, WEBP, GIF, PDF, ZIP, TXT, JSON, CSV, MP3, WAV, OGG, MP4, WEBM, MOV up to ${uploadLimits.uploadMiB("VJBLOG")} MiB`; }
 export func uploadFileRequiredMessage() -> string { return "A browser-selected file is required."; }
 export func uploadFilenameRequiredMessage() -> string { return "Every uploaded file must have a browser-provided filename."; }
 export func uploadPayloadEmptyMessage() -> string { return "The uploaded file payload was empty."; }
 export func unsupportedUploadTypeMessage(summary: string) -> string { return `Unsupported upload type. Allowed types: ${summary}`; }
-export func uploadTooLargeMessage() -> string { return "Uploaded file exceeds the 10 MB limit."; }
+export func uploadTooLargeMessage() -> string { return `Uploaded file exceeds the ${uploadLimits.uploadMiB("VJBLOG")} MiB limit.`; }
 export func uploadWriteFailedMessage() -> string { return "Could not write the uploaded file to disk."; }
 export func createMediaMetadataFailedMessage() -> string { return "Could not persist media metadata."; }
 export func altTextRequiredMessage() -> string { return "Alt text is required."; }
@@ -28,7 +29,7 @@ export func replacementLimitMessage() -> string { return "Only one replacement f
 export func replacementFileRequiredMessage() -> string { return "A browser-selected replacement file is required."; }
 export func replacementPayloadEmptyMessage() -> string { return "The replacement file payload was empty."; }
 export func replacementMimeMismatchMessage() -> string { return "Replacement file must keep the same MIME type as the current asset."; }
-export func replacementTooLargeMessage() -> string { return "Replacement file exceeds the 10 MB limit."; }
+export func replacementTooLargeMessage() -> string { return `Replacement file exceeds the ${uploadLimits.uploadMiB("VJBLOG")} MiB limit.`; }
 export func replacementWriteFailedMessage() -> string { return "Could not write the replacement file to disk."; }
 export func replacementMetadataUpdateFailedMessage() -> string { return "Could not update media metadata after replacing the file."; }
 export func updateMediaMetadataFailedMessage() -> string { return "Could not update media metadata."; }

@@ -1,0 +1,35 @@
+import env from "std.env"
+import strings from "std.string"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+
+func setting(name: string, fallback: int, maximum: int) -> int {
+    let raw = strings.trim(env.get(name))
+    if raw == "" { return fallback }
+    if json.isValid(raw) {
+        match json.parseValue(raw) {
+            JsonValue::Integer(value) => {
+                if value > 0 && value <= maximum { return value }
+            },
+            _ => {},
+        }
+    }
+    throw `${name} must be an integer between 1 and ${maximum}`
+}
+
+export func uploadMiB(product: string) -> int {
+    return setting(`${product}_MAX_UPLOAD_MB`, 4096, 4096)
+}
+
+export func signatureSeconds(product: string) -> int {
+    return setting(`${product}_OSS_SIGN_EXPIRES`, 1800, 3300)
+}
+
+export func requestBytes(product: string) -> int {
+    let body = setting(`${product}_MAX_REQUEST_BODY_MB`, 4097, 4097)
+    if body <= uploadMiB(product) {
+        throw `${product}_MAX_REQUEST_BODY_MB must exceed ${product}_MAX_UPLOAD_MB by at least 1 MiB`
+    }
+    let _ = signatureSeconds(product)
+    return body * 1024 * 1024
+}

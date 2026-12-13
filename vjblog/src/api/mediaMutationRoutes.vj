@@ -1,3 +1,4 @@
+import uploadLimits from "vjblog/src/services/uploadLimits"
 import { currentMediaReferences, revisionMediaReferences } from "vjblog/src/api/mediaReferences"
 import db from "std.db"
 import { Database, SqlValue, Transaction } from "std.db"
@@ -16,7 +17,6 @@ import plugins from "vjblog/src/api/pluginRoutes"
 import mediaSupport from "vjblog/src/api/mediaSupport"
 import strings from "std.string"
 
-const MAX_FILE_BYTES: int = 10485760
 const SAFE_INTEGER_MAX: int = 9007199254740991
 struct UploadValidation {
     ok: bool,
@@ -149,9 +149,9 @@ func isMultipart(request: Request) -> bool {
 func multipartFailure(request: Request, replacement: bool) -> Response { let code = request.multipartError ?? ""
     if code == "file_too_large" || code == "body_too_large" {
         if replacement {
-            return errorResponse(413, "payload_too_large", "Replacement file exceeds the 10 MB limit.")
+            return errorResponse(413, "payload_too_large", `Replacement file exceeds the ${uploadLimits.uploadMiB("VJBLOG")} MiB limit.`)
         }
-        return errorResponse(413, "payload_too_large", "Uploaded file exceeds the 10 MB limit.")
+        return errorResponse(413, "payload_too_large", `Uploaded file exceeds the ${uploadLimits.uploadMiB("VJBLOG")} MiB limit.`)
     }
     return errorResponse(400, "invalid_request", "Multipart form data is invalid.")
 }
@@ -418,7 +418,7 @@ async func storeUpload(database: Database, rootDir: string, provider: MediaProvi
     match provider {
         MediaProvider::Oss => {
             let reserved = await db.queryOrNull(database,
-                "INSERT INTO media_upload_reservations (object_key, expires_at) VALUES (?, unixepoch() + 120) RETURNING expires_at",
+                "INSERT INTO media_upload_reservations (object_key, expires_at) VALUES (?, unixepoch() + 2100) RETURNING expires_at",
                 [SqlValue::String(key)]) ?? []
             if reserved.length != 1 { return StoreResult { outcome: 2, id: 0, row: [] }; }
             expiresAt = sqlString(reserved[0][0])
@@ -486,8 +486,10 @@ async func createMedia(database: Database, rootDir: string, config: LoginConfig,
         }
         if isOssImport {
             if bytes.len(payload) > destinationStorage.maxWordPressUploadBytes() { return errorResponse(413, "payload_too_large", "WordPress attachment exceeds the 32 MiB OSS import limit."); }
-        } else if bytes.len(payload) > MAX_FILE_BYTES {
+        } else if isWordPressTransfer && bytes.len(payload) > destinationStorage.maxWordPressUploadBytes() {
             return errorResponse(413, "payload_too_large", "Uploaded file exceeds the 10 MB limit.")
+        } else if bytes.len(payload) > uploadLimits.uploadMiB("VJBLOG") * 1024 * 1024 {
+            return errorResponse(413, "payload_too_large", `Uploaded file exceeds the ${uploadLimits.uploadMiB("VJBLOG")} MiB limit.`)
         }
         let validation = validateUpload(originalName, file.contentType ?? "", payload)
         if !validation.ok { return errorResponse(415, "unsupported_media_type", "Unsupported upload type. Allowed types: PNG, JPEG, WEBP, GIF, PDF, ZIP, TXT, JSON, CSV, MP3, WAV, OGG, MP4, WEBM, MOV"); }
@@ -513,7 +515,7 @@ async func createMedia(database: Database, rootDir: string, config: LoginConfig,
         if isWordPressTransfer {
             let claimed = await db.executeOrNull(database,
                 `INSERT INTO wxr_attachment_upload_claims (prefix, owner, expires_at) \
-SELECT ?, ?, unixepoch() + 120 WHERE NOT EXISTS (SELECT 1 FROM media WHERE substr(original_name, 1, length(?)) = ?) \
+SELECT ?, ?, unixepoch() + 2100 WHERE NOT EXISTS (SELECT 1 FROM media WHERE substr(original_name, 1, length(?)) = ?) \
 ON CONFLICT(prefix) DO UPDATE SET owner = excluded.owner, expires_at = excluded.expires_at WHERE wxr_attachment_upload_claims.expires_at <= unixepoch()`,
                 [SqlValue::String(attachmentPrefix), SqlValue::String(key), SqlValue::String(attachmentPrefix), SqlValue::String(attachmentPrefix)])
             if claimed == null { return errorResponse(500, "internal_error", "Could not claim the attachment upload."); }
@@ -616,9 +618,9 @@ async func updateMedia(database: Database, rootDir: string, config: LoginConfig,
         let payload = replacement.bytes
         if name == "" { return errorResponse(400, "validation_error", "A browser-selected replacement file is required."); }
         if bytes.len(payload) == 0 { return errorResponse(400, "validation_error", "The replacement file payload was empty."); }
-        if bytes.len(payload) > MAX_FILE_BYTES { return errorResponse(413, "payload_too_large", "Replacement file exceeds the 10 MB limit."); }
+        if bytes.len(payload) > uploadLimits.uploadMiB("VJBLOG") * 1024 * 1024 { return errorResponse(413, "payload_too_large", `Replacement file exceeds the ${uploadLimits.uploadMiB("VJBLOG")} MiB limit.`); }
         let validation = validateUpload(name, replacement.contentType ?? "", payload)
-        if !validation.ok { return errorResponse(415, "unsupported_media_type", "Unsupported upload type. Allowed types: PNG, JPEG, WEBP, GIF, PDF, ZIP, TXT, JSON, CSV, MP3, WAV, OGG, MP4, WEBM, MOV up to 10 MB"); }
+        if !validation.ok { return errorResponse(415, "unsupported_media_type", `Unsupported upload type. Allowed types: PNG, JPEG, WEBP, GIF, PDF, ZIP, TXT, JSON, CSV, MP3, WAV, OGG, MP4, WEBM, MOV up to ${uploadLimits.uploadMiB("VJBLOG")} MiB`); }
         if validation.mime != sqlString(current[3]) { return errorResponse(400, "validation_error", "Replacement file must keep the same MIME type as the current asset."); }
         let currentProvider = storage.providerFor(sqlString(current[7]))
         let currentStorage = storage.forProvider(currentProvider)
@@ -823,14 +825,14 @@ async func createPrivateAttachment(database: Database, rootDir: string, config: 
     let name = strings.trim(file.fileName ?? "")
     let length = bytes.len(file.bytes)
     if name == "" || length == 0 { return errorResponse(400, "validation_error", "Select a named, nonempty file."); }
-    if length > MAX_FILE_BYTES { return errorResponse(413, "payload_too_large", "Uploaded file exceeds the 10 MB limit."); }
+    if length > 10485760 { return errorResponse(413, "payload_too_large", "Uploaded file exceeds the 10 MB limit."); }
     let validation = validateUpload(name, file.contentType ?? "", file.bytes)
     if !validation.ok { return errorResponse(415, "unsupported_media_type", "Unsupported attachment type."); }
     if !ossStorage.configured() { return errorResponse(503, "storage_unavailable", "Configure OSS before uploading private attachments."); }
     let key = `.private/${crypto.uuid()}${fileExtension(name)}`
     let objectKey = SqlValue::String(key)
     let reserved = await db.queryOrNull(database,
-        `INSERT INTO media_upload_reservations (object_key, expires_at) SELECT ?, unixepoch() + 120 \
+        `INSERT INTO media_upload_reservations (object_key, expires_at) SELECT ?, unixepoch() + 2100 \
 WHERE COALESCE((SELECT oss_enabled FROM media_plugin_settings WHERE id = 1), 1) = 1 RETURNING expires_at`,
         [objectKey]) ?? []
     if reserved.length != 1 || !await ossStorage.store(rootDir, key, validation.mime, file.bytes, sqlString(reserved[0][0])) {

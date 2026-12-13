@@ -1,3 +1,4 @@
+import uploadLimits from "vjblog/src/services/uploadLimits"
 import bytes from "std.bytes"
 import clock from "std.clock"
 import crypto from "std.crypto"
@@ -22,7 +23,7 @@ import endpoint from "vjblog/src/services/ossEndpoint"
 const ALPHANUMERIC: string = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 const DIGITS: string = "0123456789"
 const NAME_CHARS: string = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
-const MAX_OBJECT_BYTES: int = 33554432
+const MAX_OBJECT_BYTES: int = 4294967296
 
 export struct ObjectResponse {
     status: int,
@@ -286,7 +287,7 @@ export async func read(root: string, key: string, head: bool, style: string, ran
     }
     if !privateObject && config.publicOrigin != "" {
         let resource = signature.objectPath(`${config.bucket}/${config.prefix}/${key}`)
-        let query = signature.presign(source, config.region, timestamp(), method, resource, parameters, 300)
+        let query = signature.presign(source, config.region, timestamp(), method, resource, parameters, uploadLimits.signatureSeconds("VJBLOG"))
         return objectStatus(307, `${config.publicOrigin}${endpoint.originPath(config.endpoint, config.bucket, `${config.prefix}/${key}`)}?${query}`)
     }
     mut headers: [Header] = []

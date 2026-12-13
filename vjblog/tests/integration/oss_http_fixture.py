@@ -78,7 +78,7 @@ def check_presign(request, url, expect_role):
             or values.get("x-oss-security-token", "") != token
             or values.get("x-oss-signature-version") != ALGORITHM
             or values.get("x-oss-process") != "style/vjblog-cover-1280"
-            or values.get("x-oss-expires") != "300"):
+            or values.get("x-oss-expires") != "1800"):
         return False
     unsigned = sorted_query("&".join(item for item in url.query.split("&") if not item.startswith("x-oss-signature=")))
     canonical = "\n".join((request.command, quote(unquote(url.path), safe="/"), unsigned, "", "", "UNSIGNED-PAYLOAD"))
@@ -96,7 +96,7 @@ def check_sts_signature(request, url):
             or not all(request.headers.get(name) for name in ACS_HEADERS.split(";"))):
         return False
     query = parse_qs(url.query)
-    if query.get("RoleArn") != [ROLE] or query.get("DurationSeconds") != ["900"]:
+    if query.get("RoleArn") != [ROLE] or query.get("DurationSeconds") != ["3600"]:
         return False
     document = json.loads(query.get("Policy", ["{}"])[0])
     rules = document.get("Statement", [])
@@ -207,7 +207,7 @@ class OssRequest(BaseHTTPRequestHandler):
             delay = self.server.assume_role_delay
         if delay:
             sleep(delay)
-        expiration = (datetime.now(timezone.utc) + timedelta(minutes=15)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        expiration = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.send_reply(200, json.dumps({"Credentials": {
             "AccessKeyId": TEMP_KEY,
             "AccessKeySecret": TEMP_SECRET,

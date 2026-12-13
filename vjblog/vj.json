@@ -48,6 +48,7 @@
     "./src/services/replacementMarkdown": "src/services/replacementMarkdown.vj",
     "./src/services/mediaStorage": "src/services/mediaStorage.vj",
     "./src/services/ossEndpoint": "src/services/ossEndpoint.vj",
+    "./src/services/uploadLimits": "src/services/uploadLimits.vj",
     "./src/services/ossCredentials": "src/services/ossCredentials.vj",
     "./src/services/urlEncoding": "src/services/urlEncoding.vj",
     "./src/services/ossSignature": "src/services/ossSignature.vj",

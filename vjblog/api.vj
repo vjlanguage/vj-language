@@ -1,3 +1,4 @@
+import uploadLimits from "vjblog/src/services/uploadLimits"
 import fs from "std.fs"
 import json from "std.json"
 import web from "vjblog/src/api/webIngress"
@@ -239,7 +240,7 @@ async func main() -> int {
         let ingress = web.webIngress(clientDist, config.rootDir, indexHtml, publicOrigin, coverStyle, policy)
         startupMark(traceStartup, "http_serve_submit", startupStartedAtMs)
         await httpRouter.serveWithMiddleware(
-            ServerConfig { host: config.host, port: config.port, maxRequestBodyBytes: 67108864 },
+            ServerConfig { host: config.host, port: config.port, maxRequestBodyBytes: uploadLimits.requestBytes("VJBLOG") },
             application,
             [apiPolicies.identityContentCoding, ingress],
         )

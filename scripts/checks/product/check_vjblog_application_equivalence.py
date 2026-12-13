@@ -171,6 +171,7 @@ class Flow:
         self.port = free_port()
         self.env = {"VJ_ARTIFACT_ROOT": str(binary.parent.parent), "VJ_ENV": "development",
                     "VJBLOG_ROOT": str(runtime), "VJBLOG_PACKAGE_ROOT": str(package_root),
+                    "VJBLOG_MAX_UPLOAD_MB": "128", "VJBLOG_MAX_REQUEST_BODY_MB": "129",
                     "VJBLOG_PORT": str(self.port), "VJBLOG_RATE_LIMIT_ENABLED": "0",
                     "VJBLOG_RATE_LIMIT_MAX_REQUESTS": "0",
                     "VJBLOG_COMMENT_RATE_LIMIT_MAX_REQUESTS": "0",
@@ -411,7 +412,7 @@ class Flow:
             self.step("preflight", "OPTIONS", "/api/posts", 204, headers={"Origin": "http://localhost:4321"})
             self.step("coding-rejection", "GET", "/health", 415, headers={"Content-Encoding": "gzip"})
             self.step("large-invalid-json", "POST", "/api/auth/login", 400, raw=b"x" * 1048577)
-            self.step("transport-body-limit", "POST", "/api/auth/login", 413, raw=b"x" * 67108865, headers={"Connection": "keep-alive"})
+            self.step("transport-body-limit", "POST", "/api/auth/login", 413, raw=b"x" * 135266305, headers={"Connection": "keep-alive"})
             self.step("session-denied", "GET", "/api/auth/session", 401)
             for label, raw in [("login-malformed", b"{"), ("login-empty", b""), ("login-array", b"[]"), ("login-number", b"4")]:
                 self.step(label, "POST", "/api/auth/login", 400, raw=raw)
@@ -488,7 +489,7 @@ class Flow:
         elif selected_case == "large-invalid-json":
             options = {"raw": b"x" * 1048577}
         elif selected_case == "transport-body-limit":
-            options = {"raw": b"x" * 67108865, "headers": {"Connection": "keep-alive"}}
+            options = {"raw": b"x" * 135266305, "headers": {"Connection": "keep-alive"}}
         elif selected_case in {"login-malformed", "login-empty", "login-array", "login-number"}:
             options = {"raw": {"login-malformed": b"{", "login-empty": b"", "login-array": b"[]",
                                "login-number": b"4"}[selected_case]}

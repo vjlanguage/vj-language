@@ -40,6 +40,26 @@ Nginx terminates TLS and forwards application requests to VJ Blog.
    Check the existing unit and its drop-ins for old frontend, transport or
    executable path overrides.
 
+## Upload and download settings
+
+Set these values in `/etc/vjblog/api.env`. The recommended production values below are also the defaults for unset or empty variables. Earlier builds used 128 MiB files, 129 MiB requests and 300-second signatures. Existing explicit values take precedence after upgrade.
+
+```ini
+VJBLOG_MAX_UPLOAD_MB=4096
+VJBLOG_MAX_REQUEST_BODY_MB=4097
+VJBLOG_OSS_SIGN_EXPIRES=1800
+```
+
+- `MAX_UPLOAD_MB` uses MiB, from 1 through 4096 per file (4,294,967,296 bytes).
+- `MAX_REQUEST_BODY_MB` covers all files and multipart fields together. Allow at least 1 MiB above the file limit, up to 4097 MiB. Invalid or conflicting settings stop startup.
+- `OSS_SIGN_EXPIRES` is the signed URL lifetime in seconds, from 1 through 3300. The default is 30 minutes. Role-based STS requests use one-hour sessions. An externally supplied session token must remain valid for the whole download window.
+
+These limits cover regular media uploads and replacements. Private attachments retain their 10 MiB cap. WordPress imports retain 10 MiB locally and 32 MiB on OSS. Set `VJBLOG_OSS_PUBLIC_ORIGIN=https://oss.vjlang.com` for signed public media redirects.
+
+Set `client_max_body_size 4097m;` and `proxy_read_timeout 1900s;` on the API location of each Nginx proxy, including the external TLS proxy. Allow enough temporary disk for buffered requests. The API buffers multipart bodies in memory and may hold multiple copies. Size RAM for concurrent uploads and test the intended maximum before allowing large transfers. Lower both limits on constrained hosts.
+
+Run `sudo nginx -t && sudo systemctl reload nginx` and `sudo systemctl restart vjblog.service` after editing the files. Confirm a representative upload and compare the downloaded bytes. Inspect the public redirect for the configured host and `x-oss-expires=1800`. Keep signed URLs out of logs.
+
 ## OSS config
 
 Both the API and publishing worker read `/etc/vjblog/api.env`. Merge these
@@ -146,7 +166,8 @@ image styles.
        proxy_set_header Host $host;
        proxy_set_header X-Forwarded-Proto $scheme;
        proxy_set_header X-Real-IP $remote_addr;
-       client_max_body_size 64m;
+       client_max_body_size 4097m;
+       proxy_read_timeout 1900s;
    }
    ```
 

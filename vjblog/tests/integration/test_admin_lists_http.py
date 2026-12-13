@@ -71,6 +71,7 @@ def run_fixture(runtime, api, migration, root):
     environment = {
         **os.environ,
         "VJ_ENV": "development",
+        "VJBLOG_MAX_UPLOAD_MB": "128",
         "VJ_ENV_FILE": os.devnull,
         "VJBLOG_ROOT": str(root),
         "VJBLOG_HOST": "127.0.0.1",
@@ -1307,7 +1308,7 @@ def run_fixture(runtime, api, migration, root):
         }, method="PATCH")
         assert plugins["default_media_storage"] == "oss"
         assert request(importer_path, token)["max_upload_bytes"] == 32 * 1024 * 1024
-        assert "10 MB" in oversized_media(10 * 1024 * 1024 + 1)
+        assert "128 MiB" in oversized_media(128 * 1024 * 1024 + 1)
         assert "32 MiB" in oversized_media(32 * 1024 * 1024 + 1, wordpress_transfer=True)
         assert not any("/wxr-size-boundary-99-" in key for key in oss_put_log.read_text().splitlines())
         with opener.open(replay_request, timeout=10) as reply:

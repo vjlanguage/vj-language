@@ -226,11 +226,7 @@ acceptance check so the response has the same cache policy as published media.
 
 VJBlog sends a short-lived signed redirect with `Cache-Control:
 private, no-store`. For public images, including original images and GIFs,
-the signature uses a shared expiry
-within each three-minute signing window. A fresh redirect has about two to
-five minutes left before expiry. This lets repeated requests for the
-same image, style and HTTP method reuse a proxy cache key while the signing
-credentials remain valid. Measure reuse through the application URL by
+the signed URL lifetime defaults to 1800 seconds and follows `VJBLOG_OSS_SIGN_EXPIRES`. Measure reuse through the application URL by
 repeating a request within the same signing window and comparing the proxy
 access-log cache status. Replay one redirect target within its validity
 window to measure the proxy independently of signing. Run
@@ -426,6 +422,8 @@ migration records. New files use the destination's default
 media storage provider. If OSS is configured as default, the normal upload
 route applies its object prefix and delivery URL. The report records the
 destination media ID, path and provider for each successful attachment.
+Regular media uploads and replacements accept up to 4 GiB per file within a 4097 MiB multipart request.
+
 WordPress attachment transfers accept files up to 32 MiB when OSS is the
 default storage provider. Transfers to the local filesystem accept up to 10 MiB.
 
