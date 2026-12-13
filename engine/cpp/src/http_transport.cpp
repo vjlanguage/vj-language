@@ -1275,8 +1275,19 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
             std::stable_sort(
                 connection->request.headers.begin(), connection->request.headers.end(),
                 [](const auto& left, const auto& right) { return left.first < right.first; });
+            auto content_type = std::string_view(request->getHeader("content-type"));
+            auto media_type = content_type.substr(0, content_type.find(';'));
+            const auto media_start = media_type.find_first_not_of(" \t");
+            if (media_start == std::string_view::npos) media_type = {};
+            else media_type = media_type.substr(
+                media_start, media_type.find_last_not_of(" \t") - media_start + 1);
+            // Live handlers normally dispatch at the header boundary and let
+            // consumers pull the body stream. Multipart decoding needs the
+            // complete entity before the typed Request can be constructed.
+            const bool buffer_multipart_body =
+                http_response_header_name_is(media_type, "multipart/form-data");
             owner->connections.emplace(connection->id, connection);
-            response->onData([owner, connection](std::string_view bytes, bool last) {
+            response->onData([owner, connection, buffer_multipart_body](std::string_view bytes, bool last) {
                 if (!connection->response)
                     return;
                 if (bytes.size() > owner->limit - connection->received_body_bytes) {
@@ -1294,7 +1305,7 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
                     connection->received_body_bytes += bytes.size();
                     if (connection->request_body_stream)
                         connection->request_body_stream->receive(bytes, last);
-                    if (!owner->stream_request_body && !connection->dispatched)
+                    if ((!owner->stream_request_body || buffer_multipart_body) && !connection->dispatched)
                         connection->request.body.append(bytes);
                     if (last) {
                         owner->request_phase(connection->response, Impl::Phase::Processing);
@@ -1329,7 +1340,7 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
                     connection->request_body_stream->receive({}, true);
                 owner->request_phase(response, Impl::Phase::Processing);
                 owner->dispatch(connection);
-            } else if (owner->stream_request_body) {
+            } else if (owner->stream_request_body && !buffer_multipart_body) {
                 owner->dispatch(connection);
             }
         } catch (...) {
@@ -2033,9 +2044,32 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
     };
     if (!validHttpFinalStatus(response.status))
         reject_application_response("status");
-    const auto header_validation = validate_http_response_headers(response.headers);
+    const auto header_validation = validate_http_response_headers(response.headers, false, connection->head);
     if (!header_validation.valid) {
         reject_application_response("headers");
+    }
+    std::optional<std::size_t> declared_head_length;
+    if (connection->head && !rejected_application_response) {
+        std::size_t content_length_headers = 0;
+        for (const auto& [name, value] : response.headers) {
+            if (!http_response_header_name_is(name.view(), "content-length"))
+                continue;
+            ++content_length_headers;
+            auto text = value.view();
+            const auto start = text.find_first_not_of(" \t");
+            if (start != std::string_view::npos)
+                text = text.substr(start, text.find_last_not_of(" \t") - start + 1);
+            std::size_t length = 0;
+            const auto parsed = std::from_chars(text.data(), text.data() + text.size(), length);
+            if (content_length_headers != 1 || text.empty() || parsed.ec != std::errc{} ||
+                parsed.ptr != text.data() + text.size()) {
+                reject_application_response("head-content-length");
+                break;
+            }
+            declared_head_length = length;
+        }
+        if (rejected_application_response)
+            declared_head_length.reset();
     }
     if (vj::runtime::startup_trace_process_enabled())
         vj::runtime::startup_trace_process_metric("cpp.http.response.ready", id);
@@ -2147,14 +2181,30 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
         });
     connection->output = std::move(response.body);
     connection->writing = true;
-    const auto policy = http_response_body_policy(
+    auto policy = http_response_body_policy(
         response.status, connection->head,
         connection->file ? connection->fileSlice.length : connection->output.view().size());
+    if (declared_head_length) {
+        if (response.status == 204 ||
+            (connection->file && *declared_head_length != connection->fileSlice.length) ||
+            (!connection->file && !connection->output.view().empty() &&
+             *declared_head_length != connection->output.view().size())) {
+            reject_application_response("head-content-length");
+            connection->file.reset();
+            connection->fileSlice = {};
+            declared_head_length.reset();
+            policy = http_response_body_policy(response.status, connection->head, response.body.view().size());
+        } else {
+            policy.content_length = declared_head_length;
+        }
+    }
     connection->response->cork([&] {
         const auto status_line = std::to_string(response.status) + " " + std::string(http_status_message(response.status));
         impl_->response_activity(connection->response);
         connection->response->writeStatus(status_line);
         for (const auto& [name, value] : response.headers) {
+            if (connection->head && http_response_header_name_is(name.view(), "content-length"))
+                continue;
             if (connection->closeAfterResponse && http_response_header_name_is(name, "connection"))
                 continue; // uWS emits Connection: close when finishing the response.
             connection->response->writeHeader(name, value);

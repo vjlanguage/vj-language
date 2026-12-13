@@ -79,11 +79,11 @@ fn addSharedVendorLibraries(
     simdutf.root_module.link_libc = true;
     simdutf.root_module.link_libcpp = true;
     simdutf.root_module.addIncludePath(b.path("third_party/vendor/simdutf"));
-    const simdutf_flags = if (disableIcelake)
-        std.mem.concat(b.allocator, []const u8, &.{ context.cpp_flags, &.{"-DSIMDUTF_IMPLEMENTATION_ICELAKE=0"} }) catch
-            @panic("failed to allocate simdutf compile flags")
-    else
-        context.cpp_flags;
+    const simdutf_flags = std.mem.concat(
+        b.allocator,
+        []const u8,
+        &.{ context.cpp_flags, if (disableIcelake) &.{ "-DSIMDUTF_IMPLEMENTATION_ICELAKE=0", "-Wno-extra-semi" } else &.{ "-Wno-extra-semi" } },
+    ) catch @panic("failed to allocate simdutf compile flags");
     simdutf.root_module.addCSourceFile(.{
         .file = b.path("third_party/vendor/simdutf/simdutf.cpp"),
         .flags = simdutf_flags,
@@ -356,7 +356,7 @@ pub fn addSteps(context: *const Context) Result {
     const canonical_release_cli_driver = base.canonical_release_cli_driver;
     const release_subpath = base.release_subpath;
     const strip = base.strip orelse (optimize != .Debug);
-    const dynamic_musl_cli = target.result.os.tag == .linux and target.result.abi == .musl;
+    const dynamic_linux_cli = target.result.os.tag == .linux;
     const position_independent = target.result.os.tag == .linux or target.result.os.tag == .macos;
     const sdk_root = if (target.result.os.tag == .macos) resolveMacOsSdkRoot(b) else null;
     if (sdk_root) |path| b.sysroot = path;
@@ -401,10 +401,10 @@ pub fn addSteps(context: *const Context) Result {
     compiler_core.addCompilerCoreParseSupport(b, vj_core, cpp_flags, true, true, true, true, true);
     compiler_core.addCompilerCoreLlstarGrammar(b, vj_core, cpp_flags, true, true);
     for (platform.getPlatformLibs(target.result)) |lib| vj_core.root_module.linkSystemLibrary(lib, .{});
-    const cli_linkage = if (dynamic_musl_cli) "dynamic" else "static";
+    const cli_linkage = if (dynamic_linux_cli) "dynamic" else "static";
     const exe = b.addExecutable(.{
         .name = "vj",
-        .linkage = if (dynamic_musl_cli) .dynamic else .static,
+        .linkage = if (dynamic_linux_cli) .dynamic else .static,
         // Account heavyweight C++ frontends in Zig's memory scheduler. A
         // zero claim allows these independent compile steps to exhaust RAM.
         .max_rss = 4 * 1024 * 1024 * 1024,
@@ -436,8 +436,9 @@ pub fn addSteps(context: *const Context) Result {
     if (!use_utf8proc) @panic("C++ product String semantics require utf8proc");
     const cpp_http_flags = std.mem.concat(b.allocator, []const u8, &.{ cpp_engine_flags, &.{ "-DLIBUS_NO_SSL", "-DUWS_NO_ZLIB" } }) catch
         @panic("failed to allocate C++ HTTP transport flags");
-    const disableIcelake = target.result.os.tag == .linux and
-        target.result.abi == .musl and target.result.cpu.arch == .x86_64;
+    // The published x86_64 Linux target uses the architectural baseline, so
+    // keep simdutf's AVX-512 implementation out of both glibc and musl builds.
+    const disableIcelake = target.result.os.tag == .linux and target.result.cpu.arch == .x86_64;
     const shared_vendor_libraries = addSharedVendorLibraries(base, disableIcelake);
     addCheckedExecutionSources(b, exe, cpp_engine_flags, cpp_http_flags, shared_vendor_libraries);
     exe.root_module.addCMacro("VJ_CPP_PRODUCT_EXECUTION", "1");
