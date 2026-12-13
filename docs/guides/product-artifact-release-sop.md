@@ -7,16 +7,20 @@ they do not install or deploy them to a live host.
 ## Release filenames
 
 Use a calendar release version based on the release date in Asia/Singapore and
-name archives consistently across products and destinations:
+name archives consistently across products and destinations. The first package
+for a product on a date has no revision suffix; each repeated same-day package
+increments the revision immediately after the date:
 
 ```text
-vjblog-vYYYY.MM.DD-ubuntu24.04-amd64.tar.gz
-vj-website-vYYYY.MM.DD-ubuntu24.04-amd64.tar.gz
+vjblog-vYYYY.MM.DD[-rN]-ubuntu24.04-amd64.tar.gz
+vj-website-vYYYY.MM.DD[-rN]-ubuntu24.04-amd64.tar.gz
 ```
 
-Append `-r2`, `-r3`, and so on before `.tar.gz` for additional same-day builds.
-Never overwrite an existing archive. Use the identical basename in the unique
-evidence directory and the user's Downloads directory.
+Use `-r2` for the second package, `-r3` for the third, and continue incrementing
+for each same-day revision. Check both the evidence and Downloads directories
+to select the next number. Never overwrite an existing archive. Use the
+identical basename in the unique evidence directory and the user's Downloads
+directory.
 
 ## Artifact identity
 

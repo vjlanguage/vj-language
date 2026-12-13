@@ -14,17 +14,20 @@ for artifact identity, acceptance, evidence, and cleanup requirements.
 ## Release filenames
 
 Name every handoff archive with the product, calendar release version, Ubuntu
-target, and CPU architecture:
+target, and CPU architecture. The first package for a product on a date has no
+revision suffix; each additional same-day package increments the revision in
+the version immediately after the date:
 
 ```text
-vjblog-vYYYY.MM.DD-ubuntu24.04-amd64.tar.gz
-vj-website-vYYYY.MM.DD-ubuntu24.04-amd64.tar.gz
+vjblog-vYYYY.MM.DD[-rN]-ubuntu24.04-amd64.tar.gz
+vj-website-vYYYY.MM.DD[-rN]-ubuntu24.04-amd64.tar.gz
 ```
 
-Use the release date in Asia/Singapore as `YYYY.MM.DD`. If another package for
-the same product and date already exists, append `-r2`, `-r3`, and so on before
-`.tar.gz`; never replace an existing archive. Keep the same basename in the
-evidence directory and in the user's Downloads directory.
+Use the release date in Asia/Singapore as `YYYY.MM.DD`. For a repeated package,
+use `-r2`, then `-r3`, and continue incrementing for each same-day revision.
+Choose the next number after checking both the evidence and Downloads
+directories; never replace an existing archive. Keep the same basename in both
+locations.
 
 - VJ Blog: `scripts/product/vjblog/package_single_linux.sh` produces its
   embedded single executable package. Use `package_nodefree_linux.sh` only when
