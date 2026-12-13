@@ -1678,7 +1678,7 @@ bool HttpTransport::listen(const std::string& host, unsigned port, std::size_t b
         return false;
     }
     if (!valid_http_request_body_limit(body_limit)) {
-        error = "HTTP maxRequestBodyBytes must be in the range 1..67108864";
+        error = "HTTP maxRequestBodyBytes must be in the range 1..4296015872";
         return false;
     }
     impl_->limit = body_limit;

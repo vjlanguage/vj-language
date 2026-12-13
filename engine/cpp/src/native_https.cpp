@@ -32,9 +32,8 @@ enum CurlOption : int {
 constexpr int response_code = 0x200002;
 constexpr long https_protocol = 1L << 1;
 constexpr std::size_t read_abort = 0x10000000;
-constexpr std::uint64_t transfer_limit = 64 * 1024 * 1024;
+constexpr std::uint64_t transfer_limit = 4096ULL * 1024 * 1024;
 constexpr std::size_t header_limit = 64 * 1024;
-constexpr std::chrono::seconds transfer_timeout{24};
 
 struct CurlApi {
     void* library = nullptr;
@@ -251,6 +250,7 @@ bool native_https_transfer(std::string_view metadata_path,
     if (!response_path.empty() && !output) return false;
     auto metadata = open_file(metadata_path, true, ignored_size);
     if (!metadata) return false;
+    const std::chrono::seconds transfer_timeout{input_size > 128ULL * 1024 * 1024 ? 1800 : 24};
     Transfer transfer{input.get(), output.get(), cancelled, limit, {}};
     std::unique_ptr<void, decltype(api.easy_cleanup)> handle(api.easy_init(), api.easy_cleanup);
     if (!handle) return false;
@@ -275,7 +275,7 @@ bool native_https_transfer(std::string_view metadata_path,
 
     const auto now = std::chrono::duration_cast<std::chrono::seconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
-    constexpr auto completion_margin = static_cast<std::uint64_t>(transfer_timeout.count() + 6);
+    const auto completion_margin = static_cast<std::uint64_t>(transfer_timeout.count() + 6);
     if (cancelled() || (deadline && (now < 0 || deadline <= static_cast<std::uint64_t>(now) + completion_margin))) return false;
     if (api.perform(handle.get()) != 0 || cancelled() || (output && std::fflush(output.get()) != 0)) return false;
     long status = 0;

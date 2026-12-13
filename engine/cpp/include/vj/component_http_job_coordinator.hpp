@@ -1,4 +1,5 @@
 #pragma once
+#include "vj/http_request_body_limit.hpp"
 
 #include "vj/component_http_values.hpp"
 #include "vj/component_runtime_generation.hpp"
@@ -2536,7 +2537,7 @@ public:
         listener->live=true;
         listener->handler=handler;
         listener->handler_signature=signature;
-        listener->multipart_limits.maximum_part_bytes=64*1024*1024;
+        listener->multipart_limits.maximum_part_bytes=http_max_request_body_bytes;
         listener->handler_plan=runtime_.scheduler().prepare_callable(handler,signature,error);
         if(!listener->handler_plan)return false;
         external_live_listener_=std::move(listener);

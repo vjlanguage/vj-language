@@ -429,7 +429,7 @@ public:
             std::optional<ListenConfig> result;
             if(!input.borrow([&](auto words,auto& detail){const auto host=heap_->string(reference(words[config_.offsets[0]]),detail);if(!host)return false;
                 const auto port=std::bit_cast<std::int64_t>(words[config_.offsets[1]]),bytes=std::bit_cast<std::int64_t>(words[config_.offsets[2]]);
-                if(bytes<=0 || std::uint64_t(bytes)>SIZE_MAX || !valid_http_request_body_limit(static_cast<std::size_t>(bytes))){detail="HTTP maxRequestBodyBytes must be in the range 1..67108864";return false;}
+                if(bytes<=0 || std::uint64_t(bytes)>SIZE_MAX || !valid_http_request_body_limit(static_cast<std::size_t>(bytes))){detail="HTTP maxRequestBodyBytes must be in the range 1..4296015872";return false;}
                 if(!is_valid_http_listen_host(*host)){detail="HTTP host must be non-empty and contain no NUL bytes";return false;}
                 if(port<0 || port>65535){detail="HTTP listen port is invalid";return false;}
                 const auto timeout_ms=std::bit_cast<std::int64_t>(words[config_.offsets[3]]);

@@ -2644,7 +2644,7 @@ public:
             auto& service = host.module_index == vj_https_host_module ? https_ : filesystem_;
             if(!service){
                 service=ComponentFilesystemService::create(program_->shapes(),references_,roots_,tasks_,filesystem_task_word_,error,
-                    2,256,128 * 1024 * 1024,filesystem_ownership_);
+                    2,256,4097ULL * 1024 * 1024,filesystem_ownership_);
                 if(!service || !service->set_wakeup(wake_,error))return false;
             }
             const auto task=service->submit(identity,*path,bytes,error,
