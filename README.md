@@ -14,7 +14,7 @@ A language distribution for running VJ programs and building standalone executab
 
 ## Get VJ
 
-Open the releases page and choose the newest release, then download the archive that matches your machine. The v1.0.0-rc.2 packages are built without the LLVM backend and support ahead-of-time (AOT) executables.
+Open the releases page and choose the newest release, then download the archive that matches your machine. The v1.0.0-rc.3 packages are built without the LLVM backend and support ahead-of-time (AOT) executables.
 
 | Platform | Archive suffix | Requirements |
 | :--- | :--- | :--- |
@@ -31,8 +31,8 @@ The [releases page](https://github.com/vjlanguage/vj-language/releases) also pro
 Extract the archive you downloaded, then enter the extracted directory. For example, on Apple silicon:
 
 ```sh
-tar -xzf vj-v1.0.0-rc.2-macos-aarch64.tar.gz
-cd vj-v1.0.0-rc.2-macos-aarch64
+tar -xzf vj-v1.0.0-rc.3-macos-aarch64.tar.gz
+cd vj-v1.0.0-rc.3-macos-aarch64
 ./bin/vj --version
 ```
 
@@ -64,7 +64,7 @@ Build and run a standalone AOT executable:
 
 Explore the available commands with `./bin/vj --help` and inspect build capabilities with `./bin/vj build-info`.
 
-Continue with the [language guide and API reference](https://vjlanguage.github.io/vj-docs/), also available in [简体中文](https://vjlanguage.github.io/vj-docs/zh/). Check the [known issues](https://vjlanguage.github.io/vj-docs/start/known-issues/) for release-specific limitations.
+Continue with the [language guide and API reference](https://vjlanguage.github.io/vj-docs/), also available in [简体中文](https://vjlanguage.github.io/vj-docs/zh/).
 
 ## Verify your download
 
@@ -82,7 +82,7 @@ If you downloaded only one archive, compare its SHA-256 digest with the matching
 
 ## Release status
 
-**v1.0.0-rc.2 is a release candidate.** Each archive was extracted and tested for source execution, checked artifacts, standalone executables, and AOT executables. Linux x86-64 tests ran under emulation. The macOS binaries are ad-hoc signed and have not been notarized.
+**v1.0.0-rc.3 is a release candidate.** Each archive was extracted and tested for source execution, checked artifacts, standalone executables, and AOT executables. Linux x86-64 tests ran under emulation. The macOS binaries are ad-hoc signed and have not been notarized.
 
 ---
 
