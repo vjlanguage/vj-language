@@ -3122,8 +3122,8 @@
               "cards": [
                 {
                   "id": "code-contributions",
-                  "title": "Code Contributions",
-                  "body": "Submit new features, fix bugs, or improve existing code",
+                  "title": "Documentation site",
+                  "body": "Contribute to the public VJ documentation project.",
                   "icon": "Code2"
                 },
                 {
@@ -3177,7 +3177,7 @@
                 {
                   "id": "setupCode",
                   "language": "bash",
-                  "code": "git status --short\nbash scripts/maintenance/vj_build.sh"
+                  "code": "# Fork vjlanguage/vj-docs on GitHub, then clone your fork\ngit clone https://github.com/YOUR_USERNAME/vj-docs.git\ncd vj-docs\n\nnpm ci\nnpm run build\nnode scripts/check-links.mjs\nnode scripts/check-tutorials.mjs"
                 }
               ]
             },
@@ -3194,11 +3194,11 @@
             }
           ],
           "intro": {
-            "title": "Local development"
+            "title": "Contribute to documentation"
           },
           "fields": {
-            "description": "From the repository root, check your working tree and use the project build script.",
-            "environmentTitle": "Build the compiler",
+            "description": "Fork the public documentation repository and build the site locally.",
+            "environmentTitle": "Documentation setup",
             "pullRequestTitle": "Review your changes"
           }
         },
@@ -3212,18 +3212,18 @@
               "cards": [
                 {
                   "id": "code-style",
-                  "title": "Code Style",
+                  "title": "Writing style",
                   "items": [
-                    "Follow local naming conventions.",
-                    "Use lowerCamelCase for VJ functions and PascalCase for types."
+                    "Follow the existing documentation style.",
+                    "Check English and Chinese content."
                   ]
                 },
                 {
                   "id": "testing",
                   "title": "Testing",
                   "items": [
-                    "Add a regression test that reproduces the issue.",
-                    "Run the affected test suites."
+                    "Verify changed VJ examples with the released compiler.",
+                    "Run the documentation build and link checks."
                   ]
                 },
                 {
@@ -3266,14 +3266,6 @@
                   "target": {
                     "kind": "external",
                     "destinationId": "repository"
-                  }
-                },
-                {
-                  "id": "discord",
-                  "label": "Join Discord",
-                  "target": {
-                    "kind": "external",
-                    "destinationId": "discord"
                   }
                 }
               ]
@@ -3321,8 +3313,8 @@
               "cards": [
                 {
                   "id": "code-contributions",
-                  "title": "贡献代码",
-                  "body": "提交新功能、修复 bug 或改进现有代码",
+                  "title": "文档站点",
+                  "body": "参与公开的 VJ 文档项目。",
                   "icon": "Code2"
                 },
                 {
@@ -3376,7 +3368,7 @@
                 {
                   "id": "setupCode",
                   "language": "bash",
-                  "code": "git status --short\nbash scripts/maintenance/vj_build.sh"
+                  "code": "# 在 GitHub 上 Fork vjlanguage/vj-docs，然后克隆你的仓库\ngit clone https://github.com/YOUR_USERNAME/vj-docs.git\ncd vj-docs\n\nnpm ci\nnpm run build\nnode scripts/check-links.mjs\nnode scripts/check-tutorials.mjs"
                 }
               ]
             },
@@ -3393,11 +3385,11 @@
             }
           ],
           "intro": {
-            "title": "本地开发"
+            "title": "参与文档贡献"
           },
           "fields": {
-            "description": "在仓库根目录检查工作区状态，使用项目构建脚本。",
-            "environmentTitle": "构建编译器",
+            "description": "Fork 公开文档仓库，并在本地构建文档站。",
+            "environmentTitle": "配置文档环境",
             "pullRequestTitle": "检查变更"
           }
         },
@@ -3411,18 +3403,18 @@
               "cards": [
                 {
                   "id": "code-style",
-                  "title": "代码风格",
+                  "title": "写作风格",
                   "items": [
-                    "遵循项目现有的命名规范。",
-                    "VJ 函数使用小驼峰命名，类型使用大驼峰命名。"
+                    "遵循现有文档风格。",
+                    "检查中英文内容。"
                   ]
                 },
                 {
                   "id": "testing",
                   "title": "测试",
                   "items": [
-                    "为问题补充可复现的回归测试。",
-                    "运行相关测试套件。"
+                    "使用已发布的编译器验证修改过的 VJ 示例。",
+                    "运行文档构建及链接检查。"
                   ]
                 },
                 {
@@ -3465,14 +3457,6 @@
                   "target": {
                     "kind": "external",
                     "destinationId": "repository"
-                  }
-                },
-                {
-                  "id": "discord",
-                  "label": "加入 Discord",
-                  "target": {
-                    "kind": "external",
-                    "destinationId": "discord"
                   }
                 }
               ]

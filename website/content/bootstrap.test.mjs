@@ -29,3 +29,16 @@ test('documentation destinations use public localized sites', () => {
   const apiPage = bootstrap.pages.find(page => page.id === 'api' && page.locale === 'zh')
   assert.equal(apiPage.hero.actions[0].target.destinationId, 'zhDocsIndex')
 })
+
+test('contribution setup uses the public documentation repository', () => {
+  for (const locale of ['en', 'zh']) {
+    const page = bootstrap.pages.find(entry => entry.id === 'contributing' && entry.locale === locale)
+    const setup = page.sections.find(section => section.id === 'setup')
+    const code = setup.sections.find(section => section.id === 'setupCode').snippets[0].code
+    assert.match(code, /github\.com\/YOUR_USERNAME\/vj-docs\.git/)
+    assert.match(code, /npm run build/)
+    assert.doesNotMatch(code, /vj_build\.sh|github\.com\/vjlanguage\/vj\.git/)
+    const community = page.sections.find(section => section.id === 'community')
+    assert.equal(community.sections[0].actions.some(action => action.id === 'discord'), false)
+  }
+})
