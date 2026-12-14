@@ -66,6 +66,8 @@ Explore the available commands with `./bin/vj --help` and inspect build capabili
 
 Continue with the [language guide and API reference](https://vjlanguage.github.io/vj-docs/), also available in [简体中文](https://vjlanguage.github.io/vj-docs/zh/).
 
+AI agents can discover the Markdown documentation through [llms.txt](https://vjlanguage.github.io/vj-docs/llms.txt).
+
 ## Verify your download
 
 Download `SHA256SUMS` from the same release page and place it beside the five archives. Then run:
