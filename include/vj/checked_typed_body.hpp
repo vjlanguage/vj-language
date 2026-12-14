@@ -75,6 +75,7 @@ struct CheckedTypedBody final {
         // ASTPattern's mutable union.
         const Symbol* variant = nullptr;
         bool variant_is_type_pattern = false;
+        // Nested variant payload or array/record rest pattern.
         const ASTPattern* variant_inner = nullptr;
         std::uint32_t variant_inner_index = UINT32_MAX;
         ASTPatternKind variant_inner_kind = ASTPatternKind::PATTERN_WILDCARD;
@@ -335,9 +336,11 @@ struct CheckedTypedBody final {
                 if (topology.pattern_kind == ASTPatternKind::PATTERN_ARRAY ||
                     topology.pattern_kind == ASTPatternKind::PATTERN_TUPLE) {
                     sealed.variant_inner_has_rest = topology.pattern_variant_inner_has_rest;
+                    sealed.variant_inner = topology.pattern_variant_inner;
                     sealed.variant_elements = topology.pattern_variant_elements;
                 } else if (topology.pattern_kind == ASTPatternKind::PATTERN_STRUCT) {
                     sealed.variant_inner_has_rest = topology.pattern_variant_inner_has_rest;
+                    sealed.variant_inner = topology.pattern_variant_inner;
                     sealed.variant_field_names = topology.pattern_variant_field_names;
                     sealed.variant_field_patterns = topology.pattern_variant_field_patterns;
                 }
@@ -681,9 +684,11 @@ struct CheckedTypedBody final {
                 return {};
             }
             if (structure.kind == ASTStmtType::STMT_DECL) {
-                if (!structure.declaration || !structure.declaration_binding ||
-                    !structure.declaration_type ||
-                    structure.declaration_kind != ASTDeclType::DECL_VARIABLE) {
+                const bool variable_complete = structure.declaration_kind == ASTDeclType::DECL_VARIABLE &&
+                    structure.declaration_binding && structure.declaration_type;
+                const bool destructure_complete = structure.declaration_kind == ASTDeclType::DECL_DESTRUCTURE &&
+                    structure.pattern && structure.declaration_initializer;
+                if (!structure.declaration || (!variable_complete && !destructure_complete)) {
                     error = "typed body seal found an incomplete declaration product";
                     error += " (owner=";
                     if (owner && owner->name) error.append(owner->name, owner->name_length);

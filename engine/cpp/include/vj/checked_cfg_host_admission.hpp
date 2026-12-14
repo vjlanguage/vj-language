@@ -54,7 +54,8 @@ namespace vj::engine::cpp {
             (module == any_runtime_module && operation >= 1 && operation <= 4) ||
             (module == interface_runtime_module && operation >= 1 && operation <= 2) ||
             (module == object_runtime_module && operation >= 1 && operation <= 8) ||
-            (module == integer_runtime_module && operation >= 1 && operation <= 2);
+            (module == integer_runtime_module && operation >= 1 &&
+                operation <= static_cast<std::uint32_t>(IntegerOperation::FloatRemainder));
     };
     for (const auto& block : function.blocks) for (const auto& op : block.instructions) {
         auto module = op.host_module_index;
@@ -135,9 +136,12 @@ namespace vj::engine::cpp {
             continue;
         }
         if (module == integer_runtime_module) {
-            if (args.size() != 2 || !matches(0, ScalarType::Int) || !matches(1, ScalarType::Int) ||
-                op.result_type != ScalarType::Int || op.host_result_type_index != VJ_CPP_SCALAR_INT)
-                return reject("checked integer helper signature is invalid");
+            const bool floating = floating_numeric_operation(static_cast<IntegerOperation>(operation_id));
+            const auto scalar = floating ? ScalarType::Float : ScalarType::Int;
+            const auto result = floating ? VJ_CPP_SCALAR_FLOAT : VJ_CPP_SCALAR_INT;
+            if (args.size() != 2 || !matches(0, scalar) || !matches(1, scalar) ||
+                op.result_type != scalar || op.host_result_type_index != result)
+                return reject("checked numeric helper signature is invalid");
             continue;
         }
         if (module == any_runtime_module) {

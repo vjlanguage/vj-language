@@ -1,0 +1,16 @@
+import io from "std.io"
+import string from "std.string"
+
+struct Point {
+    x: int
+    y: int
+}
+
+func main() -> int {
+    let point = Point { x: 3, y: 5 }
+    let Point { x, y } = point
+    let Point { x: another, .. } = point
+    assert(another == 3, "record rest ignores remaining fields")
+    io.print(string.fromInt(x + y))
+    return 0
+}

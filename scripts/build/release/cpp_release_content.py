@@ -50,7 +50,7 @@ TARGETS = ("linux-x86_64", "linux-aarch64", "linux-musl-x86_64", "linux-musl-aar
 STDLIB_FILES = tuple(
     entry.removeprefix("std/")
     for entry in Path(__file__).with_name("public_stdlib.txt").read_text(encoding="utf-8").splitlines()
-)
+) + ("array.vj",)
 
 def content_contract(solution: str, target: str, layout: str) -> ContentContract:
     if solution not in SOLUTIONS or target not in TARGETS:

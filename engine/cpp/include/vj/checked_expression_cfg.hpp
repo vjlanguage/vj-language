@@ -874,6 +874,231 @@ private:
         tables_.descriptor.result_type = type;
         return std::move(tables_);
     }
+    std::optional<std::uint32_t> copy_array_tail(const Type* array_type, const Type* element_type,
+                                                 std::uint32_t layout, std::uint32_t owner_value,
+                                                 std::size_t prefix) {
+        const auto item_type = value_type(element_type);
+        if (!item_type || *item_type == VJ_CPP_SCALAR_VOID || next_local_ > UINT32_MAX - 2)
+            { fail("direct CFG array rest type is unsupported"); return std::nullopt; }
+        VjCppScalarCfgInstruction constant{};
+        constant.opcode = VJ_CPP_OPCODE_INT_CONSTANT;
+        constant.result_type = VJ_CPP_SCALAR_INT;
+        constant.immediate = static_cast<std::int64_t>(prefix);
+        const auto start = emit(constant);
+        constant.immediate = 1;
+        const auto one = emit(constant);
+        const uint32_t source_args[]{owner_value};
+        const auto length = aggregate_call(static_cast<std::uint32_t>(ArrayOperation::Length),
+            layout, VJ_CPP_SCALAR_INT, source_args, array_runtime_module);
+        const auto empty = publish_checked_root(aggregate_call(
+            static_cast<std::uint32_t>(ArrayOperation::Construct), layout,
+            VJ_CPP_SCALAR_HANDLE, {}, array_runtime_module), array_type);
+        if (!start || !one || !length || !empty) return std::nullopt;
+        const auto index_slot = next_local_++, rest_slot = next_local_++;
+        store(index_slot, VJ_CPP_SCALAR_INT, *start);
+        store(rest_slot, VJ_CPP_SCALAR_HANDLE, *empty);
+        const auto header = new_block(), body = new_block(), exit = new_block();
+        if (!header || !body || !exit) return std::nullopt;
+        jump(active_, *header); active_ = *header;
+        VjCppScalarCfgInstruction load{};
+        load.opcode = VJ_CPP_OPCODE_LOAD_LOCAL;
+        load.result_type = VJ_CPP_SCALAR_INT;
+        load.local_slot = index_slot;
+        const auto index = emit(load);
+        if (!index) return std::nullopt;
+        VjCppScalarCfgInstruction compare{};
+        compare.opcode = VJ_CPP_OPCODE_LESS_THAN_INT;
+        compare.result_type = VJ_CPP_SCALAR_BOOL;
+        compare.left = *index; compare.right = *length;
+        const auto condition = emit(compare);
+        if (!condition) return std::nullopt;
+        blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH,
+            *condition, *body, *exit, VJ_CPP_SCALAR_VOID, 0};
+        active_ = *body;
+        const uint32_t read_args[]{owner_value, *index};
+        const auto item = publish_checked_root(aggregate_call(
+            static_cast<std::uint32_t>(ArrayOperation::Read), layout,
+            *item_type, read_args, array_runtime_module), element_type);
+        VjCppScalarCfgInstruction load_rest{};
+        load_rest.opcode = VJ_CPP_OPCODE_LOAD_LOCAL;
+        load_rest.result_type = VJ_CPP_SCALAR_HANDLE;
+        load_rest.local_slot = rest_slot;
+        const auto current = publish_checked_root(emit(load_rest), array_type);
+        if (!item || !current) return std::nullopt;
+        const uint32_t append_args[]{*current, *item};
+        const auto appended = publish_checked_root(aggregate_call(
+            static_cast<std::uint32_t>(ArrayOperation::Append), layout,
+            VJ_CPP_SCALAR_HANDLE, append_args, array_runtime_module), array_type);
+        if (!appended) return std::nullopt;
+        store(rest_slot, VJ_CPP_SCALAR_HANDLE, *appended);
+        VjCppScalarCfgInstruction increment{};
+        increment.opcode = VJ_CPP_OPCODE_ADD_INT;
+        increment.result_type = VJ_CPP_SCALAR_INT;
+        increment.left = *index; increment.right = *one;
+        const auto next = emit(increment);
+        if (!next) return std::nullopt;
+        store(index_slot, VJ_CPP_SCALAR_INT, *next);
+        jump(active_, *header); active_ = *exit;
+        const auto result = publish_checked_root(emit(load_rest), array_type);
+        return result;
+    }
+
+    bool bind_destructuring_pattern(std::uint32_t root, const Type* type,
+                                    std::uint32_t value, bool declare) {
+        auto visit = [&](auto&& self, std::uint32_t pattern_index, const Type* owner_type,
+                         std::uint32_t owner_value, std::size_t pattern_depth) -> bool {
+            if (pattern_depth > 512 || pattern_index >= typed_body_->patterns.size())
+                { fail("direct CFG destructuring assignment pattern is invalid"); return false; }
+            const auto& pattern = typed_body_->patterns[pattern_index];
+            if (!pattern.type || !same_checked_type(pattern.type, owner_type))
+                { fail("direct CFG destructuring assignment pattern type is inconsistent"); return false; }
+            switch (pattern.kind) {
+                case ASTPatternKind::PATTERN_WILDCARD: return true;
+                case ASTPatternKind::PATTERN_IDENTIFIER: {
+                    const auto* binding = pattern.binding;
+                    const auto scalar_type = value_type(pattern.type);
+                    if (!binding || !scalar_type || *scalar_type == VJ_CPP_SCALAR_VOID ||
+                        !same_checked_type(binding->type, pattern.type))
+                        { fail("direct CFG destructuring lacks its checked local binding"); return false; }
+                    auto local = locals_.find(binding);
+                    if (declare) {
+                        if (local != locals_.end() || next_local_ == UINT32_MAX)
+                            { fail("direct CFG destructuring declaration has a duplicate local"); return false; }
+                        local = locals_.emplace(binding, next_local_++).first;
+                    } else if (local == locals_.end()) {
+                        fail("direct CFG destructuring assignment lacks its checked local target"); return false;
+                    }
+                    const auto copied = declare ? copy_local_value(binding->type, owner_value, true)
+                                                : std::optional<std::uint32_t>{owner_value};
+                    if (!copied) return false;
+                    store(local->second, *scalar_type, *copied);
+                    return true;
+                }
+                case ASTPatternKind::PATTERN_ARRAY:
+                case ASTPatternKind::PATTERN_TUPLE: {
+                    const auto resolved = source_type(pattern.type);
+                    if (!resolved || resolved->nullable || !resolved->type ||
+                        resolved->type->kind != TypeKind::TYPE_ARRAY ||
+                        !layouts_ ||
+                        !layouts_->contains(pattern.type))
+                        { fail("direct CFG destructuring assignment array shape is unsupported"); return false; }
+                    const auto layout = layouts_->at(pattern.type);
+                    for (std::size_t index = 0; index < pattern.variant_element_indices.size(); ++index) {
+                        const auto child_index = pattern.variant_element_indices[index];
+                        if (child_index >= typed_body_->patterns.size())
+                            { fail("direct CFG destructuring assignment array child is invalid"); return false; }
+                        const auto& child = typed_body_->patterns[child_index];
+                        const auto item_type = value_type(child.type);
+                        if (!item_type || *item_type == VJ_CPP_SCALAR_VOID)
+                            { fail("direct CFG destructuring assignment array element type is unsupported"); return false; }
+                        VjCppScalarCfgInstruction index_value{};
+                        index_value.opcode = VJ_CPP_OPCODE_INT_CONSTANT;
+                        index_value.result_type = VJ_CPP_SCALAR_INT;
+                        index_value.immediate = static_cast<std::int64_t>(index);
+                        const auto element = emit(index_value);
+                        if (!element) return false;
+                        const uint32_t arguments[]{owner_value, *element};
+                        const auto item = publish_checked_root(aggregate_call(
+                            static_cast<std::uint32_t>(ArrayOperation::Read), layout, *item_type,
+                            arguments, array_runtime_module), child.type);
+                        if (!item || !self(self, child_index, child.type, *item, pattern_depth + 1))
+                            return false;
+                    }
+                    if (pattern.variant_inner_has_rest) {
+                        if (pattern.variant_inner_index >= typed_body_->patterns.size())
+                            { fail("direct CFG array rest pattern is missing"); return false; }
+                        const auto& rest = typed_body_->patterns[pattern.variant_inner_index];
+                        if (rest.kind != ASTPatternKind::PATTERN_WILDCARD) {
+                            const auto result = copy_array_tail(pattern.type,
+                                resolved->type->as.array.element_type, layout, owner_value,
+                                pattern.variant_element_indices.size());
+                            if (!result || !self(self, pattern.variant_inner_index, rest.type, *result, pattern_depth + 1))
+                                return false;
+                        }
+                    }
+                    return true;
+                }
+                case ASTPatternKind::PATTERN_STRUCT: {
+                    const auto resolved = source_type(pattern.type);
+                    if (resolved && !resolved->nullable && resolved->type &&
+                        (resolved->type->kind == TypeKind::TYPE_OBJECT ||
+                         resolved->type->kind == TypeKind::TYPE_UNKNOWN)) {
+                        if (!literals_ || pattern.variant_field_names.size() != pattern.variant_field_pattern_indices.size() ||
+                            (pattern.variant_inner_has_rest &&
+                             (pattern.variant_inner_index >= typed_body_->patterns.size() ||
+                              typed_body_->patterns[pattern.variant_inner_index].kind != ASTPatternKind::PATTERN_WILDCARD)))
+                            { fail("direct CFG object destructuring lacks its checked fields"); return false; }
+                        for (std::size_t index = 0; index < pattern.variant_field_names.size(); ++index) {
+                            const auto child_index = pattern.variant_field_pattern_indices[index];
+                            if (child_index >= typed_body_->patterns.size())
+                                { fail("direct CFG object destructuring field is invalid"); return false; }
+                            const auto key_id = literals_->append(pattern.variant_field_names[index], error_);
+                            if (!key_id) return false;
+                            VjCppScalarCfgInstruction key{};
+                            key.opcode = VJ_CPP_OPCODE_STRING_CONSTANT;
+                            key.result_type = VJ_CPP_SCALAR_STRING;
+                            key.immediate = static_cast<std::int64_t>(*key_id);
+                            const auto key_value = emit(key);
+                            if (!key_value) return false;
+                            const uint32_t arguments[]{owner_value, *key_value};
+                            const auto& child = typed_body_->patterns[child_index];
+                            const auto item = publish_checked_root(aggregate_call(
+                                static_cast<std::uint32_t>(ObjectOperation::Read), 0,
+                                VJ_CPP_SCALAR_HANDLE, arguments, object_runtime_module), child.type);
+                            if (!item || !self(self, child_index, child.type, *item, pattern_depth + 1))
+                                return false;
+                        }
+                        return true;
+                    }
+                    if (!resolved || resolved->nullable || !resolved->type ||
+                        resolved->type->kind != TypeKind::TYPE_STRUCT ||
+                        (pattern.variant_inner_has_rest &&
+                         (pattern.variant_inner_index >= typed_body_->patterns.size() ||
+                          typed_body_->patterns[pattern.variant_inner_index].kind != ASTPatternKind::PATTERN_WILDCARD)) ||
+                        pattern.variant_field_names.size() != pattern.variant_field_pattern_indices.size() ||
+                        !layouts_ || !layouts_->contains(pattern.type))
+                        { fail("direct CFG destructuring assignment record shape is unsupported"); return false; }
+                    const auto& record = resolved->type->as.structure;
+                    if (record.field_count && !record.fields)
+                        { fail("direct CFG destructuring assignment record lacks its declaration"); return false; }
+                    for (std::size_t index = 0; index < pattern.variant_field_names.size(); ++index) {
+                        const auto found = std::find_if(record.fields, record.fields + record.field_count,
+                            [&](const TypeField& field) {
+                                return field.name && std::string_view(field.name, field.name_length) ==
+                                    pattern.variant_field_names[index];
+                            });
+                        if (found == record.fields + record.field_count)
+                            { fail("direct CFG destructuring assignment record field is unknown"); return false; }
+                        const auto child_index = pattern.variant_field_pattern_indices[index];
+                        if (child_index >= typed_body_->patterns.size())
+                            { fail("direct CFG destructuring assignment record child is invalid"); return false; }
+                        const auto& child = typed_body_->patterns[child_index];
+                        const auto item_type = value_type(child.type);
+                        if (!item_type || *item_type == VJ_CPP_SCALAR_VOID)
+                            { fail("direct CFG destructuring assignment record field type is unsupported"); return false; }
+                        const auto field_index = static_cast<std::uint32_t>(found - record.fields);
+                        VjCppScalarCfgInstruction position{};
+                        position.opcode = VJ_CPP_OPCODE_INT_CONSTANT;
+                        position.result_type = VJ_CPP_SCALAR_INT;
+                        position.immediate = field_index;
+                        const auto field = emit(position);
+                        if (!field) return false;
+                        const uint32_t arguments[]{owner_value, *field};
+                        const auto item = publish_checked_root(aggregate_call(
+                            static_cast<std::uint32_t>(RecordOperation::Read), layouts_->at(pattern.type),
+                            *item_type, arguments), child.type);
+                        if (!item || !self(self, child_index, child.type, *item, pattern_depth + 1))
+                            return false;
+                    }
+                    return true;
+                }
+                default:
+                    fail("direct CFG destructuring assignment pattern kind is unsupported"); return false;
+            }
+        };
+        return visit(visit, root, type, value, 0);
+    }
+
     bool statement(const ASTStmt* node, size_t depth,
                    std::optional<std::size_t> sealed_id = std::nullopt) {
         if (typed_body_ && !sealed_id) {
@@ -939,6 +1164,15 @@ private:
                     : expression(expression_node, depth + 1).has_value();
             }
             case STMT_DECL: {
+                if (sealed_statement && sealed_statement->declaration_kind == ASTDeclType::DECL_DESTRUCTURE) {
+                    const auto initializer_id = sealed_expression_id(sealed_statement->declaration_initializer_expression_index);
+                    if (!typed_body_ || !initializer_id || sealed_statement->pattern_index >= typed_body_->patterns.size()) {
+                        fail("direct CFG destructuring declaration lacks its checked initializer or pattern"); return false;
+                    }
+                    const auto* type = sealed_expression_type(*initializer_id);
+                    const auto value = sealed_expression(*initializer_id, depth + 1);
+                    return type && value && bind_destructuring_pattern(sealed_statement->pattern_index, type, *value, true);
+                }
                 const auto* structure = sealed_statement;
                 const auto* declaration = structure ? structure->declaration : node->as.decl_stmt.decl;
                 if (structure) {
@@ -1316,10 +1550,86 @@ private:
                 const auto collection_type = source_type(collection_checked_type);
                 const auto* binding = loop_binding;
                 const auto item_type = value_type(loop_pattern_type);
+                if (collection_type && !collection_type->nullable && collection_type->type &&
+                    collection_type->type->kind == TypeKind::TYPE_STRING) {
+                    const auto* length_contract = vj_compiler_host_contract(VJCompilerHostIdentity::StringByteLength);
+                    const auto* scalar_contract = vj_compiler_host_contract(VJCompilerHostIdentity::StringScalarAtByte);
+                    if (range_end || (!body_node && !body_id) || !has_loop_pattern || !item_type ||
+                        *item_type != VJ_CPP_SCALAR_STRING || !length_contract || !scalar_contract ||
+                        (pattern_kind != PATTERN_IDENTIFIER && pattern_kind != PATTERN_WILDCARD) ||
+                        (pattern_kind == PATTERN_IDENTIFIER && (!binding || locals_.contains(binding) ||
+                         !same_checked_type(binding->type, loop_pattern_type))) || next_local_ > UINT32_MAX - 2) {
+                        fail("direct CFG string iteration lacks its checked binding"); return false;
+                    }
+                    const auto text = range_start_id ? sealed_expression(*range_start_id, depth + 1)
+                        : expression(range_start, depth + 1);
+                    if (!text) return false;
+                    const uint32_t length_args[]{*text};
+                    const auto length = aggregate_call(static_cast<std::uint32_t>(length_contract->identity),
+                        static_cast<std::uint32_t>(length_contract->result), VJ_CPP_SCALAR_INT,
+                        length_args, length_contract->module);
+                    VjCppScalarCfgInstruction constant{};
+                    constant.opcode = VJ_CPP_OPCODE_INT_CONSTANT;
+                    constant.result_type = VJ_CPP_SCALAR_INT;
+                    const auto zero = emit(constant);
+                    if (!length || !zero) return false;
+                    const auto index_slot = next_local_++, item_slot = next_local_++;
+                    store(index_slot, VJ_CPP_SCALAR_INT, *zero);
+                    const auto header = new_block(), body = new_block(), latch = new_block(), exit = new_block();
+                    if (!header || !body || !latch || !exit) return false;
+                    jump(active_, *header); active_ = *header;
+                    VjCppScalarCfgInstruction load{};
+                    load.opcode = VJ_CPP_OPCODE_LOAD_LOCAL;
+                    load.result_type = VJ_CPP_SCALAR_INT;
+                    load.local_slot = index_slot;
+                    const auto index = emit(load);
+                    if (!index) return false;
+                    VjCppScalarCfgInstruction compare{};
+                    compare.opcode = VJ_CPP_OPCODE_LESS_THAN_INT;
+                    compare.result_type = VJ_CPP_SCALAR_BOOL;
+                    compare.left = *index; compare.right = *length;
+                    const auto condition = emit(compare);
+                    if (!condition) return false;
+                    blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH,
+                        *condition, *body, *exit, VJ_CPP_SCALAR_VOID, 0};
+                    const auto outer_locals = decltype(locals_)(locals_, resource_for(memory_));
+                    active_ = *body; terminated_ = false;
+                    const uint32_t scalar_args[]{*text, *index};
+                    const auto item = publish_checked_root(aggregate_call(static_cast<std::uint32_t>(scalar_contract->identity),
+                        static_cast<std::uint32_t>(scalar_contract->result), VJ_CPP_SCALAR_STRING,
+                        scalar_args, scalar_contract->module), loop_pattern_type);
+                    if (!item) return false;
+                    const uint32_t width_args[]{*item};
+                    const auto width = aggregate_call(static_cast<std::uint32_t>(length_contract->identity),
+                        static_cast<std::uint32_t>(length_contract->result), VJ_CPP_SCALAR_INT,
+                        width_args, length_contract->module);
+                    if (!width) return false;
+                    if (binding) {
+                        locals_.emplace(binding, item_slot); store(item_slot, VJ_CPP_SCALAR_STRING, *item);
+                    }
+                    loops_.push_back({*latch, *exit, finally_sites_.size()});
+                    if (!statement(body_node, depth + 1, body_id)) return false;
+                    if (!terminated_) jump(active_, *latch);
+                    loops_.pop_back(); locals_ = outer_locals;
+                    active_ = *latch;
+                    const auto current = emit(load);
+                    if (!current) return false;
+                    VjCppScalarCfgInstruction increment{};
+                    increment.opcode = VJ_CPP_OPCODE_ADD_INT;
+                    increment.result_type = VJ_CPP_SCALAR_INT;
+                    increment.left = *current; increment.right = *width;
+                    const auto next = emit(increment);
+                    if (!next) return false;
+                    store(index_slot, VJ_CPP_SCALAR_INT, *next);
+                    jump(active_, *header); active_ = *exit; terminated_ = false;
+                    return true;
+                }
                 if (range_end || (!body_node && !body_id) || !collection_type || collection_type->nullable ||
                     collection_type->type->kind != TypeKind::TYPE_ARRAY || !has_loop_pattern || !item_type ||
                     *item_type == VJ_CPP_SCALAR_VOID || !same_checked_type(loop_pattern_type, collection_type->type->as.array.element_type) ||
-                    (pattern_kind != PATTERN_IDENTIFIER && pattern_kind != PATTERN_WILDCARD) ||
+                    (pattern_kind != PATTERN_IDENTIFIER && pattern_kind != PATTERN_WILDCARD &&
+                     (!typed_body_ || (pattern_kind != PATTERN_ARRAY && pattern_kind != PATTERN_TUPLE &&
+                                      pattern_kind != PATTERN_STRUCT))) ||
                     (pattern_kind == PATTERN_IDENTIFIER && (!binding || locals_.contains(binding) ||
                         !same_checked_type(binding->type, loop_pattern_type))) || next_local_ > UINT32_MAX - 2 ||
                     !layouts_ || !layouts_->contains(collection_checked_type)) {
@@ -1391,11 +1701,15 @@ private:
                 blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH, *condition, *body, *exit, VJ_CPP_SCALAR_VOID, 0};
                 const auto outer_locals = decltype(locals_)(locals_, resource_for(memory_));
                 active_ = *body; terminated_ = false;
-                if (binding) {
+                if (pattern_kind != PATTERN_WILDCARD) {
                     const uint32_t arguments[]{*snapshot, *index};
                     const auto item = publish_checked_root(aggregate_call(static_cast<uint32_t>(ArrayOperation::Read), layout,
-                        *item_type, arguments, array_runtime_module), binding->type); if (!item) return false;
-                    locals_.emplace(binding, item_slot); store(item_slot, *item_type, *item);
+                        *item_type, arguments, array_runtime_module), loop_pattern_type); if (!item) return false;
+                    if (binding) {
+                        locals_.emplace(binding, item_slot); store(item_slot, *item_type, *item);
+                    } else if (!bind_destructuring_pattern(sealed_statement->pattern_index, loop_pattern_type, *item, true)) {
+                        return false;
+                    }
                 }
                 loops_.push_back({*latch, *exit, finally_sites_.size()});
                 if (!statement(body_node, depth + 1, body_id)) return false;
@@ -5237,6 +5551,19 @@ private:
                         : unary->prefix;
                     return prefix ? updated : current->back();
                 }
+                if (unary_operation == ast_token_kind(TOKEN_BIT_NOT) && *type == VJ_CPP_SCALAR_INT) {
+                    const auto operand = lower_operand(node, 0, depth + 1);
+                    if (!operand) return std::nullopt;
+                    VjCppScalarCfgInstruction mask{};
+                    mask.opcode = VJ_CPP_OPCODE_INT_CONSTANT;
+                    mask.result_type = VJ_CPP_SCALAR_INT;
+                    mask.immediate = -1;
+                    const auto all_bits = emit(mask);
+                    if (!all_bits) return std::nullopt;
+                    const uint32_t arguments[]{*operand, *all_bits};
+                    return aggregate_call(static_cast<uint32_t>(IntegerOperation::BitXor), VJ_CPP_SCALAR_INT,
+                        VJ_CPP_SCALAR_INT, arguments, integer_runtime_module);
+                }
                 if (unary_operation == ASTTokenKind::MINUS && *type == VJ_CPP_SCALAR_INT)
                     instruction.opcode = VJ_CPP_OPCODE_NEGATE_INT;
                 else if (unary_operation == ASTTokenKind::MINUS && *type == VJ_CPP_SCALAR_FLOAT)
@@ -5510,6 +5837,40 @@ private:
                 }
                 const bool integer = *left_type == VJ_CPP_SCALAR_INT;
                 const bool floating = *left_type == VJ_CPP_SCALAR_FLOAT;
+                if (integer && *type == VJ_CPP_SCALAR_INT &&
+                    (binary_operation == ast_token_kind(TOKEN_BIT_AND) ||
+                     binary_operation == ast_token_kind(TOKEN_BIT_OR) ||
+                     binary_operation == ast_token_kind(TOKEN_BIT_XOR) ||
+                     binary_operation == ast_token_kind(TOKEN_LEFT_SHIFT) ||
+                     binary_operation == ast_token_kind(TOKEN_RIGHT_SHIFT))) {
+                    const auto left = lower_left(depth + 1); if (!left) return std::nullopt;
+                    const auto right = lower_right(depth + 1); if (!right) return std::nullopt;
+                    const auto operation = binary_operation == ast_token_kind(TOKEN_BIT_AND) ? IntegerOperation::BitAnd :
+                        binary_operation == ast_token_kind(TOKEN_BIT_OR) ? IntegerOperation::BitOr :
+                        binary_operation == ast_token_kind(TOKEN_BIT_XOR) ? IntegerOperation::BitXor :
+                        binary_operation == ast_token_kind(TOKEN_LEFT_SHIFT) ? IntegerOperation::ShiftLeft :
+                        IntegerOperation::ShiftRight;
+                    const uint32_t arguments[]{*left, *right};
+                    return aggregate_call(static_cast<uint32_t>(operation), VJ_CPP_SCALAR_INT,
+                        VJ_CPP_SCALAR_INT, arguments, integer_runtime_module);
+                }
+                if (binary_operation == ast_token_kind(TOKEN_POWER) && integer && *type == VJ_CPP_SCALAR_INT) {
+                    const auto left = lower_left(depth + 1); if (!left) return std::nullopt;
+                    const auto right = lower_right(depth + 1); if (!right) return std::nullopt;
+                    const uint32_t arguments[]{*left, *right};
+                    return aggregate_call(static_cast<uint32_t>(IntegerOperation::Power), VJ_CPP_SCALAR_INT,
+                        VJ_CPP_SCALAR_INT, arguments, integer_runtime_module);
+                }
+                if (floating && *type == VJ_CPP_SCALAR_FLOAT &&
+                    (binary_operation == ast_token_kind(TOKEN_POWER) || binary_operation == ast_token_kind(TOKEN_MODULO))) {
+                    const auto left = lower_left(depth + 1); if (!left) return std::nullopt;
+                    const auto right = lower_right(depth + 1); if (!right) return std::nullopt;
+                    const uint32_t arguments[]{*left, *right};
+                    const auto operation = binary_operation == ast_token_kind(TOKEN_POWER)
+                        ? IntegerOperation::FloatPower : IntegerOperation::FloatRemainder;
+                    return aggregate_call(static_cast<uint32_t>(operation), VJ_CPP_SCALAR_FLOAT,
+                        VJ_CPP_SCALAR_FLOAT, arguments, integer_runtime_module);
+                }
                 const bool equal = binary_operation == ASTTokenKind::EQUAL;
                 const bool unequal = binary_operation == ast_token_kind(TOKEN_NOT_EQUAL);
                 const bool greater = binary_operation == ast_token_kind(TOKEN_GREATER);
@@ -6303,14 +6664,54 @@ private:
                             alternative_block = *failed;
                         }
                         active_ = *selected;
+                    } else if (pattern_kind == PATTERN_STRUCT && !enum_subject &&
+                        subject_type->type->kind == TypeKind::TYPE_STRUCT) {
+                        const auto* record_type = operand_type(node, 0, sealed_structure);
+                        if (!typed_body_ || !sealed_pattern || !layouts_ || !layouts_->contains(record_type) ||
+                            sealed_pattern->variant_field_names.size() != sealed_pattern->variant_field_pattern_indices.size())
+                            return fail("direct CFG record match lacks its checked fields");
+                        const auto& record = subject_type->type->as.structure;
+                        if (record.field_count && !record.fields)
+                            return fail("direct CFG record match lacks its declaration");
+                        next = new_block();
+                        if (!next) return std::nullopt;
+                        for (std::size_t field_index = 0; field_index < sealed_pattern->variant_field_names.size(); ++field_index) {
+                            const auto found = std::find_if(record.fields, record.fields + record.field_count,
+                                [&](const TypeField& field) {
+                                    return field.name && std::string_view(field.name, field.name_length) ==
+                                        sealed_pattern->variant_field_names[field_index];
+                                });
+                            const auto child_index = sealed_pattern->variant_field_pattern_indices[field_index];
+                            if (found == record.fields + record.field_count || child_index >= typed_body_->patterns.size())
+                                return fail("direct CFG record match field is invalid");
+                            const auto& child = typed_body_->patterns[child_index];
+                            const auto field_type = value_type(child.type);
+                            if (!field_type || *field_type == VJ_CPP_SCALAR_VOID)
+                                return fail("direct CFG record match field type is unsupported");
+                            VjCppScalarCfgInstruction position{};
+                            position.opcode = VJ_CPP_OPCODE_INT_CONSTANT;
+                            position.result_type = VJ_CPP_SCALAR_INT;
+                            position.immediate = static_cast<std::int64_t>(found - record.fields);
+                            const auto field = emit(position);
+                            if (!field) return std::nullopt;
+                            const std::uint32_t arguments[]{*subject, *field};
+                            const auto value = publish_checked_root(aggregate_call(
+                                static_cast<std::uint32_t>(RecordOperation::Read), layouts_->at(record_type),
+                                *field_type, arguments), child.type);
+                            if (!value) return std::nullopt;
+                            if (child.kind == PATTERN_LITERAL) {
+                                if (!match_payload_literal(child, child.type, *value, *next)) return std::nullopt;
+                            } else if (!bind_payload_identifier(child, child.type, *value)) return std::nullopt;
+                        }
                     } else if ((pattern_kind == PATTERN_ARRAY || pattern_kind == PATTERN_TUPLE) &&
                         !enum_subject && subject_array_layout != 0) {
                         const auto elements = typed_body_ ? sealed_pattern->variant_element_indices.size()
                             : pattern->as.array.element_count;
                         const bool has_rest = typed_body_ ? sealed_pattern->variant_inner_has_rest
                             : pattern->as.array.rest != nullptr;
-                        if (has_rest || (!typed_body_ && elements && !pattern->as.array.elements))
-                            return fail("direct CFG array match requires a fixed checked pattern");
+                        if ((!typed_body_ && elements && !pattern->as.array.elements) ||
+                            (has_rest && (!typed_body_ || sealed_pattern->variant_inner_index >= typed_body_->patterns.size())))
+                            return fail("direct CFG array match lacks its checked pattern");
                         const std::uint32_t subject_args[]{*subject};
                         const auto length = aggregate_call(static_cast<std::uint32_t>(ArrayOperation::Length),
                             subject_array_layout, VJ_CPP_SCALAR_INT, subject_args, array_runtime_module);
@@ -6322,7 +6723,7 @@ private:
                         const auto expected_length = emit(count);
                         if (!expected_length) return std::nullopt;
                         VjCppScalarCfgInstruction equal_length{};
-                        equal_length.opcode = VJ_CPP_OPCODE_EQUAL_INT;
+                        equal_length.opcode = has_rest ? VJ_CPP_OPCODE_LESS_THAN_INT : VJ_CPP_OPCODE_EQUAL_INT;
                         equal_length.result_type = VJ_CPP_SCALAR_BOOL;
                         equal_length.left = *length;
                         equal_length.right = *expected_length;
@@ -6331,7 +6732,7 @@ private:
                         next = new_block();
                         if (!length_matches || !selected || !next) return std::nullopt;
                         blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH,
-                            *length_matches, *selected, *next, VJ_CPP_SCALAR_VOID, 0};
+                            *length_matches, has_rest ? *next : *selected, has_rest ? *selected : *next, VJ_CPP_SCALAR_VOID, 0};
                         active_ = *selected;
                         for (std::size_t element_index = 0; element_index < elements; ++element_index) {
                             const CheckedTypedBody::Pattern* child_pattern = nullptr;
@@ -6401,6 +6802,15 @@ private:
                             blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH,
                                 *condition, *matched, *next, VJ_CPP_SCALAR_VOID, 0};
                             active_ = *matched;
+                        }
+                        if (has_rest) {
+                            const auto& rest = typed_body_->patterns[sealed_pattern->variant_inner_index];
+                            if (rest.kind != PATTERN_WILDCARD) {
+                                const auto tail = copy_array_tail(operand_type(node, 0, sealed_structure),
+                                    subject_type->type->as.array.element_type, subject_array_layout, *subject, elements);
+                                if (!tail || !bind_destructuring_pattern(sealed_pattern->variant_inner_index,
+                                    rest.type, *tail, true)) return std::nullopt;
+                            }
                         }
                     } else if (pattern_kind != PATTERN_WILDCARD || i + 1 != match_arm_count)
                         return fail("direct CFG match pattern form is not implemented");
@@ -6502,105 +6912,7 @@ private:
                     return fail("direct CFG destructuring assignment value has a mismatched checked type");
                 const auto value = sealed_expression(value_index, depth + 1);
                 if (!value) return std::nullopt;
-                auto visit = [&](auto&& self, std::uint32_t pattern_index, const Type* owner_type,
-                                 std::uint32_t owner_value, std::size_t pattern_depth) -> bool {
-                    if (pattern_depth > 512 || pattern_index >= typed_body_->patterns.size())
-                        { fail("direct CFG destructuring assignment pattern is invalid"); return false; }
-                    const auto& pattern = typed_body_->patterns[pattern_index];
-                    if (!pattern.type || !same_checked_type(pattern.type, owner_type))
-                        { fail("direct CFG destructuring assignment pattern type is inconsistent"); return false; }
-                    switch (pattern.kind) {
-                        case ASTPatternKind::PATTERN_WILDCARD: return true;
-                        case ASTPatternKind::PATTERN_IDENTIFIER: {
-                            const auto* binding = pattern.binding;
-                            const auto local = binding ? locals_.find(binding) : locals_.end();
-                            const auto scalar_type = value_type(pattern.type);
-                            if (!binding || local == locals_.end() || !scalar_type ||
-                                *scalar_type == VJ_CPP_SCALAR_VOID ||
-                                !same_checked_type(binding->type, pattern.type))
-                                { fail("direct CFG destructuring assignment lacks its checked local target"); return false; }
-                            store(local->second, *scalar_type, owner_value);
-                            return true;
-                        }
-                        case ASTPatternKind::PATTERN_ARRAY:
-                        case ASTPatternKind::PATTERN_TUPLE: {
-                            const auto resolved = source_type(pattern.type);
-                            if (!resolved || resolved->nullable || !resolved->type ||
-                                resolved->type->kind != TypeKind::TYPE_ARRAY ||
-                                pattern.variant_inner_has_rest || !layouts_ ||
-                                !layouts_->contains(pattern.type))
-                                { fail("direct CFG destructuring assignment array shape is unsupported"); return false; }
-                            const auto layout = layouts_->at(pattern.type);
-                            for (std::size_t index = 0; index < pattern.variant_element_indices.size(); ++index) {
-                                const auto child_index = pattern.variant_element_indices[index];
-                                if (child_index >= typed_body_->patterns.size())
-                                    { fail("direct CFG destructuring assignment array child is invalid"); return false; }
-                                const auto& child = typed_body_->patterns[child_index];
-                                const auto item_type = value_type(child.type);
-                                if (!item_type || *item_type == VJ_CPP_SCALAR_VOID)
-                                    { fail("direct CFG destructuring assignment array element type is unsupported"); return false; }
-                                VjCppScalarCfgInstruction index_value{};
-                                index_value.opcode = VJ_CPP_OPCODE_INT_CONSTANT;
-                                index_value.result_type = VJ_CPP_SCALAR_INT;
-                                index_value.immediate = static_cast<std::int64_t>(index);
-                                const auto element = emit(index_value);
-                                if (!element) return false;
-                                const uint32_t arguments[]{owner_value, *element};
-                                const auto item = publish_checked_root(aggregate_call(
-                                    static_cast<std::uint32_t>(ArrayOperation::Read), layout, *item_type,
-                                    arguments, array_runtime_module), child.type);
-                                if (!item || !self(self, child_index, child.type, *item, pattern_depth + 1))
-                                    return false;
-                            }
-                            return true;
-                        }
-                        case ASTPatternKind::PATTERN_STRUCT: {
-                            const auto resolved = source_type(pattern.type);
-                            if (!resolved || resolved->nullable || !resolved->type ||
-                                resolved->type->kind != TypeKind::TYPE_STRUCT ||
-                                pattern.variant_inner_has_rest ||
-                                pattern.variant_field_names.size() != pattern.variant_field_pattern_indices.size() ||
-                                !layouts_ || !layouts_->contains(pattern.type))
-                                { fail("direct CFG destructuring assignment record shape is unsupported"); return false; }
-                            const auto& record = resolved->type->as.structure;
-                            if (record.field_count && !record.fields)
-                                { fail("direct CFG destructuring assignment record lacks its declaration"); return false; }
-                            for (std::size_t index = 0; index < pattern.variant_field_names.size(); ++index) {
-                                const auto found = std::find_if(record.fields, record.fields + record.field_count,
-                                    [&](const TypeField& field) {
-                                        return field.name && std::string_view(field.name, field.name_length) ==
-                                            pattern.variant_field_names[index];
-                                    });
-                                if (found == record.fields + record.field_count)
-                                    { fail("direct CFG destructuring assignment record field is unknown"); return false; }
-                                const auto child_index = pattern.variant_field_pattern_indices[index];
-                                if (child_index >= typed_body_->patterns.size())
-                                    { fail("direct CFG destructuring assignment record child is invalid"); return false; }
-                                const auto& child = typed_body_->patterns[child_index];
-                                const auto item_type = value_type(child.type);
-                                if (!item_type || *item_type == VJ_CPP_SCALAR_VOID)
-                                    { fail("direct CFG destructuring assignment record field type is unsupported"); return false; }
-                                const auto field_index = static_cast<std::uint32_t>(found - record.fields);
-                                VjCppScalarCfgInstruction position{};
-                                position.opcode = VJ_CPP_OPCODE_INT_CONSTANT;
-                                position.result_type = VJ_CPP_SCALAR_INT;
-                                position.immediate = field_index;
-                                const auto field = emit(position);
-                                if (!field) return false;
-                                const uint32_t arguments[]{owner_value, *field};
-                                const auto item = publish_checked_root(aggregate_call(
-                                    static_cast<std::uint32_t>(RecordOperation::Read), layouts_->at(pattern.type),
-                                    *item_type, arguments), child.type);
-                                if (!item || !self(self, child_index, child.type, *item, pattern_depth + 1))
-                                    return false;
-                            }
-                            return true;
-                        }
-                        default:
-                            fail("direct CFG destructuring assignment pattern kind is unsupported"); return false;
-                    }
-                };
-                if (!visit(visit, sealed_structure->assignment_pattern_index, current_input_type, *value, 0))
+                if (!bind_destructuring_pattern(sealed_structure->assignment_pattern_index, current_input_type, *value, false))
                     return std::nullopt;
                 return value;
             }

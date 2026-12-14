@@ -29,6 +29,7 @@ inline constexpr std::uint32_t vj_encoding_host_module = 28;
 inline constexpr std::uint32_t vj_task_host_module = 29;
 inline constexpr std::uint32_t vj_process_host_module = 30;
 inline constexpr std::uint32_t vj_node_types_host_module = 31;
+inline constexpr std::uint32_t vj_args_host_module = 32;
 inline constexpr std::uint32_t vj_core_host_module = 2;
 
 // Compiler capabilities carry exact module ownership. Names are not authority.
@@ -57,6 +58,7 @@ inline constexpr const char* vj_compiler_host_source_owner(std::uint32_t module)
     case vj_task_host_module: return "std.task";
     case vj_process_host_module: return "std.process";
     case vj_node_types_host_module: return "std.nodeTypes";
+    case vj_args_host_module: return "std.args";
     default: return nullptr;
     }
 }
@@ -275,6 +277,7 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
     using T = VJCompilerHostType;
     using P = VJCompilerHostPublication;
     static constexpr VJCompilerHostContract contracts[]{
+        {I::ArgsSnapshot, "_args_snapshot", vj_args_host_module, T::StringArray, {}, P::SourceIntrinsic},
         {I::EnvironmentGet, "_vjEnvironmentGet", 1, T::String, {T::String}, P::SourceIntrinsic},
         {I::EnvironmentLookup, "_vjEnvironmentLookup", 1, T::NullableString, {T::String}, P::SourceIntrinsic},
         {I::EnvironmentSet, "_vjEnvironmentSet", 1, T::Void, {T::String, T::String}, P::SourceIntrinsic},
@@ -325,6 +328,8 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
         {I::WriteStderr, "_vjWriteStderr", vj_stdout_host_module, T::Void, {T::String}, P::SourceIntrinsic},
         {I::StringHostByteLength, "_vjStringByteLength", vj_string_host_module, T::Int, {T::String}, P::SourceIntrinsic},
         {I::StringHostScalarLength, "_vjStringScalarLength", vj_string_host_module, T::Int, {T::String}, P::SourceIntrinsic},
+        {I::StringScalarAtByte, "@vj.runtime.string.scalarAtByte", vj_string_host_module, T::String, {T::String, T::Int}, P::CompilerPrivate},
+        {I::StringByteLength, "@vj.runtime.string.byteLength", vj_string_host_module, T::Int, {T::String}, P::CompilerPrivate},
         {I::StringHostSliceScalars, "_vjStringSliceScalars", vj_string_host_module, T::String, {T::String, T::Int, T::Int}, P::SourceIntrinsic},
         {I::StringHostConcat, "_vjStringConcat", vj_string_host_module, T::String, {T::String, T::String}, P::SourceIntrinsic},
         {I::StringHostTrim, "_vjStringTrim", vj_string_host_module, T::String, {T::String}, P::SourceIntrinsic},

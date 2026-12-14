@@ -9,7 +9,7 @@ public:
         using I=VJCompilerHostIdentity;
         switch(id){
         case I::StringEqual:case I::StringNotEqual:case I::StringCompare:case I::StringConcat:case I::StringIntegerToString:case I::StringFloatToString:
-        case I::StringHostByteLength:case I::StringHostScalarLength:case I::StringHostSliceScalars:case I::StringHostConcat:
+        case I::StringHostByteLength:case I::StringByteLength:case I::StringHostScalarLength:case I::StringHostSliceScalars:case I::StringScalarAtByte:case I::StringHostConcat:
         case I::StringHostTrim:case I::StringHostToLower:case I::StringHostToUpper:case I::StringHostContains:
         case I::StringHostStartsWith:case I::StringHostEndsWith:case I::StringHostIndexOf:case I::StringHostReplace:
         case I::StringHostSplit:case I::StringHostIntegerToString:case I::StringHostConcatParts:
@@ -21,7 +21,7 @@ public:
     static bool allocates(VJCompilerHostIdentity id) noexcept {
         using I=VJCompilerHostIdentity;
         switch(id){
-        case I::StringConcat:case I::StringIntegerToString:case I::StringFloatToString:case I::StringHostSliceScalars:case I::StringHostConcat:case I::StringHostTrim:
+        case I::StringConcat:case I::StringIntegerToString:case I::StringFloatToString:case I::StringHostSliceScalars:case I::StringScalarAtByte:case I::StringHostConcat:case I::StringHostTrim:
         case I::StringHostToLower:case I::StringHostToUpper:case I::StringHostReplace:case I::StringHostSplit:
         case I::StringHostNormalize:case I::StringCallableName:
         case I::StringHostIntegerToString:case I::StringHostConcatParts:return true;
@@ -35,6 +35,7 @@ public:
     // remain a host boundary.
     static bool baseline_safe(VJCompilerHostIdentity id) noexcept {
         return id == VJCompilerHostIdentity::StringHostSliceScalars ||
+            id == VJCompilerHostIdentity::StringScalarAtByte ||
             id == VJCompilerHostIdentity::StringHostTrim ||
             id == VJCompilerHostIdentity::StringHostIntegerToString;
     }
@@ -49,6 +50,7 @@ public:
         case I::StringNotEqual:
         case I::StringCompare:
         case I::StringHostByteLength:
+        case I::StringByteLength:
         case I::StringHostScalarLength:
         case I::StringHostContains:
         case I::StringHostStartsWith:

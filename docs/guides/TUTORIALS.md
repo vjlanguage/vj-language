@@ -1144,7 +1144,9 @@ async func fetchAllData() {
 
 ### Channels
 
-```vj
+Channels are outside the current language contract; this example illustrates a design concept.
+
+```vj,pseudocode
 func main() {
     let ch = Channel<int>()
     
@@ -1166,7 +1168,9 @@ func main() {
 
 ### Worker Pool
 
-```vj
+This channel-based worker pool is a design concept outside the current language contract.
+
+```vj,pseudocode
 async func processItems(items: [string], workers: int) -> [Result] {
     let inputCh = Channel<string>(workers * 2)
     let outputCh = Channel<Result>(workers * 2)

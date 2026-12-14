@@ -23,11 +23,13 @@ inline VjStatus call_language_runtime(ValueStore& values, std::uint32_t module,
     std::span<const VjValue> arguments, VjValue& result, std::string& error) {
     using Identity = VJCompilerHostIdentity;
     if (module == integer_runtime_module) {
-        if (result_word != VJ_CPP_SCALAR_INT) {
-            error = "C++ integer primitive result type mismatch"; return VJ_STATUS_FAILED;
+        const auto operation = static_cast<IntegerOperation>(ordinal);
+        const auto expected = floating_numeric_operation(operation) ? VJ_CPP_SCALAR_FLOAT : VJ_CPP_SCALAR_INT;
+        if (result_word != expected) {
+            error = "C++ numeric primitive result type mismatch"; return VJ_STATUS_FAILED;
         }
         return call_integer_runtime(
-            static_cast<IntegerOperation>(ordinal),
+            operation,
             arguments, result, error);
     }
     if (module == optional_runtime_module)

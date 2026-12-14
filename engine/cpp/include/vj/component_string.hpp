@@ -232,20 +232,24 @@ private:
         // SliceScalars reads its numeric bounds directly from the argument
         // words. IndexOfFrom still needs both string views before it reads
         // the numeric start position directly.
-        const auto count=(identity==I::StringHostSliceScalars)?1:
+        const auto count=(identity==I::StringHostSliceScalars || identity==I::StringScalarAtByte)?1:
             (identity==I::StringHostIndexOfFrom?2:arguments.size());
         for(std::size_t i=0;i<count;++i){views[i]=heap.string_info({VJ_VALUE_HEAP_HANDLE,heap.arena_id(),arguments[i][0]},error);if(!views[i])return false;}
         const auto text=views[0]->text();
         if (identity == I::StringHostNormalize)
             return publish(unicode_normalize(text, views[1]->text()));
         switch(identity){
-        case I::StringHostByteLength:case I::StringHostScalarLength:{
-            const auto n=identity==I::StringHostByteLength?text.size():views[0]->scalars();
+        case I::StringHostByteLength:case I::StringByteLength:case I::StringHostScalarLength:{
+            const auto n=identity==I::StringHostScalarLength?views[0]->scalars():text.size();
             if(n>INT64_MAX){error="String length exceeds the integer range";return false;}return scalar(n);
         }
         case I::StringHostSliceScalars:{
             const auto sliced=heap.make_string_slice(result_word,*views[0],arguments[1][0],arguments[2][0],error);
             if(!sliced)return false; output=sliced->payload; return true;
+        }
+        case I::StringScalarAtByte:{
+            const auto item=heap.make_string_scalar_at_byte(result_word,*views[0],arguments[1][0],error);
+            if(!item)return false; output=item->payload; return true;
         }
         case I::StringConcat:case I::StringHostConcat:{std::string joined(text);joined.append(views[1]->text());return publish(joined);}
         case I::StringHostToLower:

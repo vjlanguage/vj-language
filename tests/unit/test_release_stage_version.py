@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -13,16 +14,15 @@ ROOT = Path(__file__).resolve().parents[2]
 CONTENT = ROOT / "scripts/checks/release/check_release_stage_content_contract.sh"
 SMOKE = ROOT / "scripts/checks/release/check_release_stage_tool_smoke.sh"
 ARCHIVE_SMOKE = ROOT / "scripts/checks/release/check_release_archive_clean_host_smoke.sh"
-MANIFEST = ROOT / "scripts/build/release/stage_manifest.sh"
+VERSION = (ROOT / "VERSION").read_text().strip()
 
 
 class ReleaseStageVersionTests(unittest.TestCase):
-    def run_stage_check(self, checker, *, metadata, cli):
+    def run_stage_check(self, checker, *, metadata, cli, directory_version=VERSION):
         with tempfile.TemporaryDirectory() as temporary:
             work = Path(temporary)
-            stage = work / "vj-v1.0.0-rc.1-macos-aarch64"
-            for directory in ("bin", "lib", "docs/reference", "docs/guides", "engine/vj/cpp/std",
-                              "libexec/vj-linker/bin"):
+            stage = work / f"vj-{directory_version}-macos-aarch64"
+            for directory in ("bin", "lib", "stdlib"):
                 (stage / directory).mkdir(parents=True)
             for name in ("HOME", "TMPDIR"):
                 (work / name).mkdir()
@@ -32,33 +32,43 @@ class ReleaseStageVersionTests(unittest.TestCase):
                 "TMPDIR": str(work / "TMPDIR"),
                 "VJ_ARTIFACT_ROOT": str(work / "targets/aarch64-macos/ReleaseFast"),
             }
-            modules = subprocess.check_output(
-                ["/bin/bash", "-c", 'source "$1"; printf "%s\\n" "${release_public_stdlib_files[@]}"',
-                 "manifest", str(MANIFEST)],
-                cwd=work, env=env, text=True,
-            ).splitlines()
-            for module in modules:
-                (stage / "stdlib" / module).touch()
-            for name in ("README.md", "LICENSE", "CHANGELOG.md", "VERSION-NOTES.md",
-                         "MODULES.sha256", "RUNTIME-DEPENDENCIES.txt"):
-                (stage / name).touch()
+            (stage / "stdlib/stdlib.vjp").write_bytes(b"VJCP")
+            (stage / "stdlib/stdlib.vjsi").write_bytes(b"VJSEMPK1")
+            shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE")
+            shutil.copyfile(ROOT / "src/vendor/quickjs-regexp/LICENSE", stage / "LICENSE.quickjs-regexp")
+            (stage / "MODULES.sha256").touch()
+            (stage / "RUNTIME-DEPENDENCIES.txt").write_text("capability llvm-backend disabled\n")
             (stage / "VERSION").write_text(metadata + "\n")
-            for linker in ("ld64.lld", "ld.lld"):
-                path = stage / "libexec/vj-linker/bin" / linker
-                path.touch()
-                path.chmod(0o755)
             binary = stage / "bin/vj"
-            binary.write_text(
-                "#!/bin/sh\n"
-                "case \"$1\" in\n"
-                f"  --version) printf '%s\\n' 'vjlanguage {cli}' ;;\n"
-                "  --help) : ;;\n"
-                "  build) : > native-app ;;\n"
-                "  run) : ;;\n"
-                "  *) exit 2 ;;\n"
-                "esac\n"
-            )
+            if checker == CONTENT:
+                binary.write_bytes(b"\xcf\xfa\xed\xfe")
+            else:
+                binary.write_text(
+                    "#!/bin/sh\n"
+                    "case \"$1\" in\n"
+                    f"  --version) printf '%s\\n' 'vjlanguage {cli}' ;;\n"
+                    "  --help) : ;;\n"
+                    "  build)\n"
+                    "    executable=0; output=native-app\n"
+                    "    while [ $# -gt 0 ]; do\n"
+                    "      case \"$1\" in\n"
+                    "        --emit) [ \"$2\" = executable ] && executable=1; shift ;;\n"
+                    "        -o) output=$2; shift ;;\n"
+                    "      esac\n"
+                    "      shift\n"
+                    "    done\n"
+                    "    if [ \"$executable\" = 1 ]; then\n"
+                    "      printf '#!/bin/sh\\nprintf binary-stdlib-ok\\n' > \"$output\"\n"
+                    "      /bin/chmod +x \"$output\"\n"
+                    "    else : > \"$output\"; fi ;;\n"
+                    "  run) printf binary-stdlib-ok ;;\n"
+                    "  *) exit 2 ;;\n"
+                    "esac\n"
+                )
             binary.chmod(0o755)
+            runner = stage / "bin/vj-run"
+            runner.write_bytes(b"\xcf\xfa\xed\xfe")
+            runner.chmod(0o755)
             checked_path = stage
             if checker == ARCHIVE_SMOKE:
                 checked_path = work / f"{stage.name}.tar.gz"
@@ -70,31 +80,31 @@ class ReleaseStageVersionTests(unittest.TestCase):
             )
 
     def test_packaging_rejects_mislabeled_stage_metadata(self):
-        result = self.run_stage_check(CONTENT, metadata="v1.0.0-beta.1", cli="v1.0.0-rc.1")
+        result = self.run_stage_check(CONTENT, metadata=VERSION, cli=VERSION, directory_version="v1.0.0-beta.1")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("bundle directory name does not match VERSION", result.stderr)
 
     def test_target_smoke_rejects_stale_cli(self):
-        result = self.run_stage_check(SMOKE, metadata="v1.0.0-rc.1", cli="v1.0.0-beta.1")
+        result = self.run_stage_check(SMOKE, metadata=VERSION, cli="v1.0.0-beta.1")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("CLI version does not match VERSION", result.stderr)
 
     def test_matching_version_satisfies_packaging(self):
-        result = self.run_stage_check(CONTENT, metadata="v1.0.0-rc.1", cli="v1.0.0-rc.1")
+        result = self.run_stage_check(CONTENT, metadata=VERSION, cli=VERSION)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(platform.system() in ("Darwin", "Linux"), "native release host")
     def test_matching_version_satisfies_target_smoke(self):
-        result = self.run_stage_check(SMOKE, metadata="v1.0.0-rc.1", cli="v1.0.0-rc.1")
+        result = self.run_stage_check(SMOKE, metadata=VERSION, cli=VERSION)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_extracted_archive_rejects_stale_cli(self):
-        result = self.run_stage_check(ARCHIVE_SMOKE, metadata="v1.0.0-rc.1", cli="v1.0.0-beta.1")
+        result = self.run_stage_check(ARCHIVE_SMOKE, metadata=VERSION, cli="v1.0.0-beta.1")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("archive CLI version does not match VERSION", result.stderr)
 
     def test_matching_version_satisfies_extracted_archive(self):
-        result = self.run_stage_check(ARCHIVE_SMOKE, metadata="v1.0.0-rc.1", cli="v1.0.0-rc.1")
+        result = self.run_stage_check(ARCHIVE_SMOKE, metadata=VERSION, cli=VERSION)
         self.assertEqual(result.returncode, 0, result.stderr)
 
 

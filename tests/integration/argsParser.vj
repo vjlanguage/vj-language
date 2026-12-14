@@ -1,0 +1,19 @@
+import args from "std.args"
+
+func main() -> int {
+    let parser = args.parserCreate("example")
+    assert(args.addFlag(parser, "verbose", "verbose", "v", "verbose output"), "add flag")
+    assert(args.addOption(parser, "count", "count", "c", "int", true, "number"), "add option")
+    assert(args.addPositional(parser, "name", true, "input"), "add positional")
+    let result = args.parse(parser, ["tool", "-v", "--count=3", "sample"])
+    assert((result.ok as bool) == true, "parse succeeds")
+    let values = result.values as object
+    assert((values.verbose as bool) == true, "flag")
+    assert((values.count as int) == 3, "integer option")
+    assert((values.name as string) == "sample", "positional")
+    let bad = args.parse(parser, ["tool", "--unknown"])
+    assert((bad.ok as bool) == false, "unknown option rejected")
+    let help = args.parse(parser, ["tool", "--help"])
+    assert((help.helpRequested as bool) == true, "help")
+    return 0
+}

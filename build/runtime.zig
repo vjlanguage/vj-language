@@ -874,6 +874,70 @@ pub fn addSteps(context: *const Context) Result {
     const task_generics_step = b.step("test-component-task-generics", "Run concrete Task completion inference and alias forwarding through the product compiler");
     task_generics_step.dependOn(&task_generics_test.step);
     task_generics_step.dependOn(&task_close_test.step);
+    const numeric_step = b.step("test-component-numeric", "Run checked numeric and exception regressions through the product compiler");
+    for ([_][]const u8{
+        "tests/integration/bitwiseOperators.vj",
+        "tests/integration/numericPromotion.vj",
+        "tests/integration/numericErrors.vj",
+        "tests/bugs/testNumericCoreContract.vj",
+        "tests/misc/testOperatorPowerContract.vj",
+        "tests/misc/testExecutableOperatorMatrixContract.vj",
+    }) |fixture| {
+        const numeric_test = product.run(b);
+        numeric_test.addArg("run");
+        numeric_test.addFileArg(b.path(fixture));
+        numeric_step.dependOn(&numeric_test.step);
+    }
+    const args_step = b.step("test-component-args", "Run argument snapshot and parser regressions through the product compiler");
+    for ([_][]const u8{
+        "tests/integration/argsSnapshot.vj",
+        "tests/integration/argsParser.vj",
+        "tests/integration/argsParserNested.vj",
+        "tests/integration/objectOperations.vj",
+    }) |fixture| {
+        const args_test = product.run(b);
+        args_test.setEnvironmentVariable("VJ_DISABLE_INSTALLED_PACKAGES", "1");
+        args_test.setEnvironmentVariable("VJ_STDLIB_PATH", b.pathFromRoot("engine/vj/rust/std"));
+        args_test.addArg("run");
+        args_test.addFileArg(b.path(fixture));
+        if (std.mem.eql(u8, fixture, "tests/integration/argsSnapshot.vj"))
+            args_test.addArgs(&.{ "--", "hello", "two words" });
+        if (std.mem.eql(u8, fixture, "tests/integration/argsParserNested.vj"))
+            args_test.expectStdOutEqual("ARGS_PARSE_OK\n");
+        args_step.dependOn(&args_test.step);
+    }
+    const destructure_step = b.step("test-component-destructuring", "Run destructuring regressions through the product compiler");
+    for ([_][]const u8{
+        "tests/integration/arrayDestructuringDeclaration.vj",
+        "tests/integration/recordDestructuringDeclaration.vj",
+        "tests/integration/objectDestructuringDeclaration.vj",
+        "tests/integration/arrayMatchRest.vj",
+        "tests/integration/arrayIterationDestructuring.vj",
+        "tests/integration/stringIteration.vj",
+        "tests/integration/recordMatch.vj",
+        "tests/bugs/testArrayDestructuringAssignment.vj",
+        "tests/bugs/testPatternRuntimeContract.vj",
+        "tests/misc/testForLoopContract.vj",
+    }) |fixture| {
+        const destructure_test = product.run(b);
+        destructure_test.setEnvironmentVariable("VJ_DISABLE_INSTALLED_PACKAGES", "1");
+        destructure_test.setEnvironmentVariable("VJ_STDLIB_PATH", b.pathFromRoot("engine/vj/rust/std"));
+        destructure_test.addArg("run");
+        destructure_test.addFileArg(b.path(fixture));
+        if (std.mem.eql(u8, fixture, "tests/integration/arrayDestructuringDeclaration.vj"))
+            destructure_test.expectStdOutEqual("6\n2\n");
+        if (std.mem.eql(u8, fixture, "tests/integration/recordDestructuringDeclaration.vj"))
+            destructure_test.expectStdOutEqual("8\n");
+        if (std.mem.eql(u8, fixture, "tests/integration/objectDestructuringDeclaration.vj"))
+            destructure_test.expectStdOutEqual("VJ\n");
+        if (std.mem.eql(u8, fixture, "tests/integration/arrayMatchRest.vj"))
+            destructure_test.expectStdOutEqual("15\n");
+        if (std.mem.eql(u8, fixture, "tests/integration/arrayIterationDestructuring.vj"))
+            destructure_test.expectStdOutEqual("21\n");
+        if (std.mem.eql(u8, fixture, "tests/integration/stringIteration.vj"))
+            destructure_test.expectStdOutEqual("OK\n");
+        destructure_step.dependOn(&destructure_test.step);
+    }
     const forged_task_close = product.run(b);
     forged_task_close.addArg("check");
     forged_task_close.addFileArg(b.path("tests/stdlib/std/task.vj"));
@@ -2873,6 +2937,9 @@ pub fn addSteps(context: *const Context) Result {
     if (run_native_trace_test) |run| run_component_product_test.step.dependOn(&run.step);
     if (run_native_trace_array_test) |run| run_component_product_test.step.dependOn(&run.step);
     const component_product_test_step = b.step("test-component-product", "Run the maintained component product session regression suite");
+    component_product_test_step.dependOn(numeric_step);
+    component_product_test_step.dependOn(args_step);
+    component_product_test_step.dependOn(destructure_step);
     component_product_test_step.dependOn(&run_component_product_test.step);
     const component_product_modules_step = b.step(
         "test-component-product-modules",

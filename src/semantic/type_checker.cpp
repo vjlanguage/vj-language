@@ -5109,6 +5109,41 @@ Type* type_check_binary(TypeChecker* checker, const ASTExpr* expr) {
         type_checker_add_error(checker, TYPE_ERROR_ERROR, TYPE_ERR_INVALID_OPERATION,
                                "Invalid operand types for binary operator", expr->location,
                                left_type, right_type);
+        return result;
+    }
+
+    // Numeric promotion belongs to the checked operand, so all consumers of
+    // the sealed body see the same accepted int-to-float conversion.
+    if (!binary->checked_operator_target) {
+        const auto op = expr->as.binary.op;
+        const bool numeric_operator = op == ASTTokenKind::PLUS || op == ASTTokenKind::MINUS ||
+            op == ASTTokenKind::STAR || op == ASTTokenKind::SLASH || op == ASTTokenKind::MODULO ||
+            op == ASTTokenKind::POWER || op == ASTTokenKind::LESS || op == ASTTokenKind::LESS_EQUAL ||
+            op == ASTTokenKind::GREATER || op == ASTTokenKind::GREATER_EQUAL ||
+            op == ASTTokenKind::EQUAL || op == ASTTokenKind::NOT_EQUAL;
+        const auto left_kind = vj::TypeView(type_resolve(left_type)).kind();
+        const auto right_kind = vj::TypeView(type_resolve(const_cast<Type*>(right_type))).kind();
+        ASTExpr* integer_operand = nullptr;
+        const Type* integer_type = nullptr;
+        if (numeric_operator && left_kind == vj::TypeKindEnum::Int && right_kind == vj::TypeKindEnum::Float) {
+            integer_operand = expr->as.binary.left;
+            integer_type = left_type;
+        } else if (numeric_operator && left_kind == vj::TypeKindEnum::Float && right_kind == vj::TypeKindEnum::Int) {
+            integer_operand = expr->as.binary.right;
+            integer_type = right_type;
+        }
+        if (integer_operand) {
+            const auto* previous = integer_operand->checked_conversion;
+            if (!type_checker_record_conversion(checker, integer_type, type_float(checker->types),
+                    ASTCheckedConversionKind::Contextual, nullptr, integer_operand->checked_conversion)) {
+                type_checker_add_error(checker, TYPE_ERROR_ERROR, TYPE_ERR_GENERIC,
+                    "Unable to retain numeric promotion", expr->location, nullptr, integer_type);
+                return type_error(checker->types);
+            }
+            if (integer_operand->checked_conversion != previous)
+                publish_checked_body_fact(checker, CheckedBodyFact::Kind::Expression,
+                    integer_operand, nullptr, nullptr);
+        }
     }
 
     return result;
@@ -5595,6 +5630,7 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
         if (pattern->kind == ASTPatternKind::PATTERN_ARRAY ||
             pattern->kind == ASTPatternKind::PATTERN_TUPLE) {
             topology->pattern_variant_inner_has_rest = pattern->as.array.rest != nullptr;
+            topology->pattern_variant_inner = pattern->as.array.rest;
             if (pattern->as.array.element_count && !pattern->as.array.elements) {
                 topology->pattern_variant_elements.clear();
             } else if (pattern->as.array.elements) {
@@ -5603,6 +5639,7 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
             }
         } else if (pattern->kind == ASTPatternKind::PATTERN_STRUCT) {
             topology->pattern_variant_inner_has_rest = pattern->as.struct_pattern.rest != nullptr;
+            topology->pattern_variant_inner = pattern->as.struct_pattern.rest;
             topology->pattern_variant_field_patterns.reserve(pattern->as.struct_pattern.field_count);
             topology->pattern_variant_field_names.reserve(pattern->as.struct_pattern.field_count);
             for (size_t index = 0; index < pattern->as.struct_pattern.field_count && pattern->as.struct_pattern.fields; ++index) {
@@ -12198,6 +12235,13 @@ bool type_check_stmt(TypeChecker* checker, const ASTStmt* stmt) {
                             structure.declaration_is_mutable = variable.is_mutable;
                             structure.declaration_is_workflow_input = variable.is_workflow_input;
                             structure.primary_expression = variable.initializer;
+                        } else if (structure.declaration &&
+                                   structure.declaration->type == ASTDeclType::DECL_DESTRUCTURE) {
+                            const auto& destruct = structure.declaration->as.destruct;
+                            structure.pattern = destruct.pattern;
+                            structure.declaration_initializer = destruct.initializer;
+                            structure.primary_expression = destruct.initializer;
+                            structure.declaration_is_mutable = destruct.is_mutable;
                         }
                         break;
                     case ASTStmtType::STMT_IF:
@@ -13166,6 +13210,8 @@ bool type_check_for_in_stmt(TypeChecker* checker, const ASTStmt* stmt) {
         Type const* resolved = type_resolve(iterable_type);
         if (resolved && vj::TypeView(resolved).kind() == vj::TypeKindEnum::Array) {
             binding_type = type_array_element(resolved);
+        } else if (resolved && vj::TypeView(resolved).kind() == vj::TypeKindEnum::String) {
+            binding_type = type_string(checker->types);
         }
     }
 

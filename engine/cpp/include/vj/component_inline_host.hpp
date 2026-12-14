@@ -15,7 +15,7 @@ namespace vj::engine::cpp {
 // Result of attempting an authenticated host operation inside the checked job
 // loop. Explicit async-submission candidates may publish a Task through their
 // existing producer owner; unsupported operations remain scheduler effects.
-enum class ComponentInlineHostResult : unsigned { Unsupported, Completed, Failed };
+enum class ComponentInlineHostResult : unsigned { Unsupported, Completed, Failed, Raised };
 
 // This is a capability boundary, not a performance hint: only these modules
 // have an inline owner.  Keeping the predicate beside the inline-host contract

@@ -1,0 +1,16 @@
+func number() -> int { return 2 }
+
+func main() -> int {
+    assert(2 + 0.5 == 2.5, "int plus float")
+    assert(2.5 - 1 == 1.5, "float minus int")
+    assert(2 * 1.5 == 3.0, "int times float")
+    assert(7.5 / 3 == 2.5, "float divided by int")
+    assert(2 < 2.5 && 2.5 > 2, "mixed comparisons")
+    assert(2 == 2.0 && 2.0 != 3, "mixed equality")
+    assert(number() + 0.5 == 2.5, "promote function result")
+    assert(7.5 % 2 == 1.5, "mixed remainder")
+    assert(2 ** 3 ** 2 == 512, "right associative integer power")
+    assert(9.0 ** 0.5 == 3.0, "fractional power")
+    assert(2.0 ** -2 == 0.25, "mixed negative exponent")
+    return 0
+}

@@ -465,6 +465,22 @@ public:
         const auto begin = input.offset_ + static_cast<std::size_t>(sliced->data() - input.text_.data());
         return publish(*id, String{input.storage_,begin,sliced->size(),static_cast<std::size_t>(end-start)},error);
     }
+    std::optional<VjValue> make_string_scalar_at_byte(std::uint32_t word, const StringView& input,
+        std::uint64_t position, std::string& error) {
+        error.clear(); if (!enter(error)) return {}; Busy guard(busy_);
+        const auto id = shape(word, error); if (!id) return {};
+        if (shapes_->graph().nodes()[*id].kind != IR_TYPE_STRING || !input.storage_ ||
+            position >= input.text_.size()) {
+            error = "string scalar byte position is outside the string"; return {};
+        }
+        const auto offset = static_cast<std::size_t>(position);
+        const auto first = static_cast<unsigned char>(input.text_[offset]);
+        const auto width = StringView::width(first);
+        if ((first & 0xc0U) == 0x80U || width > input.text_.size() - offset) {
+            error = "string scalar byte position is not a scalar boundary"; return {};
+        }
+        return publish(*id, String{input.storage_, input.offset_ + offset, width, 1}, error);
+    }
     std::optional<VjValue> make_bytes(std::uint32_t word, std::span<const std::uint8_t> value, std::string& error) {
         error.clear(); if (!enter(error)) return {}; Busy guard(busy_);
         const auto id = shape(word, error); if (!id) return {};

@@ -242,16 +242,16 @@ private:
         source = normalized ? normalized->type : nullptr;
         if (!source || !seen.emplace(source).second) return false;
         switch (source->kind) {
-            case TypeKind::TYPE_OBJECT:
             case TypeKind::TYPE_UNKNOWN:
             case TypeKind::TYPE_ERROR:
             case TypeKind::TYPE_VAR:
                 return true;
-            // Any is a concrete dynamic value representation in checked CFGs
-            // and package signatures. Keep exported any-based APIs callable
+            // Any and object use concrete dynamic values in checked CFGs
+            // and package signatures. Keep exported dynamic APIs callable
             // across package boundaries; only unresolved/open type forms are
             // excluded from public execution roots.
             case TypeKind::TYPE_ANY:
+            case TypeKind::TYPE_OBJECT:
                 return false;
             case TypeKind::TYPE_ARRAY:
                 return contains_erased_type(source->as.array.element_type, seen);

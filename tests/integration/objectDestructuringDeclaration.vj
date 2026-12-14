@@ -1,0 +1,8 @@
+import io from "std.io"
+func main() -> int {
+    let user = { name: "VJ", age: 1 }
+    let { name: username, age } = user
+    assert((age as int) == 1, "object field binding")
+    io.print(username as string)
+    return 0
+}

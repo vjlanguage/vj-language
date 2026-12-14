@@ -1,0 +1,12 @@
+func main() -> int {
+    let maximum = 9223372036854775807
+    let minimum = maximum + 1
+    assert((17 & 7) == 1, "bitwise and")
+    assert((1 | 2) == 3, "bitwise or")
+    assert((7 ^ 3) == 4, "bitwise xor")
+    assert(~5 == -6, "bitwise not")
+    assert((1 << 63) == minimum, "left shift preserves 64-bit bits")
+    assert((-8 >> 2) == -2, "right shift preserves sign")
+    assert((5 << 0) == 5 && (5 >> 0) == 5, "zero shifts")
+    return 0
+}

@@ -1,0 +1,12 @@
+import args from "std.args"
+
+func main() -> int {
+    let mut values = args.args()
+    assert(values.length == 3, "argument count")
+    assert(values[1] == "hello", "first argument")
+    assert(values[2] == "two words", "second argument")
+    values[1] = "changed"
+    let again = args.args()
+    assert(again[1] == "hello", "each snapshot is independent")
+    return 0
+}

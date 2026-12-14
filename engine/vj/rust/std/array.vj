@@ -1,0 +1,110 @@
+/// Array operations built on VJ's native array value.
+///
+/// Arrays are language values, not handles owned by a legacy runtime API.
+/// Operations return language array values and do not expose runtime handles.
+
+/// Return the number of elements in an array.
+export func len<T>(arr: [T]) -> int {
+    return arr.length;
+}
+
+/// Create an empty dynamically typed array.
+export func newArray() -> [any] {
+    return [];
+}
+
+/// Preserve the array while reserving capacity is delegated to the runtime's
+/// normal growth policy. VJ does not expose capacity as a semantic property.
+export func reserve<T>(arr: [T], capacity: int) -> [T] {
+    return arr;
+}
+
+/// Append an element and return the updated array value.
+export func push<T>(arr: [T], value: T) -> [T] {
+    mut result: [T] = [];
+    mut index = 0;
+    while index < arr.length {
+        result.append(arr[index]);
+        index = index + 1;
+    }
+    result.append(value);
+    return result;
+}
+
+/// Remove and return the final element, or null for an empty array.
+export func pop<T>(arr: [T]) -> T? {
+    if arr.length == 0 {
+        return null;
+    }
+    return arr[arr.length - 1];
+}
+
+/// Get an element by index with the language's normal bounds behavior.
+export func getAt<T>(arr: [T], index: int) -> T {
+    return arr[index];
+}
+
+/// Get an element by index with an explicit public bounds check.
+export func at<T>(arr: [T], index: int) -> T {
+    if index < 0 || index >= arr.length {
+        throw "Array index out of bounds";
+    }
+    return arr[index];
+}
+
+/// Replace an element and return the updated array value.
+export func set<T>(arr: [T], index: int, value: T) -> [T] {
+    mut result: [T] = [];
+    mut cursor = 0;
+    while cursor < arr.length {
+        if cursor == index {
+            result.append(value);
+        } else {
+            result.append(arr[cursor]);
+        }
+        cursor = cursor + 1;
+    }
+    return result;
+}
+
+/// Check whether an array contains a value using VJ equality.
+export func contains<T>(arr: [T], value: T) -> bool {
+    mut index = 0;
+    while index < arr.length {
+        if arr[index] == value {
+            return true;
+        }
+        index = index + 1;
+    }
+    return false;
+}
+
+/// Return a reversed copy and leave the input array unchanged.
+export func reverse<T>(arr: [T]) -> [T] {
+    mut result: [T] = [];
+    mut index = arr.length;
+    while index > 0 {
+        index = index - 1;
+        result.append(arr[index]);
+    }
+    return result;
+}
+
+/// Return the sorted array using the language's ordering operators.
+export func sort<T>(arr: [T]) -> [T] {
+    mut result = arr;
+    mut index = 0;
+    while index < result.length {
+        mut probe = index + 1;
+        while probe < result.length {
+            if result[probe] < result[index] {
+                let value = result[index];
+                result[index] = result[probe];
+                result[probe] = value;
+            }
+            probe = probe + 1;
+        }
+        index = index + 1;
+    }
+    return result;
+}

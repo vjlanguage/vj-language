@@ -14,7 +14,7 @@ namespace vj::engine::cpp {
 enum class StringOperation : std::uint32_t {
     Trim, ToLower, ToUpper, ByteLength, ScalarLength, SliceScalars, Concat, Contains, StartsWith,
     EndsWith, IndexOf, Replace, Split, IntegerToString,
-    AllAsciiIn,
+    AllAsciiIn, ScalarAtByte,
 };
 
 // String inputs are validated before publishing a result. Result layout is
@@ -36,7 +36,7 @@ inline VjStatus call_string_runtime(ValueStore& values, StringOperation operatio
     case StringOperation::Concat: case StringOperation::Contains:
     case StringOperation::StartsWith: case StringOperation::EndsWith:
     case StringOperation::IndexOf: case StringOperation::Split: arity = 2; break;
-    case StringOperation::AllAsciiIn: arity = 2; break;
+    case StringOperation::AllAsciiIn: case StringOperation::ScalarAtByte: arity = 2; break;
     default: return fail("C++ String operation is invalid");
     }
     if (arguments.size() != arity) return fail("C++ String argument count mismatch");
@@ -56,11 +56,12 @@ inline VjStatus call_string_runtime(ValueStore& values, StringOperation operatio
         return publish(std::string_view(buffer.data(), converted.ptr - buffer.data()));
     }
     std::array<std::string_view, 3> text{};
-    const auto text_count = operation == StringOperation::SliceScalars ? 1 : arity;
+    const auto text_count = operation == StringOperation::SliceScalars || operation == StringOperation::ScalarAtByte ? 1 : arity;
     for (std::size_t i = 0; i < text_count; ++i) {
         const auto view = values.string_view(arguments[i], error);
         if (!view) return VJ_STATUS_FAILED;
-        if (!valid_wtf8(*view)) return fail("C++ String requires well-formed WTF-8");
+        if (operation != StringOperation::ScalarAtByte && !valid_wtf8(*view))
+            return fail("C++ String requires well-formed WTF-8");
         text[i] = *view;
     }
     const auto integer = [&](std::size_t size) {
@@ -75,6 +76,16 @@ inline VjStatus call_string_runtime(ValueStore& values, StringOperation operatio
     case StringOperation::ToUpper: return publish(unicode_simple_case(text[0], true));
     case StringOperation::ByteLength: return integer(text[0].size());
     case StringOperation::ScalarLength: return integer(*utf8_wtf8_count(text[0]));
+    case StringOperation::ScalarAtByte: {
+        if (arguments[1].tag != VJ_VALUE_INT || arguments[1].auxiliary != 0 ||
+            arguments[1].payload >= text[0].size()) return fail("C++ String byte position is out of range");
+        const auto offset = static_cast<std::size_t>(arguments[1].payload);
+        const auto first = static_cast<unsigned char>(text[0][offset]);
+        const auto width = first < 0x80 ? 1U : first < 0xe0 ? 2U : first < 0xf0 ? 3U : 4U;
+        if ((first & 0xc0U) == 0x80U || width > text[0].size() - offset ||
+            !valid_wtf8(text[0].substr(offset, width))) return fail("C++ String byte position is not a scalar boundary");
+        return publish(text[0].substr(offset, width));
+    }
     case StringOperation::SliceScalars: {
         for (std::size_t i = 1; i < 3; ++i)
             if (arguments[i].tag != VJ_VALUE_INT || arguments[i].auxiliary != 0 ||

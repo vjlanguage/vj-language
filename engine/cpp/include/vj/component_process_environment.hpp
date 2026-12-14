@@ -3,6 +3,7 @@
 #include "vj/component_environment_generation.hpp"
 #include "vj/value_construction.hpp"
 #include "vj/process_environment.hpp"
+#include "vj/process_args.hpp"
 #include "vj/compiler_host_contract.hpp"
 #include <unordered_map>
 #include <vector>
@@ -38,7 +39,7 @@ public:
             if(listener && listener->root.attached)roots_->detach(listener->root);
     }
     static bool supports(VJCompilerHostIdentity identity) noexcept{
-        using I=VJCompilerHostIdentity;return identity==I::EnvironmentGet || identity==I::EnvironmentLookup || identity==I::EnvironmentSet || identity==I::EnvironmentRemove || identity==I::EnvironmentGeneration || identity==I::ProcessOnUncaughtException;
+        using I=VJCompilerHostIdentity;return identity==I::EnvironmentGet || identity==I::EnvironmentLookup || identity==I::EnvironmentSet || identity==I::EnvironmentRemove || identity==I::EnvironmentGeneration || identity==I::ProcessOnUncaughtException || identity==I::ArgsSnapshot;
     }
     static std::unique_ptr<ComponentProcessEnvironment> create(std::shared_ptr<ComponentHeap> heap,
         std::shared_ptr<const ComponentReferenceOwner> references,std::shared_ptr<ConstructionRoots> roots,
@@ -57,6 +58,27 @@ public:
             !output.belongs_to(*heap_->shapes(),*references_,result_word,*roots_)){
             error="environment call requires its exact owner and private result";return false;}
         using I=VJCompilerHostIdentity;
+        if(identity==I::ArgsSnapshot){
+            const auto& graph=heap_->shapes()->graph();
+            if(!arguments.empty() || graph.nodes()[result_word-1].kind!=IR_TYPE_ARRAY ||
+                graph.nodes()[result_word-1].children.size()!=1 ||
+                graph.nodes()[graph.nodes()[result_word-1].children[0]].kind!=IR_TYPE_STRING){
+                error="argument snapshot requires a String array result";return false;
+            }
+            const auto child=*graph.identity(graph.nodes()[result_word-1].children[0]);
+            vj_process_args_ensure_os();
+            const auto count=vj_process_args_count();
+            if(!heap_->array_component_count(result_word,count,error))return false;
+            std::vector<std::uint64_t> values;values.reserve(count);
+            for(std::size_t i=0;i<count;++i){
+                const auto* text=vj_process_args_at(i);
+                if(!text){error="argument snapshot changed during capture";return false;}
+                const auto value=heap_->make_string(child,text,error);if(!value)return false;
+                values.push_back(value->payload);
+            }
+            const auto array=heap_->make_array(result_word,count,values,error);if(!array)return false;
+            const std::uint64_t words[]{array->payload};return output.write({},words,error);
+        }
         if(identity==I::ProcessOnUncaughtException){
             if(arguments.size()!=1 || arguments[0].size()!=1 || !callable_word ||
                 heap_->shapes()->graph().nodes()[result_word-1].kind!=IR_TYPE_I1){

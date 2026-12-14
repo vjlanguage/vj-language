@@ -1,3 +1,4 @@
+std/args.vj
 std/bytes.vj
 std/clock.vj
 std/compression.vj
@@ -24,6 +25,7 @@ std/jsonValue.vj
 std/markdown.vj
 std/nodeTypesTypes.vj
 std/nodeTypes.vj
+std/object.vj
 std/process.vj
 std/regexp.vj
 std/regexpTypes.vj

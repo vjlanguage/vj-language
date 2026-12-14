@@ -272,8 +272,8 @@ public:
              identity == VJCompilerHostIdentity::BytesContains ||
              identity == VJCompilerHostIdentity::BytesContainsAsciiIgnoreCase);
         const bool scalar_integer = host_module == integer_runtime_module &&
-            (host_function == static_cast<std::uint32_t>(IntegerOperation::Divide) ||
-             host_function == static_cast<std::uint32_t>(IntegerOperation::Remainder));
+            host_function >= static_cast<std::uint32_t>(IntegerOperation::Divide) &&
+            host_function <= static_cast<std::uint32_t>(IntegerOperation::FloatRemainder);
         const bool scalar_crypto = host_module == vj_crypto_host_module &&
             (identity == VJCompilerHostIdentity::CryptoVerifyEd25519 ||
              identity == VJCompilerHostIdentity::CryptoUuid ||
@@ -357,6 +357,17 @@ public:
         if (!filesystem && !clock && !scalar_string && !bounded_string && !inline_bytes && !scalar_integer && !scalar_crypto &&
             !json_stringify && !json_is_valid && !json_parse_value && !rate_limit && !database_query && !database_query_sync && !database_submit && !url_query && !url_decode && !route_match && !route_compile && !timer_submit && !stdout_write && !markdown_render && !datetime_format && !crypto_base64_decode && !environment_get && !bcrypt_submit && !filesystem_submit)
             return ComponentInlineHostResult::Unsupported;
+        if (scalar_integer && !floating_numeric_operation(static_cast<IntegerOperation>(host_function))) {
+            const auto slot = argument_slot(1);
+            if (!slot) { error = "numeric operation lacks its right operand"; return ComponentInlineHostResult::Failed; }
+            const auto words = frame.read(*slot, error);
+            if (!error.empty() || words.size() != 1) return ComponentInlineHostResult::Failed;
+            if (const auto* problem = integer_domain_error(static_cast<IntegerOperation>(host_function),
+                    std::bit_cast<std::int64_t>(words[0]))) {
+                error = problem;
+                return ComponentInlineHostResult::Raised;
+            }
+        }
         if (filesystem_submit) {
             const auto& service = host_module == vj_https_host_module ? https_ : filesystem_;
             if (!service) return ComponentInlineHostResult::Unsupported;
@@ -995,28 +1006,31 @@ public:
             owner->bindings_.emplace(binding_key(vj_url_host_module, ordinal),Binding{{*graph.identity(type.children[1])},
                 *graph.identity(type.children[0]),vj_url_host_module,true});
         }
-        for (auto operation : {IntegerOperation::Divide, IntegerOperation::Remainder}) {
+        for (auto operation : {IntegerOperation::Divide, IntegerOperation::Remainder,
+                IntegerOperation::BitAnd, IntegerOperation::BitOr, IntegerOperation::BitXor,
+                IntegerOperation::ShiftLeft, IntegerOperation::ShiftRight, IntegerOperation::Power,
+                IntegerOperation::FloatPower, IntegerOperation::FloatRemainder}) {
             const auto ordinal = static_cast<unsigned>(operation);
+            const auto kind = floating_numeric_operation(operation) ? IR_TYPE_F64 : IR_TYPE_I64;
             const auto signature = source.host_signature({integer_runtime_module, ordinal});
             if (signature) {
                 const auto& type = graph.nodes()[*signature];
                 if (type.kind != IR_TYPE_FUNCTION || type.children.size() != 3 ||
-                    graph.nodes()[type.children[0]].kind != IR_TYPE_I64 ||
-                    graph.nodes()[type.children[1]].kind != IR_TYPE_I64 ||
-                    graph.nodes()[type.children[2]].kind != IR_TYPE_I64) {
-                    error = "component integer host requires its exact Int -> Int signature";
+                    graph.nodes()[type.children[0]].kind != kind ||
+                    graph.nodes()[type.children[1]].kind != kind ||
+                    graph.nodes()[type.children[2]].kind != kind) {
+                    error = "component numeric host requires its exact scalar signature";
                     return {};
                 }
                 owner->bindings_.emplace(binding_key(integer_runtime_module, ordinal), Binding{{*graph.identity(type.children[1]), *graph.identity(type.children[2])},
                     *graph.identity(type.children[0]), integer_runtime_module, false});
             } else {
-                std::optional<std::uint32_t> int_word;
+                std::optional<std::uint32_t> scalar_word;
                 for (std::uint32_t i = 0; i < graph.nodes().size(); ++i)
-                    if (graph.nodes()[i].kind == IR_TYPE_I64) { int_word = graph.identity(i); break; }
-                // A minimal checked program need not contain unused primitive
-                // types. No integer helper can be admitted without Int.
-                if (!int_word) continue;
-                owner->bindings_.emplace(binding_key(integer_runtime_module, ordinal), Binding{{*int_word, *int_word}, *int_word, integer_runtime_module, false});
+                    if (graph.nodes()[i].kind == kind) { scalar_word = graph.identity(i); break; }
+                // A minimal checked program need not contain unused primitive types.
+                if (!scalar_word) continue;
+                owner->bindings_.emplace(binding_key(integer_runtime_module, ordinal), Binding{{*scalar_word, *scalar_word}, *scalar_word, integer_runtime_module, false});
             }
         }
         bool typed_json = false;
@@ -1259,7 +1273,7 @@ public:
         for(const auto& contract:vj_compiler_host_contracts())if(ComponentProcessEnvironment::supports(contract.identity)){
             const auto ordinal=static_cast<unsigned>(contract.identity);auto signature=source.host_signature({contract.module,ordinal});if(!signature)continue;
             const auto& type=graph.nodes()[*signature];Binding binding{{},*graph.identity(type.children[0]),contract.module,
-                contract.identity==VJCompilerHostIdentity::EnvironmentGet || contract.identity==VJCompilerHostIdentity::EnvironmentLookup};
+                contract.identity==VJCompilerHostIdentity::EnvironmentGet || contract.identity==VJCompilerHostIdentity::EnvironmentLookup || contract.identity==VJCompilerHostIdentity::ArgsSnapshot};
             for(std::size_t i=1;i<type.children.size();++i)binding.parameters.push_back(*graph.identity(type.children[i]));
             owner->bindings_.emplace(binding_key(contract.module, ordinal),std::move(binding));
             environment=true;
@@ -2199,25 +2213,19 @@ public:
         }
         if (host.module_index == integer_runtime_module) {
             if (binding.parameters.size() != 2 || op.call_argument_count != 2) {
-                error = "job integer host requires two admitted Int operands";
+                error = "job numeric host requires two admitted scalar operands";
                 return false;
             }
             const auto left_words = frame.read(expected_body->call_arguments[op.first_call_argument].value, error);
             if (!error.empty() || left_words.size() != 1) return false;
             const auto right_words = frame.read(expected_body->call_arguments[op.first_call_argument + 1].value, error);
             if (!error.empty() || right_words.size() != 1) return false;
-            const auto left = std::bit_cast<std::int64_t>(left_words[0]);
-            const auto right = std::bit_cast<std::int64_t>(right_words[0]);
-            if (right == 0) { error = "Division by zero"; return false; }
             const auto operation = static_cast<IntegerOperation>(host.function_ordinal);
-            if (operation != IntegerOperation::Divide && operation != IntegerOperation::Remainder) {
-                error = "unsupported integer host operation";
-                return false;
-            }
-            const auto answer = left == std::numeric_limits<std::int64_t>::min() && right == -1
-                ? (operation == IntegerOperation::Divide ? left : 0)
-                : (operation == IntegerOperation::Divide ? left / right : left % right);
-            return publish(op.result, std::array<std::uint64_t, 1>{std::bit_cast<std::uint64_t>(answer)}, error);
+            const auto tag = floating_numeric_operation(operation) ? VJ_VALUE_FLOAT64 : VJ_VALUE_INT;
+            const std::array<VjValue, 2> arguments{{{tag, 0, left_words[0]}, {tag, 0, right_words[0]}}};
+            VjValue result{};
+            if (call_integer_runtime(operation, arguments, result, error) != VJ_STATUS_OK) return false;
+            return publish(op.result, std::array<std::uint64_t, 1>{result.payload}, error);
         }
         if(identity==VJCompilerHostIdentity::FsEntryDirectory ||
             identity==VJCompilerHostIdentity::FsCurrentDirectory){

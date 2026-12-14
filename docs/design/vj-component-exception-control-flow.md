@@ -1,5 +1,9 @@
 # Component Exception Control Flow
 
+> Historical design: the current checked CFG implements handler and cleanup
+> control flow. Consult the [language reference](../reference/language-reference.md#error-handling)
+> and maintained tests for the current contract.
+
 ## Status
 
 This document defines future language-level `try/catch/finally` semantics for

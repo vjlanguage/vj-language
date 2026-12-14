@@ -1,0 +1,14 @@
+import obj from "std.object"
+func main() -> int {
+    let value = obj.create()
+    assert(obj.set(value, "a.b", null), "set null")
+    assert(obj.has(value, "a.b"), "present null")
+    assert(!obj.has(value, "missing"), "missing")
+    assert(obj.set(value, "other", 3), "set value")
+    let keys = obj.keys(value)
+    assert(keys.length == 2, "key count")
+    assert(keys[0] == "a.b" && keys[1] == "other", "insertion order")
+    assert(obj.remove(value, "a.b"), "remove")
+    assert(!obj.has(value, "a.b"), "removed")
+    return 0
+}

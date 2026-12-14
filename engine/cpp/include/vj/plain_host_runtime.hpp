@@ -133,8 +133,10 @@ inline VjStatus call_plain_host(ValueStore& values, std::uint32_t module,
         vj::engine::cpp::StringOperation operation;
         switch (static_cast<Identity>(ordinal)) {
         case Identity::StringHostByteLength: operation = vj::engine::cpp::StringOperation::ByteLength; break;
+        case Identity::StringByteLength: operation = vj::engine::cpp::StringOperation::ByteLength; break;
         case Identity::StringHostScalarLength: operation = vj::engine::cpp::StringOperation::ScalarLength; break;
         case Identity::StringHostSliceScalars: operation = vj::engine::cpp::StringOperation::SliceScalars; break;
+        case Identity::StringScalarAtByte: operation = vj::engine::cpp::StringOperation::ScalarAtByte; break;
         case Identity::StringHostConcat: operation = vj::engine::cpp::StringOperation::Concat; break;
         case Identity::StringHostTrim: operation = vj::engine::cpp::StringOperation::Trim; break;
         case Identity::StringHostToLower: operation = vj::engine::cpp::StringOperation::ToLower; break;

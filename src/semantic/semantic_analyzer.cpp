@@ -2126,10 +2126,12 @@ bool semantic_register_builtins(SemanticAnalyzer* analyzer) { // NOLINT(readabil
     }
 
     // Argv snapshot (std.args)
+#ifndef VJ_CPP_PRODUCT_EXECUTION
     for (size_t i = 0; i < vj_args_builtin_contract_count; ++i) {
         const VJBuiltinContractSpec* spec = &vj_args_builtin_contracts[i];
         register_builtin_contract_function(analyzer, spec);
     }
+#endif
 
     // Structured logging bridge (std.log)
     for (size_t i = 0; i < vj_log_builtin_contract_count; ++i) {

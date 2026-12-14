@@ -227,7 +227,7 @@ func main() {
 
     // Access elements
     let first = numbers[0]
-    let last = numbers[len(numbers) - 1]
+    let last = numbers[numbers.length - 1]
 
     // Nested arrays
     let matrix: [[int]] = [[1, 2], [3, 4]]
@@ -236,20 +236,16 @@ func main() {
     let triple: [int; 3] = [1, 2, 3]
     println(first)
     println(last)
-    println(len(names) + len(matrix) + len(triple))
+    println(names.length + matrix.length + triple.length)
 }
 ```
 
 `[T]` is the canonical dynamic array type and `[T; N]` is a fixed-size array.
 Legacy postfix and prefix array type spellings are not VJ syntax.
 
-Arrays do not currently expose JavaScript-style instance methods. Use indexing and
-`len(array)` for core operations, or import `std.array` for `push`, `pop`, `getAt`,
-`at`, `set`, `contains`, `reverse`, and `sort`. Passing an array literal through
-`any` preserves its native array storage: `std.json.arrayGetValue` returns the
-stored element, so reference values retain aliasing, while `std.json.clone`
-creates a deep isolated copy. `arrayPushValue`, `arraySetValue`, and
-`arrayLength` work for both literal-backed VJ arrays and JSON array handles.
+In the current product prelude, arrays expose `.length` and `.append(value)`.
+The legacy global `len` is not published to application modules. JSON arrays
+can also be manipulated through `std.json` where appropriate.
 Array literal spread (`[...values]`) copies elements from an array source
 left-to-right; non-array spread operands are rejected during type checking.
 Object literals support `{ ...obj, key: value }` merge with later keys winning.
@@ -602,8 +598,7 @@ let item = array[0]
 let result = calculate(x, y)
 ```
 
-The ternary operator is retained as a future-facing syntax sketch; it is not
-an executable expression in the current type-checking contract.
+The conditional expression chooses one of two values based on a boolean condition.
 
 `typeof`, `instanceof`, `new`, and `delete` are reserved keywords in the current
 language contract. Source files may use them only as future-facing reserved
@@ -1028,11 +1023,11 @@ match number {
 
 ## Error Handling
 
-The parser and legacy IR/bytecode emitters retain `try`/`catch`/`finally`
-handling. The selected `component-runtime` checked CFG currently rejects
-`STMT_TRY`, so this legacy syntax example does not establish support in ordinary
-source or checked-artifact execution. See the
-[component exception boundary](../design/vj-component-exception-control-flow.md).
+The component runtime supports `try`/`catch`/`finally`. A thrown value from a
+called function can be caught by its caller, and `finally` runs when that error
+is handled. Other failure and cleanup paths require their own verification. The
+[component exception boundary](../design/vj-component-exception-control-flow.md)
+records an earlier design and does not describe the current implementation.
 
 ### Try-Catch
 
@@ -1197,53 +1192,25 @@ project/
 
 ## Concurrency
 
-VJ provides an explicit library-level task API through
-[`std.task`](vj-task-api.md) (opaque handles, owner-controlled queue pumping,
-bounded observation, cancellation, and explicit close).
+An `async` function returns a `Task<T>` for its declared result type. An
+asynchronous function can use `await` to receive a task's result.
 
-Accepted language surface (`VJLANG-PROP-2026-07-31-async-await`) adds keywords
-`async` and `await`.
+```vj
+import io from "std.io"
 
-**Hard rule:** usage must stay consistent with **Node.js** `async`/`await`
-(declare `async`, sequential `await`, ordinary `if`/`for`/`try`, suspend at
-`await`, libuv-driven completion). See
-`docs/plan/vj-language-async-await-contract-2026-07-31.md` §0. Not a Web
-Promise identity.
-
-**Claim wall (§0.1 / §0.2):** the **product** `async`/`await` model is
-**Promise + nextTick / microtask / macrotask (libuv)** queues (Node-aligned).
-`async f()` returns a Promise (`fromAsyncBody`); `await` lowers to
-`promise.awaitValue` and resumes via microtask/Promise jobs. A private native
-host fiber may exist under the hood for C-stack park; it is **not** the
-language async model and must not be documented as Node mechanism identity.
-See `docs/plan/vj-language-async-await-contract-2026-07-31.md` §8–§9.
-
-Calling an `async` function returns a Promise immediately. Inside an
-`async` body, `await` parks the activation and resumes when the Promise
-settles (libuv macrotasks drive timers/IO). Prefer Node-like `async main`
-rather than sync `task.waitFor` ceremony around the pipeline.
-
-```vj,pseudocode
-import task from "std.task"
-
-async func delayedOne() -> int {
-    let timer = task.timer(20)
-    let value = await timer
-    task.close(timer)
-    return value as int
+async func greet() -> string {
+    return "Hello, async VJ!"
 }
 
 async func main() -> int {
-    let first = await delayedOne()
-    assert((first as int) == 1)
+    let message = await greet()
+    io.print(message)
     return 0
 }
 ```
 
-See the [VJ Promise API reference](vj-promise-api.md) for `std.promise` and the
-[VJ Task API reference](vj-task-api.md) for explicit task-handle ownership.
-Channels and actor syntax remain outside this contract. Mechanism gate:
-`make check-vj-async-await-nodejs-mechanism`.
+The explicit [`std.task`](vj-task-api.md) API provides task-handle operations.
+Channels and actor syntax are outside the current language contract.
 
 ---
 

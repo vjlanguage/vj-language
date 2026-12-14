@@ -131,6 +131,9 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func createJsonObject() -> JsonObject { return _vjJsonObjectCreate(); }\n"
         "export func setJsonObject(value: any, key: string, child: any) -> bool { return _vjJsonObjectSet(value, key, child); }\n"
         "export func asObjectValue(value: any) -> object { return _json_as_object(value); }\n"
+        "export func hasObjectKey(value: any, key: string) -> bool { return _json_object_has_value(value, key); }\n"
+        "export func removeObjectKey(value: any, key: string) -> bool { return _json_object_remove_value(value, key); }\n"
+        "export func objectKeys(value: any) -> [string] { return _json_object_keys_value(value); }\n"
         "export func objectGetIntPairDefault(value: any, first: string, second: string, fallback: int) -> int { return _json_object_get_int_pair_default(value, first, second, fallback); }\n"
         "export func objectKeyCount(value: any) -> int { return _json_object_key_count(value); }\n"
         "export func arrayGetJsonText(value: string, index: int) -> string { return _json_array_get(value, index); }\n"
@@ -365,6 +368,9 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"createJsonObject", VJCompilerHostIdentity::JsonObjectCreate},
         {"setJsonObject", VJCompilerHostIdentity::JsonObjectSet},
         {"asObjectValue", VJCompilerHostIdentity::JsonAsObject},
+        {"hasObjectKey", VJCompilerHostIdentity::JsonObjectHas},
+        {"removeObjectKey", VJCompilerHostIdentity::JsonObjectRemove},
+        {"objectKeys", VJCompilerHostIdentity::JsonObjectKeys},
         {"objectGetIntPairDefault", VJCompilerHostIdentity::JsonObjectGetIntPairDefault},
         {"objectKeyCount", VJCompilerHostIdentity::JsonObjectKeyCount},
         {"arrayGetJsonText", VJCompilerHostIdentity::JsonLegacyArrayGet},

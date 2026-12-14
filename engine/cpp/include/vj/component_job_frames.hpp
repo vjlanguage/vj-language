@@ -4761,7 +4761,7 @@ public:
                 inline_effect.commit();
                 return ComponentNativeHelperStatus::Success;
             }
-            if (result == ComponentInlineHostResult::Unsupported)
+            if (result == ComponentInlineHostResult::Unsupported || result == ComponentInlineHostResult::Raised)
                 return fallback(0);
             return ComponentNativeHelperStatus::Rejected;
         }
@@ -6213,6 +6213,12 @@ public:
                         op.opcode==VJ_CPP_OPCODE_CALL_HOST ? op.host_function_ordinal : UINT32_MAX);
                     const auto inline_result=inline_host_->try_execute_inline(
                         cursor.function,op,body,operation,*cursor.plan,access,error);
+                    if (inline_result==ComponentInlineHostResult::Raised){
+                        auto diagnostic = std::move(error);
+                        error.clear();
+                        raise_failure(cursor, {ComponentTaskStore::FailureKind::Execution, std::move(diagnostic), {}});
+                        stop(Action::Raise);return;
+                    }
                     if (inline_result==ComponentInlineHostResult::Failed){
                         fail();return;
                     }
@@ -6459,7 +6465,7 @@ public:
             access.borrowed_values_ = record.borrowed_values;
             result=std::forward<Complete>(complete)(cursor.function,body.instructions[cursor.instruction],body,access,error);
         });}catch(...){record.phase=Phase::Failed;throw;}
-        if(result==ComponentInlineHostResult::Unsupported){error.clear();return std::nullopt;}
+        if(result==ComponentInlineHostResult::Unsupported || result==ComponentInlineHostResult::Raised){error.clear();return std::nullopt;}
         if(result==ComponentInlineHostResult::Failed){record.phase=Phase::Failed;return false;}
         ++cursor.instruction;cursor.pending.reset();cursor.allocation_retry=false;return true;
     }

@@ -790,7 +790,9 @@ struct CheckedTypeTransferResult {
                     if (op.host_module_index == integer_runtime_module) {
                         if (!unify(value(f, op.result), value(f, op.call_arguments[0])) ||
                             !unify(value(f, op.result), value(f, op.call_arguments[1]))) return std::nullopt;
-                        primitive(value(f, op.result), PrimitiveKind::Integer);
+                        primitive(value(f, op.result), floating_numeric_operation(
+                            static_cast<IntegerOperation>(op.host_function_ordinal))
+                            ? PrimitiveKind::Float : PrimitiveKind::Integer);
                         break;
                     }
                     if (op.host_module_index == optional_runtime_module) {

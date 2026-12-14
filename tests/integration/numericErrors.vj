@@ -1,0 +1,23 @@
+func divide(value: int, divisor: int) -> int {
+    return value / divisor
+}
+
+func main() -> int {
+    let mut caught = 0
+    let mut cleaned = 0
+    try {
+        let _ = divide(10, 0)
+    } catch (error) {
+        caught = caught + 1
+    } finally {
+        cleaned = cleaned + 1
+    }
+    try {
+        let _ = 5 % 0
+    } catch (error) {
+        caught = caught + 1
+    }
+    assert(caught == 2, "numeric failures are catchable")
+    assert(cleaned == 1, "finally runs once after numeric failure")
+    return 0
+}
