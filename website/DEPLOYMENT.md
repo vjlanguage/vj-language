@@ -8,6 +8,7 @@ at `/`, the admin at `/admin/`, and the API on the same browser origin.
 Run these commands from `website/`:
 
 ```sh
+curl -fsSL https://vjlanguage.github.io/vj-docs/llms.txt -o public/llms.txt
 npm ci
 npm --prefix admin ci
 npm run lint

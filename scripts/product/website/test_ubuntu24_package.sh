@@ -78,6 +78,7 @@ done
 test "$ready" = true
 for port in 8080 8787; do
     origin="http://127.0.0.1:$port"
+    curl --fail --silent "$origin/llms.txt" | cmp - /opt/vj-website/web/frontend/llms.txt
     for route in / /features /api /releases/v1.2.3; do
         curl --fail --silent "$origin$route" | cmp - /opt/vj-website/web/frontend/index.html
     done
