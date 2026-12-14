@@ -509,7 +509,7 @@
                       "label": "开发环境",
                       "target": {
                         "kind": "external",
-                        "destinationId": "firstTimeSetup"
+                        "destinationId": "zhInstall"
                       }
                     }
                   ]
@@ -3908,74 +3908,74 @@
               "items": [
                 {
                   "id": "sum",
-                  "title": "Add numbers",
-                  "description": "Add three values to get 6.",
-                  "category": "Loops",
+                  "title": "Hello, VJ!",
+                  "description": "Run your first VJ program.",
+                  "category": "Getting started",
                   "icon": "Code2",
                   "snippet": {
-                    "filename": "sum.vj",
+                    "filename": "hello.vj",
                     "language": "vj",
-                    "code": "import io from \"std.io\"\nfunc main() -> int {\n    mut total = 0\n    for value in [1, 2, 3] {\n        total = total + value\n    }\n    io.print(`${total}`)\n    return 0\n}"
+                    "code": "import io from \"std.io\"\n\nfunc main() -> int {\n    io.print(\"Hello, VJ!\")\n    return 0\n}"
                   }
                 },
                 {
                   "id": "text",
-                  "title": "Print text",
-                  "description": "Print a UTF-8 greeting.",
-                  "category": "Strings",
+                  "title": "Arrays",
+                  "description": "Append an element and read the array length.",
+                  "category": "Collections",
                   "icon": "Network",
                   "snippet": {
-                    "filename": "text.vj",
+                    "filename": "arrays.vj",
                     "language": "vj",
-                    "code": "import io from \"std.io\"\nfunc main() -> int {\n    let message = \"你好，VJ!\"\n    io.print(message)\n    return 0\n}"
+                    "code": "import io from \"std.io\"\nimport string from \"std.string\"\nfunc main() -> int {\n    let mut values: [int] = [2, 4, 6]\n    values.append(8)\n    io.print(string.fromInt(values.length))\n    io.print(string.fromInt(values[3]))\n    return 0\n}"
                   }
                 },
                 {
                   "id": "double",
-                  "title": "Call a function",
-                  "description": "Double 21 to get 42.",
-                  "category": "Functions",
+                  "title": "Generic functions",
+                  "description": "Use a type parameter in a reusable function.",
+                  "category": "Generics",
                   "icon": "Layers",
                   "snippet": {
-                    "filename": "double.vj",
+                    "filename": "generics.vj",
                     "language": "vj",
-                    "code": "import io from \"std.io\"\nfunc doubleValue(n: int) -> int {\n    return n * 2\n}\n\nfunc main() -> int {\n    io.print(`${doubleValue(21)}`)\n    return 0\n}"
+                    "code": "import io from \"std.io\"\nimport string from \"std.string\"\n\nfunc identity<T>(value: T) -> T {\n    return value\n}\n\nfunc main() -> int {\n    let value = identity<int>(42)\n    io.print(string.fromInt(value))\n    return 0\n}"
                   }
                 },
                 {
                   "id": "condition",
-                  "title": "Check a status",
-                  "description": "Print OK for status 200.",
-                  "category": "Conditions",
+                  "title": "Structs",
+                  "description": "Define and construct a value with named fields.",
+                  "category": "Types",
                   "icon": "Database",
                   "snippet": {
-                    "filename": "condition.vj",
+                    "filename": "structs.vj",
                     "language": "vj",
-                    "code": "import io from \"std.io\"\nfunc main() -> int {\n    let status = 200\n    if status == 200 {\n        io.print(\"OK\")\n    }\n    return 0\n}"
+                    "code": "import io from \"std.io\"\nimport string from \"std.string\"\n\nstruct Point {\n    x: int\n    y: int\n}\n\nfunc main() -> int {\n    let point = Point { x: 3, y: 4 }\n    io.print(string.fromInt(point.x + point.y))\n    return 0\n}"
                   }
                 },
                 {
                   "id": "trim",
-                  "title": "Trim whitespace",
-                  "description": "Remove spaces around VJ.",
-                  "category": "Standard library",
+                  "title": "Enums and matching",
+                  "description": "Match enum variants and their payloads.",
+                  "category": "Control flow",
                   "icon": "GitBranch",
                   "snippet": {
-                    "filename": "trim.vj",
+                    "filename": "enums.vj",
                     "language": "vj",
-                    "code": "import io from \"std.io\"\nimport strings from \"std.string\"\n\nfunc main() -> int {\n    io.print(strings.trim(\"  VJ  \"))\n    return 0\n}"
+                    "code": "import io from \"std.io\"\n\nenum Message {\n    Empty,\n    Text(string),\n}\n\nfunc main() -> int {\n    let message = Message::Text(\"Hello, VJ!\")\n    match message {\n        Message::Empty => { io.print(\"empty\") },\n        Message::Text(text) => { io.print(text) },\n    }\n    return 0\n}"
                   }
                 },
                 {
                   "id": "json",
-                  "title": "Read JSON",
-                  "description": "Read the name field from an object.",
-                  "category": "JSON",
+                  "title": "Exceptions and cleanup",
+                  "description": "Catch a failure from another function and run cleanup.",
+                  "category": "Error handling",
                   "icon": "Sparkles",
                   "snippet": {
-                    "filename": "json.vj",
+                    "filename": "exceptions.vj",
                     "language": "vj",
-                    "code": "import io from \"std.io\"\nimport json from \"std.json\"\n\nfunc main() -> int {\n    let value = json.parseValue('{\"name\":\"VJ\"}')\n    io.print(json.objectGetString(value, \"name\"))\n    return 0\n}"
+                    "code": "import io from \"std.io\"\n\nfunc fail() -> void {\n    throw \"failure\"\n}\n\nfunc main() -> int {\n    try {\n        fail()\n    } catch (error) {\n        io.print(\"caught\")\n    } finally {\n        io.print(\"cleanup\")\n    }\n    return 0\n}"
                   }
                 }
               ]
@@ -4012,74 +4012,74 @@
               "items": [
                 {
                   "id": "sum",
-                  "title": "数字求和",
-                  "description": "将三个数字相加得到 6。",
-                  "category": "循环",
+                  "title": "你好，VJ！",
+                  "description": "运行第一个 VJ 程序。",
+                  "category": "入门",
                   "icon": "Code2",
                   "snippet": {
-                    "filename": "sum.vj",
+                    "filename": "hello.vj",
                     "language": "vj",
-                    "code": "import io from \"std.io\"\nfunc main() -> int {\n    mut total = 0\n    for value in [1, 2, 3] {\n        total = total + value\n    }\n    io.print(`${total}`)\n    return 0\n}"
+                    "code": "import io from \"std.io\"\n\nfunc main() -> int {\n    io.print(\"Hello, VJ!\")\n    return 0\n}"
                   }
                 },
                 {
                   "id": "text",
-                  "title": "输出文本",
-                  "description": "输出 UTF-8 问候语。",
-                  "category": "字符串",
+                  "title": "数组",
+                  "description": "追加元素并读取数组长度。",
+                  "category": "集合",
                   "icon": "Network",
                   "snippet": {
-                    "filename": "text.vj",
+                    "filename": "arrays.vj",
                     "language": "vj",
-                    "code": "import io from \"std.io\"\nfunc main() -> int {\n    let message = \"你好，VJ!\"\n    io.print(message)\n    return 0\n}"
+                    "code": "import io from \"std.io\"\nimport string from \"std.string\"\nfunc main() -> int {\n    let mut values: [int] = [2, 4, 6]\n    values.append(8)\n    io.print(string.fromInt(values.length))\n    io.print(string.fromInt(values[3]))\n    return 0\n}"
                   }
                 },
                 {
                   "id": "double",
-                  "title": "调用函数",
-                  "description": "将 21 翻倍得到 42。",
-                  "category": "函数",
+                  "title": "泛型函数",
+                  "description": "使用类型参数编写可复用的函数。",
+                  "category": "泛型",
                   "icon": "Layers",
                   "snippet": {
-                    "filename": "double.vj",
+                    "filename": "generics.vj",
                     "language": "vj",
-                    "code": "import io from \"std.io\"\nfunc doubleValue(n: int) -> int {\n    return n * 2\n}\n\nfunc main() -> int {\n    io.print(`${doubleValue(21)}`)\n    return 0\n}"
+                    "code": "import io from \"std.io\"\nimport string from \"std.string\"\n\nfunc identity<T>(value: T) -> T {\n    return value\n}\n\nfunc main() -> int {\n    let value = identity<int>(42)\n    io.print(string.fromInt(value))\n    return 0\n}"
                   }
                 },
                 {
                   "id": "condition",
-                  "title": "判断状态",
-                  "description": "状态为 200 时输出 OK。",
-                  "category": "条件",
+                  "title": "结构体",
+                  "description": "定义并创建包含具名字段的值。",
+                  "category": "类型",
                   "icon": "Database",
                   "snippet": {
-                    "filename": "condition.vj",
+                    "filename": "structs.vj",
                     "language": "vj",
-                    "code": "import io from \"std.io\"\nfunc main() -> int {\n    let status = 200\n    if status == 200 {\n        io.print(\"OK\")\n    }\n    return 0\n}"
+                    "code": "import io from \"std.io\"\nimport string from \"std.string\"\n\nstruct Point {\n    x: int\n    y: int\n}\n\nfunc main() -> int {\n    let point = Point { x: 3, y: 4 }\n    io.print(string.fromInt(point.x + point.y))\n    return 0\n}"
                   }
                 },
                 {
                   "id": "trim",
-                  "title": "去除空白",
-                  "description": "去除 VJ 两侧的空格。",
-                  "category": "标准库",
+                  "title": "枚举与模式匹配",
+                  "description": "匹配枚举分支及其携带的数据。",
+                  "category": "控制流",
                   "icon": "GitBranch",
                   "snippet": {
-                    "filename": "trim.vj",
+                    "filename": "enums.vj",
                     "language": "vj",
-                    "code": "import io from \"std.io\"\nimport strings from \"std.string\"\n\nfunc main() -> int {\n    io.print(strings.trim(\"  VJ  \"))\n    return 0\n}"
+                    "code": "import io from \"std.io\"\n\nenum Message {\n    Empty,\n    Text(string),\n}\n\nfunc main() -> int {\n    let message = Message::Text(\"Hello, VJ!\")\n    match message {\n        Message::Empty => { io.print(\"empty\") },\n        Message::Text(text) => { io.print(text) },\n    }\n    return 0\n}"
                   }
                 },
                 {
                   "id": "json",
-                  "title": "读取 JSON",
-                  "description": "读取对象的 name 字段。",
-                  "category": "JSON",
+                  "title": "异常与清理",
+                  "description": "捕获另一个函数抛出的错误并执行清理。",
+                  "category": "错误处理",
                   "icon": "Sparkles",
                   "snippet": {
-                    "filename": "json.vj",
+                    "filename": "exceptions.vj",
                     "language": "vj",
-                    "code": "import io from \"std.io\"\nimport json from \"std.json\"\n\nfunc main() -> int {\n    let value = json.parseValue('{\"name\":\"VJ\"}')\n    io.print(json.objectGetString(value, \"name\"))\n    return 0\n}"
+                    "code": "import io from \"std.io\"\n\nfunc fail() -> void {\n    throw \"failure\"\n}\n\nfunc main() -> int {\n    try {\n        fail()\n    } catch (error) {\n        io.print(\"caught\")\n    } finally {\n        io.print(\"cleanup\")\n    }\n    return 0\n}"
                   }
                 }
               ]
@@ -4484,7 +4484,7 @@
             "label": "文档索引",
             "target": {
               "kind": "external",
-              "destinationId": "docsIndex"
+              "destinationId": "zhDocsIndex"
             }
           },
           {
@@ -4507,7 +4507,7 @@
               "label": "查看文档",
               "target": {
                 "kind": "external",
-                "destinationId": "docsIndex"
+                "destinationId": "zhDocsIndex"
               }
             },
             {
@@ -4523,7 +4523,7 @@
               "label": "查看文档",
               "target": {
                 "kind": "external",
-                "destinationId": "firstTimeSetup"
+                "destinationId": "zhInstall"
               }
             },
             {
@@ -4531,7 +4531,7 @@
               "label": "查看文档",
               "target": {
                 "kind": "external",
-                "destinationId": "languageReference"
+                "destinationId": "zhLanguageGuide"
               }
             },
             {
@@ -4539,7 +4539,7 @@
               "label": "查看文档",
               "target": {
                 "kind": "external",
-                "destinationId": "apiReference"
+                "destinationId": "zhApiIndex"
               }
             },
             {
@@ -4547,7 +4547,7 @@
               "label": "查看文档",
               "target": {
                 "kind": "external",
-                "destinationId": "stdlibReference"
+                "destinationId": "zhApiIndex"
               }
             },
             {
@@ -4555,7 +4555,7 @@
               "label": "查看文档",
               "target": {
                 "kind": "external",
-                "destinationId": "apiDirectory"
+                "destinationId": "zhApiIndex"
               }
             },
             {
@@ -4563,7 +4563,7 @@
               "label": "查看文档",
               "target": {
                 "kind": "external",
-                "destinationId": "guidesIndex"
+                "destinationId": "zhLanguageGuide"
               }
             },
             {
@@ -5064,31 +5064,31 @@
   "destinations": [
     {
       "id": "githubReleases",
-      "url": "https://github.com/vjlanguage/vj/releases",
+      "url": "https://github.com/vjlanguage/vj-language/releases",
       "enabled": true,
       "newTab": true
     },
     {
       "id": "repositoryReadme",
-      "url": "https://github.com/vjlanguage/vj/blob/main/README.md",
+      "url": "https://github.com/vjlanguage/vj-language",
       "enabled": true,
       "newTab": true
     },
     {
       "id": "firstTimeSetup",
-      "url": "https://github.com/vjlanguage/vj/blob/main/docs/guides/first-time-setup.md",
+      "url": "https://vjlanguage.github.io/vj-docs/start/install/",
       "enabled": true,
       "newTab": true
     },
     {
       "id": "releaseOwner",
-      "url": "https://github.com/vjlanguage/vj/blob/main/docs/project/RELEASE.md",
+      "url": "https://github.com/vjlanguage/vj-language/releases",
       "enabled": true,
       "newTab": true
     },
     {
       "id": "changelog",
-      "url": "https://github.com/vjlanguage/vj/blob/main/CHANGELOG.md",
+      "url": "https://github.com/vjlanguage/vj-language/releases",
       "enabled": true,
       "newTab": true
     },
@@ -5101,78 +5101,78 @@
     {
       "id": "vscodeReadme",
       "url": "https://github.com/vjlanguage/vj/tree/main/vscode-vj#readme",
-      "enabled": true,
+      "enabled": false,
       "newTab": true
     },
     {
       "id": "vscodeTroubleshooting",
       "url": "https://github.com/vjlanguage/vj/blob/main/vscode-vj/docs/TROUBLESHOOTING.md",
-      "enabled": true,
+      "enabled": false,
       "newTab": true
     },
     {
       "id": "vscodeLimitations",
       "url": "https://github.com/vjlanguage/vj/blob/main/vscode-vj/docs/KNOWN_LIMITATIONS.md",
-      "enabled": true,
+      "enabled": false,
       "newTab": true
     },
     {
       "id": "vscodePackage",
       "url": "https://github.com/vjlanguage/vj/blob/main/vscode-vj/package.json",
-      "enabled": true,
+      "enabled": false,
       "newTab": true
     },
     {
       "id": "vscodeChangelog",
       "url": "https://github.com/vjlanguage/vj/blob/main/vscode-vj/CHANGELOG.md",
-      "enabled": true,
+      "enabled": false,
       "newTab": true
     },
     {
       "id": "issues",
-      "url": "https://github.com/vjlanguage/vj/issues",
+      "url": "https://github.com/vjlanguage/vj-language/issues",
       "enabled": true,
       "newTab": true
     },
     {
       "id": "vjblogApp",
       "url": "https://github.com/vjlanguage/vj/blob/main/vjblog/api.vj",
-      "enabled": true,
+      "enabled": false,
       "newTab": true
     },
     {
       "id": "vjblogSchema",
       "url": "https://github.com/vjlanguage/vj/blob/main/vjblog/migrate.vj",
-      "enabled": true,
+      "enabled": false,
       "newTab": true
     },
     {
       "id": "vjblogTheme",
       "url": "https://github.com/vjlanguage/vj/blob/main/vjblog/client/src/reader.css",
-      "enabled": true,
+      "enabled": false,
       "newTab": true
     },
     {
       "id": "vjblogPostTest",
       "url": "https://github.com/vjlanguage/vj/blob/main/vjblog/API_CONTRACT.md",
-      "enabled": true,
+      "enabled": false,
       "newTab": true
     },
     {
       "id": "vjblogRenderingTest",
       "url": "https://github.com/vjlanguage/vj/blob/main/vjblog/client/src/App.tsx",
-      "enabled": true,
+      "enabled": false,
       "newTab": true
     },
     {
       "id": "vjblogSource",
       "url": "https://github.com/vjlanguage/vj/tree/main/vjblog",
-      "enabled": true,
+      "enabled": false,
       "newTab": true
     },
     {
       "id": "repository",
-      "url": "https://github.com/vjlanguage/vj",
+      "url": "https://github.com/vjlanguage/vj-language",
       "enabled": true,
       "newTab": true
     },
@@ -5184,73 +5184,97 @@
     },
     {
       "id": "docsIndex",
-      "url": "https://github.com/vjlanguage/vj/blob/main/docs/README.md",
+      "url": "https://vjlanguage.github.io/vj-docs/",
       "enabled": true,
       "newTab": true
     },
     {
       "id": "languageReference",
-      "url": "https://github.com/vjlanguage/vj/blob/main/docs/reference/language-reference.md",
+      "url": "https://vjlanguage.github.io/vj-docs/guide/",
       "enabled": true,
       "newTab": true
     },
     {
       "id": "apiReference",
-      "url": "https://github.com/vjlanguage/vj/blob/main/docs/reference/api-reference.md",
+      "url": "https://vjlanguage.github.io/vj-docs/api/",
       "enabled": true,
       "newTab": true
     },
     {
       "id": "stdlibReference",
-      "url": "https://github.com/vjlanguage/vj/blob/main/docs/reference/stdlib-reference.md",
+      "url": "https://vjlanguage.github.io/vj-docs/api/",
       "enabled": true,
       "newTab": true
     },
     {
       "id": "apiDirectory",
-      "url": "https://github.com/vjlanguage/vj/blob/main/docs/api/README.md",
+      "url": "https://vjlanguage.github.io/vj-docs/api/",
       "enabled": true,
       "newTab": true
     },
     {
       "id": "guidesIndex",
-      "url": "https://github.com/vjlanguage/vj/blob/main/docs/guides/README.md",
+      "url": "https://vjlanguage.github.io/vj-docs/guide/",
       "enabled": true,
       "newTab": true
     },
     {
       "id": "troubleshootingGuide",
       "url": "https://github.com/vjlanguage/vj/blob/main/docs/guides/TROUBLESHOOTING.md",
-      "enabled": true,
+      "enabled": false,
       "newTab": true
     },
     {
       "id": "testingGuide",
       "url": "https://github.com/vjlanguage/vj/blob/main/docs/guides/TESTING.md",
-      "enabled": true,
+      "enabled": false,
       "newTab": true
     },
     {
       "id": "architectureOverview",
       "url": "https://github.com/vjlanguage/vj/blob/main/docs/design/architecture-overview.md",
-      "enabled": true,
+      "enabled": false,
       "newTab": true
     },
     {
       "id": "stagesIndex",
       "url": "https://github.com/vjlanguage/vj/blob/main/docs/stages/README.md",
-      "enabled": true,
+      "enabled": false,
       "newTab": true
     },
     {
       "id": "contributingGuide",
       "url": "https://github.com/vjlanguage/vj/blob/main/docs/CONTRIBUTING.md",
-      "enabled": true,
+      "enabled": false,
       "newTab": true
     },
     {
       "id": "icp",
       "url": "https://beian.miit.gov.cn/",
+      "enabled": true,
+      "newTab": true
+    },
+    {
+      "id": "zhDocsIndex",
+      "url": "https://vjlanguage.github.io/vj-docs/zh/",
+      "enabled": true,
+      "newTab": true
+    },
+    {
+      "id": "zhLanguageGuide",
+      "url": "https://vjlanguage.github.io/vj-docs/zh/guide/",
+      "enabled": true,
+      "newTab": true
+    },
+    {
+      "id": "zhApiIndex",
+      "url": "https://vjlanguage.github.io/vj-docs/zh/api/",
+      "enabled": true,
+      "newTab": true
+    },
+    {
+      "id": "zhInstall",
+      "url": "https://vjlanguage.github.io/vj-docs/zh/start/install/",
       "enabled": true,
       "newTab": true
     }

@@ -43,8 +43,8 @@ const ownerSources: DocLinkCard[] = [
     labelZh: '文档总索引',
     actionId: 'docsIndex',
     icon: Map,
-    description: 'Find documentation by topic in docs/README.md.',
-    descriptionZh: '在 docs/README.md 中按主题查找文档。',
+    description: 'Find tutorials and reference material by topic.',
+    descriptionZh: '按主题查找教程与参考资料。',
   },
   {
     label: 'Release guide',
@@ -169,17 +169,24 @@ const DocsEntryPage: React.FC<{ page: PublicPage }> = ({ page }) => {
   const documentationActions = section(page, 'documentationLinks', 'actions').actions
   const siteActions = section(page, 'relatedPages', 'actions').actions
   const isChinese = page.locale === 'zh'
+  const visibleSources = ownerSources.filter(source => placement(documentationActions, source.actionId)?.href)
+  const visibleSections = documentationSections
+    .map(group => ({
+      ...group,
+      entries: group.entries.filter(entry => placement(documentationActions, entry.actionId)?.href),
+    }))
+    .filter(group => group.entries.length > 0)
 
   const structureFacts = isChinese
     ? [
-        'docs/reference/ 收录语言和标准库参考。',
-        'docs/api/ 提供具体接口的说明。',
-        'docs/guides/ 包含环境搭建、测试和故障排查指南。',
+        '语言指南介绍基础语法和常用功能。',
+        'API 参考收录标准库模块与接口。',
+        '开始使用页面介绍安装和第一个程序。',
       ]
     : [
-        'docs/reference/ covers the language and standard library.',
-        'docs/api/ describes individual interfaces.',
-        'docs/guides/ covers setup, testing and troubleshooting.',
+        'The language guide covers syntax and common features.',
+        'The API reference lists standard library modules and interfaces.',
+        'The getting started pages cover installation and your first program.',
       ]
 
   return (
@@ -196,7 +203,7 @@ const DocsEntryPage: React.FC<{ page: PublicPage }> = ({ page }) => {
                 </h1>
 
                 <p className="mx-auto max-w-3xl text-lg text-muted-foreground">
-                  {isChinese ? '查阅语言、标准库和开发工具的使用说明。部分链接需要仓库访问权限。' : 'Explore language, library and tooling guides. Some links require repository access.'}
+                  {isChinese ? '查阅语言教程、标准库与开发工具的公开文档。' : 'Explore public guides for the language, standard library and tools.'}
                 </p>
 
                 <div className="flex flex-wrap items-center justify-center gap-3">
@@ -214,7 +221,7 @@ const DocsEntryPage: React.FC<{ page: PublicPage }> = ({ page }) => {
       <AnimatedSection animation="slideUp" className="py-16">
         <div className="container mx-auto px-4">
           <div className="max-w-6xl mx-auto grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
-            {ownerSources.map((source) => (
+            {visibleSources.map((source) => (
               <Card key={source.label} className="h-full border-border/70 bg-card/85">
                 <CardHeader>
                   <CardTitle className="flex items-center gap-3 text-xl">
@@ -243,7 +250,7 @@ const DocsEntryPage: React.FC<{ page: PublicPage }> = ({ page }) => {
             <Card className="border-border/70 bg-card/90">
               <CardHeader>
                 <CardTitle className="text-2xl">
-                  {isChinese ? '按目录查找' : 'Find files by directory'}
+                  {isChinese ? '查找文档' : 'Explore the documentation'}
                 </CardTitle>
                 <CardDescription>
                   {isChinese ? '请阅读与你的工具链版本对应的文档。' : 'Use the documentation for your toolchain version.'}
@@ -264,7 +271,7 @@ const DocsEntryPage: React.FC<{ page: PublicPage }> = ({ page }) => {
       <AnimatedSection animation="slideUp" className="py-20">
         <div className="container mx-auto px-4">
           <div className="max-w-6xl mx-auto space-y-10">
-            {documentationSections.map((section) => (
+            {visibleSections.map((section) => (
               <div key={section.title} className="space-y-5">
                 <div className="space-y-2">
                   <h2 className="text-3xl font-bold">{isChinese ? section.titleZh : section.title}</h2>
