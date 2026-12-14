@@ -6,6 +6,8 @@ VJ is designed for AI agents that retrieve official documentation, write and ver
 
 The documentation site publishes `llms.txt` as a complete index of its English and Chinese Markdown pages, individual Markdown endpoints, and an optional complete text. Generate these from the same source files as the website so new and changed pages are included automatically. Validate the index and every generated page in the documentation build.
 
+The main website mirrors the index at `/llms.txt`. Refresh the mirror from the canonical documentation index before packaging a website update; the index links back to the canonical copy so agents can retrieve subsequent documentation changes.
+
 ## Required future release artifacts
 
 MCP and skills are required agent-facing distribution artifacts for a future VJ release. They complement the language binaries and public documentation; they do not change the binary-only distribution rule.
