@@ -693,6 +693,7 @@ fn builtin_type(name: &str) -> Option<BuiltinType> {
         "void" => Some(BuiltinType::Void),
         "any" => Some(BuiltinType::Any),
         "object" => Some(BuiltinType::Object),
+        "null" => Some(BuiltinType::Null),
         _ => None,
     }
 }

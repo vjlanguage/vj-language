@@ -40,6 +40,7 @@ fn equality_comparable(
 
     let kind = types.get(ty)?.clone();
     let comparable = match kind {
+        TypeKind::Builtin(BuiltinType::Null) => true,
         TypeKind::Builtin(
             BuiltinType::Bool
             | BuiltinType::Int

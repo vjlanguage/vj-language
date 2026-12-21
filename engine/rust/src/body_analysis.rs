@@ -919,10 +919,37 @@ impl FunctionBodyChecker<'_> {
                 ControlFlow::terminating()
             }
             StmtKind::Try { body, catches } => {
+                let before = self.initialized_locals.clone();
+                let maybe_before = self.maybe_initialized_locals.clone();
                 let mut flow = self.block(body);
                 for clause in catches {
+                    self.initialized_locals = before.clone();
+                    self.maybe_initialized_locals = maybe_before.clone();
+                    let binding = clause.name.and_then(|name| self.names.locals.get(&name.span).copied());
+                    if let Some(binding) = binding {
+                        let ty = match &clause.ty {
+                            Some(ty) => self.type_roots.get(&ty.span).copied(),
+                            None => self.builtin(BuiltinType::Any, clause.body.span.start),
+                        };
+                        if let Some(ty) = ty {
+                            self.locals.insert(binding, ty);
+                            self.all_local_types.insert(binding, ty);
+                            self.mutable_locals.insert(binding, false);
+                            self.all_local_mutability.insert(binding, false);
+                            self.initialized_locals.insert(binding);
+                            self.maybe_initialized_locals.insert(binding);
+                        }
+                    }
                     flow = flow.union(self.block(&clause.body));
+                    if let Some(binding) = binding {
+                        self.locals.remove(&binding);
+                        self.mutable_locals.remove(&binding);
+                        self.initialized_locals.remove(&binding);
+                        self.maybe_initialized_locals.remove(&binding);
+                    }
                 }
+                self.initialized_locals = before;
+                self.maybe_initialized_locals = maybe_before;
                 self.unsupported(statement.span.start, "try/catch exception flow");
                 flow
             }
@@ -1205,14 +1232,7 @@ impl FunctionBodyChecker<'_> {
                 {
                     Some(expected)
                 }
-                _ => {
-                    self.report(
-                        expression.span.start,
-                        SemanticDiagnosticCode::UnsupportedTypeRule,
-                        "null requires an optional expected type",
-                    );
-                    None
-                }
+                _ => Some(self.builtin(BuiltinType::Null, expression.span.start)?),
             },
             ExprKind::Array(elements) => self.array_type(expression, elements, expected),
             ExprKind::Object(properties) => {
@@ -2005,13 +2025,13 @@ impl FunctionBodyChecker<'_> {
     ) -> Option<TypeId> {
         if matches!(operator, "==" | "!=") && matches!(&left.kind, ExprKind::Null) {
             let right_type = self.expression(right, None)?;
-            if matches!(self.types.get(right_type), Ok(TypeKind::Optional(_))) {
+            if matches!(self.types.get(right_type), Ok(TypeKind::Optional(_) | TypeKind::Builtin(BuiltinType::Null))) {
                 self.expression(left, Some(right_type))?;
                 return self.builtin(BuiltinType::Bool, expression.span.start);
             }
             self.mismatch(
                 expression.span.start,
-                "null equality requires an optional value",
+                "null equality requires a null or optional value",
             );
             return None;
         }

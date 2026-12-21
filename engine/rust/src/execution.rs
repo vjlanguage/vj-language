@@ -9207,7 +9207,7 @@ fn runtime_value_matches_type(
 ) -> bool {
     match types.get(expected) {
         Ok(TypeKind::Builtin(BuiltinType::Any)) => true,
-        Ok(TypeKind::Builtin(BuiltinType::Void)) => matches!(value, RuntimeValue::Null),
+        Ok(TypeKind::Builtin(BuiltinType::Void | BuiltinType::Null)) => matches!(value, RuntimeValue::Null),
         Ok(TypeKind::Builtin(BuiltinType::Bool)) => matches!(value, RuntimeValue::Boolean(_)),
         Ok(TypeKind::Builtin(BuiltinType::Int)) => matches!(value, RuntimeValue::Integer(_)),
         Ok(TypeKind::Builtin(BuiltinType::Float)) => matches!(value, RuntimeValue::Float(_)),
@@ -9273,7 +9273,7 @@ fn materialize_host_value(
 ) -> Option<RuntimeValue> {
     let kind = types.get(expected).ok()?;
     match (value, kind) {
-        (HostValue::Null, TypeKind::Builtin(BuiltinType::Void | BuiltinType::Any))
+        (HostValue::Null, TypeKind::Builtin(BuiltinType::Void | BuiltinType::Any | BuiltinType::Null))
         | (HostValue::Null, TypeKind::Optional(_)) => Some(RuntimeValue::Null),
         (HostValue::Boolean(value), TypeKind::Builtin(BuiltinType::Bool | BuiltinType::Any)) => {
             Some(RuntimeValue::Boolean(*value))

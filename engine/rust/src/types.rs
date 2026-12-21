@@ -78,6 +78,7 @@ pub enum BuiltinType {
     Void,
     Any,
     Object,
+    Null,
 }
 
 /// Source-independent type descriptor used by compiler and host declarations.
