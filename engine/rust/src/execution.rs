@@ -398,9 +398,9 @@ pub enum HostEventPoll {
 }
 
 /// Narrow capabilities passed to host calls for runtime-owned task handles
-/// and retained closure roots. It does not expose interpreter state or source
-/// names.
+/// and retained closure roots.
 pub struct HostCallContext<'tasks> {
+    program: Option<&'tasks TypedCfgProgram>,
     tasks: &'tasks mut TaskArena,
     types: &'tasks TypeStore,
     heap: &'tasks ManagedHeap<RuntimeHeapObject>,
@@ -412,6 +412,18 @@ pub struct HostCallContext<'tasks> {
 }
 
 impl HostCallContext<'_> {
+    pub(crate) fn callable_name(&self, value: &RuntimeValue) -> &str {
+        let Some(program) = self.program else { return "<fn>" };
+        match value {
+            RuntimeValue::Function(declaration) => program.diagnostic_function_name(*declaration),
+            RuntimeValue::HostCallable(ResolvedValue::Module(ModuleBinding::HostFunction(id))) =>
+                program.host_modules.get(id.module().index())
+                    .and_then(|module| module.spec.functions.get(id.ordinal()))
+                    .map(|function| function.name.as_str()),
+            _ => None,
+        }.unwrap_or("<fn>")
+    }
+
     pub(crate) fn materialize_host_result(&self, value: &HostValue) -> Option<RuntimeValue> {
         let expected = self.call_result_type?;
         materialize_host_value(self.types, self.tasks, value, expected)
@@ -711,7 +723,6 @@ struct TieredCallProfile {
 /// globals, heap roots, and parked frames in one object lets native code call
 /// runtime helpers without inventing a second scheduler or collector.
 pub(crate) struct ExecutionState<'program> {
-    #[cfg(feature = "solution-native-baseline")]
     program: &'program TypedCfgProgram,
     functions: HashMap<DeclarationId, &'program TypedCfgFunction>,
     closures: HashMap<ClosureCodeId, &'program TypedCfgFunction>,
@@ -1258,7 +1269,6 @@ impl<'program> ExecutionState<'program> {
             .suspension_liveness_index()
             .map_err(|_| RuntimeError::global(RuntimeErrorKind::InvalidControlFlow))?;
         Ok(Self {
-            #[cfg(feature = "solution-native-baseline")]
             program,
             functions,
             closures,
@@ -3681,6 +3691,7 @@ impl<'program> ExecutionState<'program> {
             }
         }
         let mut context = HostCallContext {
+            program: Some(self.program),
             tasks: &mut self.tasks,
             types,
             heap: &self.heap,
@@ -5041,6 +5052,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
     pub fn create_pending_task(&mut self, result_type: TypeId) -> Result<TaskId, RuntimeError> {
         let state: &mut ExecutionState<'program> = &mut self.state;
         HostCallContext {
+            program: Some(self.program),
             tasks: &mut state.tasks,
             types: self.program.types(),
             heap: &state.heap,
@@ -9828,6 +9840,7 @@ mod tests {
         let mut closure_roots = HashMap::new();
         let mut callbacks = HashMap::new();
         let context = HostCallContext {
+            program: None,
             tasks: &mut tasks,
             types: &types,
             heap: &heap,

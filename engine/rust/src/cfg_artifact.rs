@@ -22,7 +22,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-pub const CFG_ARTIFACT_FORMAT_VERSION: u32 = 11;
+pub const CFG_ARTIFACT_FORMAT_VERSION: u32 = 12;
 const MAX_ARTIFACT_BYTES: usize = 256 * 1024 * 1024;
 const ARTIFACT_ENVELOPE_BYTES: usize = 48;
 const ARTIFACT_ENVELOPE_PREFIX_BYTES: usize = 16;
@@ -41,6 +41,7 @@ pub struct PortableCfgArtifact {
     initialization_order: Vec<ModuleId>,
     host_modules: Vec<HostModule>,
     source_buffers: Vec<(ModuleId, String)>,
+    function_names: Vec<(DeclarationId, String)>,
     enum_payload_counts: Vec<(DeclarationId, usize, usize)>,
 }
 
@@ -80,6 +81,7 @@ pub struct RestoredCfgParts {
     pub(crate) initialization_order: Arc<Vec<ModuleId>>,
     pub(crate) host_modules: Arc<Vec<HostModule>>,
     pub(crate) source_buffers: Arc<HashMap<ModuleId, Arc<str>>>,
+    function_names: Arc<HashMap<DeclarationId, String>>,
     pub(crate) enum_payload_counts: Arc<HashMap<(DeclarationId, usize), usize>>,
 }
 
@@ -96,6 +98,7 @@ impl RestoredCfgParts {
             Arc::clone(&self.initialization_order),
             Arc::clone(&self.host_modules),
             Arc::clone(&self.source_buffers),
+            Arc::clone(&self.function_names),
             Arc::clone(&self.enum_payload_counts),
         )
     }
@@ -134,6 +137,10 @@ impl TypedCfgProgram {
             .map(|(module, source)| (*module, source.to_string()))
             .collect::<Vec<_>>();
         source_buffers.sort_by_key(|(module, _)| module.index());
+        let mut function_names = self.function_names().iter()
+            .map(|(declaration, name)| (*declaration, name.clone()))
+            .collect::<Vec<_>>();
+        function_names.sort_by_key(|(declaration, _)| (declaration.module.index(), declaration.item_index));
         let mut enum_payload_counts = self
             .enum_variant_payload_counts()
             .iter()
@@ -153,6 +160,7 @@ impl TypedCfgProgram {
             initialization_order: self.initialization_order.as_ref().clone(),
             host_modules: self.host_modules.as_ref().clone(),
             source_buffers,
+            function_names,
             enum_payload_counts,
         };
         artifact.validate_shape_with_ownership(recheck_ownership)?;
@@ -358,6 +366,7 @@ impl PortableCfgArtifact {
             initialization_order: Arc::new(self.initialization_order),
             host_modules: Arc::new(self.host_modules),
             source_buffers: Arc::new(source_buffers),
+            function_names: Arc::new(self.function_names.into_iter().collect()),
             enum_payload_counts: Arc::new(enum_payload_counts),
         })
     }

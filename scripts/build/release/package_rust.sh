@@ -54,10 +54,18 @@ cat > vj.json <<'MANIFEST'
 {"manifestVersion":1,"name":"release-smoke","version":"0.1.0","entry":"main.vj","exports":{".":"main.vj"}}
 MANIFEST
 cat > main.vj <<'SOURCE'
-import { fromString, len } from "std.bytes"
+import { byteLen, callableName } from "std.string"
+
+func releaseProbe() -> int {
+    return 2
+}
 
 func main() -> int {
-    return len(fromString("vj")) - 2
+    let probe: any = releaseProbe
+    if callableName(probe) != "releaseProbe" || callableName(42) != "<fn>" {
+        return 1
+    }
+    return byteLen("vj") - releaseProbe()
 }
 SOURCE
 run_extracted() {

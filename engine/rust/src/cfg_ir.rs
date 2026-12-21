@@ -51,10 +51,6 @@ pub struct TypedCfgProgram {
     string_literals: Arc<Vec<Arc<str>>>,
     #[cfg(feature = "solution-native-baseline")]
     string_literal_ids: Arc<HashMap<Arc<str>, usize>>,
-    #[cfg(any(
-        feature = "execution-diagnostics",
-        feature = "native-jit-address-map-diagnostics"
-    ))]
     diagnostic_function_names: Arc<HashMap<DeclarationId, String>>,
     enum_variant_payload_counts: Arc<HashMap<(DeclarationId, usize), usize>>,
     enum_payload_layouts: Arc<HashMap<DeclarationId, Arc<[usize]>>>,
@@ -185,10 +181,10 @@ impl TypedCfgProgram {
         &self.source_buffers
     }
 
-    #[cfg(any(
-        feature = "execution-diagnostics",
-        feature = "native-jit-address-map-diagnostics"
-    ))]
+    pub(crate) fn function_names(&self) -> &HashMap<DeclarationId, String> {
+        &self.diagnostic_function_names
+    }
+
     pub(crate) fn diagnostic_function_name(&self, declaration: DeclarationId) -> Option<&str> {
         self.diagnostic_function_names
             .get(&declaration)
@@ -241,10 +237,6 @@ impl TypedCfgProgram {
             string_literals: Arc::new(string_literals),
             #[cfg(feature = "solution-native-baseline")]
             string_literal_ids: Arc::new(string_literal_ids),
-            #[cfg(any(
-                feature = "execution-diagnostics",
-                feature = "native-jit-address-map-diagnostics"
-            ))]
             diagnostic_function_names: Arc::new(HashMap::new()),
             enum_payload_layouts: Arc::new(index_enum_payload_layouts(
                 &enum_variant_payload_counts,
@@ -264,6 +256,7 @@ impl TypedCfgProgram {
         initialization_order: Arc<Vec<ModuleId>>,
         host_modules: Arc<Vec<HostModule>>,
         source_buffers: Arc<HashMap<ModuleId, Arc<str>>>,
+        diagnostic_function_names: Arc<HashMap<DeclarationId, String>>,
         enum_variant_payload_counts: Arc<HashMap<(DeclarationId, usize), usize>>,
     ) -> TypedCfgProgram {
         #[cfg(feature = "solution-native-baseline")]
@@ -277,11 +270,7 @@ impl TypedCfgProgram {
             string_literals: Arc::new(string_literals),
             #[cfg(feature = "solution-native-baseline")]
             string_literal_ids: Arc::new(string_literal_ids),
-            #[cfg(any(
-                feature = "execution-diagnostics",
-                feature = "native-jit-address-map-diagnostics"
-            ))]
-            diagnostic_function_names: Arc::new(HashMap::new()),
+            diagnostic_function_names,
             enum_payload_layouts: Arc::new(index_enum_payload_layouts(
                 &enum_variant_payload_counts,
             )),
@@ -744,10 +733,6 @@ pub fn lower_typed_hir<'checked, 'session>(
         string_literals: Arc::new(string_literals),
         #[cfg(feature = "solution-native-baseline")]
         string_literal_ids: Arc::new(string_literal_ids),
-        #[cfg(any(
-            feature = "execution-diagnostics",
-            feature = "native-jit-address-map-diagnostics"
-        ))]
         diagnostic_function_names: Arc::new(hir.diagnostic_function_names()),
         enum_variant_payload_counts: Arc::new(enum_variant_payload_counts),
         enum_payload_layouts: Arc::new(enum_payload_layouts),

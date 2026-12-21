@@ -474,7 +474,7 @@ impl HostFunctions for ProcessHost {
             return self.call_database(function, arguments, tasks);
         }
         if Some(function.module()) == self.string_module {
-            return call_string(function, arguments);
+            return call_string(function, arguments, tasks);
         }
         if Some(function.module()) == self.bytes_module {
             return call_bytes(function, arguments);
@@ -2772,6 +2772,7 @@ fn string_module() -> HostModuleSpec {
                 vec![builtin(BuiltinType::String), builtin(BuiltinType::String)],
                 builtin(BuiltinType::Bool),
             ),
+            function("callableName", vec![builtin(BuiltinType::Any)], builtin(BuiltinType::String)),
         ],
     }
 }
@@ -4086,6 +4087,7 @@ fn call_gc(function: HostFunctionId, arguments: &[RuntimeValue]) -> Result<Runti
 fn call_string(
     function: HostFunctionId,
     arguments: &[RuntimeValue],
+    context: &HostCallContext<'_>,
 ) -> Result<RuntimeValue, String> {
     let ordinal = function.ordinal();
     let invalid = || format!("intrinsic.string function {ordinal} received invalid arguments");
@@ -4220,6 +4222,7 @@ fn call_string(
                     .all(|byte| byte.is_ascii() && allowed.as_bytes().contains(&byte)),
             )
         }
+        17 if arguments.len() == 1 => RuntimeValue::String(Arc::from(context.callable_name(&arguments[0]))),
         _ => return Err(invalid()),
     };
     Ok(output)
