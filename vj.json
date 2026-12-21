@@ -2,7 +2,9 @@
   "manifestVersion": 1,
   "workspace": {
     "members": [
-      "vjblog"
+      "vjblog",
+      "vj_packages/backendBoot",
+      "website/api"
     ]
   }
 }
