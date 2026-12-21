@@ -91,6 +91,13 @@ impl HttpListener {
         self.connections.next_event()
     }
 
+    pub(crate) fn configure_timeout(&self, key: i64, milliseconds: i64) -> Result<bool, String> {
+        if self.address().is_none() {
+            return Ok(false);
+        }
+        self.connections.configure_timeout(key, milliseconds)
+    }
+
     pub(crate) fn socket_control(&self, id: i64, key: i64, value: i64) -> Result<i64, String> {
         self.connections.control(id, key, value)
     }

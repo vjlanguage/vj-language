@@ -9,6 +9,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::task::{Context, Poll};
+use std::time::Duration;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -18,7 +19,8 @@ use hyper::body::{Body, Frame, Incoming, SizeHint};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
+use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 use tokio::sync::{oneshot, watch};
 
@@ -602,6 +604,7 @@ async fn accept_connections(
 #[derive(Default)]
 pub(crate) struct HttpConnections {
     next_id: AtomicU64,
+    header_timeout_ms: AtomicU64,
     sockets: Mutex<HashMap<u64, TrackedSocket>>,
     events: Mutex<ConnectionEvents>,
 }
@@ -641,6 +644,26 @@ struct ConnectionEvents {
 }
 
 impl HttpConnections {
+    pub(crate) fn configure_timeout(&self, key: i64, milliseconds: i64) -> Result<bool, String> {
+        let milliseconds = u64::try_from(milliseconds)
+            .map_err(|_| "Server timeout must be nonnegative".to_owned())?;
+        match key {
+            2 => {
+                self.header_timeout_ms.store(milliseconds, Ordering::Relaxed);
+                Ok(true)
+            }
+            0 | 1 | 3..=6 => Ok(false),
+            _ => Err("Unknown HTTP server timeout option".to_owned()),
+        }
+    }
+
+    fn header_timeout(&self) -> Option<Duration> {
+        let milliseconds = self.header_timeout_ms.load(Ordering::Relaxed);
+        let duration = Duration::from_millis(milliseconds);
+        (milliseconds != 0 && tokio::time::Instant::now().checked_add(duration).is_some())
+            .then_some(duration)
+    }
+
     fn register(self: &Arc<Self>, local: SocketAddr, peer: SocketAddr) -> ConnectionLease {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let active = Arc::new(AtomicUsize::new(0));
@@ -824,9 +847,11 @@ pub(crate) async fn accept_tracked_connections(
                     let mut lease = tracked.and_then(|tracked| {
                         stream.local_addr().ok().map(|local| tracked.register(local, peer))
                     });
+                    let header_timeout = tracked.and_then(|tracked| tracked.header_timeout());
                     connections.spawn(async move {
                         let active = lease.as_ref().map(|lease| lease.active.clone());
-                        let io = TokioIo::new(stream);
+                        let mut stream = stream;
+                        let io = TokioIo::new(&mut stream);
                         let service = service_fn(move |request| {
                             let dispatcher = dispatcher.clone();
                             let active = active.clone().map(ActiveHttpRequest::new);
@@ -841,7 +866,10 @@ pub(crate) async fn accept_tracked_connections(
                                 })
                             }
                         });
-                        let builder = http1::Builder::new();
+                        let mut builder = http1::Builder::new();
+                        if let Some(timeout) = header_timeout {
+                            builder.timer(TokioTimer::new()).header_read_timeout(timeout);
+                        }
                         let mut connection = Box::pin(builder.serve_connection(io, service));
                         let mut draining = false;
                         let result = loop {
@@ -863,8 +891,15 @@ pub(crate) async fn accept_tracked_connections(
                                 result = &mut connection => break result,
                             }
                         };
+                        drop(connection);
                         if let Err(error) = result {
-                            eprintln!("VJ HTTP connection error: {error}");
+                            if error.is_timeout() {
+                                let _ = stream.write_all(
+                                    b"HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n",
+                                ).await;
+                            } else {
+                                eprintln!("VJ HTTP connection error: {error}");
+                            }
                         }
                     });
                 }
