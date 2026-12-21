@@ -49,6 +49,7 @@ const FILESYSTEM_MODULE_NAME: &str = "intrinsic.fs";
 const FILESYSTEM_ASYNC_MODULE_NAME: &str = "intrinsic.fsAsync";
 const URL_MODULE_NAME: &str = "intrinsic.url";
 const CRYPTO_MODULE_NAME: &str = "intrinsic.crypto";
+const NODE_TYPES_MODULE_NAME: &str = "intrinsic.nodeTypes";
 const REGEXP_MODULE_NAME: &str = "intrinsic.regexp";
 const COMPRESSION_MODULE_NAME: &str = "intrinsic.compression";
 const ENCODING_MODULE_NAME: &str = "intrinsic.encoding";
@@ -135,6 +136,7 @@ pub fn modules() -> Vec<HostModuleSpec> {
         encoding_module(),
         compression_module(),
         regexp_module(),
+        node_types_module(),
     ]
 }
 
@@ -194,6 +196,7 @@ pub struct ProcessHost {
     encoding_module: Option<HostModuleId>,
     compression_module: Option<HostModuleId>,
     regexp_module: Option<HostModuleId>,
+    node_types_module: Option<HostModuleId>,
     regular_expressions: Vec<crate::regexp_runtime::RegExp>,
     crypto_abi: Option<CryptoAbi>,
     crypto_signing_keys: HashMap<i64, Arc<ring::signature::Ed25519KeyPair>>,
@@ -248,6 +251,7 @@ impl Default for ProcessHost {
             encoding_module: None,
             compression_module: None,
             regexp_module: None,
+            node_types_module: None,
             regular_expressions: Vec::new(),
             crypto_abi: None,
             crypto_signing_keys: HashMap::new(),
@@ -322,6 +326,7 @@ impl HostFunctions for ProcessHost {
         self.encoding_module = None;
         self.compression_module = None;
         self.regexp_module = None;
+        self.node_types_module = None;
         self.regular_expressions.clear();
         self.crypto_abi = None;
         self.crypto_signing_keys.clear();
@@ -411,6 +416,9 @@ impl HostFunctions for ProcessHost {
                     self.crypto_abi = Some(validate_crypto_layout(types)?);
                     self.crypto_module = Some(module.id);
                 }
+                NODE_TYPES_MODULE_NAME if module.spec == node_types_module() => {
+                    self.node_types_module = Some(module.id);
+                }
                 REGEXP_MODULE_NAME if module.spec == regexp_module() => {
                     self.regexp_module = Some(module.id);
                 }
@@ -440,6 +448,7 @@ impl HostFunctions for ProcessHost {
                 | FILESYSTEM_ASYNC_MODULE_NAME
                 | URL_MODULE_NAME
                 | CRYPTO_MODULE_NAME
+                | NODE_TYPES_MODULE_NAME
                 | REGEXP_MODULE_NAME
                 | COMPRESSION_MODULE_NAME
                 | ENCODING_MODULE_NAME
@@ -532,6 +541,9 @@ impl HostFunctions for ProcessHost {
         }
         if Some(function.module()) == self.crypto_module {
             return self.call_crypto(function, arguments, tasks);
+        }
+        if Some(function.module()) == self.node_types_module {
+            return Err("intrinsic.nodeTypes requires a Node embedding host".to_owned());
         }
         if Some(function.module()) == self.regexp_module {
             return crate::regexp_runtime::call(&mut self.regular_expressions, function.ordinal(), arguments, tasks);
@@ -3127,6 +3139,36 @@ fn crypto_module() -> HostModuleSpec {
             ),
             function("sha1Base64", vec![string.clone()], string.clone()),
             function("sha1Base64Bytes", vec![builtin(BuiltinType::Bytes)], string),
+        ],
+    }
+}
+
+fn node_types_module() -> HostModuleSpec {
+    let nominal = ExternalNominalType {
+        module: "std.nodeTypesTypes".to_owned(),
+        name: "Value".to_owned(),
+    };
+    let value = ExternalType::Nominal(nominal.clone());
+    let string = builtin(BuiltinType::String);
+    HostModuleSpec {
+        key: module_key(NODE_TYPES_MODULE_NAME),
+        nominal_types: vec![nominal],
+        functions: vec![
+            function("getProperty", vec![value.clone(); 2], value.clone()),
+            function("callMethod", vec![value.clone(); 3], value.clone()),
+            function("callFunction", vec![value.clone(); 2], value.clone()),
+            function("toString", vec![value.clone()], string.clone()),
+            function("fromJson", vec![string.clone()], value.clone()),
+            function("setProperty", vec![value.clone(); 3], value.clone()),
+            function("createDictionary", vec![], value.clone()),
+            function("isObject", vec![value.clone()], value.clone()),
+            function("copyProperties", vec![value.clone(); 2], value.clone()),
+            function("loadViewEngine", vec![string.clone()], value.clone()),
+            function("callFunctionWithCallback", vec![value.clone(); 2], value.clone()),
+            function("stringify", vec![value.clone()], string.clone()),
+            function("typeOf", vec![value.clone()], string),
+            function("logError", vec![value.clone()], value.clone()),
+            function("truncateNumber", vec![value.clone()], value),
         ],
     }
 }
