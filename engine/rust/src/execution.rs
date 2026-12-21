@@ -4112,13 +4112,11 @@ fn initialize_execution_frame(
     }
     frame.prepare_for(function);
     for parameter in &function.parameters {
-        let value = arguments.next().ok_or_else(|| {
-            RuntimeError::at(
-                function.module,
-                UNKNOWN_SPAN,
-                RuntimeErrorKind::ArgumentCount,
-            )
-        })??;
+        let value = match arguments.next() {
+            Some(value) => value?,
+            None if parameter.has_default => continue,
+            None => return Err(RuntimeError::at(function.module, UNKNOWN_SPAN, RuntimeErrorKind::ArgumentCount)),
+        };
         let slot = function
             .slot_for_binding(parameter.binding)
             .ok_or_else(|| RuntimeError::global(RuntimeErrorKind::InvalidControlFlow))?;
@@ -8074,6 +8072,9 @@ impl<'program, 'host> Interpreter<'program, 'host> {
             }),
             CfgInstructionKind::LoadResolved(resolved) => {
                 Some(self.load_resolved(*resolved, function.module, instruction.source)?)
+            }
+            CfgInstructionKind::LocalInitialized(slot) => {
+                Some(RuntimeValue::Boolean(locals.get(*slot).is_some()))
             }
             CfgInstructionKind::LoadLocal(slot) => {
                 Some(self.load_local(locals, *slot, function.module, instruction.source)?)

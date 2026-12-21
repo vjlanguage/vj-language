@@ -454,6 +454,7 @@ pub enum CfgInstructionKind {
     Literal(CfgLiteral),
     LoadResolved(ResolvedValue),
     LoadLocal(LocalSlotId),
+    LocalInitialized(LocalSlotId),
     StoreLocal {
         slot: LocalSlotId,
         value: CfgValue,
@@ -790,6 +791,9 @@ fn lower_function(
         Some(function.result),
         types,
     )?;
+    for (binding, default) in &function.defaults {
+        builder.default_parameter(*binding, default)?;
+    }
     builder.block(&function.body)?;
     builder.finish_function(function.result)
 }
@@ -1534,6 +1538,26 @@ impl<'a> FunctionBuilder<'a> {
         }
         self.terminate(CfgTerminator::Jump(header))?;
         self.current = Some(exit);
+        Ok(())
+    }
+
+    fn default_parameter(
+        &mut self,
+        binding: LocalBindingId,
+        default: &TypedExpr,
+    ) -> Result<(), CfgLoweringError> {
+        let slot = self.local_slot(binding)?;
+        let boolean = self.types.builtin(BuiltinType::Bool).ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+        let initialized = self.emit(default.span, Some(boolean), CfgInstructionKind::LocalInitialized(slot))?
+            .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+        let initialize = self.new_block()?;
+        let next = self.new_block()?;
+        self.terminate(CfgTerminator::Branch { condition: initialized, if_true: next, if_false: initialize })?;
+        self.current = Some(initialize);
+        let value = self.expression(default)?;
+        self.emit(default.span, None, CfgInstructionKind::StoreLocal { slot, value })?;
+        self.terminate(CfgTerminator::Jump(next))?;
+        self.current = Some(next);
         Ok(())
     }
 

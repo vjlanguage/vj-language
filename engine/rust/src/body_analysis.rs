@@ -402,12 +402,13 @@ pub fn analyze_bodies(
                 checker.mutable_locals.insert(binding, parameter.mutable);
                 checker.initialized_locals.insert(binding);
                 checker.maybe_initialized_locals.insert(binding);
-                if parameter.default.is_some() {
-                    checker.report(
-                        parameter.name.span.start,
-                        SemanticDiagnosticCode::UnsupportedTypeRule,
-                        "default parameter expressions are not type-checked yet",
-                    );
+                if let Some(default) = &parameter.default {
+                    if parameter_signature.variadic {
+                        checker.mismatch(parameter.name.span.start, "a variadic parameter cannot have a default");
+                    } else {
+                        checker.expression(default, Some(parameter_signature.ty));
+                        let _ = checker.builtin(BuiltinType::Bool, parameter.name.span.start);
+                    }
                 }
             }
 
@@ -2835,9 +2836,7 @@ impl FunctionBodyChecker<'_> {
                                 module.syntax.name_text(parameter.name) == "self"
                             }));
                             let parameters = &signature.parameters[receiver_parameter..];
-                            let variadic = parameters.last().is_some_and(|parameter| parameter.variadic);
-                            let fixed = parameters.len() - usize::from(variadic);
-                            if fixed == arguments.len() || (variadic && fixed < arguments.len()) {
+                            if Self::accepts_argument_count(parameters, arguments.len()) {
                                 candidates.push((method, parameters.to_vec(), signature.result, signature.asynchronous));
                             }
                         }
@@ -2860,7 +2859,11 @@ impl FunctionBodyChecker<'_> {
                         let mut best_score = None;
                         let mut best = None;
                         for (index, (_, parameters, _, _)) in candidates.iter().enumerate() {
-                            let mut cost = if parameters.last().is_some_and(|parameter| parameter.variadic) { 100 } else { 0 };
+                            let mut cost = if parameters.last().is_some_and(|parameter| parameter.variadic) {
+                                100
+                            } else {
+                                parameters.len().saturating_sub(arguments.len())
+                            };
                             let mut compatible = true;
                             for (position, (actual, argument)) in actual_types.iter().zip(arguments).enumerate() {
                                 let parameter = parameters.get(position).unwrap_or_else(|| parameters.last().unwrap());
@@ -2954,15 +2957,14 @@ impl FunctionBodyChecker<'_> {
                 return self.generic_call_type(expression, callee, declaration, arguments);
             }
             if let Some(signature) = self.signatures.get(declaration).cloned()
-                && let Some(rest) = signature.parameters.last().filter(|parameter| parameter.variadic)
+                && signature.parameters.iter().any(|parameter| parameter.variadic || parameter.has_default)
             {
-                let fixed = signature.parameters.len() - 1;
-                if arguments.len() < fixed || signature.parameters.iter().any(|parameter| parameter.has_default) {
-                    self.mismatch(expression.span.start, "variadic function arguments do not match its signature");
+                if !Self::accepts_argument_count(&signature.parameters, arguments.len()) {
+                    self.mismatch(expression.span.start, "function arguments do not match its signature");
                     return None;
                 }
                 for (index, argument) in arguments.iter().enumerate() {
-                    let parameter = signature.parameters.get(index).unwrap_or(rest);
+                    let parameter = signature.parameters.get(index).or_else(|| signature.parameters.last())?;
                     self.expression(argument, Some(parameter.ty))?;
                 }
                 let result = if signature.asynchronous {
@@ -3001,6 +3003,14 @@ impl FunctionBodyChecker<'_> {
             }
             _ => false,
         }
+    }
+
+    fn accepts_argument_count(parameters: &[crate::signatures::ParameterSignature], count: usize) -> bool {
+        if parameters.last().is_some_and(|parameter| parameter.variadic) {
+            // The packed tail occupies the last positional slot.
+            return count >= parameters.len() - 1;
+        }
+        count <= parameters.len() && parameters[count..].iter().all(|parameter| parameter.has_default)
     }
 
     fn call_signature(

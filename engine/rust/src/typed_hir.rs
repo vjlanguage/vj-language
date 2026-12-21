@@ -177,6 +177,7 @@ pub struct TypedFunction {
     pub method_name: Option<String>,
     pub asynchronous: bool,
     pub parameters: Vec<TypedParameter>,
+    pub defaults: Vec<(LocalBindingId, TypedExpr)>,
     pub result: TypeId,
     pub body: TypedBlock,
 }
@@ -187,6 +188,8 @@ pub struct TypedParameter {
     pub ty: TypeId,
     pub mutable: bool,
     pub variadic: bool,
+    #[serde(default)]
+    pub has_default: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -514,9 +517,6 @@ pub fn lower_checked_program<'checked, 'session>(
                                 .get(&parameter.name.span)
                                 .copied()
                                 .ok_or(TypedHirError::MissingLocalBinding)?;
-                            if parameter.default.is_some() || signature.has_default {
-                                return Err(TypedHirError::UnsupportedCheckedForm);
-                            }
                             Ok(TypedParameter {
                                 binding,
                                 ty: if signature.variadic {
@@ -526,6 +526,7 @@ pub fn lower_checked_program<'checked, 'session>(
                                 },
                                 mutable: parameter.mutable,
                                 variadic: signature.variadic,
+                                has_default: signature.has_default,
                             })
                         })
                         .collect::<Result<Vec<_>, _>>()?;
@@ -537,6 +538,7 @@ pub fn lower_checked_program<'checked, 'session>(
                         method_name: None,
                         asynchronous: function.asynchronous,
                         parameters,
+                        defaults: lowerer.parameter_defaults(&function.parameters)?,
                         result: signature.result,
                         body: lowerer.block(&function.body)?,
                     });
@@ -567,7 +569,7 @@ pub fn lower_checked_program<'checked, 'session>(
                                 } else {
                                     signature.ty
                                 };
-                                Ok(TypedParameter { binding, ty, mutable: parameter.mutable, variadic: signature.variadic })
+                                Ok(TypedParameter { binding, ty, mutable: parameter.mutable, variadic: signature.variadic, has_default: signature.has_default })
                             }).collect::<Result<Vec<_>, TypedHirError>>()?;
                         if !function.parameters.iter().any(|parameter| module.syntax.name_text(parameter.name) == "self") {
                             parameters.insert(0, TypedParameter {
@@ -575,6 +577,7 @@ pub fn lower_checked_program<'checked, 'session>(
                                 ty: concrete_type,
                                 mutable: false,
                                 variadic: false,
+                                has_default: false,
                             });
                         }
                         functions.push(TypedFunction {
@@ -582,6 +585,7 @@ pub fn lower_checked_program<'checked, 'session>(
                             implementation_target: Some(*concrete_declaration), implementation_interface,
                             method_name: Some(module.syntax.name_text(function.name).to_owned()),
                             asynchronous: function.asynchronous, parameters, result: signature.result,
+                            defaults: lowerer.parameter_defaults(&function.parameters)?,
                             body: lowerer.block(&function.body)?,
                         });
                     }
@@ -858,6 +862,7 @@ impl Lowerer<'_> {
                     ty: *ty,
                     mutable: parameter.mutable,
                     variadic: false,
+                    has_default: false,
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -1132,6 +1137,15 @@ impl Lowerer<'_> {
             });
         }
         Ok((value, *declaration, typed_arms))
+    }
+
+    fn parameter_defaults(&mut self, parameters: &[Parameter]) -> Result<Vec<(LocalBindingId, TypedExpr)>, TypedHirError> {
+        parameters.iter().filter_map(|parameter| parameter.default.as_ref().map(|value| (parameter, value)))
+            .map(|(parameter, value)| {
+                let binding = self.names.locals.get(&parameter.name.span).copied()
+                    .ok_or(TypedHirError::MissingLocalBinding)?;
+                Ok((binding, self.expression(value)?))
+            }).collect()
     }
 
     fn call_arguments(&mut self, span: Span, arguments: &[Expr]) -> Result<Vec<TypedExpr>, TypedHirError> {

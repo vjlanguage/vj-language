@@ -782,7 +782,7 @@ pub(crate) fn instruction_uses(kind: &CfgInstructionKind) -> (Vec<LocalSlotId>, 
         CfgInstructionKind::MakeClosure { captures, .. } => {
             captures.iter().map(|capture| capture.slot).collect()
         }
-        CfgInstructionKind::StructSet { slot, .. } => vec![*slot],
+        CfgInstructionKind::StructSet { slot, .. } | CfgInstructionKind::LocalInitialized(slot) => vec![*slot],
         _ => Vec::new(),
     };
     let values = match kind {

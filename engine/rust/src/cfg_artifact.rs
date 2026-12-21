@@ -22,7 +22,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-pub const CFG_ARTIFACT_FORMAT_VERSION: u32 = 17;
+pub const CFG_ARTIFACT_FORMAT_VERSION: u32 = 18;
 const MAX_ARTIFACT_BYTES: usize = 256 * 1024 * 1024;
 const ARTIFACT_ENVELOPE_BYTES: usize = 48;
 const ARTIFACT_ENVELOPE_PREFIX_BYTES: usize = 16;
@@ -525,6 +525,7 @@ fn remap_instruction_types(
         Kind::Literal(_)
         | Kind::LoadResolved(_)
         | Kind::LoadLocal(_)
+        | Kind::LocalInitialized(_)
         | Kind::ClearArrayIteration(_)
         | Kind::ResumeValue => {}
         Kind::StoreLocal { value, .. }
@@ -749,6 +750,9 @@ fn validate_function(
             let all_operands_valid = match &instruction.kind {
                 CfgInstructionKind::Literal(_) | CfgInstructionKind::LoadResolved(_) => true,
                 CfgInstructionKind::LoadLocal(slot) => local_slot_valid(*slot),
+                CfgInstructionKind::LocalInitialized(slot) => function.parameters.iter().any(|parameter| {
+                    parameter.has_default && function.slot_for_binding(parameter.binding) == Some(*slot)
+                }),
                 CfgInstructionKind::ClearArrayIteration(_) => true,
                 CfgInstructionKind::StoreLocal { slot, value }
                 | CfgInstructionKind::ArrayAppend { slot, value }

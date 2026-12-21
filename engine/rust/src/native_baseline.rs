@@ -17418,6 +17418,9 @@ fn lower_function(
                         )
                     })?
                 }
+                CfgInstructionKind::LocalInitialized(_) => return Err(fail(
+                    Some(instruction.source), "native baseline does not lower default parameters",
+                )),
                 CfgInstructionKind::LoadLocal(slot) => {
                     let variable = local_variables[slot.0];
                     if shared_cell_slots.contains(&slot.0) {
@@ -22149,6 +22152,7 @@ fn preflight_native_instruction_support(
             Some("unsupported binary operator or operand type in native baseline prototype")
         }
         CfgInstructionKind::Binary { .. } => None,
+        CfgInstructionKind::LocalInitialized(_) => Some("native baseline does not lower default parameters"),
         CfgInstructionKind::LoadResolved(_)
         | CfgInstructionKind::LoadLocal(_)
         | CfgInstructionKind::StoreLocal { .. }
@@ -24636,6 +24640,7 @@ mod tests {
                         ty: request_type,
                         mutable: false,
                         variadic: false,
+                        has_default: false,
                     }],
                     captures: Vec::new(),
                     result: Some(optional_string_type),
@@ -25016,6 +25021,7 @@ mod tests {
                     ty: int_type,
                     mutable: false,
                     variadic: false,
+                    has_default: false,
                 };
                 let target = |item_index, asynchronous| TypedCfgFunction {
                     module,
@@ -25280,6 +25286,7 @@ mod tests {
                         ty: request_type,
                         mutable: false,
                         variadic: false,
+                        has_default: false,
                     }],
                     captures: Vec::new(),
                     result: Some(types.intern(TypeKind::Builtin(BuiltinType::Void)).unwrap()),
