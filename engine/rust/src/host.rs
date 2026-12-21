@@ -1498,7 +1498,7 @@ impl ProcessHost {
                 .map_err(|error| format!("{error:?}"))?;
             return Ok(RuntimeValue::Task(task));
         }
-        if matches!(function.ordinal(), 15..=17 | 26..=27) {
+        if matches!(function.ordinal(), 15..=17 | 26..=28) {
             return self.call_http_listener(function.ordinal(), arguments, tasks);
         }
         if matches!(function.ordinal(), 5..=10 | 12 | 21..=25) {
@@ -1767,6 +1767,9 @@ impl ProcessHost {
                 let submitted = self.services.as_mut().ok_or("HTTP services are not linked".to_owned())
                     .and_then(|services| services.submit_http_event(listener, task));
                 settle_host_task_submission(context, task, submitted)
+            }
+            (28, [RuntimeValue::Integer(id), RuntimeValue::Integer(key), RuntimeValue::Integer(value)]) => {
+                listener.socket_control(*id, *key, *value).map(RuntimeValue::Integer)
             }
             _ => Err("invalid HTTP listener operation".to_owned()),
         }
@@ -2791,6 +2794,9 @@ fn http_module() -> HostModuleSpec {
             builtin(BuiltinType::Int)], builtin(BuiltinType::Bool)),
         function("serverEvent", vec![ExternalType::Nominal(http_type_key("ServerHandle"))],
             task(builtin(BuiltinType::Int))),
+        function("socketControl", vec![ExternalType::Nominal(http_type_key("ServerHandle")),
+            builtin(BuiltinType::Int), builtin(BuiltinType::Int), builtin(BuiltinType::Int)],
+            builtin(BuiltinType::Int)),
     ];
     HostModuleSpec {
         key: module_key(HTTP_MODULE_NAME),

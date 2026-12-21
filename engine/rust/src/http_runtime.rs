@@ -602,8 +602,34 @@ async fn accept_connections(
 #[derive(Default)]
 pub(crate) struct HttpConnections {
     next_id: AtomicU64,
-    sockets: Mutex<HashMap<u64, (Arc<AtomicUsize>, watch::Sender<bool>)>>,
+    sockets: Mutex<HashMap<u64, TrackedSocket>>,
     events: Mutex<ConnectionEvents>,
+}
+
+struct TrackedSocket {
+    local: SocketAddr,
+    peer: SocketAddr,
+    active: Arc<AtomicUsize>,
+    disconnect: watch::Sender<bool>,
+}
+
+fn socket_address_byte(address: SocketAddr, text: bool, index: i64) -> i64 {
+    let ip = address.ip();
+    if text {
+        return address_byte(ip.to_string().as_bytes(), index);
+    }
+    match ip {
+        std::net::IpAddr::V4(ip) => address_byte(&ip.octets(), index),
+        std::net::IpAddr::V6(ip) => address_byte(&ip.octets(), index),
+    }
+}
+
+fn address_byte(address: &[u8], index: i64) -> i64 {
+    if index == -1 {
+        return address.len() as i64;
+    }
+    usize::try_from(index).ok().and_then(|index| address.get(index))
+        .map_or(0, |byte| i64::from(*byte))
 }
 
 #[derive(Default)]
@@ -615,11 +641,11 @@ struct ConnectionEvents {
 }
 
 impl HttpConnections {
-    fn register(self: &Arc<Self>) -> ConnectionLease {
+    fn register(self: &Arc<Self>, local: SocketAddr, peer: SocketAddr) -> ConnectionLease {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let active = Arc::new(AtomicUsize::new(0));
         let (disconnect, disconnected) = watch::channel(false);
-        self.sockets.lock().unwrap().insert(id, (active.clone(), disconnect));
+        self.sockets.lock().unwrap().insert(id, TrackedSocket { local, peer, active: active.clone(), disconnect });
         self.emit(id, 1);
         ConnectionLease { id, connections: self.clone(), active, disconnected }
     }
@@ -666,12 +692,27 @@ impl HttpConnections {
         }
     }
 
+    pub(crate) fn control(&self, id: i64, key: i64, value: i64) -> Result<i64, String> {
+        let sockets = self.sockets.lock().unwrap();
+        let Some(socket) = u64::try_from(id).ok().and_then(|id| sockets.get(&id)) else {
+            return Ok(i64::from(key == 0));
+        };
+        match key {
+            0 => Ok(0),
+            4 => Ok(i64::from(socket.peer.port())),
+            5 => Ok(i64::from(socket.local.port())),
+            6 | 15 => Ok(socket_address_byte(socket.peer, key == 15, value)),
+            7 | 16 => Ok(socket_address_byte(socket.local, key == 16, value)),
+            _ => Err(format!("socket control {key} is unavailable in the Rust HTTP transport")),
+        }
+    }
+
     pub(crate) fn disconnect(&self, target: i64) {
-        for (&id, (active, disconnect)) in self.sockets.lock().unwrap().iter() {
+        for (&id, socket) in self.sockets.lock().unwrap().iter() {
             if target == -1 || u64::try_from(target) == Ok(id)
-                || (target == 0 && active.load(Ordering::Acquire) == 0)
+                || (target == 0 && socket.active.load(Ordering::Acquire) == 0)
             {
-                disconnect.send_replace(true);
+                socket.disconnect.send_replace(true);
             }
         }
     }
@@ -780,7 +821,9 @@ pub(crate) async fn accept_tracked_connections(
                     let (dispatcher, callback) = workers[next_worker].clone();
                     next_worker = (next_worker + 1) % workers.len();
                     let mut shutdown = connection_shutdown_receiver.clone();
-                    let mut lease = tracked.map(HttpConnections::register);
+                    let mut lease = tracked.and_then(|tracked| {
+                        stream.local_addr().ok().map(|local| tracked.register(local, peer))
+                    });
                     connections.spawn(async move {
                         let active = lease.as_ref().map(|lease| lease.active.clone());
                         let io = TokioIo::new(stream);

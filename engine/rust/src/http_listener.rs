@@ -91,6 +91,10 @@ impl HttpListener {
         self.connections.next_event()
     }
 
+    pub(crate) fn socket_control(&self, id: i64, key: i64, value: i64) -> Result<i64, String> {
+        self.connections.control(id, key, value)
+    }
+
     pub(crate) fn disconnect(&self, target: i64) -> bool {
         if self.observers().outcome.is_some() {
             return false;
