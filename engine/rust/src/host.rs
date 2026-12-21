@@ -590,8 +590,11 @@ impl HostFunctions for ProcessHost {
         let abi = self
             .http_abi
             .ok_or_else(|| "HTTP callback completion has no linked ABI".to_owned())?;
-        let outcome = outcome.and_then(|value| runtime_http_response(value, abi));
-        dispatcher.complete_callback(request, outcome)
+        let outcome = outcome.and_then(|value| match value {
+            RuntimeValue::Null => Ok(None),
+            value => runtime_http_response(value, abi).map(Some),
+        });
+        dispatcher.complete_handler(request, outcome)
     }
 }
 
@@ -1498,7 +1501,10 @@ impl ProcessHost {
         if matches!(function.ordinal(), 15..=17) {
             return self.call_http_listener(function.ordinal(), arguments, tasks);
         }
-        if !matches!(function.ordinal(), 0 | 2) {
+        if matches!(function.ordinal(), 5..=10 | 12 | 21 | 22) {
+            return self.call_live_http(function.ordinal(), arguments, tasks);
+        }
+        if !matches!(function.ordinal(), 0 | 2 | 4) {
             return Err("intrinsic.http operation is unavailable in the Rust HTTP transport".to_owned());
         }
         let abi = self
@@ -1530,8 +1536,8 @@ impl ProcessHost {
             .map_err(|error| format!("could not resolve HTTP listen host '{host}': {error}"))?
             .next()
             .ok_or_else(|| format!("HTTP listen host '{host}' resolved to no addresses"))?;
-        if function.ordinal() == 2 {
-            return self.listen_http(address, max_request_body_bytes, callback, tasks);
+        if matches!(function.ordinal(), 2 | 4) {
+            return self.listen_http(address, max_request_body_bytes, callback, function.ordinal() == 4, tasks);
         }
         let task = tasks
             .create_pending_task_for_call()
@@ -1596,11 +1602,85 @@ impl ProcessHost {
         Ok(RuntimeValue::Task(task))
     }
 
+    fn call_live_http(
+        &mut self,
+        ordinal: usize,
+        arguments: &[RuntimeValue],
+        context: &mut HostCallContext<'_>,
+    ) -> Result<RuntimeValue, String> {
+        let Some(RuntimeValue::Struct { declaration, fields, .. }) = arguments.first() else {
+            return Err("live HTTP response operation expects a ResponseHandle".to_owned());
+        };
+        if context.external_nominal_declaration(&http_type_key("ResponseHandle")) != Some(*declaration) {
+            return Err("HTTP response handle has the wrong nominal type".to_owned());
+        }
+        let token = runtime_integer_field(fields, "token")?;
+        let dispatcher = self.http_dispatcher.as_ref().ok_or("HTTP dispatcher is not linked")?;
+        let owner = context.current_host_request();
+        let header_type = self.http_abi.ok_or("HTTP host ABI is not linked")?.header;
+        let status = |status| u16::try_from(status).map_err(|_| "HTTP status is outside the integer range".to_owned());
+        if matches!(ordinal, 8 | 21) {
+            let task = context.create_pending_task_for_call().map_err(|error| format!("{error:?}"))?;
+            context.settle_created_task(task, Err(host_http_error(
+                "live response end callbacks require a Node embedding host".to_owned(),
+            ))).map_err(|error| format!("{error:?}"))?;
+            return Ok(RuntimeValue::Task(task));
+        }
+        if ordinal == 22 {
+            if arguments.len() != 1 {
+                return Err("live response drain expects one response handle".to_owned());
+            }
+            let task = context.create_pending_task_for_call().map_err(|error| format!("{error:?}"))?;
+            let drain = dispatcher.live_response(token, owner, |response, _| response.drain_handle());
+            match drain {
+                Ok(Some(drain)) => {
+                    let submitted = self.services.as_mut().ok_or("HTTP services are not linked")?
+                        .submit_http_drain(drain, task);
+                    return settle_host_task_submission(context, task, submitted);
+                }
+                outcome => {
+                    context.settle_created_task(task, outcome.map(|_| RuntimeValue::Null).map_err(host_http_error))
+                        .map_err(|error| format!("{error:?}"))?;
+                    return Ok(RuntimeValue::Task(task));
+                }
+            }
+        }
+        let accepted = match (ordinal, &arguments[1..]) {
+            (5, [RuntimeValue::Integer(code), RuntimeValue::Array(headers)]) => {
+                let headers = runtime_http_headers(headers, header_type)?;
+                let status = status(*code)?;
+                dispatcher.live_response(token, owner, |response, head| response.write_head(status, &headers, head))?
+            }
+            (6, [RuntimeValue::Bytes(body)]) => {
+                dispatcher.live_response(token, owner, |response, head| response.write(body.clone(), head))?
+            }
+            (7, [RuntimeValue::Bytes(body)]) => {
+                dispatcher.live_response(token, owner, |response, head| response.end(body.clone(), head))?
+            }
+            (9, []) => dispatcher.live_response(token, owner, |response, _| response.headers_sent())?,
+            (10, []) => {
+                dispatcher.live_response(token, owner, |response, _| {
+                    let state = std::mem::replace(response, crate::http_live_response::LiveResponse::Finished);
+                    state.abort("live HTTP response was destroyed".to_owned());
+                })?;
+                return Ok(RuntimeValue::Null);
+            }
+            (12, [RuntimeValue::Integer(code), RuntimeValue::Array(headers), RuntimeValue::Bytes(body)]) => {
+                let headers = runtime_http_headers(headers, header_type)?;
+                let status = status(*code)?;
+                dispatcher.live_response(token, owner, |response, head| response.send(status, &headers, body.clone(), head))?
+            }
+            _ => return Err("invalid live HTTP response operation".to_owned()),
+        };
+        Ok(RuntimeValue::Boolean(accepted))
+    }
+
     fn listen_http(
         &mut self,
         address: SocketAddr,
         limit: usize,
         handler: &RuntimeValue,
+        live: bool,
         context: &mut HostCallContext<'_>,
     ) -> Result<RuntimeValue, String> {
         let task = context.create_pending_task_for_call().map_err(|error| format!("{error:?}"))?;
@@ -1613,7 +1693,8 @@ impl ProcessHost {
             let handle = context.external_struct_value(&http_type_key("ServerHandle"),
                 &[("token".to_owned(), RuntimeValue::Integer(token))])
                 .map_err(|error| format!("{error:?}"))?;
-            let dispatcher = self.http_dispatcher.clone().ok_or("HTTP dispatcher is not linked")?;
+            let dispatcher = self.http_dispatcher.clone().ok_or("HTTP dispatcher is not linked")?
+                .with_live_responses(live);
             let services = self.services.as_mut().ok_or("HTTP services are not linked")?;
             let callback = context.retain_callback(handler).map_err(|error| format!("{error:?}"))?;
             let control = Arc::new(crate::http_listener::HttpListener::new(bound));
@@ -2443,31 +2524,7 @@ fn runtime_http_response(value: RuntimeValue, abi: HttpAbi) -> Result<HttpRespon
         RuntimeValue::Array(headers) => headers,
         _ => return Err("HTTP response headers must be [Header]".to_owned()),
     };
-    let headers = headers
-        .iter()
-        .map(|header| {
-            let RuntimeValue::Struct {
-                declaration,
-                fields,
-                ..
-            } = header
-            else {
-                return Err("HTTP response headers contain a non-Header value".to_owned());
-            };
-            if *declaration != abi.header {
-                return Err("HTTP response header has the wrong nominal type".to_owned());
-            }
-            let name = match field(fields, "name")? {
-                RuntimeValue::String(name) => name.to_string(),
-                _ => return Err("HTTP header name must be string".to_owned()),
-            };
-            let value = match field(fields, "value")? {
-                RuntimeValue::String(value) => value.to_string(),
-                _ => return Err("HTTP header value must be string".to_owned()),
-            };
-            Ok((name, value))
-        })
-        .collect::<Result<Vec<_>, String>>()?;
+    let headers = runtime_http_headers(headers, abi.header)?;
     Ok(HttpResponse {
         status,
         headers,
@@ -2475,6 +2532,21 @@ fn runtime_http_response(value: RuntimeValue, abi: HttpAbi) -> Result<HttpRespon
         file_path,
         remove_file_after_open,
     })
+}
+
+fn runtime_http_headers(
+    headers: &[RuntimeValue],
+    nominal: crate::semantic::DeclarationId,
+) -> Result<Vec<(String, String)>, String> {
+    headers.iter().map(|header| {
+        let RuntimeValue::Struct { declaration, fields, .. } = header else {
+            return Err("HTTP response headers contain a non-Header value".to_owned());
+        };
+        if *declaration != nominal {
+            return Err("HTTP response header has the wrong nominal type".to_owned());
+        }
+        Ok((runtime_string_field(fields, "name")?, runtime_string_field(fields, "value")?))
+    }).collect()
 }
 
 fn io_module() -> HostModuleSpec {
@@ -2679,6 +2751,16 @@ fn http_module() -> HostModuleSpec {
         function("requestBody", vec![ExternalType::Nominal(http_type_key("RequestBodyStream"))], task(builtin(BuiltinType::Bytes))),
         function("requestBodyTrailers", vec![ExternalType::Nominal(http_type_key("RequestBodyStream"))],
             ExternalType::Array(Box::new(builtin(BuiltinType::String)))),
+        function(
+            "liveEndWithHeadAndCallback",
+            vec![ExternalType::Nominal(http_type_key("ResponseHandle")), builtin(BuiltinType::Int),
+                ExternalType::Array(Box::new(ExternalType::Nominal(http_type_key("Header")))), builtin(BuiltinType::Bytes)],
+            task(ExternalType::Optional(Box::new(ExternalType::Nominal(
+                ExternalNominalType { module: "std.nodeTypesTypes".to_owned(), name: "Value".to_owned() },
+            )))),
+        ),
+        function("liveWaitDrain", vec![ExternalType::Nominal(http_type_key("ResponseHandle"))],
+            task(builtin(BuiltinType::Void))),
     ];
     HostModuleSpec {
         key: module_key(HTTP_MODULE_NAME),

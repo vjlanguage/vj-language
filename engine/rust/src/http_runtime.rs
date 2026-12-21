@@ -29,10 +29,15 @@ use crate::host_event_queue::HostEventSender;
 pub use crate::http_response_builder::HttpResponse;
 use crate::http_response_builder::{HttpBody, build_response, full_body};
 
-type ReplySender = oneshot::Sender<Result<HttpResponse, String>>;
+use crate::http_live_response::{HttpReply, LiveResponse, ReplySender};
+
+enum PendingResponse {
+    Buffered(ReplySender),
+    Live { response: LiveResponse, is_head: bool },
+}
 
 struct PendingRequest {
-    reply: ReplySender,
+    response: PendingResponse,
     body: RequestBody,
     trailers: Arc<[String]>,
 }
@@ -45,12 +50,14 @@ enum RequestBody {
 
 struct PendingRequestGuard<'a> {
     pending: &'a Mutex<HashMap<HostCallbackId, PendingRequest>>,
-    key: HostCallbackId,
+    key: Option<HostCallbackId>,
 }
 
 impl Drop for PendingRequestGuard<'_> {
     fn drop(&mut self) {
-        lock_recover(self.pending).remove(&self.key);
+        if let Some(key) = self.key {
+            lock_recover(self.pending).remove(&key);
+        }
     }
 }
 
@@ -60,6 +67,7 @@ pub(crate) struct HttpDispatcher {
     sender: HostEventSender<HostEvent>,
     pending: Arc<Mutex<HashMap<HostCallbackId, PendingRequest>>>,
     request_capabilities: bool,
+    live_responses: bool,
     next_request: Arc<AtomicU64>,
 }
 
@@ -69,6 +77,7 @@ impl HttpDispatcher {
             sender,
             pending: Arc::new(Mutex::new(HashMap::new())),
             request_capabilities: false,
+            live_responses: false,
             next_request: Arc::new(AtomicU64::new(1)),
         }
     }
@@ -76,6 +85,26 @@ impl HttpDispatcher {
     pub(crate) fn with_request_capabilities(mut self, present: bool) -> Self {
         self.request_capabilities = present;
         self
+    }
+
+    pub(crate) fn with_live_responses(mut self, live: bool) -> Self {
+        self.live_responses = live;
+        self
+    }
+
+    pub(crate) fn live_response<T>(
+        &self,
+        token: i64,
+        caller: Option<HostCallbackId>,
+        operation: impl FnOnce(&mut LiveResponse, bool) -> T,
+    ) -> Result<T, String> {
+        let key = request_key_from_token(token, caller)?;
+        let mut pending = lock_recover(&self.pending);
+        let request = pending.get_mut(&key).ok_or("HTTP response is no longer active")?;
+        let PendingResponse::Live { response, is_head } = &mut request.response else {
+            return Err("HTTP response handle is not a live exchange".to_owned());
+        };
+        Ok(operation(response, *is_head))
     }
 
     pub(crate) fn read_request_body(
@@ -122,9 +151,28 @@ impl HttpDispatcher {
         request: HostCallbackId,
         outcome: Result<HttpResponse, String>,
     ) -> Result<(), String> {
+        self.complete_handler(request, outcome.map(Some))
+    }
+
+    pub(crate) fn complete_handler(
+        &self,
+        request: HostCallbackId,
+        outcome: Result<Option<HttpResponse>, String>,
+    ) -> Result<(), String> {
         if let Some(pending) = lock_recover(&self.pending).remove(&request) {
             // The connection may have gone away before the callback settled.
-            let _ = pending.reply.send(outcome);
+            match pending.response {
+                PendingResponse::Buffered(reply) => {
+                    let _ = reply.send(outcome.and_then(|response| {
+                        response.map(HttpReply::Buffered)
+                            .ok_or_else(|| "HTTP handler returned no response".to_owned())
+                    }));
+                }
+                PendingResponse::Live { response, .. } => {
+                    let error = outcome.err().unwrap_or_else(|| "live HTTP handler returned without ending its response".to_owned());
+                    response.abort(error);
+                }
+            }
         }
         Ok(())
     }
@@ -158,7 +206,8 @@ impl HttpDispatcher {
         mut fields: Vec<(String, HostValue)>,
         body: Bytes,
         trailers: Arc<[String]>,
-    ) -> Result<(PendingRequestGuard<'_>, oneshot::Receiver<Result<HttpResponse, String>>), String> {
+        is_head: bool,
+    ) -> Result<(PendingRequestGuard<'_>, oneshot::Receiver<Result<HttpReply, String>>), String> {
         let request = self
             .next_request
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
@@ -171,16 +220,26 @@ impl HttpDispatcher {
             fields.push(("bodyStreamToken".to_owned(), HostValue::Integer(request.0 as i64)));
             fields.push(("nodeRequest".to_owned(), HostValue::Null));
         }
+        let mut arguments = vec![HostValue::Struct { nominal: request_key(), fields }];
+        let response = if self.live_responses {
+            arguments.push(HostValue::Struct {
+                nominal: crate::types::ExternalNominalType { module: "std.http".to_owned(), name: "ResponseHandle".to_owned() },
+                fields: vec![("token".to_owned(), HostValue::Integer(request.0 as i64))],
+            });
+            PendingResponse::Live { response: LiveResponse::Waiting(reply_tx), is_head }
+        } else {
+            PendingResponse::Buffered(reply_tx)
+        };
         lock_recover(&self.pending).insert(request, PendingRequest {
-            reply: reply_tx,
+            response,
             body: RequestBody::Unread(body),
             trailers,
         });
-        let guard = PendingRequestGuard { pending: &self.pending, key: request };
+        let guard = PendingRequestGuard { pending: &self.pending, key: Some(request) };
         let event = HostEvent::Callback(HostCallbackInvocation {
             request,
             callback,
-            arguments: vec![HostValue::Struct { nominal: request_key(), fields }],
+            arguments,
         });
         // The shared bounded queue applies backpressure across every host service.
         if self.sender.send(event).await.is_err() {
@@ -428,12 +487,17 @@ impl HttpDispatcher {
                     }),
                 ),
         ];
-        let (_pending, reply) = self
-            .enqueue_request(callback, fields, raw_body, trailers)
+        let (mut pending, reply) = self
+            .enqueue_request(callback, fields, raw_body, trailers, is_head)
             .await
             .map_err(io::Error::other)?;
         match reply.await {
-            Ok(Ok(response)) => match build_response(response, is_head).await {
+            Ok(Ok(HttpReply::Live(response))) => {
+                // The callback still owns the exchange after the head has been returned.
+                pending.key = None;
+                Ok(response)
+            }
+            Ok(Ok(HttpReply::Buffered(response))) => match build_response(response, is_head).await {
                 Ok(response) => Ok(response),
                 Err(_) => {
                     eprintln!(

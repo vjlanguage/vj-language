@@ -92,6 +92,10 @@ enum HostServiceCommand {
         dispatcher: HttpDispatcher,
         control: Arc<crate::http_listener::HttpListener>,
     },
+    WaitHttpDrain {
+        drain: crate::http_live_response::DrainHandle,
+        task: TaskId,
+    },
     OpenDatabase {
         url: String,
         token: i64,
@@ -380,6 +384,18 @@ impl HostServiceRuntime {
         self.commands.as_ref()
             .ok_or_else(|| "host service command channel is closed".to_owned())?
             .try_send(HostServiceCommand::ListenHttp { listener, body_limit, callback, dispatcher, control })
+            .map_err(|error| match error {
+                mpsc::error::TrySendError::Full(_) => "host service command queue is full".to_owned(),
+                mpsc::error::TrySendError::Closed(_) => "host service runtime is closed".to_owned(),
+            })
+    }
+
+    pub(crate) fn submit_http_drain(
+        &mut self, drain: crate::http_live_response::DrainHandle, task: TaskId,
+    ) -> Result<(), String> {
+        self.start_runtime()?;
+        self.commands.as_ref().ok_or("host service command channel is closed")?
+            .try_send(HostServiceCommand::WaitHttpDrain { drain, task })
             .map_err(|error| match error {
                 mpsc::error::TrySendError::Full(_) => "host service command queue is full".to_owned(),
                 mpsc::error::TrySendError::Closed(_) => "host service runtime is closed".to_owned(),
@@ -816,6 +832,13 @@ async fn run_services(
                     let shutdown = shutdown.as_ref().map(watch::Receiver::clone);
                     servers.spawn(async move {
                         control.run(listener, body_limit, dispatcher, callback, events, shutdown).await;
+                    });
+                }
+                Some(HostServiceCommand::WaitHttpDrain { drain, task }) => {
+                    let events = event_sender.clone();
+                    servers.spawn(async move {
+                        let outcome = drain.wait().await.map(|()| HostValue::Null);
+                        let _ = events.send(HostEvent::TaskCompletion(crate::execution::HostTaskCompletion { task, outcome })).await;
                     });
                 }
                 Some(HostServiceCommand::OpenDatabase { url, token, task }) => {
