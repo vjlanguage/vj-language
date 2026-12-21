@@ -320,6 +320,7 @@ pub fn analyze_bodies(
             local_constants: HashMap::new(),
             evaluated_local_constants: HashMap::new(),
             return_type: None,
+            inferred_returns: None,
             loop_depth: 0,
             asynchronous_context: false,
             all_local_types: HashMap::new(),
@@ -520,6 +521,7 @@ struct FunctionBodyChecker<'a> {
     local_constants: HashMap<LocalBindingId, crate::constant_analysis::ConstantValue>,
     evaluated_local_constants: HashMap<LocalBindingId, crate::constant_analysis::ConstantValue>,
     return_type: Option<TypeId>,
+    inferred_returns: Option<Vec<(crate::syntax::Span, Option<TypeId>)>>,
     loop_depth: usize,
     asynchronous_context: bool,
     all_local_types: HashMap<LocalBindingId, TypeId>,
@@ -562,6 +564,7 @@ impl FunctionBodyChecker<'_> {
         for statement in &block.statements {
             let initialized_before = self.initialized_locals.clone();
             let maybe_before = self.maybe_initialized_locals.clone();
+            let inferred_before = self.inferred_returns.as_ref().map(Vec::len);
             let statement_flow = self.statement(statement);
             if flow.falls_through {
                 flow = flow.then(statement_flow);
@@ -570,6 +573,9 @@ impl FunctionBodyChecker<'_> {
                 // cannot affect any reachable successor state.
                 self.initialized_locals = initialized_before;
                 self.maybe_initialized_locals = maybe_before;
+                if let (Some(returns), Some(before)) = (&mut self.inferred_returns, inferred_before) {
+                    returns.truncate(before);
+                }
             }
         }
         flow
@@ -893,6 +899,21 @@ impl FunctionBodyChecker<'_> {
             }
             StmtKind::Match { value, arms } => self.check_match(statement.span, value, arms, Self::block),
             StmtKind::Return(value) => {
+                if self.inferred_returns.is_some() {
+                    let (span, ty) = match value {
+                        Some(value) => {
+                            let ty = self.expression(value, None);
+                            if ty.is_some_and(|ty| self.is_void(ty)) {
+                                self.report(statement.span.start, SemanticDiagnosticCode::InvalidReturn,
+                                    "a void function cannot return a value");
+                            }
+                            (value.span, ty)
+                        }
+                        None => (statement.span, self.builtin(BuiltinType::Void, statement.span.start)),
+                    };
+                    self.inferred_returns.as_mut().unwrap().push((span, ty));
+                    return ControlFlow::terminating();
+                }
                 let expected = self.return_type;
                 match (value, expected) {
                     (None, Some(expected)) if !self.is_void(expected) => self.report(
@@ -1618,44 +1639,37 @@ impl FunctionBodyChecker<'_> {
         body: &LambdaBody,
         expected: Option<TypeId>,
     ) -> Option<TypeId> {
-        let Some(expected) = expected else {
-            self.unsupported(
-                expression.span.start,
-                "a lambda without an expected function type",
-            );
-            return None;
-        };
-        let TypeKind::Function {
-            parameters: parameter_types,
-            result: function_result,
-        } = self.types.get(expected).ok()?.clone()
-        else {
-            self.mismatch(
-                expression.span.start,
-                "a lambda requires an expected function type",
-            );
-            return None;
-        };
-        if parameter_types.len() != parameters.len() {
-            self.mismatch(
-                expression.span.start,
-                "lambda parameter count does not match its expected function type",
-            );
-            return None;
-        }
-        let result = if asynchronous {
-            match self.types.get(function_result).ok()?.clone() {
-                TypeKind::Task(result) => result,
-                _ => {
-                    self.mismatch(
-                        expression.span.start,
-                        "an async lambda requires a function type returning Task<T>",
-                    );
-                    return None;
-                }
+        let contextual = expected.filter(|ty| !self.is_any(*ty));
+        let (parameter_types, result) = if let Some(expected) = contextual {
+            let TypeKind::Function { parameters: parameter_types, result } = self.types.get(expected).ok()?.clone()
+            else {
+                self.mismatch(expression.span.start, "a lambda requires an expected function type");
+                return None;
+            };
+            if parameter_types.len() != parameters.len() {
+                self.mismatch(expression.span.start, "lambda parameter count does not match its expected function type");
+                return None;
             }
+            let result = if asynchronous {
+                let Ok(TypeKind::Task(result)) = self.types.get(result) else {
+                    self.mismatch(expression.span.start, "an async lambda requires a function type returning Task<T>");
+                    return None;
+                };
+                *result
+            } else {
+                result
+            };
+            (parameter_types, Some(result))
         } else {
-            function_result
+            let mut parameter_types = Vec::with_capacity(parameters.len());
+            for parameter in parameters {
+                let Some(ty) = parameter.ty.as_ref().and_then(|ty| self.type_roots.get(&ty.span)).copied() else {
+                    self.mismatch(parameter.name.span.start, "a lambda parameter requires a type without an expected function type");
+                    return None;
+                };
+                parameter_types.push(ty);
+            }
+            (parameter_types, None)
         };
 
         // A closure body shares lexical bindings for name resolution and type
@@ -1669,12 +1683,14 @@ impl FunctionBodyChecker<'_> {
         let saved_local_constants = self.local_constants.clone();
         let saved_evaluated_constants = self.evaluated_local_constants.clone();
         let saved_return_type = self.return_type;
+        let saved_inferred_returns = std::mem::take(&mut self.inferred_returns);
         let saved_loop_depth = self.loop_depth;
         let saved_async_context = self.asynchronous_context;
         let saved_for_in_bindings = self.for_in_bindings.clone();
         let saved_protected_writes = std::mem::take(&mut self.protected_writes);
 
-        self.return_type = Some(result);
+        self.return_type = result;
+        self.inferred_returns = result.is_none().then(Vec::new);
         self.loop_depth = 0;
         self.asynchronous_context = asynchronous;
         let mut valid_parameters = true;
@@ -1723,21 +1739,23 @@ impl FunctionBodyChecker<'_> {
             self.all_local_mutability.insert(binding, parameter.mutable);
         }
 
-        match body {
-            LambdaBody::Expression(value) => {
-                self.expression(value, Some(result));
-            }
+        let checked_result = match body {
+            LambdaBody::Expression(value) => self.expression(value, result),
             LambdaBody::Block(block) => {
                 let flow = self.block(block);
-                if flow.falls_through && !self.is_void(result) {
-                    self.report(
-                        block.span.end,
-                        SemanticDiagnosticCode::MissingReturn,
-                        "lambda may reach its end without returning a value",
-                    );
+                let inferred = match result {
+                    Some(result) => Some(result),
+                    None => self.infer_lambda_block_result(block.span, flow.falls_through),
+                };
+                if let Some(result) = inferred
+                    && flow.falls_through && !self.is_void(result)
+                {
+                    self.report(block.span.end, SemanticDiagnosticCode::MissingReturn,
+                        "lambda may reach its end without returning a value");
                 }
+                inferred
             }
-        }
+        };
 
         self.locals = saved_locals;
         self.mutable_locals = saved_mutable;
@@ -1746,12 +1764,48 @@ impl FunctionBodyChecker<'_> {
         self.local_constants = saved_local_constants;
         self.evaluated_local_constants = saved_evaluated_constants;
         self.return_type = saved_return_type;
+        self.inferred_returns = saved_inferred_returns;
         self.loop_depth = saved_loop_depth;
         self.asynchronous_context = saved_async_context;
         self.for_in_bindings = saved_for_in_bindings;
         self.protected_writes = saved_protected_writes;
 
-        valid_parameters.then_some(expected)
+        if !valid_parameters {
+            return None;
+        }
+        let inferred = checked_result?;
+        if let Some(contextual) = contextual {
+            return Some(contextual);
+        }
+        let result = if asynchronous {
+            self.types.intern(TypeKind::Task(inferred)).ok()?
+        } else {
+            inferred
+        };
+        self.types.intern(TypeKind::Function { parameters: parameter_types, result }).ok()
+    }
+
+    fn infer_lambda_block_result(&mut self, body: crate::syntax::Span, falls_through: bool) -> Option<TypeId> {
+        let returns = self.inferred_returns.take()?;
+        let mut values = returns.iter();
+        let Some(&(_, first)) = values.next() else {
+            return self.builtin(BuiltinType::Void, body.start);
+        };
+        let mut result = first?;
+        for &(span, ty) in values {
+            let ty = ty?;
+            if result != ty && (self.is_void(result) || self.is_void(ty)) {
+                self.mismatch(span.start, "lambda returns both a value and void");
+                return None;
+            }
+            result = self.unify(span.start, Some(result), Some(ty))?;
+        }
+        if !falls_through {
+            for (span, ty) in returns {
+                self.record_contextual_conversion(span, ty?, result);
+            }
+        }
+        Some(result)
     }
 
     fn name_type(&mut self, name: crate::syntax::Name) -> Option<TypeId> {
