@@ -958,12 +958,20 @@ impl ValueNameResolver<'_> {
                 self.expression(expression)
             }
             StmtKind::If {
+                binding,
                 condition,
                 then_branch,
                 else_branch,
             } => {
                 self.expression(condition);
-                self.block(then_branch, true);
+                if let Some(name) = binding {
+                    self.push_scope();
+                    self.declare(*name);
+                    self.block(then_branch, true);
+                    self.pop_scope();
+                } else {
+                    self.block(then_branch, true);
+                }
                 if let Some(else_branch) = else_branch {
                     self.statement(else_branch);
                 }

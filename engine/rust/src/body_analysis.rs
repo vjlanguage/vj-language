@@ -657,14 +657,49 @@ impl FunctionBodyChecker<'_> {
                 ControlFlow::fallthrough()
             }
             StmtKind::If {
+                binding,
                 condition,
                 then_branch,
                 else_branch,
             } => {
-                self.require_bool(condition);
-                let before = self.initialized_locals.clone();
-                let maybe_before = self.maybe_initialized_locals.clone();
+                let conditional_local = if let Some(name) = binding {
+                    let value_type = self.expression(condition, None);
+                    let payload = value_type.and_then(|ty| match self.types.get(ty) {
+                        Ok(TypeKind::Optional(payload)) => Some(*payload),
+                        Ok(TypeKind::Builtin(BuiltinType::Any | BuiltinType::Object)) => Some(ty),
+                        _ => None,
+                    });
+                    if value_type.is_some() && payload.is_none() {
+                        self.report(condition.span.start, SemanticDiagnosticCode::TypeMismatch,
+                            "a conditional binding requires an optional, any, or object value");
+                    }
+                    let local = self.names.locals.get(&name.span).copied();
+                    if let (Some(local), Some(payload)) = (local, payload) {
+                        self.locals.insert(local, payload);
+                        self.all_local_types.insert(local, payload);
+                        self.mutable_locals.insert(local, false);
+                        self.all_local_mutability.insert(local, false);
+                        self.initialized_locals.insert(local);
+                        self.maybe_initialized_locals.insert(local);
+                    }
+                    local
+                } else {
+                    self.require_bool(condition);
+                    None
+                };
+                let mut before = self.initialized_locals.clone();
+                let mut maybe_before = self.maybe_initialized_locals.clone();
+                if let Some(local) = conditional_local {
+                    before.remove(&local);
+                    maybe_before.remove(&local);
+                }
                 let then_flow = self.block(then_branch);
+                if let Some(local) = conditional_local {
+                    self.locals.remove(&local);
+                    self.mutable_locals.remove(&local);
+                    self.initialized_locals.remove(&local);
+                    self.maybe_initialized_locals.remove(&local);
+                }
                 let then_state = self.initialized_locals.clone();
                 let maybe_then_state = self.maybe_initialized_locals.clone();
                 self.initialized_locals.clone_from(&before);

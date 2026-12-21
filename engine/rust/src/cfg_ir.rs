@@ -1271,10 +1271,11 @@ impl<'a> FunctionBuilder<'a> {
                 Ok(())
             }
             TypedStmtKind::If {
+                binding,
                 condition,
                 then_branch,
                 else_branch,
-            } => self.if_statement(condition, then_branch, else_branch.as_deref()),
+            } => self.if_statement(*binding, condition, then_branch, else_branch.as_deref()),
             TypedStmtKind::While { condition, body } => self.while_statement(condition, body),
             TypedStmtKind::For {
                 initializer,
@@ -1353,21 +1354,44 @@ impl<'a> FunctionBuilder<'a> {
 
     fn if_statement(
         &mut self,
+        binding: Option<(LocalBindingId, TypeId)>,
         condition: &TypedExpr,
         then_branch: &TypedBlock,
         else_branch: Option<&TypedStmt>,
     ) -> Result<(), CfgLoweringError> {
-        let condition = self.expression(condition)?;
+        let input = self.expression(condition)?;
         let then_block = self.new_block()?;
         let else_block = self.new_block()?;
         let merge_block = self.new_block()?;
-        self.terminate(CfgTerminator::Branch {
-            condition,
-            if_true: then_block,
-            if_false: else_block,
-        })?;
+        if binding.is_some() {
+            let is_null = self.optional_is_null(input, condition.span)?;
+            self.terminate(CfgTerminator::Branch {
+                condition: is_null,
+                if_true: else_block,
+                if_false: then_block,
+            })?;
+        } else {
+            self.terminate(CfgTerminator::Branch {
+                condition: input,
+                if_true: then_block,
+                if_false: else_block,
+            })?;
+        }
 
         self.current = Some(then_block);
+        if let Some((local, ty)) = binding {
+            self.ensure_local(local, ty);
+            let value = if input.ty == ty {
+                input
+            } else {
+                self.emit(condition.span, Some(ty), CfgInstructionKind::OptionalUnwrap(input))?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?
+            };
+            self.emit(condition.span, None, CfgInstructionKind::StoreLocal {
+                slot: self.local_slot(local)?,
+                value,
+            })?;
+        }
         self.block(then_branch)?;
         let mut reaches_merge = false;
         if let Some(from) = self.current {
@@ -2491,16 +2515,10 @@ impl<'a> FunctionBuilder<'a> {
         .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
     }
 
-    fn coalesce(
-        &mut self,
-        expression: &TypedExpr,
-        left: &TypedExpr,
-        right: &TypedExpr,
-    ) -> Result<CfgValue, CfgLoweringError> {
-        let optional = self.expression(left)?;
+    fn optional_is_null(&mut self, optional: CfgValue, span: Span) -> Result<CfgValue, CfgLoweringError> {
         let null = self
             .emit(
-                left.span,
+                span,
                 Some(optional.ty),
                 CfgInstructionKind::Literal(CfgLiteral::Null),
             )?
@@ -2509,9 +2527,9 @@ impl<'a> FunctionBuilder<'a> {
             .types
             .builtin(BuiltinType::Bool)
             .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
-        let is_null = self
+        self
             .emit(
-                expression.span,
+                span,
                 Some(bool_type),
                 CfgInstructionKind::Binary {
                     operator: "==".to_owned(),
@@ -2519,7 +2537,17 @@ impl<'a> FunctionBuilder<'a> {
                     right: null,
                 },
             )?
-            .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+            .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+    }
+
+    fn coalesce(
+        &mut self,
+        expression: &TypedExpr,
+        left: &TypedExpr,
+        right: &TypedExpr,
+    ) -> Result<CfgValue, CfgLoweringError> {
+        let optional = self.expression(left)?;
+        let is_null = self.optional_is_null(optional, left.span)?;
         let missing = self.new_block()?;
         let present = self.new_block()?;
         let merge = self.new_block()?;

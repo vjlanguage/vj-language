@@ -237,6 +237,8 @@ pub enum StmtKind {
     Variable(Variable),
     Expression(Expr),
     If {
+        #[serde(default)]
+        binding: Option<Name>,
         condition: Expr,
         then_branch: Block,
         else_branch: Option<Box<Stmt>>,
@@ -1065,7 +1067,21 @@ impl Parser<'_> {
         } else if self.word("let") || self.word("const") || self.word("mut") || self.word("var") {
             StmtKind::Variable(self.variable()?)
         } else if self.eat_word("if") {
-            let condition = self.condition()?;
+            let binding_condition = self.peek_punct('(')
+                && self.tokens.get(self.index + 1).is_some_and(|token| {
+                    token.kind == TokenKind::Identifier && token.text(self.source) == "let"
+                });
+            let (binding, condition) = if binding_condition {
+                self.expect_punct('(')?;
+                self.expect_word("let")?;
+                let (name, _) = self.identifier("expected conditional binding")?;
+                self.expect_operator("=")?;
+                let value = self.expression(0)?;
+                self.expect_punct(')')?;
+                (Some(name), value)
+            } else {
+                (None, self.condition()?)
+            };
             let then_branch = self.block()?;
             let else_branch = if self.eat_word("else") {
                 Some(Box::new(if self.word("if") {
@@ -1083,6 +1099,7 @@ impl Parser<'_> {
                 None
             };
             StmtKind::If {
+                binding,
                 condition,
                 then_branch,
                 else_branch,

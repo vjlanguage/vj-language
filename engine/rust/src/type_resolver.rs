@@ -494,6 +494,7 @@ impl<'graph, 'symbols, 'diagnostics> TypeNameResolver<'graph, 'symbols, 'diagnos
                 condition,
                 then_branch,
                 else_branch,
+                ..
             } => {
                 self.expression(condition);
                 self.block(then_branch);

@@ -212,6 +212,7 @@ pub enum TypedStmtKind {
     },
     Expression(TypedExpr),
     If {
+        binding: Option<(LocalBindingId, TypeId)>,
         condition: TypedExpr,
         then_branch: TypedBlock,
         else_branch: Option<Box<TypedStmt>>,
@@ -932,10 +933,18 @@ impl Lowerer<'_> {
                 TypedStmtKind::Expression(self.expression(expression)?)
             }
             StmtKind::If {
+                binding,
                 condition,
                 then_branch,
                 else_branch,
             } => TypedStmtKind::If {
+                binding: binding.map(|name| {
+                    let local = *self.names.locals.get(&name.span)
+                        .ok_or(TypedHirError::MissingLocalBinding)?;
+                    let ty = *self.body.local_types.get(&local)
+                        .ok_or(TypedHirError::MissingLocalType)?;
+                    Ok((local, ty))
+                }).transpose()?,
                 condition: self.expression(condition)?,
                 then_branch: self.block(then_branch)?,
                 else_branch: else_branch
