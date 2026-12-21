@@ -20,9 +20,9 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
-use tokio::io::AsyncWriteExt;
-use tokio::net::TcpListener;
-use tokio::sync::{oneshot, watch};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 
 use crate::execution::{
     HostCallbackHandle, HostCallbackId, HostCallbackInvocation, HostEvent, HostTaskCompletion,
@@ -614,7 +614,22 @@ struct TrackedSocket {
     peer: SocketAddr,
     active: Arc<AtomicUsize>,
     disconnect: watch::Sender<bool>,
+    io: Arc<Mutex<SocketIo>>,
 }
+
+struct SocketIo {
+    opening: bool,
+    parse_http: bool,
+    capture: bool,
+    input: Option<Bytes>,
+    output: mpsc::UnboundedSender<(Bytes, bool)>,
+    queued: usize,
+    ending: bool,
+    finished: bool,
+    changed: Arc<Notify>,
+}
+
+const SOCKET_HIGH_WATER: usize = 64 * 1024;
 
 fn socket_address_byte(address: SocketAddr, text: bool, index: i64) -> i64 {
     let ip = address.ip();
@@ -643,6 +658,21 @@ struct ConnectionEvents {
     waiter: Option<oneshot::Sender<i64>>,
 }
 
+impl ConnectionEvents {
+    fn publish(&mut self, id: u64, kind: i64) {
+        if self.closed || !self.subscribed {
+            return;
+        }
+        let event = ((id as i64) << 3) | kind;
+        if let Some(waiter) = self.waiter.take() {
+            if waiter.send(event).is_ok() {
+                return;
+            }
+        }
+        self.pending.push_back(event);
+    }
+}
+
 impl HttpConnections {
     pub(crate) fn configure_timeout(&self, key: i64, milliseconds: i64) -> Result<bool, String> {
         let milliseconds = u64::try_from(milliseconds)
@@ -668,9 +698,23 @@ impl HttpConnections {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let active = Arc::new(AtomicUsize::new(0));
         let (disconnect, disconnected) = watch::channel(false);
-        self.sockets.lock().unwrap().insert(id, TrackedSocket { local, peer, active: active.clone(), disconnect });
-        self.emit(id, 1);
-        ConnectionLease { id, connections: self.clone(), active, disconnected }
+        let mut sockets = self.sockets.lock().unwrap();
+        let mut events = self.events.lock().unwrap();
+        let (output, writes) = mpsc::unbounded_channel();
+        let io = Arc::new(Mutex::new(SocketIo {
+            opening: events.subscribed,
+            parse_http: true,
+            capture: false,
+            input: None,
+            output,
+            queued: 0,
+            ending: false,
+            finished: false,
+            changed: Arc::new(Notify::new()),
+        }));
+        sockets.insert(id, TrackedSocket { local, peer, active: active.clone(), disconnect, io: io.clone() });
+        events.publish(id, 1);
+        ConnectionLease { id, connections: self.clone(), active, disconnected, io, writes }
     }
 
     pub(crate) fn next_event(&self) -> Result<oneshot::Receiver<i64>, String> {
@@ -689,17 +733,7 @@ impl HttpConnections {
     }
 
     fn emit(&self, id: u64, kind: i64) {
-        let mut events = self.events.lock().unwrap();
-        if events.closed || !events.subscribed {
-            return;
-        }
-        let event = ((id as i64) << 3) | kind;
-        if let Some(waiter) = events.waiter.take() {
-            if waiter.send(event).is_ok() {
-                return;
-            }
-        }
-        events.pending.push_back(event);
+        self.events.lock().unwrap().publish(id, kind);
     }
 
     pub(crate) fn finish_events(&self) {
@@ -726,14 +760,74 @@ impl HttpConnections {
             5 => Ok(i64::from(socket.local.port())),
             6 | 15 => Ok(socket_address_byte(socket.peer, key == 15, value)),
             7 | 16 => Ok(socket_address_byte(socket.local, key == 16, value)),
+            14 => Ok(socket.io.lock().unwrap().queued as i64),
+            21 => Ok(i64::from(socket.io.lock().unwrap().queued >= SOCKET_HIGH_WATER)),
+            22 => Ok(i64::from(socket.io.lock().unwrap().ending)),
+            23 => Ok(i64::from(socket.io.lock().unwrap().finished)),
+            20 | 25 => {
+                let mut io = socket.io.lock().unwrap();
+                if value != 0 && io.parse_http {
+                    return Err("HTTP sockets cannot capture raw input".to_owned());
+                }
+                io.capture = value != 0;
+                if key == 25 {
+                    io.opening = false;
+                }
+                io.changed.notify_one();
+                Ok(1)
+            }
+            26 => {
+                let mut io = socket.io.lock().unwrap();
+                if !io.opening && io.parse_http != (value != 0) {
+                    return Err("cannot change the socket protocol after opening".to_owned());
+                }
+                io.parse_http = value != 0;
+                Ok(1)
+            }
             _ => Err(format!("socket control {key} is unavailable in the Rust HTTP transport")),
         }
+    }
+
+    pub(crate) fn read(&self, id: i64) -> Result<Bytes, String> {
+        let sockets = self.sockets.lock().unwrap();
+        let input = u64::try_from(id).ok().and_then(|id| sockets.get(&id)).and_then(|socket| {
+            let mut io = socket.io.lock().unwrap();
+            let input = io.input.take();
+            io.changed.notify_one();
+            input
+        });
+        input.ok_or_else(|| "Socket data event has no pending input".to_owned())
+    }
+
+    pub(crate) fn write(&self, id: i64, bytes: Bytes, finish: bool) -> Result<bool, String> {
+        let sockets = self.sockets.lock().unwrap();
+        let Some(socket) = u64::try_from(id).ok().and_then(|id| sockets.get(&id)) else {
+            return Ok(false);
+        };
+        let mut io = socket.io.lock().unwrap();
+        if io.parse_http {
+            return Err("raw writes require a raw socket".to_owned());
+        }
+        if io.ending || (bytes.is_empty() && !finish) {
+            return Ok(!io.ending && io.queued < SOCKET_HIGH_WATER);
+        }
+        if bytes.len() > i32::MAX as usize {
+            return Err("Socket write exceeds transport capacity".to_owned());
+        }
+        let queued = io.queued.checked_add(bytes.len()).ok_or("Socket write exceeds transport capacity")?;
+        if io.output.send((bytes, finish)).is_err() {
+            return Ok(false);
+        }
+        io.queued = queued;
+        io.ending = finish;
+        Ok(queued < SOCKET_HIGH_WATER)
     }
 
     pub(crate) fn disconnect(&self, target: i64) {
         for (&id, socket) in self.sockets.lock().unwrap().iter() {
             if target == -1 || u64::try_from(target) == Ok(id)
-                || (target == 0 && socket.active.load(Ordering::Acquire) == 0)
+                || (target == 0 && socket.active.load(Ordering::Acquire) == 0
+                    && socket.io.lock().unwrap().queued == 0)
             {
                 socket.disconnect.send_replace(true);
             }
@@ -746,6 +840,68 @@ struct ConnectionLease {
     connections: Arc<HttpConnections>,
     active: Arc<AtomicUsize>,
     disconnected: watch::Receiver<bool>,
+    io: Arc<Mutex<SocketIo>>,
+    writes: mpsc::UnboundedReceiver<(Bytes, bool)>,
+}
+
+impl ConnectionLease {
+    async fn open(&mut self) -> bool {
+        let changed = self.io.lock().unwrap().changed.clone();
+        loop {
+            {
+                let io = self.io.lock().unwrap();
+                if !io.opening {
+                    return io.parse_http;
+                }
+            }
+            changed.notified().await;
+        }
+    }
+
+    async fn serve_raw(&mut self, stream: &mut TcpStream) -> io::Result<()> {
+        let (mut reader, mut writer) = stream.split();
+        let changed = self.io.lock().unwrap().changed.clone();
+        let mut buffer = [0; 8192];
+        let read = async {
+            loop {
+                if self.io.lock().unwrap().input.is_some() {
+                    changed.notified().await;
+                    continue;
+                }
+                let count = reader.read(&mut buffer).await?;
+                if count == 0 {
+                    self.connections.emit(self.id, 4);
+                    return Ok::<(), io::Error>(());
+                }
+                let mut io = self.io.lock().unwrap();
+                if io.capture {
+                    io.input = Some(Bytes::copy_from_slice(&buffer[..count]));
+                    self.connections.emit(self.id, 5);
+                }
+            }
+        };
+        let write = async {
+            while let Some((bytes, finish)) = self.writes.recv().await {
+                writer.write_all(&bytes).await?;
+                if finish {
+                    writer.shutdown().await?;
+                }
+                let mut io = self.io.lock().unwrap();
+                let pressured = io.queued >= SOCKET_HIGH_WATER;
+                io.queued -= bytes.len();
+                if pressured && io.queued < SOCKET_HIGH_WATER && !io.ending {
+                    self.connections.emit(self.id, 6);
+                }
+                if finish {
+                    io.finished = true;
+                    self.connections.emit(self.id, 7);
+                    break;
+                }
+            }
+            Ok::<(), io::Error>(())
+        };
+        tokio::try_join!(read, write).map(|_| ())
+    }
 }
 
 impl Drop for ConnectionLease {
@@ -849,8 +1005,30 @@ pub(crate) async fn accept_tracked_connections(
                     });
                     let header_timeout = tracked.and_then(|tracked| tracked.header_timeout());
                     connections.spawn(async move {
-                        let active = lease.as_ref().map(|lease| lease.active.clone());
                         let mut stream = stream;
+                        if let Some(lease) = &mut lease {
+                            let mut disconnected = lease.disconnected.clone();
+                            let parse_http = tokio::select! {
+                                biased;
+                                _ = disconnected.wait_for(|stopped| *stopped) => return,
+                                _ = shutdown.wait_for(|stopped| *stopped) => return,
+                                mode = lease.open() => mode,
+                            };
+                            if !parse_http {
+                                tokio::select! {
+                                    biased;
+                                    _ = disconnected.wait_for(|stopped| *stopped) => {},
+                                    _ = shutdown.wait_for(|stopped| *stopped) => {},
+                                    result = lease.serve_raw(&mut stream) => {
+                                        if let Err(error) = result {
+                                            eprintln!("VJ raw socket error: {error}");
+                                        }
+                                    }
+                                }
+                                return;
+                            }
+                        }
+                        let active = lease.as_ref().map(|lease| lease.active.clone());
                         let io = TokioIo::new(&mut stream);
                         let service = service_fn(move |request| {
                             let dispatcher = dispatcher.clone();

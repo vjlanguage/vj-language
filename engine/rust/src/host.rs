@@ -1498,7 +1498,7 @@ impl ProcessHost {
                 .map_err(|error| format!("{error:?}"))?;
             return Ok(RuntimeValue::Task(task));
         }
-        if matches!(function.ordinal(), 15..=17 | 26..=29) {
+        if matches!(function.ordinal(), 15..=17 | 26..=31) {
             return self.call_http_listener(function.ordinal(), arguments, tasks);
         }
         if matches!(function.ordinal(), 5..=10 | 12 | 21..=25) {
@@ -1773,6 +1773,10 @@ impl ProcessHost {
             }
             (29, [RuntimeValue::Integer(key), RuntimeValue::Integer(milliseconds)]) => {
                 listener.configure_timeout(*key, *milliseconds).map(RuntimeValue::Boolean)
+            }
+            (30, [RuntimeValue::Integer(id)]) => listener.socket_read(*id).map(RuntimeValue::Bytes),
+            (31, [RuntimeValue::Integer(id), RuntimeValue::Bytes(bytes), RuntimeValue::Boolean(finish)]) => {
+                listener.socket_write(*id, bytes.clone(), *finish).map(RuntimeValue::Boolean)
             }
             _ => Err("invalid HTTP listener operation".to_owned()),
         }
@@ -2802,6 +2806,11 @@ fn http_module() -> HostModuleSpec {
             builtin(BuiltinType::Int)),
         function("serverTimeout", vec![ExternalType::Nominal(http_type_key("ServerHandle")),
             builtin(BuiltinType::Int), builtin(BuiltinType::Int)], builtin(BuiltinType::Bool)),
+        function("socketRead", vec![ExternalType::Nominal(http_type_key("ServerHandle")),
+            builtin(BuiltinType::Int)], builtin(BuiltinType::Bytes)),
+        function("socketWrite", vec![ExternalType::Nominal(http_type_key("ServerHandle")),
+            builtin(BuiltinType::Int), builtin(BuiltinType::Bytes), builtin(BuiltinType::Bool)],
+            builtin(BuiltinType::Bool)),
     ];
     HostModuleSpec {
         key: module_key(HTTP_MODULE_NAME),

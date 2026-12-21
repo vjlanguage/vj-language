@@ -98,6 +98,14 @@ impl HttpListener {
         self.connections.configure_timeout(key, milliseconds)
     }
 
+    pub(crate) fn socket_read(&self, id: i64) -> Result<bytes::Bytes, String> {
+        self.connections.read(id)
+    }
+
+    pub(crate) fn socket_write(&self, id: i64, bytes: bytes::Bytes, finish: bool) -> Result<bool, String> {
+        self.connections.write(id, bytes, finish)
+    }
+
     pub(crate) fn socket_control(&self, id: i64, key: i64, value: i64) -> Result<i64, String> {
         self.connections.control(id, key, value)
     }
