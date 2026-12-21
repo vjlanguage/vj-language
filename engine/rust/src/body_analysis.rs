@@ -1194,6 +1194,7 @@ impl FunctionBodyChecker<'_> {
                 Some(self.builtin(BuiltinType::String, expression.span.start)?)
             }
             ExprKind::Bool(_) => Some(self.builtin(BuiltinType::Bool, expression.span.start)?),
+            ExprKind::Undefined => Some(self.builtin(BuiltinType::Any, expression.span.start)?),
             ExprKind::Null => match expected {
                 Some(expected)
                     if matches!(

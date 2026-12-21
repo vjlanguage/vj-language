@@ -312,6 +312,7 @@ pub enum TypedExprKind {
     Template(Vec<TypedTemplatePart>),
     BooleanLiteral(bool),
     NullLiteral,
+    UndefinedLiteral,
     Array(Vec<TypedExpr>),
     Object(Vec<(String, TypedExpr)>),
     MakeStruct {
@@ -1128,6 +1129,7 @@ impl Lowerer<'_> {
             ),
             ExprKind::Bool(value) => TypedExprKind::BooleanLiteral(*value),
             ExprKind::Null => TypedExprKind::NullLiteral,
+            ExprKind::Undefined => TypedExprKind::UndefinedLiteral,
             ExprKind::Array(elements) => TypedExprKind::Array(
                 elements
                     .iter()

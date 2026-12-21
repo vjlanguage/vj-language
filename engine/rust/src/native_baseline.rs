@@ -8481,6 +8481,7 @@ unsafe extern "C" fn native_struct_literal(
                     Ok(RuntimeValue::Float(_)) => "float",
                     Ok(RuntimeValue::Boolean(_)) => "boolean",
                     Ok(RuntimeValue::Null) => "null",
+                    Ok(RuntimeValue::Undefined) => "undefined",
                     Ok(RuntimeValue::Function(_)) => "function",
                     Ok(RuntimeValue::Task(_)) => "task",
                     Ok(RuntimeValue::Object(_)) => "object",
@@ -11587,6 +11588,7 @@ fn encode_host_result(
                 RuntimeValue::Float(_) => "float",
                 RuntimeValue::Boolean(_) => "boolean",
                 RuntimeValue::Null => "null",
+                RuntimeValue::Undefined => "undefined",
             };
             let expected_kind = program
                 .types()
@@ -14740,6 +14742,9 @@ fn lower_function(
                         ));
                     }
                     builder.ins().iconst(types::I64, i64::from(*value))
+                }
+                CfgInstructionKind::Literal(CfgLiteral::Undefined) => {
+                    return Err(fail(Some(instruction.source), "native baseline does not lower undefined"));
                 }
                 CfgInstructionKind::Literal(CfgLiteral::Null) => {
                     if !is_native_optional_heap_value(program, result.ty)
@@ -22090,6 +22095,7 @@ fn preflight_native_instruction_support(
             Some("native null literal has an unsupported checked type")
         }
         CfgInstructionKind::Literal(CfgLiteral::Null) => None,
+        CfgInstructionKind::Literal(CfgLiteral::Undefined) => Some("native baseline does not lower undefined"),
         CfgInstructionKind::MakeObject(_) => {
             Some("native baseline does not lower dynamic object construction")
         }

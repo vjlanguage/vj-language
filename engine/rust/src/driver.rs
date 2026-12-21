@@ -907,6 +907,7 @@ fn runtime_value_contains_interpreter_owned_state(value: &RuntimeValue) -> bool 
             .iter()
             .any(|(_, value)| runtime_value_contains_interpreter_owned_state(value)),
         RuntimeValue::Null
+        | RuntimeValue::Undefined
         | RuntimeValue::Boolean(_)
         | RuntimeValue::Integer(_)
         | RuntimeValue::Float(_)

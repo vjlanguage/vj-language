@@ -560,6 +560,7 @@ impl<'graph, 'symbols, 'diagnostics> TypeNameResolver<'graph, 'symbols, 'diagnos
             | ExprKind::String(_)
             | ExprKind::Bool(_)
             | ExprKind::Null
+            | ExprKind::Undefined
             | ExprKind::Name(_) => {}
             ExprKind::Template(parts) => {
                 for part in parts {

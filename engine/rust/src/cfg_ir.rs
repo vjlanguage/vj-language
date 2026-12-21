@@ -559,6 +559,7 @@ pub enum CfgLiteral {
     String(Arc<str>),
     Boolean(bool),
     Null,
+    Undefined,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -1680,6 +1681,7 @@ impl<'a> FunctionBuilder<'a> {
                 self.literal(expression, CfgLiteral::Boolean(*value))
             }
             TypedExprKind::NullLiteral => self.literal(expression, CfgLiteral::Null),
+            TypedExprKind::UndefinedLiteral => self.literal(expression, CfgLiteral::Undefined),
             TypedExprKind::Template(parts) => {
                 let mut lowered = Vec::with_capacity(parts.len());
                 for part in parts {

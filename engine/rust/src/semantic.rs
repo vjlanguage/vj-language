@@ -1141,7 +1141,7 @@ impl ValueNameResolver<'_> {
             ExprKind::Name(name) => self.resolve_name(*name, arity),
             ExprKind::Group(inner) => self.expression_with_arity(inner, arity),
             ExprKind::Unary { operand, .. } => self.expression(operand),
-            ExprKind::Number { .. } | ExprKind::String(_) | ExprKind::Bool(_) | ExprKind::Null => {}
+            ExprKind::Number { .. } | ExprKind::String(_) | ExprKind::Bool(_) | ExprKind::Null | ExprKind::Undefined => {}
             ExprKind::Template(parts) => {
                 for part in parts {
                     if let TemplatePart::Expression(expression) = part {

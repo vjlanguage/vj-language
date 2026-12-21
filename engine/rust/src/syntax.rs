@@ -315,6 +315,7 @@ pub enum ExprKind {
     Template(Vec<TemplatePart>),
     Bool(bool),
     Null,
+    Undefined,
     Array(Vec<Expr>),
     Object(Vec<(PropertyName, Expr)>),
     Function(FunctionExpr),
@@ -1596,6 +1597,7 @@ impl Parser<'_> {
                 "true" => ExprKind::Bool(true),
                 "false" => ExprKind::Bool(false),
                 "null" => ExprKind::Null,
+                "undefined" => ExprKind::Undefined,
                 _ => ExprKind::Name(Name {
                     span: self.spelling(token.start, token.end),
                 }),

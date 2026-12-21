@@ -4821,6 +4821,7 @@ fn call_json(
             .map(|text| RuntimeValue::String(Arc::from(text))),
         (5, [value]) => Ok(RuntimeValue::String(Arc::from(match value {
             RuntimeValue::Null => "null",
+            RuntimeValue::Undefined => "undefined",
             RuntimeValue::Boolean(_) => "bool",
             RuntimeValue::Integer(_) => "int",
             RuntimeValue::Float(_) => "float",
@@ -4857,7 +4858,7 @@ fn dynamic_to_json_value(
     json_field: crate::semantic::DeclarationId,
 ) -> Result<RuntimeValue, String> {
     let (variant, payload) = match value {
-        RuntimeValue::Null => (0, Vec::new()),
+        RuntimeValue::Null | RuntimeValue::Undefined => (0, Vec::new()),
         RuntimeValue::Boolean(value) => (1, vec![RuntimeValue::Boolean(value)]),
         RuntimeValue::Integer(value) => (2, vec![RuntimeValue::Integer(value)]),
         RuntimeValue::Float(value) => (3, vec![RuntimeValue::Float(value)]),
@@ -5023,7 +5024,7 @@ fn stringify_json(value: &RuntimeValue) -> Result<String, String> {
 
 fn write_json(value: &RuntimeValue, output: &mut String) -> Result<(), String> {
     match value {
-        RuntimeValue::Null => output.push_str("null"),
+        RuntimeValue::Null | RuntimeValue::Undefined => output.push_str("null"),
         RuntimeValue::Boolean(value) => output.push_str(if *value { "true" } else { "false" }),
         RuntimeValue::Integer(value) => {
             write!(output, "{value}").expect("String write cannot fail")

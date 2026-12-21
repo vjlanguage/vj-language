@@ -146,6 +146,7 @@ impl WeakCancellationScope {
 #[derive(Clone, Debug, PartialEq)]
 pub enum RuntimeValue {
     Null,
+    Undefined,
     Boolean(bool),
     Integer(i64),
     Float(f64),
@@ -7929,6 +7930,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 CfgLiteral::String(text) => RuntimeValue::String(Arc::clone(text)),
                 CfgLiteral::Boolean(value) => RuntimeValue::Boolean(*value),
                 CfgLiteral::Null => RuntimeValue::Null,
+                CfgLiteral::Undefined => RuntimeValue::Undefined,
             }),
             CfgInstructionKind::LoadResolved(resolved) => {
                 Some(self.load_resolved(*resolved, function.module, instruction.source)?)
@@ -9496,6 +9498,7 @@ fn collect_runtime_references(value: &RuntimeValue, pending: &mut Vec<RuntimeGra
             }
         }
         RuntimeValue::Null
+        | RuntimeValue::Undefined
         | RuntimeValue::Boolean(_)
         | RuntimeValue::Integer(_)
         | RuntimeValue::Float(_)
@@ -9751,6 +9754,7 @@ fn index_value(
 pub(crate) fn display_value(value: &RuntimeValue) -> String {
     match value {
         RuntimeValue::Null => "null".to_owned(),
+        RuntimeValue::Undefined => "undefined".to_owned(),
         RuntimeValue::Boolean(value) => value.to_string(),
         RuntimeValue::Integer(value) => value.to_string(),
         RuntimeValue::Float(value) => value.to_string(),
