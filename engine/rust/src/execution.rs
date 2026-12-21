@@ -8174,7 +8174,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
 
     fn execute_instruction(
         &mut self,
-        function: &TypedCfgFunction,
+        function: &'program TypedCfgFunction,
         instruction: &CfgInstruction,
         frame: &mut ExecutionFrame,
     ) -> Result<(), RuntimeError> {
@@ -8432,7 +8432,21 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 values_to_call.extend(arguments.iter().map(|argument| self.take_or_clone_value(
                     values, argument.value, argument.transfer, function.module, instruction.source,
                 )).collect::<Result<Vec<_>, _>>()?);
-                Some(self.invoke_cfg_function(target, values_to_call)?)
+                // Method dispatch re-enters the interpreter and can collect.
+                // Keep the caller visible to the same root walk as a direct call.
+                self.state.active_callers.push(ActiveCaller {
+                    function,
+                    frame: std::mem::take(frame),
+                    result: instruction.result,
+                    module: function.module,
+                    source: instruction.source,
+                    continuation: CallerContinuation::Synchronous,
+                });
+                let outcome = self.invoke_cfg_function(target, values_to_call);
+                let caller = self.state.active_callers.pop()
+                    .ok_or_else(|| fail(RuntimeErrorKind::InvalidControlFlow))?;
+                *frame = caller.frame;
+                Some(outcome?)
             }
             CfgInstructionKind::CheckedCast(value) => {
                 let value = self.value(values, *value, function.module, instruction.source)?;
@@ -8665,7 +8679,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         };
         match (instruction.result, produced) {
             (Some(result), Some(value)) => {
-                if !values.insert(result.id, value) {
+                if !frame.values.insert(result.id, value) {
                     return Err(fail(RuntimeErrorKind::InvalidControlFlow));
                 }
                 Ok(())
@@ -13124,6 +13138,53 @@ mod tests {
             interpreter.run_entry(entry, Vec::new()).unwrap(),
             RuntimeValue::Integer(1)
         );
+    }
+
+    #[test]
+    fn method_call_safepoint_keeps_caller_closure_rooted() {
+        crate::isolate_test!(
+            method_call_safepoint_keeps_caller_closure_rooted,
+            __isolated_body_method_call_safepoint_keeps_caller_closure_rooted
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_method_call_safepoint_keeps_caller_closure_rooted() {
+        let tree = TempTree::new();
+        let session = tree.checked(
+            r#"
+struct Counter { value: int }
+impl Counter {
+    func read() -> int {
+        let value = self.value
+        let readValue: () -> int = () => value
+        return readValue()
+    }
+}
+func main() -> int {
+    let base = 40
+    let readBase: () -> int = () => base
+    let counter = Counter { value: 2 }
+    let value = counter.read()
+    return readBase() + value
+}
+"#,
+        );
+        let checked = CheckedProgram::check(&session, &PreludeSymbols::default()).unwrap();
+        let cfg = checked.lower_typed_cfg().unwrap();
+        let entry = cfg.modules[0].functions.iter()
+            .find(|function| function.method.is_none())
+            .and_then(|function| function.declaration)
+            .unwrap();
+        let mut host = NoHostFunctions;
+        let mut interpreter = Interpreter::new(&cfg, &mut host).unwrap();
+        interpreter.state.next_heap_collection_at = 2;
+
+        assert_eq!(
+            interpreter.run_entry(entry, Vec::new()).unwrap(),
+            RuntimeValue::Integer(42)
+        );
+        assert_eq!(interpreter.state.runtime_heap_collections, 1);
     }
 
     #[test]
