@@ -1,8 +1,10 @@
+import { nextTick as enqueueNextTick, externalCallback as enqueueExternal, nextTickAndWait as enqueueAndWait } from "intrinsic.task"
+
 /// Event-loop scheduling needed by Node-compatible callback APIs.
 
 /// Schedule work on the nextTick queue, before Promise jobs.
 export func nextTick(work: func() -> void) -> bool {
-    return _event_loop_next_tick_enqueue(work)
+    return enqueueNextTick(work)
 }
 
 /// Mark this Task wait to resume on the completion callback's current-stack lane, before queued nextTicks.
@@ -11,12 +13,12 @@ export func externalCompletion<T>(pending: Task<T>) -> Task<T> {
 }
 
 /// Schedule work from an external completion callback on the current stack lane.
-/// Detached callback failures are delivered to std.process uncaught handlers.
+/// Standalone runtime callback failures are reported to standard error.
 export func externalCallback(work: func() -> void) -> bool {
-    return _event_loop_external_callback_enqueue(work)
+    return enqueueExternal(work)
 }
 
 /// Schedule work as a nextTick callback and complete the returned Task after it runs.
 export func nextTickAndWait(work: func() -> void) -> Task<void> {
-    return _event_loop_next_tick_await(work)
+    return enqueueAndWait(work)
 }

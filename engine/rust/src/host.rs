@@ -488,13 +488,14 @@ impl HostFunctions for ProcessHost {
             return call_io(function, arguments);
         }
         if Some(function.module()) == self.task_module {
-            if function.ordinal() != 0 {
-                return Err("intrinsic.task function identity is invalid".to_owned());
-            }
-            let [RuntimeValue::Task(task)] = arguments else {
-                return Ok(RuntimeValue::Boolean(false));
+            return match (function.ordinal(), arguments) {
+                (0, [RuntimeValue::Task(task)]) => Ok(RuntimeValue::Boolean(tasks.close_terminal_task(*task))),
+                (1, [RuntimeValue::Task(task)]) => Ok(RuntimeValue::Boolean(tasks.task_is_ready(*task))),
+                (0 | 1, [_]) => Ok(RuntimeValue::Boolean(false)),
+                (ordinal @ 2..=4, [work]) => tasks.enqueue_callback(work, ordinal == 3, ordinal == 4)
+                    .map_err(|error| format!("{error:?}")),
+                _ => Err("intrinsic.task function identity or arguments are invalid".to_owned()),
             };
-            return Ok(RuntimeValue::Boolean(tasks.close_terminal_task(*task)));
         }
         if Some(function.module()) == self.json_module {
             return call_json(
@@ -2592,11 +2593,13 @@ fn task_module() -> HostModuleSpec {
     HostModuleSpec {
         key: module_key(TASK_MODULE_NAME),
         nominal_types: Vec::new(),
-        functions: vec![function(
-            "closeTask",
-            vec![builtin(BuiltinType::Any)],
-            builtin(BuiltinType::Bool),
-        )],
+        functions: vec![
+            function("closeTask", vec![builtin(BuiltinType::Any)], builtin(BuiltinType::Bool)),
+            function("isReady", vec![builtin(BuiltinType::Any)], builtin(BuiltinType::Bool)),
+            function("nextTick", vec![builtin(BuiltinType::Any)], builtin(BuiltinType::Bool)),
+            function("externalCallback", vec![builtin(BuiltinType::Any)], builtin(BuiltinType::Bool)),
+            function("nextTickAndWait", vec![builtin(BuiltinType::Any)], ExternalType::Task(Box::new(builtin(BuiltinType::Void)))),
+        ],
     }
 }
 

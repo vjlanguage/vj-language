@@ -404,6 +404,18 @@ pub enum HostEventPoll {
     Unavailable,
 }
 
+struct ScheduledCallback {
+    handle: HostCallbackHandle,
+    scope: Option<CancellationScope>,
+    completion: Option<TaskId>,
+}
+
+#[derive(Default)]
+struct CallbackQueues {
+    external: VecDeque<ScheduledCallback>,
+    next_tick: VecDeque<ScheduledCallback>,
+}
+
 /// Narrow capabilities passed to host calls for runtime-owned task handles
 /// and retained closure roots.
 pub struct HostCallContext<'tasks> {
@@ -413,12 +425,52 @@ pub struct HostCallContext<'tasks> {
     heap: &'tasks ManagedHeap<RuntimeHeapObject>,
     closure_roots: &'tasks mut HashMap<HeapId, usize>,
     callbacks: &'tasks mut HashMap<HostCallbackHandle, RuntimeValue>,
+    callback_queues: Option<&'tasks mut CallbackQueues>,
     created: Vec<TaskId>,
     cancellation_scope: Option<CancellationScope>,
     call_result_type: Option<TypeId>,
 }
 
 impl HostCallContext<'_> {
+    pub(crate) fn task_is_ready(&self, task: TaskId) -> bool {
+        self.tasks.get(task).is_some_and(|record| record.state.is_terminal())
+    }
+
+    pub(crate) fn enqueue_callback(
+        &mut self,
+        closure: &RuntimeValue,
+        external: bool,
+        wait: bool,
+    ) -> Result<RuntimeValue, RuntimeError> {
+        if self.callback_queues.is_none() {
+            return Err(RuntimeError::global(RuntimeErrorKind::UnsupportedHostValue));
+        }
+        let handle = self.retain_callback(closure)?;
+        let completion = if wait {
+            match self.create_pending_task_for_call() {
+                Ok(task) => Some(task),
+                Err(error) => {
+                    self.release_callback(handle)?;
+                    return Err(error);
+                }
+            }
+        } else {
+            None
+        };
+        let work = ScheduledCallback {
+            handle,
+            scope: self.cancellation_scope.clone(),
+            completion,
+        };
+        let queues = self.callback_queues.as_mut().unwrap();
+        if external {
+            queues.external.push_back(work);
+        } else {
+            queues.next_tick.push_back(work);
+        }
+        Ok(completion.map_or(RuntimeValue::Boolean(true), RuntimeValue::Task))
+    }
+
     pub(crate) fn current_host_request(&self) -> Option<HostCallbackId> {
         self.cancellation_scope.as_ref()
             .filter(|scope| !scope.is_cancelled())
@@ -758,6 +810,7 @@ pub(crate) struct ExecutionState<'program> {
     initialization: InitializationState,
     tasks: TaskArena,
     ready: VecDeque<TaskId>,
+    callback_queues: CallbackQueues,
     #[cfg(feature = "solution-native-baseline")]
     native_inline_depth: usize,
     callback_task_settlements: Option<VecDeque<TaskId>>,
@@ -1304,6 +1357,7 @@ impl<'program> ExecutionState<'program> {
             initialization: InitializationState::Uninitialized,
             tasks: TaskArena::new()?,
             ready: VecDeque::new(),
+            callback_queues: CallbackQueues::default(),
             #[cfg(feature = "solution-native-baseline")]
             native_inline_depth: 0,
             callback_task_settlements: None,
@@ -3715,6 +3769,7 @@ impl<'program> ExecutionState<'program> {
             heap: &self.heap,
             closure_roots: &mut self.external_closure_roots,
             callbacks: &mut self.callbacks,
+            callback_queues: Some(&mut self.callback_queues),
             created: Vec::new(),
             cancellation_scope: self.active_cancellation_scope.clone(),
             call_result_type: result_type,
@@ -5077,6 +5132,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
             heap: &state.heap,
             closure_roots: &mut state.external_closure_roots,
             callbacks: &mut state.callbacks,
+            callback_queues: None,
             created: Vec::new(),
             cancellation_scope: state.active_cancellation_scope.clone(),
             call_result_type: None,
@@ -5293,6 +5349,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         result: RuntimeValue,
     ) -> Result<RuntimeValue, RuntimeError> {
         let RuntimeValue::Task(root_task) = result else {
+            self.run_ready_tasks();
             return Ok(result);
         };
 
@@ -6390,10 +6447,40 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         if !self.state.begin_scheduler() {
             return;
         }
-        while let Some(task) = self.state.next_ready_task() {
-            self.advance_task(task);
+        loop {
+            let queues = &mut self.state.callback_queues;
+            if let Some(work) = queues.external.pop_front().or_else(|| queues.next_tick.pop_front()) {
+                self.run_scheduled_callback(work);
+            } else if let Some(task) = self.state.next_ready_task() {
+                self.advance_task(task);
+            } else {
+                break;
+            }
         }
         self.state.finish_scheduler();
+    }
+
+    fn run_scheduled_callback(&mut self, work: ScheduledCallback) {
+        let outcome = if work.scope.as_ref().is_some_and(CancellationScope::is_cancelled) {
+            Err(RuntimeError::global(RuntimeErrorKind::Cancelled))
+        } else {
+            let callback = self.state.callbacks.get(&work.handle).cloned();
+            match callback {
+                Some(callback) => self.invoke_closure_value_with_scope(work.scope.as_ref(), &callback, Vec::new()),
+                None => Err(RuntimeError::global(RuntimeErrorKind::ClosureNotExternallyRooted)),
+            }
+        };
+        let released = self.release_completed_host_callback(work.handle);
+        let outcome = outcome.and(released.map(|()| RuntimeValue::Null));
+        if let Some(task) = work.completion {
+            if let Err(error) = self.settle_task(task, outcome) {
+                eprintln!("VJ event-loop callback settlement failed: {error:?}");
+            }
+        } else if let Err(error) = outcome {
+            if !matches!(error.kind, RuntimeErrorKind::Cancelled) {
+                eprintln!("VJ event-loop callback failed: {error:?}");
+            }
+        }
     }
 
     fn advance_task(&mut self, task: TaskId) {
@@ -9879,6 +9966,7 @@ mod tests {
             heap: &heap,
             closure_roots: &mut closure_roots,
             callbacks: &mut callbacks,
+            callback_queues: None,
             created: Vec::new(),
             cancellation_scope: None,
             call_result_type: None,

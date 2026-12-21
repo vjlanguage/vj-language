@@ -1,4 +1,4 @@
-import { closeTask as runtimeCloseTask } from "intrinsic.task"
+import { closeTask as runtimeCloseTask, isReady as runtimeIsReady } from "intrinsic.task"
 
 /// Release a terminal task handle. Active tasks remain owned by their scope.
 export func close<T>(value: Task<T>) -> bool {
@@ -7,5 +7,5 @@ export func close<T>(value: Task<T>) -> bool {
 
 /// Report whether a task has completed without waiting for it.
 export func isReady<T>(value: Task<T>) -> bool {
-    return _task_is_ready(value)
+    return runtimeIsReady(value)
 }
