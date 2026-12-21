@@ -281,9 +281,9 @@ pub struct CatchClause {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct MatchArm {
+pub struct MatchArm<T = Block> {
     pub pattern: MatchPattern,
-    pub body: Block,
+    pub body: T,
     pub span: Span,
 }
 
@@ -361,6 +361,10 @@ pub enum ExprKind {
         ty: Type,
     },
     Await(Box<Expr>),
+    Match {
+        value: Box<Expr>,
+        arms: Vec<MatchArm<Expr>>,
+    },
     Conditional {
         condition: Box<Expr>,
         then_value: Box<Expr>,
@@ -1114,28 +1118,7 @@ impl Parser<'_> {
             return self.for_statement(start);
         } else if self.eat_word("match") {
             let value = self.expression(0)?;
-            self.expect_punct('{')?;
-            let mut arms = Vec::new();
-            while !self.eat_punct('}') {
-                if self.eof() {
-                    return self.fail("unterminated match statement");
-                }
-                let arm_start = self.position();
-                let pattern = self.match_pattern()?;
-                self.expect_operator("=>")?;
-                let body = self.block()?;
-                arms.push(MatchArm {
-                    pattern,
-                    body,
-                    span: Span {
-                        start: arm_start,
-                        end: self.previous_end(),
-                    },
-                });
-                if self.eat_punct(',') {
-                    continue;
-                }
-            }
+            let arms = self.match_arms(Self::block)?;
             StmtKind::Match { value, arms }
         } else if self.eat_word("return") {
             let value = if self.peek_punct(';')
@@ -1493,7 +1476,37 @@ impl Parser<'_> {
         Ok(left)
     }
 
+    fn match_arms<T>(
+        &mut self,
+        parse_body: impl Fn(&mut Self) -> Result<T, Vec<ParseError>>,
+    ) -> Result<Vec<MatchArm<T>>, Vec<ParseError>> {
+        self.expect_punct('{')?;
+        let mut arms = Vec::new();
+        while !self.eat_punct('}') {
+            let start = self.position();
+            let pattern = self.match_pattern()?;
+            self.expect_operator("=>")?;
+            let body = parse_body(self)?;
+            arms.push(MatchArm {
+                pattern,
+                body,
+                span: Span { start, end: self.previous_end() },
+            });
+            self.eat_punct(',');
+        }
+        Ok(arms)
+    }
+
     fn prefix(&mut self) -> Result<Expr, Vec<ParseError>> {
+        if self.eat_word("match") {
+            let start = self.tokens[self.index - 1].start;
+            let value = Box::new(self.expression(0)?);
+            let arms = self.match_arms(|parser| parser.expression(0))?;
+            return Ok(Expr {
+                kind: ExprKind::Match { value, arms },
+                span: Span { start, end: self.previous_end() },
+            });
+        }
         let start = self.position();
         let asynchronous = self.looks_like_async_lambda();
         if asynchronous {

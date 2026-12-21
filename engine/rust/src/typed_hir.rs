@@ -246,9 +246,9 @@ pub enum TypedStmtKind {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TypedMatchArm {
+pub struct TypedMatchArm<T = TypedBlock> {
     pub pattern: TypedMatchPattern,
-    pub body: TypedBlock,
+    pub body: T,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -406,6 +406,11 @@ pub enum TypedExprKind {
         field_index: usize,
     },
     Await(Box<TypedExpr>),
+    Match {
+        value: Box<TypedExpr>,
+        declaration: DeclarationId,
+        arms: Vec<TypedMatchArm<TypedExpr>>,
+    },
     Conditional {
         condition: Box<TypedExpr>,
         then_value: Box<TypedExpr>,
@@ -1001,67 +1006,8 @@ impl Lowerer<'_> {
                 body: self.block(body)?,
             },
             StmtKind::Match { value, arms } => {
-                let value = self.expression(value)?;
-                let TypeKind::Nominal { declaration, .. } = self
-                    .types
-                    .get(value.ty)
-                    .map_err(|_| TypedHirError::UnsupportedCheckedForm)?
-                else {
-                    return Err(TypedHirError::UnsupportedCheckedForm);
-                };
-                let mut typed_arms = Vec::with_capacity(arms.len());
-                for arm in arms {
-                    let pattern = match &arm.pattern {
-                        MatchPattern::Wildcard(_) => TypedMatchPattern::Wildcard,
-                        MatchPattern::EnumVariant {
-                            variant, payload, ..
-                        } => {
-                            let (pattern_declaration, variant_index) = self
-                                .names
-                                .enum_match_variants
-                                .get(&variant.span)
-                                .copied()
-                                .ok_or(TypedHirError::MissingValueResolution)?;
-                            if pattern_declaration != *declaration {
-                                return Err(TypedHirError::UnsupportedCheckedForm);
-                            }
-                            let typed_payload = payload
-                                .iter()
-                                .map(|name| {
-                                    name.map(|name| {
-                                        let binding = self
-                                            .names
-                                            .locals
-                                            .get(&name.span)
-                                            .copied()
-                                            .ok_or(TypedHirError::MissingLocalBinding)?;
-                                        let ty = self
-                                            .body
-                                            .local_types
-                                            .get(&binding)
-                                            .copied()
-                                            .ok_or(TypedHirError::MissingLocalType)?;
-                                        Ok(TypedMatchBinding { binding, ty })
-                                    })
-                                    .transpose()
-                                })
-                                .collect::<Result<Vec<_>, TypedHirError>>()?;
-                            TypedMatchPattern::EnumVariant {
-                                variant_index,
-                                payload: typed_payload,
-                            }
-                        }
-                    };
-                    typed_arms.push(TypedMatchArm {
-                        pattern,
-                        body: self.block(&arm.body)?,
-                    });
-                }
-                TypedStmtKind::Match {
-                    value,
-                    declaration: *declaration,
-                    arms: typed_arms,
-                }
+                let (value, declaration, arms) = self.match_arms(value, arms, Self::block)?;
+                TypedStmtKind::Match { value, declaration, arms }
             }
             StmtKind::Return(value) => TypedStmtKind::Return(
                 value
@@ -1081,6 +1027,71 @@ impl Lowerer<'_> {
             span: statement.span,
             kind,
         })
+    }
+
+    fn match_arms<T, U>(
+        &mut self,
+        value: &Expr,
+        arms: &[crate::syntax::MatchArm<T>],
+        lower: impl Fn(&mut Self, &T) -> Result<U, TypedHirError>,
+    ) -> Result<(TypedExpr, DeclarationId, Vec<TypedMatchArm<U>>), TypedHirError> {
+        let value = self.expression(value)?;
+        let TypeKind::Nominal { declaration, .. } = self
+            .types
+            .get(value.ty)
+            .map_err(|_| TypedHirError::UnsupportedCheckedForm)?
+        else {
+            return Err(TypedHirError::UnsupportedCheckedForm);
+        };
+        let mut typed_arms = Vec::with_capacity(arms.len());
+        for arm in arms {
+            let pattern = match &arm.pattern {
+                MatchPattern::Wildcard(_) => TypedMatchPattern::Wildcard,
+                MatchPattern::EnumVariant {
+                    variant, payload, ..
+                } => {
+                    let (pattern_declaration, variant_index) = self
+                        .names
+                        .enum_match_variants
+                        .get(&variant.span)
+                        .copied()
+                        .ok_or(TypedHirError::MissingValueResolution)?;
+                    if pattern_declaration != *declaration {
+                        return Err(TypedHirError::UnsupportedCheckedForm);
+                    }
+                    let typed_payload = payload
+                        .iter()
+                        .map(|name| {
+                            name.map(|name| {
+                                let binding = self
+                                    .names
+                                    .locals
+                                    .get(&name.span)
+                                    .copied()
+                                    .ok_or(TypedHirError::MissingLocalBinding)?;
+                                let ty = self
+                                    .body
+                                    .local_types
+                                    .get(&binding)
+                                    .copied()
+                                    .ok_or(TypedHirError::MissingLocalType)?;
+                                Ok(TypedMatchBinding { binding, ty })
+                            })
+                            .transpose()
+                        })
+                        .collect::<Result<Vec<_>, TypedHirError>>()?;
+                    TypedMatchPattern::EnumVariant {
+                        variant_index,
+                        payload: typed_payload,
+                    }
+                }
+            };
+            typed_arms.push(TypedMatchArm {
+                pattern,
+                body: lower(self, &arm.body)?,
+            });
+        }
+        Ok((value, *declaration, typed_arms))
     }
 
     fn expression(&mut self, expression: &Expr) -> Result<TypedExpr, TypedHirError> {
@@ -1476,6 +1487,10 @@ impl Lowerer<'_> {
                 index: Box::new(self.expression(index)?),
             },
             ExprKind::Await(value) => TypedExprKind::Await(Box::new(self.expression(value)?)),
+            ExprKind::Match { value, arms } => {
+                let (value, declaration, arms) = self.match_arms(value, arms, Self::expression)?;
+                TypedExprKind::Match { value: Box::new(value), declaration, arms }
+            }
             ExprKind::Conditional {
                 condition,
                 then_value,

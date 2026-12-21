@@ -1298,7 +1298,7 @@ impl<'a> FunctionBuilder<'a> {
                 value,
                 declaration,
                 arms,
-            } => self.match_statement(value, *declaration, arms),
+            } => self.emit_match(value, *declaration, arms, statement.span, Self::block),
             TypedStmtKind::Return(value) => {
                 let value = value
                     .as_ref()
@@ -1545,11 +1545,13 @@ impl<'a> FunctionBuilder<'a> {
         Ok(())
     }
 
-    fn match_statement(
+    fn emit_match<T>(
         &mut self,
         value: &TypedExpr,
         declaration: DeclarationId,
-        arms: &[crate::typed_hir::TypedMatchArm],
+        arms: &[crate::typed_hir::TypedMatchArm<T>],
+        span: Span,
+        mut emit_arm: impl FnMut(&mut Self, &T) -> Result<(), CfgLoweringError>,
     ) -> Result<(), CfgLoweringError> {
         let value = self.expression(value)?;
         let exit = self.new_block()?;
@@ -1602,7 +1604,7 @@ impl<'a> FunctionBuilder<'a> {
                     self.ensure_local(binding.binding, binding.ty);
                     let payload_value = self
                         .emit(
-                            arm.body.span,
+                            span,
                             Some(binding.ty),
                             CfgInstructionKind::EnumPayload {
                                 value,
@@ -1613,7 +1615,7 @@ impl<'a> FunctionBuilder<'a> {
                         )?
                         .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
                     self.emit(
-                        arm.body.span,
+                        span,
                         None,
                         CfgInstructionKind::StoreLocal {
                             slot: self.local_slot(binding.binding)?,
@@ -1622,7 +1624,7 @@ impl<'a> FunctionBuilder<'a> {
                     )?;
                 }
             }
-            self.block(&arm.body)?;
+            emit_arm(self, &arm.body)?;
             if let Some(from) = self.current {
                 self.jump_from(from, exit)?;
                 reaches_exit = true;
@@ -2442,6 +2444,17 @@ impl<'a> FunctionBuilder<'a> {
                     CfgInstructionKind::ResumeValue,
                 )?
                 .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+            }
+            TypedExprKind::Match { value, declaration, arms } => {
+                let mut incoming = Vec::with_capacity(arms.len());
+                self.emit_match(value, *declaration, arms, expression.span, |builder, arm| {
+                    let value = builder.expression(arm)?;
+                    let predecessor = builder.current.ok_or(CfgLoweringError::NoOpenBlock)?;
+                    incoming.push(CfgPhiInput { predecessor, value });
+                    Ok(())
+                })?;
+                self.emit(expression.span, Some(expression.ty), CfgInstructionKind::Phi(incoming))?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
             }
             TypedExprKind::Conditional {
                 condition,

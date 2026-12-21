@@ -620,6 +620,12 @@ impl<'graph, 'symbols, 'diagnostics> TypeNameResolver<'graph, 'symbols, 'diagnos
                 self.ty(ty);
             }
             ExprKind::Await(value) => self.expression(value),
+            ExprKind::Match { value, arms } => {
+                self.expression(value);
+                for arm in arms {
+                    self.expression(&arm.body);
+                }
+            }
             ExprKind::Conditional {
                 condition,
                 then_value,

@@ -846,7 +846,7 @@ impl FunctionBodyChecker<'_> {
                     continues: false,
                 }
             }
-            StmtKind::Match { value, arms } => self.match_statement(statement, value, arms),
+            StmtKind::Match { value, arms } => self.check_match(statement.span, value, arms, Self::block),
             StmtKind::Return(value) => {
                 let expected = self.return_type;
                 match (value, expected) {
@@ -933,11 +933,12 @@ impl FunctionBodyChecker<'_> {
         }
     }
 
-    fn match_statement(
+    fn check_match<T>(
         &mut self,
-        statement: &Stmt,
+        span: crate::syntax::Span,
         value: &Expr,
-        arms: &[crate::syntax::MatchArm],
+        arms: &[crate::syntax::MatchArm<T>],
+        mut visit: impl FnMut(&mut Self, &T) -> ControlFlow,
     ) -> ControlFlow {
         let Some(value_type) = self.expression(value, None) else {
             return ControlFlow::fallthrough();
@@ -958,7 +959,7 @@ impl FunctionBodyChecker<'_> {
                 "match scrutinee must have a nominal enum type",
             );
             for arm in arms {
-                self.block(&arm.body);
+                visit(self, &arm.body);
             }
             return ControlFlow::fallthrough();
         };
@@ -968,7 +969,7 @@ impl FunctionBodyChecker<'_> {
             .and_then(|module| module.syntax.items.get(declaration.item_index))
         else {
             self.report(
-                statement.span.start,
+                span.start,
                 SemanticDiagnosticCode::InvalidSemanticInput,
                 "match scrutinee type refers outside the module graph",
             );
@@ -981,7 +982,7 @@ impl FunctionBodyChecker<'_> {
                 "match scrutinee must have a nominal enum type",
             );
             for arm in arms {
-                self.block(&arm.body);
+                visit(self, &arm.body);
             }
             return ControlFlow::fallthrough();
         };
@@ -1026,7 +1027,7 @@ impl FunctionBodyChecker<'_> {
                             SemanticDiagnosticCode::InvalidMatchPattern,
                             "enum match variant was not resolved",
                         );
-                        let flow = self.block(&arm.body);
+                        let flow = visit(self, &arm.body);
                         combined_flow = Some(
                             combined_flow
                                 .map_or(flow, |previous: ControlFlow| previous.union(flow)),
@@ -1101,7 +1102,7 @@ impl FunctionBodyChecker<'_> {
                 }
             }
 
-            let flow = self.block(&arm.body);
+            let flow = visit(self, &arm.body);
             combined_flow =
                 Some(combined_flow.map_or(flow, |previous: ControlFlow| previous.union(flow)));
             if flow.falls_through {
@@ -1115,7 +1116,7 @@ impl FunctionBodyChecker<'_> {
         let exhaustive = saw_wildcard || seen_variants.len() == enum_definition.variants.len();
         if !exhaustive {
             self.report(
-                statement.span.start,
+                span.start,
                 SemanticDiagnosticCode::NonExhaustiveMatch,
                 "match does not cover every enum variant; add the missing variants or `_`",
             );
@@ -1237,6 +1238,25 @@ impl FunctionBodyChecker<'_> {
             ExprKind::Call { callee, arguments } => {
                 self.call_type(expression, callee, arguments, expected)
             }
+            ExprKind::Match { value, arms } => {
+                let mut arm_types = Vec::with_capacity(arms.len());
+                self.check_match(expression.span, value, arms, |checker, arm| {
+                    arm_types.push(checker.expression(arm, expected));
+                    ControlFlow::fallthrough()
+                });
+                let mut arm_types = arms.iter().zip(arm_types);
+                let (_, first) = arm_types.next()?;
+                let mut result = first?;
+                for (arm, actual) in arm_types {
+                    result = self.unify(arm.span.start, Some(result), actual)?;
+                }
+                for arm in arms {
+                    if let Some(actual) = self.expression_types.get(&arm.body.span).copied() {
+                        self.record_contextual_conversion(arm.body.span, actual, result);
+                    }
+                }
+                Some(result)
+            }
             ExprKind::Conditional {
                 condition,
                 then_value,
@@ -1354,13 +1374,7 @@ impl FunctionBodyChecker<'_> {
         if let Some(actual) = inferred {
             if let Some(expected) = expected {
                 self.require_assignable(expression.span.start, actual, expected);
-                if self.is_optional_string_injection(actual, expected) {
-                    self.expression_types.insert(expression.span, expected);
-                    return Some(expected);
-                }
-                if self.is_optional_int_injection(actual, expected) {
-                    self.optional_int_injections.insert(expression.span, actual);
-                    self.expression_types.insert(expression.span, expected);
+                if self.record_contextual_conversion(expression.span, actual, expected) {
                     return Some(expected);
                 }
             }
@@ -1369,6 +1383,21 @@ impl FunctionBodyChecker<'_> {
         } else {
             None
         }
+    }
+
+    fn record_contextual_conversion(
+        &mut self,
+        span: crate::syntax::Span,
+        actual: TypeId,
+        expected: TypeId,
+    ) -> bool {
+        if self.is_optional_int_injection(actual, expected) {
+            self.optional_int_injections.insert(span, actual);
+        } else if !self.is_optional_string_injection(actual, expected) {
+            return false;
+        }
+        self.expression_types.insert(span, expected);
+        true
     }
 
     fn struct_init_type(

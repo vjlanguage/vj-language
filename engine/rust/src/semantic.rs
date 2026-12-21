@@ -1011,26 +1011,7 @@ impl ValueNameResolver<'_> {
                 self.pop_scope();
             }
             StmtKind::Match { value, arms } => {
-                self.expression(value);
-                for arm in arms {
-                    self.push_scope();
-                    if let MatchPattern::EnumVariant {
-                        enum_path,
-                        variant,
-                        payload,
-                    } = &arm.pattern
-                    {
-                        if let Some(resolved) = self.resolve_enum_match_variant(enum_path, *variant)
-                        {
-                            self.enum_match_variants.insert(variant.span, resolved);
-                        }
-                        for binding in payload.iter().flatten() {
-                            self.declare(*binding);
-                        }
-                    }
-                    self.block(&arm.body, false);
-                    self.pop_scope();
-                }
+                self.match_arms(value, arms, |resolver, body| resolver.block(body, false));
             }
             StmtKind::Return(value) => {
                 if let Some(value) = value {
@@ -1050,6 +1031,34 @@ impl ValueNameResolver<'_> {
                 }
             }
             StmtKind::Defer(block) => self.block(block, true),
+        }
+    }
+
+    fn match_arms<T>(
+        &mut self,
+        value: &Expr,
+        arms: &[crate::syntax::MatchArm<T>],
+        visit: impl Fn(&mut Self, &T),
+    ) {
+        self.expression(value);
+        for arm in arms {
+            self.push_scope();
+            if let MatchPattern::EnumVariant {
+                enum_path,
+                variant,
+                payload,
+            } = &arm.pattern
+            {
+                if let Some(resolved) = self.resolve_enum_match_variant(enum_path, *variant)
+                {
+                    self.enum_match_variants.insert(variant.span, resolved);
+                }
+                for binding in payload.iter().flatten() {
+                    self.declare(*binding);
+                }
+            }
+            visit(self, &arm.body);
+            self.pop_scope();
         }
     }
 
@@ -1229,6 +1238,9 @@ impl ValueNameResolver<'_> {
                 }
             }
             ExprKind::Cast { value, .. } | ExprKind::Await(value) => self.expression(value),
+            ExprKind::Match { value, arms } => {
+                self.match_arms(value, arms, Self::expression);
+            }
             ExprKind::Conditional {
                 condition,
                 then_value,
