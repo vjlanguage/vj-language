@@ -315,6 +315,7 @@ pub fn analyze_bodies(
             expression_types: HashMap::new(),
             method_references: HashMap::new(),
             variadic_calls: HashMap::new(),
+            protected_writes: Vec::new(),
             optional_int_injections: HashMap::new(),
             local_constants: HashMap::new(),
             evaluated_local_constants: HashMap::new(),
@@ -513,6 +514,7 @@ struct FunctionBodyChecker<'a> {
     maybe_initialized_locals: HashSet<LocalBindingId>,
     expression_types: HashMap<crate::syntax::Span, TypeId>,
     method_references: HashMap<crate::syntax::Span, crate::semantic::MethodDeclarationId>,
+    protected_writes: Vec<HashSet<LocalBindingId>>,
     variadic_calls: HashMap<crate::syntax::Span, (usize, TypeId)>,
     optional_int_injections: HashMap<crate::syntax::Span, TypeId>,
     local_constants: HashMap<LocalBindingId, crate::constant_analysis::ConstantValue>,
@@ -964,10 +966,17 @@ impl FunctionBodyChecker<'_> {
             StmtKind::Try { body, catches } => {
                 let before = self.initialized_locals.clone();
                 let maybe_before = self.maybe_initialized_locals.clone();
+                self.protected_writes.push(HashSet::new());
                 let mut flow = self.block(body);
+                let mut maybe_after_try = self.maybe_initialized_locals.clone();
+                maybe_after_try.extend(self.protected_writes.pop().unwrap());
+                let mut exits = Vec::new();
+                if flow.falls_through {
+                    exits.push((self.initialized_locals.clone(), self.maybe_initialized_locals.clone()));
+                }
                 for clause in catches {
                     self.initialized_locals = before.clone();
-                    self.maybe_initialized_locals = maybe_before.clone();
+                    self.maybe_initialized_locals = maybe_after_try.clone();
                     let binding = clause.name.and_then(|name| self.names.locals.get(&name.span).copied());
                     if let Some(binding) = binding {
                         let ty = match &clause.ty {
@@ -983,17 +992,27 @@ impl FunctionBodyChecker<'_> {
                             self.maybe_initialized_locals.insert(binding);
                         }
                     }
-                    flow = flow.union(self.block(&clause.body));
+                    let caught = self.block(&clause.body);
+                    flow = flow.union(caught);
                     if let Some(binding) = binding {
                         self.locals.remove(&binding);
                         self.mutable_locals.remove(&binding);
                         self.initialized_locals.remove(&binding);
                         self.maybe_initialized_locals.remove(&binding);
                     }
+                    if caught.falls_through {
+                        exits.push((self.initialized_locals.clone(), self.maybe_initialized_locals.clone()));
+                    }
                 }
-                self.initialized_locals = before;
-                self.maybe_initialized_locals = maybe_before;
-                self.unsupported(statement.span.start, "try/catch exception flow");
+                if let Some((first, _)) = exits.first() {
+                    self.initialized_locals = exits.iter().skip(1).fold(first.clone(), |current, (next, _)| {
+                        current.intersection(next).copied().collect()
+                    });
+                    self.maybe_initialized_locals = exits.into_iter().flat_map(|(_, maybe)| maybe).collect();
+                } else {
+                    self.initialized_locals = before;
+                    self.maybe_initialized_locals = maybe_before;
+                }
                 flow
             }
             StmtKind::Defer(block) => {
@@ -1653,6 +1672,7 @@ impl FunctionBodyChecker<'_> {
         let saved_loop_depth = self.loop_depth;
         let saved_async_context = self.asynchronous_context;
         let saved_for_in_bindings = self.for_in_bindings.clone();
+        let saved_protected_writes = std::mem::take(&mut self.protected_writes);
 
         self.return_type = Some(result);
         self.loop_depth = 0;
@@ -1729,6 +1749,7 @@ impl FunctionBodyChecker<'_> {
         self.loop_depth = saved_loop_depth;
         self.asynchronous_context = saved_async_context;
         self.for_in_bindings = saved_for_in_bindings;
+        self.protected_writes = saved_protected_writes;
 
         valid_parameters.then_some(expected)
     }
@@ -2303,6 +2324,9 @@ impl FunctionBodyChecker<'_> {
             self.expression(value, Some(expected))?;
         }
         self.initialized_locals.insert(binding);
+        for writes in &mut self.protected_writes {
+            writes.insert(binding);
+        }
         self.maybe_initialized_locals.insert(binding);
         Some(expected)
     }

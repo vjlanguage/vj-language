@@ -22,7 +22,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-pub const CFG_ARTIFACT_FORMAT_VERSION: u32 = 15;
+pub const CFG_ARTIFACT_FORMAT_VERSION: u32 = 16;
 const MAX_ARTIFACT_BYTES: usize = 256 * 1024 * 1024;
 const ARTIFACT_ENVELOPE_BYTES: usize = 48;
 const ARTIFACT_ENVELOPE_PREFIX_BYTES: usize = 16;
@@ -627,6 +627,13 @@ fn remap_terminator_types(
     match terminator {
         CfgTerminator::Jump(_) | CfgTerminator::Cancelled | CfgTerminator::Unreachable => {}
         CfgTerminator::Failure(value) => remap_cfg_value(value, map, expected_arena)?,
+        CfgTerminator::Catch(arms) => {
+            for arm in arms {
+                if let Some(filter) = &mut arm.filter {
+                    *filter = remap_type(*filter, map, expected_arena)?;
+                }
+            }
+        }
         CfgTerminator::Branch { condition, .. }
         | CfgTerminator::ForEachArray {
             iterable: condition,
@@ -828,6 +835,13 @@ fn validate_function(
             }
         }
         let target_valid = |target: crate::cfg_ir::CfgBlockId| target.0 < block_count;
+        if block.exception_target.is_some_and(|target| {
+            target.0 >= block.id.0
+                || !matches!(function.blocks.get(target.0).map(|block| &block.terminator),
+                    Some(CfgTerminator::Catch(_)))
+        }) {
+            return Err(CfgArtifactError::InvalidStructure);
+        }
         let valid = match &block.terminator {
             CfgTerminator::Jump(target) => target_valid(*target),
             CfgTerminator::Branch {
@@ -839,6 +853,15 @@ fn validate_function(
             CfgTerminator::Return(None) => true,
             CfgTerminator::Cancelled => true,
             CfgTerminator::Failure(value) => value_valid(*value),
+            CfgTerminator::Catch(arms) => arms.iter().all(|arm| {
+                target_valid(arm.target)
+                    && arm.binding.is_none_or(|slot| {
+                        local_slot_valid(slot) && arm.filter.is_none_or(|ty| {
+                            function.locals.iter().any(|local| local.slot == slot && local.ty == ty)
+                        })
+                    })
+                    && arm.filter.is_none_or(|ty| TypeStore::portable_id_valid(ty, type_arena, type_count))
+            }),
             CfgTerminator::Suspend {
                 task,
                 task_type,
@@ -968,6 +991,7 @@ mod tests {
             local_count: 0,
             value_count: 1,
             blocks: vec![CfgBasicBlock {
+                exception_target: None,
                 id: CfgBlockId(0),
                 instructions: vec![CfgInstruction {
                     source: crate::syntax::Span { start: 0, end: 0 },

@@ -4012,6 +4012,7 @@ struct ExecutionFrame {
     current: Option<CfgBlockId>,
     predecessor: Option<CfgBlockId>,
     resume_value: Option<Result<RuntimeValue, RuntimeError>>,
+    pending_exception: Option<RuntimeError>,
     next_instruction: usize,
     cancellation_target: Option<CfgBlockId>,
     cancellation_unwinding: bool,
@@ -4031,6 +4032,7 @@ impl ExecutionFrame {
         self.current = Some(function.entry);
         self.predecessor = None;
         self.resume_value = None;
+        self.pending_exception = None;
         self.next_instruction = 0;
         self.cancellation_target = None;
         self.cancellation_unwinding = false;
@@ -4043,6 +4045,7 @@ impl ExecutionFrame {
         self.current = None;
         self.predecessor = None;
         self.resume_value = None;
+        self.pending_exception = None;
         self.next_instruction = 0;
         self.cancellation_target = None;
         self.cancellation_unwinding = false;
@@ -7482,6 +7485,42 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         }
     }
 
+    fn route_language_throw(
+        &mut self,
+        mut function: &'program TypedCfgFunction,
+        frame: &mut ExecutionFrame,
+        base_callers: usize,
+        error: RuntimeError,
+    ) -> Result<&'program TypedCfgFunction, RuntimeError> {
+        if error.thrown_value().is_none() || frame.cancellation_unwinding {
+            return Err(error);
+        }
+        loop {
+            if let Some(target) = frame.current.and_then(|current| function.blocks.get(current.0))
+                .and_then(|block| block.exception_target)
+            {
+                frame.predecessor = frame.current;
+                frame.current = Some(target);
+                frame.next_instruction = 0;
+                frame.pending_exception = Some(error);
+                return Ok(function);
+            }
+            if self.state.active_callers.len() == base_callers {
+                return Err(error);
+            }
+            let caller = self.state.active_callers.pop().ok_or_else(|| {
+                RuntimeError::global(RuntimeErrorKind::InvalidControlFlow)
+            })?;
+            if !matches!(caller.continuation, CallerContinuation::Synchronous) {
+                return Err(RuntimeError::global(RuntimeErrorKind::InvalidControlFlow));
+            }
+            self.state.recycle_execution_frame(std::mem::take(frame));
+            self.state.call_depth = self.state.call_depth.saturating_sub(1);
+            function = caller.function;
+            *frame = caller.frame;
+        }
+    }
+
     fn run_frame_dispatch(
         &mut self,
         function: &'program TypedCfgFunction,
@@ -7724,7 +7763,13 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                         }
                         active_function = caller.function;
                         *frame = caller.frame;
-                        let value = call_result?;
+                        let value = match call_result {
+                            Ok(value) => value,
+                            Err(error) => {
+                                active_function = self.route_language_throw(active_function, frame, base_callers, error)?;
+                                continue 'dispatch;
+                            }
+                        };
                         let Some(result) = caller.result else {
                             return Err(RuntimeError::at(
                                 caller.module,
@@ -7758,7 +7803,10 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     self.maybe_collect_runtime_at_safepoint(Some(frame), pending_allocations)?;
                 }
 
-                self.execute_instruction(active_function, instruction, frame)?;
+                if let Err(error) = self.execute_instruction(active_function, instruction, frame) {
+                    active_function = self.route_language_throw(active_function, frame, base_callers, error)?;
+                    continue 'dispatch;
+                }
                 frame.next_instruction += 1;
                 continue;
             }
@@ -7929,7 +7977,28 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 }
                 CfgTerminator::Failure(value) => {
                     let thrown = self.value(&frame.values, *value, active_function.module, UNKNOWN_SPAN)?;
-                    return Err(RuntimeError::language_throw(active_function.module, UNKNOWN_SPAN, thrown));
+                    let error = RuntimeError::language_throw(active_function.module, UNKNOWN_SPAN, thrown);
+                    active_function = self.route_language_throw(active_function, frame, base_callers, error)?;
+                }
+                CfgTerminator::Catch(arms) => {
+                    let error = frame.pending_exception.take()
+                        .ok_or_else(|| RuntimeError::global(RuntimeErrorKind::InvalidControlFlow))?;
+                    let value = error.thrown_value()
+                        .ok_or_else(|| RuntimeError::global(RuntimeErrorKind::InvalidControlFlow))?;
+                    for arm in arms {
+                        if let Some(filter) = arm.filter
+                            && !self.checked_cast_matches(value, filter, active_function.module, UNKNOWN_SPAN)?
+                        {
+                            continue;
+                        }
+                        if let Some(slot) = arm.binding {
+                            self.store_local(&mut frame.locals, slot, value.clone(), active_function.module, UNKNOWN_SPAN)?;
+                        }
+                        frame.predecessor = Some(current);
+                        frame.current = Some(arm.target);
+                        continue 'dispatch;
+                    }
+                    active_function = self.route_language_throw(active_function, frame, base_callers, error)?;
                 }
                 CfgTerminator::Suspend {
                     task,
@@ -9653,6 +9722,9 @@ fn visit_frame_roots(frame: &ExecutionFrame, visitor: &mut impl FnMut(RuntimeRoo
         None => None,
     };
     if let Some(value) = resumed {
+        visitor(RuntimeRoot::Value(value));
+    }
+    if let Some(value) = frame.pending_exception.as_ref().and_then(RuntimeError::thrown_value) {
         visitor(RuntimeRoot::Value(value));
     }
 }

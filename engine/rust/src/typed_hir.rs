@@ -249,7 +249,15 @@ pub enum TypedStmtKind {
     Break,
     Continue,
     Throw(TypedExpr),
+    Try { body: TypedBlock, catches: Vec<TypedCatch> },
     Defer(TypedBlock),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TypedCatch {
+    pub filter: Option<TypeId>,
+    pub binding: Option<(LocalBindingId, TypeId)>,
+    pub body: TypedBlock,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -474,6 +482,7 @@ pub fn lower_checked_program<'checked, 'session>(
             source: &module.syntax.source,
             names,
             body,
+            type_roots: &checked.module_analysis().lowered_type_roots[index],
             types: &checked.module_analysis().types,
             closures: Vec::new(),
         };
@@ -643,6 +652,7 @@ struct Lowerer<'a> {
     source: &'a str,
     names: &'a ModuleNameResolution,
     body: &'a crate::body_analysis::ModuleBodyAnalysis,
+    type_roots: &'a HashMap<Span, TypeId>,
     types: &'a TypeStore,
     closures: Vec<TypedClosure>,
 }
@@ -1035,9 +1045,21 @@ impl Lowerer<'_> {
             StmtKind::Break => TypedStmtKind::Break,
             StmtKind::Continue => TypedStmtKind::Continue,
             StmtKind::Throw(expression) => TypedStmtKind::Throw(self.expression(expression)?),
-            StmtKind::Try { .. } => {
-                return Err(TypedHirError::UnsupportedCheckedForm);
-            }
+            StmtKind::Try { body, catches } => TypedStmtKind::Try {
+                body: self.block(body)?,
+                catches: catches.iter().map(|clause| {
+                    let filter = clause.ty.as_ref().map(|ty| {
+                        self.type_roots.get(&ty.span).copied().ok_or(TypedHirError::MissingLocalType)
+                    }).transpose()?;
+                    let binding = clause.name.map(|name| {
+                        let binding = self.names.locals.get(&name.span).copied()
+                            .ok_or(TypedHirError::MissingLocalBinding)?;
+                        let ty = *self.body.local_types.get(&binding).ok_or(TypedHirError::MissingLocalType)?;
+                        Ok::<_, TypedHirError>((binding, ty))
+                    }).transpose()?;
+                    Ok::<_, TypedHirError>(TypedCatch { filter, binding, body: self.block(&clause.body)? })
+                }).collect::<Result<_, _>>()?,
+            },
             StmtKind::Defer(block) => TypedStmtKind::Defer(self.block(block)?),
         };
         Ok(TypedStmt {

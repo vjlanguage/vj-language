@@ -280,7 +280,7 @@ fn expected_call_argument_transfers(
 
     let mut predecessors = vec![Vec::new(); facts.len()];
     for (index, block) in function.blocks.iter().enumerate() {
-        for successor in block.terminator.successors() {
+        for successor in block.successors() {
             if successor.0 >= facts.len() {
                 return Err(CfgLivenessError::InvalidControlFlow);
             }
@@ -294,7 +294,7 @@ fn expected_call_argument_transfers(
     while let Some(index) = work.pop_front() {
         queued[index] = false;
         let mut out = LiveSet::default();
-        for successor in function.blocks[index].terminator.successors() {
+        for successor in function.blocks[index].successors() {
             out.union_successor(&live_in[successor.0], &facts[successor.0].phi_defs);
             if let Some(phi_uses) = facts[successor.0].phi_edge_uses.get(&CfgBlockId(index)) {
                 out.union_with(phi_uses);
@@ -450,7 +450,7 @@ fn analyze_function(
 
     let mut predecessors = vec![Vec::new(); facts.len()];
     for (index, block) in function.blocks.iter().enumerate() {
-        for successor in block.terminator.successors() {
+        for successor in block.successors() {
             if successor.0 >= facts.len() {
                 return Err(CfgLivenessError::InvalidControlFlow);
             }
@@ -464,7 +464,7 @@ fn analyze_function(
     while let Some(index) = work.pop_front() {
         queued[index] = false;
         let mut out = LiveSet::default();
-        for successor in function.blocks[index].terminator.successors() {
+        for successor in function.blocks[index].successors() {
             out.union_successor(&live_in[successor.0], &facts[successor.0].phi_defs);
             if let Some(phi_uses) = facts[successor.0].phi_edge_uses.get(&CfgBlockId(index)) {
                 out.union_with(phi_uses);
@@ -844,7 +844,7 @@ pub(crate) fn terminator_uses(terminator: &CfgTerminator) -> (Vec<LocalSlotId>, 
         CfgTerminator::Suspend { task, .. } => vec![*task],
         CfgTerminator::ForEachArray { iterable, .. } => vec![*iterable],
         CfgTerminator::EnumMatch { value, .. } => vec![*value],
-        CfgTerminator::Jump(_) | CfgTerminator::Cancelled | CfgTerminator::Unreachable => {
+        CfgTerminator::Jump(_) | CfgTerminator::Cancelled | CfgTerminator::Unreachable | CfgTerminator::Catch(_) => {
             Vec::new()
         }
     };
@@ -935,6 +935,7 @@ mod ownership_tests {
         terminator: CfgTerminator,
     ) -> CfgBasicBlock {
         CfgBasicBlock {
+            exception_target: None,
             id: CfgBlockId(id),
             instructions,
             terminator,

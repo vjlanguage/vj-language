@@ -19458,6 +19458,7 @@ fn lower_function(
                 let zero = builder.ins().iconst(types::I64, 0);
                 builder.ins().return_(&[zero]);
             }
+            CfgTerminator::Catch(_) => return Err(fail(None, "native baseline does not lower try/catch")),
             CfgTerminator::Failure(value) => {
                 let _thrown = use_value(&mut builder, &value_variables, value.id, function)
                     .map_err(|message| fail(None, &message))?;
@@ -22213,6 +22214,7 @@ fn preflight_native_terminator_error(
     function_targets: Option<&HashMap<CfgValueId, Vec<DeclarationId>>>,
 ) -> Option<&'static str> {
     match terminator {
+        crate::cfg_ir::CfgTerminator::Catch(_) => Some("native baseline does not lower try/catch"),
         crate::cfg_ir::CfgTerminator::Branch { condition, .. }
             if !is_builtin(program, Some(condition.ty), BuiltinType::Bool) =>
         {
@@ -24649,6 +24651,7 @@ mod tests {
                     local_count: 1,
                     value_count: 2,
                     blocks: vec![CfgBasicBlock {
+                        exception_target: None,
                         id: CfgBlockId(0),
                         instructions: vec![
                             CfgInstruction {
@@ -24788,6 +24791,7 @@ mod tests {
                     local_count: 0,
                     value_count: 7,
                     blocks: vec![CfgBasicBlock {
+                        exception_target: None,
                         id: CfgBlockId(0),
                         instructions: vec![
                             CfgInstruction {
@@ -25037,6 +25041,7 @@ mod tests {
                     local_count: 1,
                     value_count: 0,
                     blocks: vec![CfgBasicBlock {
+                        exception_target: None,
                         id: CfgBlockId(0),
                         instructions: Vec::new(),
                         terminator: CfgTerminator::Return(None),
@@ -25067,6 +25072,7 @@ mod tests {
                     local_count: 0,
                     value_count: 2,
                     blocks: vec![CfgBasicBlock {
+                        exception_target: None,
                         id: CfgBlockId(0),
                         instructions: vec![
                             CfgInstruction {
@@ -25254,6 +25260,7 @@ mod tests {
                     local_count: 0,
                     value_count: 0,
                     blocks: vec![CfgBasicBlock {
+                        exception_target: None,
                         id: CfgBlockId(0),
                         instructions: Vec::new(),
                         terminator: CfgTerminator::Return(None),
@@ -25288,6 +25295,7 @@ mod tests {
                     local_count: 1,
                     value_count: 4,
                     blocks: vec![CfgBasicBlock {
+                        exception_target: None,
                         id: CfgBlockId(0),
                         instructions: vec![
                             CfgInstruction {
@@ -26257,6 +26265,7 @@ mod tests {
             value_count: 5,
             blocks: vec![
                 CfgBasicBlock {
+                    exception_target: None,
                     id: CfgBlockId(0),
                     instructions: vec![
                         CfgInstruction {
@@ -26307,6 +26316,7 @@ mod tests {
                     },
                 },
                 CfgBasicBlock {
+                    exception_target: None,
                     id: CfgBlockId(1),
                     instructions: vec![
                         CfgInstruction {
@@ -26342,6 +26352,7 @@ mod tests {
                     })),
                 },
                 CfgBasicBlock {
+                    exception_target: None,
                     id: CfgBlockId(2),
                     instructions: Vec::new(),
                     terminator: CfgTerminator::Cancelled,
@@ -26578,6 +26589,7 @@ mod tests {
             local_count: 0,
             value_count: 2,
             blocks: vec![CfgBasicBlock {
+                exception_target: None,
                 id: CfgBlockId(0),
                 instructions: vec![
                     CfgInstruction {
@@ -26679,6 +26691,7 @@ mod tests {
             local_count: 0,
             value_count: 3,
             blocks: vec![CfgBasicBlock {
+                exception_target: None,
                 id: CfgBlockId(0),
                 instructions: vec![
                     CfgInstruction {
@@ -26815,6 +26828,7 @@ mod tests {
             local_count: 0,
             value_count: 1,
             blocks: vec![CfgBasicBlock {
+                exception_target: None,
                 id: CfgBlockId(0),
                 instructions: vec![CfgInstruction {
                     source: crate::syntax::Span { start: 0, end: 0 },

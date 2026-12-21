@@ -436,6 +436,8 @@ pub struct CfgCapture {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CfgBasicBlock {
     pub id: CfgBlockId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exception_target: Option<CfgBlockId>,
     pub instructions: Vec<CfgInstruction>,
     pub terminator: CfgTerminator,
 }
@@ -608,6 +610,14 @@ pub enum CfgTerminator {
     },
     Unreachable,
     Failure(CfgValue),
+    Catch(Vec<CfgCatch>),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CfgCatch {
+    pub filter: Option<TypeId>,
+    pub binding: Option<LocalSlotId>,
+    pub target: CfgBlockId,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -846,6 +856,7 @@ enum LoweredPlaceRoot {
 
 #[derive(Default)]
 struct BuildingBlock {
+    exception_target: Option<CfgBlockId>,
     instructions: Vec<CfgInstruction>,
     terminator: Option<CfgTerminator>,
 }
@@ -882,6 +893,7 @@ struct FunctionBuilder<'a> {
     local_slots: HashMap<LocalBindingId, LocalSlotId>,
     loops: Vec<LoopTargets>,
     cleanup_scopes: Vec<Vec<TypedBlock>>,
+    exception_target: Option<CfgBlockId>,
 }
 
 impl<'a> FunctionBuilder<'a> {
@@ -912,6 +924,7 @@ impl<'a> FunctionBuilder<'a> {
             local_slots: HashMap::new(),
             loops: Vec::new(),
             cleanup_scopes: Vec::new(),
+            exception_target: None,
         };
         let initial_locals = builder
             .parameters
@@ -1144,7 +1157,10 @@ impl<'a> FunctionBuilder<'a> {
             .len()
             .checked_add(1)
             .ok_or(CfgLoweringError::BlockIndexExhausted)?;
-        self.blocks.push(BuildingBlock::default());
+        self.blocks.push(BuildingBlock {
+            exception_target: self.exception_target,
+            ..BuildingBlock::default()
+        });
         Ok(id)
     }
 
@@ -1167,12 +1183,20 @@ impl<'a> FunctionBuilder<'a> {
         if self.blocks[block.0].terminator.is_some() {
             return Err(CfgLoweringError::BlockAlreadyTerminated);
         }
+        let split = self.exception_target.is_some() && matches!(kind,
+            CfgInstructionKind::Call { .. } | CfgInstructionKind::InterfaceCall { .. }
+            | CfgInstructionKind::ResumeValue);
         let result = result_type.map(|ty| self.new_value(ty)).transpose()?;
         self.blocks[block.0].instructions.push(CfgInstruction {
             source,
             result,
             kind,
         });
+        if split {
+            let successor = self.new_block()?;
+            self.terminate(CfgTerminator::Jump(successor))?;
+            self.current = Some(successor);
+        }
         Ok(result)
     }
 
@@ -1316,6 +1340,7 @@ impl<'a> FunctionBuilder<'a> {
                 }
                 Ok(())
             }
+            TypedStmtKind::Try { body, catches } => self.try_statement(body, catches),
             TypedStmtKind::Throw(expression) => {
                 let value = self.expression(expression)?;
                 self.run_cleanups_to(0)?;
@@ -1325,6 +1350,9 @@ impl<'a> FunctionBuilder<'a> {
                 Ok(())
             }
             TypedStmtKind::Defer(block) => {
+                if self.exception_target.is_some() {
+                    return Err(CfgLoweringError::UnsupportedCheckedForm);
+                }
                 self.cleanup_scopes
                     .last_mut()
                     .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?
@@ -1509,6 +1537,46 @@ impl<'a> FunctionBuilder<'a> {
         Ok(())
     }
 
+    fn try_statement(
+        &mut self,
+        body: &TypedBlock,
+        catches: &[crate::typed_hir::TypedCatch],
+    ) -> Result<(), CfgLoweringError> {
+        if self.cleanup_scopes.iter().any(|scope| !scope.is_empty()) {
+            return Err(CfgLoweringError::UnsupportedCheckedForm);
+        }
+        let handler = self.new_block()?;
+        let exit = self.new_block()?;
+        let previous = self.exception_target.replace(handler);
+        let entry = self.new_block()?;
+        self.terminate(CfgTerminator::Jump(entry))?;
+        self.current = Some(entry);
+        self.block(body)?;
+        self.exception_target = previous;
+        let mut falls_through = false;
+        if let Some(end) = self.current {
+            self.jump_from(end, exit)?;
+            falls_through = true;
+        }
+
+        let mut arms = Vec::with_capacity(catches.len());
+        for catch in catches {
+            let target = self.new_block()?;
+            let binding = catch.binding.map(|(binding, ty)| self.ensure_local(binding, ty));
+            arms.push(CfgCatch { filter: catch.filter, binding, target });
+            self.current = Some(target);
+            self.block(&catch.body)?;
+            if let Some(end) = self.current {
+                self.jump_from(end, exit)?;
+                falls_through = true;
+            }
+        }
+        self.current = Some(handler);
+        self.terminate(CfgTerminator::Catch(arms))?;
+        self.current = falls_through.then_some(exit);
+        Ok(())
+    }
+
     fn for_range_statement(
         &mut self,
         binding: LocalBindingId,
@@ -1588,6 +1656,7 @@ impl<'a> FunctionBuilder<'a> {
         let header = self.new_block()?;
         let body_id = self.new_block()?;
         let exit = self.new_block()?;
+        self.emit(body.span, None, CfgInstructionKind::ClearArrayIteration(header))?;
         self.terminate(CfgTerminator::Jump(header))?;
 
         self.current = Some(header);
@@ -2761,6 +2830,7 @@ impl<'a> FunctionBuilder<'a> {
             .enumerate()
             .map(|(index, block)| CfgBasicBlock {
                 id: CfgBlockId(index),
+                exception_target: block.exception_target,
                 instructions: block.instructions,
                 terminator: block.terminator.unwrap_or(CfgTerminator::Unreachable),
             })
@@ -2806,6 +2876,12 @@ impl<'checked, 'session> TypedProgram<'checked, 'session> {
     }
 }
 
+impl CfgBasicBlock {
+    pub(crate) fn successors(&self) -> impl Iterator<Item = CfgBlockId> + '_ {
+        self.terminator.successors().chain(self.exception_target)
+    }
+}
+
 impl CfgTerminator {
     pub fn successors(&self) -> impl Iterator<Item = CfgBlockId> + '_ {
         let successors = match self {
@@ -2823,6 +2899,7 @@ impl CfgTerminator {
                 .chain(wildcard.iter().copied())
                 .collect(),
             Self::Suspend { resume, cancel, .. } => vec![*resume, *cancel],
+            Self::Catch(arms) => arms.iter().map(|arm| arm.target).collect(),
             Self::Return(_) | Self::Failure(_) | Self::Cancelled | Self::Unreachable => Vec::new(),
         };
         successors.into_iter()
