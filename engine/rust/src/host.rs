@@ -49,6 +49,7 @@ const FILESYSTEM_MODULE_NAME: &str = "intrinsic.fs";
 const FILESYSTEM_ASYNC_MODULE_NAME: &str = "intrinsic.fsAsync";
 const URL_MODULE_NAME: &str = "intrinsic.url";
 const CRYPTO_MODULE_NAME: &str = "intrinsic.crypto";
+const ENCODING_MODULE_NAME: &str = "intrinsic.encoding";
 const MARKDOWN_MODULE_NAME: &str = "intrinsic.markdown";
 const MAX_CRYPTO_KEY_CAPABILITIES: usize = 1024;
 static PROCESS_MONOTONIC_EPOCH: OnceLock<Instant> = OnceLock::new();
@@ -129,6 +130,7 @@ pub fn modules() -> Vec<HostModuleSpec> {
         url_module(),
         crypto_module(),
         markdown_module(),
+        encoding_module(),
     ]
 }
 
@@ -185,6 +187,7 @@ pub struct ProcessHost {
     url_module: Option<HostModuleId>,
     crypto_module: Option<HostModuleId>,
     markdown_module: Option<HostModuleId>,
+    encoding_module: Option<HostModuleId>,
     crypto_abi: Option<CryptoAbi>,
     crypto_signing_keys: HashMap<i64, Arc<ring::signature::Ed25519KeyPair>>,
     crypto_verifying_keys: HashMap<i64, Arc<[u8]>>,
@@ -235,6 +238,7 @@ impl Default for ProcessHost {
             url_module: None,
             crypto_module: None,
             markdown_module: None,
+            encoding_module: None,
             crypto_abi: None,
             crypto_signing_keys: HashMap::new(),
             crypto_verifying_keys: HashMap::new(),
@@ -305,6 +309,7 @@ impl HostFunctions for ProcessHost {
         self.url_module = None;
         self.crypto_module = None;
         self.markdown_module = None;
+        self.encoding_module = None;
         self.crypto_abi = None;
         self.crypto_signing_keys.clear();
         self.crypto_verifying_keys.clear();
@@ -393,6 +398,9 @@ impl HostFunctions for ProcessHost {
                     self.crypto_abi = Some(validate_crypto_layout(types)?);
                     self.crypto_module = Some(module.id);
                 }
+                ENCODING_MODULE_NAME if module.spec == encoding_module() => {
+                    self.encoding_module = Some(module.id);
+                }
                 MARKDOWN_MODULE_NAME if module.spec == markdown_module() => {
                     self.markdown_module = Some(module.id);
                 }
@@ -413,6 +421,7 @@ impl HostFunctions for ProcessHost {
                 | FILESYSTEM_ASYNC_MODULE_NAME
                 | URL_MODULE_NAME
                 | CRYPTO_MODULE_NAME
+                | ENCODING_MODULE_NAME
                 | MARKDOWN_MODULE_NAME => {
                     return Err(format!(
                         "host ABI '{}' does not match this runtime",
@@ -502,6 +511,9 @@ impl HostFunctions for ProcessHost {
         }
         if Some(function.module()) == self.crypto_module {
             return self.call_crypto(function, arguments, tasks);
+        }
+        if Some(function.module()) == self.encoding_module {
+            return call_encoding(function, arguments);
         }
         if Some(function.module()) == self.markdown_module {
             return call_markdown(function, arguments);
@@ -3088,6 +3100,54 @@ fn crypto_module() -> HostModuleSpec {
             function("sha1Base64Bytes", vec![builtin(BuiltinType::Bytes)], string),
         ],
     }
+}
+
+fn encoding_module() -> HostModuleSpec {
+    HostModuleSpec {
+        key: module_key(ENCODING_MODULE_NAME),
+        nominal_types: Vec::new(),
+        functions: vec![function(
+            "decode",
+            vec![builtin(BuiltinType::Bytes), builtin(BuiltinType::String)],
+            ExternalType::Optional(Box::new(builtin(BuiltinType::String))),
+        )],
+    }
+}
+
+fn call_encoding(function: HostFunctionId, arguments: &[RuntimeValue]) -> Result<RuntimeValue, String> {
+    let (0, [RuntimeValue::Bytes(bytes), RuntimeValue::String(charset)]) =
+        (function.ordinal(), arguments)
+    else {
+        return Err("intrinsic.encoding.decode expects bytes and a charset".to_owned());
+    };
+    let label = charset.trim().to_ascii_lowercase();
+    let normalized: String = label.chars().filter(char::is_ascii_alphanumeric).collect();
+    let encoding = match normalized.as_str() {
+        "latin1" | "iso88591" | "binary" => {
+            let text: String = bytes.iter().copied().map(char::from).collect();
+            return Ok(RuntimeValue::String(Arc::from(text)));
+        }
+        "utf8" | "unicode11utf8" => encoding_rs::UTF_8,
+        "utf16" => {
+            let big_endian = bytes.starts_with(&[0xfe, 0xff])
+                || !bytes.starts_with(&[0xff, 0xfe])
+                    && bytes.chunks_exact(2).take(64).map(|pair| match pair {
+                        [0, 1..=127] => 1,
+                        [1..=127, 0] => -1,
+                        _ => 0,
+                    }).sum::<i32>() > 0;
+            if big_endian { encoding_rs::UTF_16BE } else { encoding_rs::UTF_16LE }
+        }
+        "utf16le" | "ucs2" | "ucs2le" => encoding_rs::UTF_16LE,
+        "utf16be" => encoding_rs::UTF_16BE,
+        "1252" | "windows1252" | "win1252" | "cp1252" | "msansi" => encoding_rs::WINDOWS_1252,
+        _ => match encoding_rs::Encoding::for_label(label.as_bytes()) {
+            Some(encoding) => encoding,
+            None => return Ok(RuntimeValue::Null),
+        },
+    };
+    let (text, _) = encoding.decode_with_bom_removal(bytes);
+    Ok(RuntimeValue::String(Arc::from(text.as_ref())))
 }
 
 fn markdown_module() -> HostModuleSpec {
