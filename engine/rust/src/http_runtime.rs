@@ -31,11 +31,35 @@ use crate::http_response_builder::{HttpBody, build_response, full_body};
 
 type ReplySender = oneshot::Sender<Result<HttpResponse, String>>;
 
+struct PendingRequest {
+    reply: ReplySender,
+    body: RequestBody,
+    trailers: Arc<[String]>,
+}
+
+enum RequestBody {
+    Unread(Bytes),
+    Chunks,
+    Collected,
+}
+
+struct PendingRequestGuard<'a> {
+    pending: &'a Mutex<HashMap<HostCallbackId, PendingRequest>>,
+    key: HostCallbackId,
+}
+
+impl Drop for PendingRequestGuard<'_> {
+    fn drop(&mut self) {
+        lock_recover(self.pending).remove(&self.key);
+    }
+}
+
 /// Thread-safe request/reply bridge shared by HTTP connections and ProcessHost.
 #[derive(Clone)]
 pub(crate) struct HttpDispatcher {
     sender: HostEventSender<HostEvent>,
-    replies: Arc<Mutex<HashMap<HostCallbackId, ReplySender>>>,
+    pending: Arc<Mutex<HashMap<HostCallbackId, PendingRequest>>>,
+    request_capabilities: bool,
     next_request: Arc<AtomicU64>,
 }
 
@@ -43,9 +67,54 @@ impl HttpDispatcher {
     pub(crate) fn new(sender: HostEventSender<HostEvent>) -> Self {
         Self {
             sender,
-            replies: Arc::new(Mutex::new(HashMap::new())),
+            pending: Arc::new(Mutex::new(HashMap::new())),
+            request_capabilities: false,
             next_request: Arc::new(AtomicU64::new(1)),
         }
+    }
+
+    pub(crate) fn with_request_capabilities(mut self, present: bool) -> Self {
+        self.request_capabilities = present;
+        self
+    }
+
+    pub(crate) fn read_request_body(
+        &self,
+        token: i64,
+        caller: Option<HostCallbackId>,
+        collect: bool,
+    ) -> Result<Bytes, String> {
+        if token == 0 {
+            return Ok(Bytes::new());
+        }
+        let key = request_key_from_token(token, caller)?;
+        let mut pending = lock_recover(&self.pending);
+        let request = pending.get_mut(&key)
+            .ok_or_else(|| "HTTP request body is no longer active".to_owned())?;
+        match (&mut request.body, collect) {
+            (RequestBody::Unread(bytes), collect) => {
+                let result = std::mem::take(bytes);
+                request.body = if collect { RequestBody::Collected } else { RequestBody::Chunks };
+                Ok(result)
+            }
+            (RequestBody::Chunks, false) => Ok(Bytes::new()),
+            (RequestBody::Chunks, true) => Err("HTTP request body is already being read as chunks".to_owned()),
+            (RequestBody::Collected, true) => Err("HTTP request body can only be collected once".to_owned()),
+            (RequestBody::Collected, false) => Err("HTTP request body was collected".to_owned()),
+        }
+    }
+
+    pub(crate) fn request_trailers(
+        &self, token: i64, caller: Option<HostCallbackId>,
+    ) -> Result<Arc<[String]>, String> {
+        if token == 0 {
+            return Ok(Arc::from([]));
+        }
+        let key = request_key_from_token(token, caller)?;
+        let pending = lock_recover(&self.pending);
+        pending.get(&key)
+            .map(|request| Arc::clone(&request.trailers))
+            .ok_or_else(|| "HTTP request trailers are no longer active".to_owned())
     }
 
     pub(crate) fn complete_callback(
@@ -53,11 +122,10 @@ impl HttpDispatcher {
         request: HostCallbackId,
         outcome: Result<HttpResponse, String>,
     ) -> Result<(), String> {
-        let reply = lock_recover(&self.replies)
+        let pending = lock_recover(&self.pending)
             .remove(&request)
             .ok_or_else(|| "HTTP callback request is no longer active".to_owned())?;
-        reply
-            .send(outcome)
+        pending.reply.send(outcome)
             .map_err(|_| "HTTP client stopped waiting for its response".to_owned())
     }
 
@@ -87,28 +155,38 @@ impl HttpDispatcher {
     async fn enqueue_request(
         &self,
         callback: HostCallbackHandle,
-        arguments: Vec<HostValue>,
-    ) -> Result<oneshot::Receiver<Result<HttpResponse, String>>, String> {
+        mut fields: Vec<(String, HostValue)>,
+        body: Bytes,
+        trailers: Arc<[String]>,
+    ) -> Result<(PendingRequestGuard<'_>, oneshot::Receiver<Result<HttpResponse, String>>), String> {
         let request = self
             .next_request
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-                current.checked_add(1)
+                current.checked_add(1).filter(|next| *next <= i64::MAX as u64)
             })
             .map(HostCallbackId)
             .map_err(|_| "HTTP callback request ID space is exhausted".to_owned())?;
         let (reply_tx, reply_rx) = oneshot::channel();
-        lock_recover(&self.replies).insert(request, reply_tx);
+        if self.request_capabilities {
+            fields.push(("bodyStreamToken".to_owned(), HostValue::Integer(request.0 as i64)));
+            fields.push(("nodeRequest".to_owned(), HostValue::Null));
+        }
+        lock_recover(&self.pending).insert(request, PendingRequest {
+            reply: reply_tx,
+            body: RequestBody::Unread(body),
+            trailers,
+        });
+        let guard = PendingRequestGuard { pending: &self.pending, key: request };
         let event = HostEvent::Callback(HostCallbackInvocation {
             request,
             callback,
-            arguments,
+            arguments: vec![HostValue::Struct { nominal: request_key(), fields }],
         });
         // The shared bounded queue applies backpressure across every host service.
         if self.sender.send(event).await.is_err() {
-            lock_recover(&self.replies).remove(&request);
             return Err("VJ host event queue is closed".to_owned());
         }
-        Ok(reply_rx)
+        Ok((guard, reply_rx))
     }
 
     async fn handle_request(
@@ -160,18 +238,26 @@ impl HttpDispatcher {
         }
         let (parts, mut body) = request.into_parts();
         let mut body_bytes = BytesMut::new();
+        let mut trailers = Vec::new();
         while let Some(frame) = body.frame().await {
             let frame = frame.map_err(io::Error::other)?;
-            if let Ok(data) = frame.into_data() {
-                if body_bytes.len().saturating_add(data.len())
-                    > crate::http_request_limits::effective_limit(max_request_body_bytes)
-                {
-                    return Ok(text_response(
-                        StatusCode::PAYLOAD_TOO_LARGE,
-                        "request body too large",
-                    ));
+            match frame.into_data() {
+                Ok(data) => {
+                    if body_bytes.len().saturating_add(data.len())
+                        > crate::http_request_limits::effective_limit(max_request_body_bytes)
+                    {
+                        return Ok(text_response(StatusCode::PAYLOAD_TOO_LARGE, "request body too large"));
+                    }
+                    body_bytes.extend_from_slice(&data);
                 }
-                body_bytes.extend_from_slice(&data);
+                Err(frame) => {
+                    if let Ok(fields) = frame.into_trailers() {
+                        for (name, value) in &fields {
+                            trailers.push(name.as_str().to_owned());
+                            trailers.push(crate::http_text::decode_latin1(value.as_bytes()));
+                        }
+                    }
+                }
             }
         }
         let content_type_selection =
@@ -285,9 +371,8 @@ impl HttpDispatcher {
                 ],
             })
             .collect::<Vec<_>>();
-        let request_value = HostValue::Struct {
-            nominal: request_key(),
-            fields: vec![
+        let trailers: Arc<[String]> = trailers.into();
+        let fields = vec![
                 (
                     "method".to_owned(),
                     HostValue::String(Arc::from(parts.method.as_str())),
@@ -302,7 +387,7 @@ impl HttpDispatcher {
                 ),
                 ("headers".to_owned(), HostValue::Array(headers)),
                 ("body".to_owned(), HostValue::String(Arc::from(body))),
-                ("bodyBytes".to_owned(), HostValue::Bytes(raw_body)),
+                ("bodyBytes".to_owned(), HostValue::Bytes(raw_body.clone())),
                 (
                     "multipartParts".to_owned(),
                     HostValue::Array(multipart_parts),
@@ -318,7 +403,8 @@ impl HttpDispatcher {
                     HostValue::String(Arc::from(parts.uri.to_string())),
                 ),
                 ("rawHeaders".to_owned(), HostValue::Array(raw_headers)),
-                ("rawTrailers".to_owned(), HostValue::Array(Vec::new())),
+                ("rawTrailers".to_owned(), HostValue::Array(trailers.iter()
+                    .map(|value| HostValue::String(Arc::from(value.as_str()))).collect())),
                 (
                     "httpVersion".to_owned(),
                     HostValue::String(Arc::from(match parts.version {
@@ -341,10 +427,9 @@ impl HttpDispatcher {
                         _ => 1,
                     }),
                 ),
-            ],
-        };
-        let reply = self
-            .enqueue_request(callback, vec![request_value])
+        ];
+        let (_pending, reply) = self
+            .enqueue_request(callback, fields, raw_body, trailers)
             .await
             .map_err(io::Error::other)?;
         match reply.await {
@@ -541,6 +626,13 @@ async fn internal_error_response(is_head: bool) -> Response<HttpBody> {
     .expect("static internal error response is valid")
 }
 
+fn request_key_from_token(
+    token: i64, caller: Option<HostCallbackId>,
+) -> Result<HostCallbackId, String> {
+    caller.filter(|request| i64::try_from(request.0) == Ok(token))
+        .ok_or_else(|| "HTTP request body stream does not belong to the active callback".to_owned())
+}
+
 fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
@@ -598,6 +690,57 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
     use tokio::sync::watch;
+
+    #[test]
+    fn request_body_capability_delivers_tcp_body_and_trailers_once() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (sender, receiver) = bounded::<HostEvent>(4).unwrap();
+            let dispatcher = HttpDispatcher::new(sender).with_request_capabilities(true);
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = tokio::spawn(accept_connections(
+                listener, dispatcher.clone(), HostCallbackHandle(7), 1024,
+            ));
+            let mut client = TcpStream::connect(address).await.unwrap();
+            client.write_all(concat!(
+                "POST /body HTTP/1.1\r\nHost: localhost\r\n",
+                "Transfer-Encoding: chunked\r\nTrailer: X-Result\r\nConnection: close\r\n\r\n",
+                "2\r\nvj\r\n3\r\n123\r\n0\r\nX-Result: first\r\nX-Result: second\r\n\r\n"
+            ).as_bytes()).await.unwrap();
+            let event = tokio::task::spawn_blocking(move || receiver.receive_timeout(Duration::from_secs(2)))
+                .await.unwrap();
+            let Receive::Event(HostEvent::Callback(invocation)) = event else {
+                panic!("request did not reach the callback");
+            };
+            let [HostValue::Struct { fields, .. }] = invocation.arguments.as_slice() else {
+                panic!("callback did not receive a request");
+            };
+            let token = invocation.request.0 as i64;
+            assert!(fields.iter().any(|(name, value)|
+                name == "bodyStreamToken" && matches!(value, HostValue::Integer(id) if *id == token)));
+            assert!(fields.iter().any(|(name, value)| name == "nodeRequest" && matches!(value, HostValue::Null)));
+            let owner = Some(invocation.request);
+            assert!(dispatcher.read_request_body(token, None, false).is_err());
+            assert_eq!(dispatcher.read_request_body(token, owner, false).unwrap(), "vj123");
+            assert!(dispatcher.read_request_body(token, owner, false).unwrap().is_empty());
+            assert!(dispatcher.read_request_body(token, owner, true).is_err());
+            assert_eq!(&*dispatcher.request_trailers(token, owner).unwrap(), ["x-result", "first", "x-result", "second"]);
+            dispatcher.complete_callback(invocation.request, Ok(HttpResponse {
+                status: 200, headers: Vec::new(), body: "ok".to_owned(),
+                file_path: String::new(), remove_file_after_open: false,
+            })).unwrap();
+            assert!(dispatcher.read_request_body(token, owner, false).is_err());
+            let mut response = String::new();
+            tokio::time::timeout(Duration::from_secs(2), client.read_to_string(&mut response))
+                .await.unwrap().unwrap();
+            assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
+            server.abort();
+        });
+    }
 
     #[test]
     fn standalone_shutdown_drains_an_active_http_callback() {

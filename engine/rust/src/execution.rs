@@ -60,6 +60,7 @@ pub(crate) struct WeakCancellationScope {
 }
 
 struct CancellationState {
+    request: Option<HostCallbackId>,
     cancelled: Arc<AtomicBool>,
     parent: Option<Arc<CancellationState>>,
 }
@@ -99,9 +100,14 @@ impl CancellationScope {
     /// Create a child scope. Parent cancellation is inherited, while child
     /// cancellation does not affect its parent or siblings.
     pub fn child(&self) -> Self {
+        self.child_with_request(self.state.request)
+    }
+
+    fn child_with_request(&self, request: Option<HostCallbackId>) -> Self {
         Self {
             arena: self.arena,
             state: Arc::new(CancellationState {
+                request,
                 cancelled: Arc::new(AtomicBool::new(false)),
                 parent: Some(self.state.clone()),
             }),
@@ -113,6 +119,7 @@ impl CancellationScope {
         Self {
             arena: 0,
             state: Arc::new(CancellationState {
+                request: None,
                 cancelled: Arc::new(AtomicBool::new(false)),
                 parent: None,
             }),
@@ -412,6 +419,12 @@ pub struct HostCallContext<'tasks> {
 }
 
 impl HostCallContext<'_> {
+    pub(crate) fn current_host_request(&self) -> Option<HostCallbackId> {
+        self.cancellation_scope.as_ref()
+            .filter(|scope| !scope.is_cancelled())
+            .and_then(|scope| scope.state.request)
+    }
+
     pub(crate) fn callable_name(&self, value: &RuntimeValue) -> &str {
         let Some(program) = self.program else { return "<fn>" };
         match value {
@@ -5013,6 +5026,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         CancellationScope {
             arena: self.state.tasks.id,
             state: Arc::new(CancellationState {
+                request: None,
                 cancelled: Arc::new(AtomicBool::new(false)),
                 parent: None,
             }),
@@ -5371,8 +5385,9 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                             "host reused an outstanding callback request ID".to_owned(),
                         )));
                     }
+                    let scope = root_scope.child_with_request(Some(invocation.request));
                     let result = self.invoke_host_callback(
-                        &root_scope,
+                        &scope,
                         invocation.callback,
                         invocation.arguments,
                     );
@@ -11861,6 +11876,7 @@ mod tests {
         let first_scope = CancellationScope {
             arena: 0,
             state: Arc::new(CancellationState {
+                request: None,
                 cancelled: Arc::new(AtomicBool::new(false)),
                 parent: None,
             }),
@@ -11934,6 +11950,7 @@ mod tests {
         let first_scope = CancellationScope {
             arena: 0,
             state: Arc::new(CancellationState {
+                request: None,
                 cancelled: Arc::new(AtomicBool::new(false)),
                 parent: None,
             }),

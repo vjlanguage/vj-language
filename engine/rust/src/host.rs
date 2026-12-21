@@ -142,6 +142,7 @@ pub fn modules() -> Vec<HostModuleSpec> {
 
 #[derive(Clone, Copy)]
 struct HttpAbi {
+    request_capabilities: bool,
     config: crate::semantic::DeclarationId,
     header: crate::semantic::DeclarationId,
     response: crate::semantic::DeclarationId,
@@ -349,7 +350,8 @@ impl HostFunctions for ProcessHost {
                     self.json_field = Some(json_field);
                 }
                 HTTP_MODULE_NAME if module.spec == http_module() => {
-                    self.http_abi = Some(validate_http_layout(types)?);
+                    let abi = validate_http_layout(types)?;
+                    self.http_abi = Some(abi);
                     if self.services.is_none() {
                         self.services = Some(HostServiceRuntime::new(self.standalone_shutdown)?);
                     }
@@ -358,7 +360,8 @@ impl HostFunctions for ProcessHost {
                         .as_ref()
                         .expect("service owner was initialized");
                     self.http_dispatcher
-                        .get_or_insert_with(|| HttpDispatcher::new(services.event_sender()));
+                        .get_or_insert_with(|| HttpDispatcher::new(services.event_sender())
+                            .with_request_capabilities(abi.request_capabilities));
                     self.http_module = Some(module.id);
                 }
                 HTTPS_MODULE_NAME if module.spec == https_module() => {
@@ -1461,6 +1464,34 @@ impl ProcessHost {
         if function.ordinal() == 1 {
             return self.call_http_rate_limit_consume(arguments);
         }
+        if matches!(function.ordinal(), 18..=20) {
+            let [stream] = arguments else {
+                return Err("intrinsic.http request body operation expects a stream".to_owned());
+            };
+            let RuntimeValue::Struct { declaration, fields, .. } = stream else {
+                return Err("invalid HTTP request body stream".to_owned());
+            };
+            if Some(*declaration) != tasks.external_nominal_declaration(&http_type_key("RequestBodyStream")) {
+                return Err("HTTP request body stream has the wrong nominal type".to_owned());
+            }
+            let token = runtime_integer_field(fields, "token")?;
+            let dispatcher = self.http_dispatcher.as_ref()
+                .ok_or_else(|| "HTTP dispatcher is not linked".to_owned())?;
+            if function.ordinal() == 20 {
+                let trailers = dispatcher.request_trailers(token, tasks.current_host_request())?;
+                return Ok(RuntimeValue::Array(Arc::new(trailers.iter()
+                    .map(|value| RuntimeValue::String(Arc::from(value.as_str()))).collect())));
+            }
+            let task = tasks.create_pending_task_for_call().map_err(|error| format!("{error:?}"))?;
+            let outcome = dispatcher.read_request_body(token, tasks.current_host_request(), function.ordinal() == 19)
+                .map(RuntimeValue::Bytes)
+                .map_err(|message| RuntimeError {
+                    module: None, span: None, kind: RuntimeErrorKind::HostFailure(message),
+                });
+            tasks.settle_created_task(task, outcome)
+                .map_err(|error| format!("{error:?}"))?;
+            return Ok(RuntimeValue::Task(task));
+        }
         if function.ordinal() != 0 {
             return Err("intrinsic.http function identity is invalid".to_owned());
         }
@@ -2038,8 +2069,13 @@ fn validate_http_layout(types: &TypeStore) -> Result<HttpAbi, String> {
     }
 
     let config_fields = fields(types, &config_key)?;
-    if config_fields.len() != 3 {
-        return Err("ServerConfig must contain host, port, and maxRequestBodyBytes".to_owned());
+    match config_fields.len() {
+        3 => {}
+        5 => {
+            int_field(types, config_fields, "keepAliveTimeout")?;
+            int_field(types, config_fields, "keepAliveTimeoutBuffer")?;
+        }
+        _ => return Err("ServerConfig layout does not match the HTTP host ABI".to_owned()),
     }
     string_field(types, config_fields, "host")?;
     int_field(types, config_fields, "port")?;
@@ -2051,9 +2087,23 @@ fn validate_http_layout(types: &TypeStore) -> Result<HttpAbi, String> {
     string_field(types, header_fields, "name")?;
     string_field(types, header_fields, "value")?;
     let request_fields = fields(types, &request_key)?;
-    if request_fields.len() != 16 {
-        return Err("Request layout does not match the HTTP host ABI".to_owned());
-    }
+    let request_capabilities = match request_fields.len() {
+        16 => false,
+        18 => {
+            int_field(types, request_fields, "bodyStreamToken")?;
+            let node_key = ExternalNominalType { module: "std.nodeTypesTypes".to_owned(), name: "Value".to_owned() };
+            let node = types.external_nominal_declaration(&node_key)
+                .ok_or_else(|| "std.nodeTypesTypes.Value is not linked".to_owned())?;
+            if !matches!(types.get(field(request_fields, "nodeRequest")?.ty),
+                Ok(TypeKind::Optional(inner)) if matches!(types.get(*inner),
+                    Ok(TypeKind::Nominal { declaration, arguments }) if *declaration == node && arguments.is_empty()))
+            {
+                return Err("HTTP ABI field 'nodeRequest' must be an optional Node Value".to_owned());
+            }
+            true
+        }
+        _ => return Err("Request layout does not match the HTTP host ABI".to_owned()),
+    };
     string_field(types, request_fields, "method")?;
     string_field(types, request_fields, "path")?;
     string_field(types, request_fields, "query")?;
@@ -2140,6 +2190,7 @@ fn validate_http_layout(types: &TypeStore) -> Result<HttpAbi, String> {
     int_field(types, decision_fields, "remaining")?;
     int_field(types, decision_fields, "retryAfterMilliseconds")?;
     Ok(HttpAbi {
+        request_capabilities,
         config,
         header,
         response,
@@ -2520,6 +2571,10 @@ fn http_module() -> HostModuleSpec {
             task(shutdown_result.clone()),
         ),
         function("serverClosed", vec![server_handle], task(shutdown_result)),
+        function("requestBodyChunk", vec![ExternalType::Nominal(http_type_key("RequestBodyStream"))], task(builtin(BuiltinType::Bytes))),
+        function("requestBody", vec![ExternalType::Nominal(http_type_key("RequestBodyStream"))], task(builtin(BuiltinType::Bytes))),
+        function("requestBodyTrailers", vec![ExternalType::Nominal(http_type_key("RequestBodyStream"))],
+            ExternalType::Array(Box::new(builtin(BuiltinType::String)))),
     ];
     HostModuleSpec {
         key: module_key(HTTP_MODULE_NAME),
