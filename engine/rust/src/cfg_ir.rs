@@ -467,7 +467,7 @@ pub enum CfgInstructionKind {
         operator: String,
         operand: CfgValue,
     },
-    OptionalIntWrap(CfgValue),
+    OptionalWrap(CfgValue),
     OptionalUnwrap(CfgValue),
     Binary {
         operator: String,
@@ -1800,12 +1800,17 @@ impl<'a> FunctionBuilder<'a> {
                 )?
                 .ok_or(CfgLoweringError::InvalidCheckedControlFlow),
             TypedExprKind::Group(inner) => self.expression(inner),
-            TypedExprKind::OptionalIntWrap(inner) => {
+            TypedExprKind::OptionalUnwrap(inner) => {
+                let value = self.expression(inner)?;
+                self.emit(expression.span, Some(expression.ty), CfgInstructionKind::OptionalUnwrap(value))?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+            }
+            TypedExprKind::OptionalWrap(inner) => {
                 let value = self.expression(inner)?;
                 self.emit(
                     expression.span,
                     Some(expression.ty),
-                    CfgInstructionKind::OptionalIntWrap(value),
+                    CfgInstructionKind::OptionalWrap(value),
                 )?
                 .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
             }

@@ -740,7 +740,7 @@ pub(crate) fn instruction_may_safepoint(kind: &CfgInstructionKind) -> bool {
             | CfgInstructionKind::LoadResolved(_)
             | CfgInstructionKind::Unary { .. }
             | CfgInstructionKind::Binary { .. }
-            | CfgInstructionKind::OptionalIntWrap(_)
+            | CfgInstructionKind::OptionalWrap(_)
             | CfgInstructionKind::Call { .. }
             | CfgInstructionKind::MakeClosure { .. }
             | CfgInstructionKind::StoreGlobal { .. }
@@ -791,7 +791,7 @@ pub(crate) fn instruction_uses(kind: &CfgInstructionKind) -> (Vec<LocalSlotId>, 
         | CfgInstructionKind::StructSet { value, .. }
         | CfgInstructionKind::ArrayAppend { value, .. }
         | CfgInstructionKind::Unary { operand: value, .. }
-        | CfgInstructionKind::OptionalIntWrap(value)
+        | CfgInstructionKind::OptionalWrap(value)
         | CfgInstructionKind::OptionalUnwrap(value)
         | CfgInstructionKind::CallableNarrow(value)
         | CfgInstructionKind::CheckedCast(value)

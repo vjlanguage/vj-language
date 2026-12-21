@@ -320,7 +320,8 @@ pub enum TypedPlaceProjection {
 pub enum TypedExprKind {
     ResolvedValue(ResolvedValue),
     Group(Box<TypedExpr>),
-    OptionalIntWrap(Box<TypedExpr>),
+    OptionalWrap(Box<TypedExpr>),
+    OptionalUnwrap(Box<TypedExpr>),
     IntegerLiteral(String),
     FloatLiteral(String),
     StringLiteral(String),
@@ -1144,12 +1145,14 @@ impl Lowerer<'_> {
     }
 
     fn expression(&mut self, expression: &Expr) -> Result<TypedExpr, TypedHirError> {
-        let ty = self
+        let target_type = self
             .body
             .expression_types
             .get(&expression.span)
             .copied()
             .ok_or(TypedHirError::MissingExpressionType)?;
+        let span = expression.span;
+        let ty = self.body.optional_injections.get(&span).copied().unwrap_or(target_type);
         let kind = match &expression.kind {
             ExprKind::Name(name) => TypedExprKind::ResolvedValue(
                 self.names
@@ -1632,22 +1635,24 @@ impl Lowerer<'_> {
                 return Err(TypedHirError::UnsupportedCheckedForm);
             }
         };
-        if let Some(source_type) = self.body.optional_int_injections.get(&expression.span) {
-            return Ok(TypedExpr {
-                span: expression.span,
-                ty,
-                kind: TypedExprKind::OptionalIntWrap(Box::new(TypedExpr {
-                    span: expression.span,
-                    ty: *source_type,
-                    kind,
-                })),
-            });
+        let mut lowered = TypedExpr { span, ty, kind };
+        if let ExprKind::Name(name) = expression.kind
+            && let Some(&storage) = self.body.narrowed_reads.get(&name.span)
+        {
+            let Ok(TypeKind::Optional(inner)) = self.types.get(storage) else {
+                return Err(TypedHirError::UnsupportedCheckedForm);
+            };
+            lowered.ty = storage;
+            lowered = TypedExpr {
+                span,
+                ty: *inner,
+                kind: TypedExprKind::OptionalUnwrap(Box::new(lowered)),
+            };
         }
-        Ok(TypedExpr {
-            span: expression.span,
-            ty,
-            kind,
-        })
+        if lowered.ty != target_type {
+            lowered = TypedExpr { span, ty: target_type, kind: TypedExprKind::OptionalWrap(Box::new(lowered)) };
+        }
+        Ok(lowered)
     }
 }
 

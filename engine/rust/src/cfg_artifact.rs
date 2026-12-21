@@ -22,7 +22,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-pub const CFG_ARTIFACT_FORMAT_VERSION: u32 = 16;
+pub const CFG_ARTIFACT_FORMAT_VERSION: u32 = 17;
 const MAX_ARTIFACT_BYTES: usize = 256 * 1024 * 1024;
 const ARTIFACT_ENVELOPE_BYTES: usize = 48;
 const ARTIFACT_ENVELOPE_PREFIX_BYTES: usize = 16;
@@ -550,7 +550,7 @@ fn remap_instruction_types(
             remap(value)?;
         }
         Kind::Unary { operand, .. }
-        | Kind::OptionalIntWrap(operand)
+        | Kind::OptionalWrap(operand)
         | Kind::OptionalUnwrap(operand) => remap(operand)?,
         Kind::Binary { left, right, .. }
         | Kind::ArraySet {
@@ -775,7 +775,7 @@ fn validate_function(
                         && TypeStore::portable_id_valid(*field_type, type_arena, type_count)
                 }
                 CfgInstructionKind::Unary { operand, .. }
-                | CfgInstructionKind::OptionalIntWrap(operand)
+                | CfgInstructionKind::OptionalWrap(operand)
                 | CfgInstructionKind::OptionalUnwrap(operand)
                 | CfgInstructionKind::CallableNarrow(operand)
                 | CfgInstructionKind::CheckedCast(operand) => value_valid(*operand),

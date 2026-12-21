@@ -171,7 +171,7 @@ type NativeIntegerDivision = unsafe extern "C" fn(*mut NativeRuntimeContext, i64
 #[cfg(feature = "solution-native-baseline")]
 type NativeOptionalIntUnwrap = unsafe extern "C" fn(*mut NativeRuntimeContext, i64) -> i64;
 #[cfg(feature = "solution-native-baseline")]
-type NativeOptionalIntWrap = unsafe extern "C" fn(*mut NativeRuntimeContext, i64) -> i64;
+type NativeOptionalWrap = unsafe extern "C" fn(*mut NativeRuntimeContext, i64) -> i64;
 #[cfg(feature = "solution-native-baseline")]
 type NativeStringCompare = unsafe extern "C" fn(*mut NativeRuntimeContext, i64, i64) -> i64;
 #[cfg(feature = "solution-native-baseline")]
@@ -10192,7 +10192,7 @@ const _: NativeIntegerDivision = native_integer_division;
 #[cfg(feature = "solution-native-baseline")]
 const _: NativeOptionalIntUnwrap = native_optional_int_unwrap;
 #[cfg(feature = "solution-native-baseline")]
-const _: NativeOptionalIntWrap = native_optional_int_wrap;
+const _: NativeOptionalWrap = native_optional_int_wrap;
 #[cfg(feature = "solution-native-baseline")]
 const _: NativeStringCompare = native_string_compare;
 #[cfg(feature = "solution-native-baseline")]
@@ -17063,32 +17063,29 @@ fn lower_function(
                         ));
                     }
                 }
-                CfgInstructionKind::OptionalIntWrap(operand) => {
+                CfgInstructionKind::OptionalWrap(operand) => {
                     let Some(result) = instruction.result else {
                         return Err(fail(
                             Some(instruction.source),
                             "native Optional<Int> wrap has no result type",
                         ));
                     };
-                    if !is_builtin(program, Some(operand.ty), BuiltinType::Int)
-                        || !is_native_optional_int(program, result.ty)
-                    {
-                        return Err(fail(
-                            Some(instruction.source),
-                            "native Optional<Int> wrap requires an Int operand and Optional<Int> result",
-                        ));
-                    }
                     let value = use_value(&mut builder, &value_variables, operand.id, function)
                         .map_err(|message| fail(Some(instruction.source), &message))?;
-                    let helper = module.declare_func_in_func(optional_int_wrap_id, builder.func);
-                    let call = builder.ins().call(helper, &[native_context, value]);
-                    guard_native_status(&mut builder, native_context, error_block);
-                    *builder.inst_results(call).first().ok_or_else(|| {
-                        fail(
-                            Some(instruction.source),
-                            "native Optional<Int> wrap helper returned no handle",
-                        )
-                    })?
+                    if native_optional_heap_inner_type(program, result.ty) == Some(operand.ty) {
+                        value
+                    } else if is_builtin(program, Some(operand.ty), BuiltinType::Int)
+                        && is_native_optional_int(program, result.ty)
+                    {
+                        let helper = module.declare_func_in_func(optional_int_wrap_id, builder.func);
+                        let call = builder.ins().call(helper, &[native_context, value]);
+                        guard_native_status(&mut builder, native_context, error_block);
+                        *builder.inst_results(call).first().ok_or_else(|| {
+                            fail(Some(instruction.source), "native Optional<Int> wrap helper returned no handle")
+                        })?
+                    } else {
+                        return Err(fail(Some(instruction.source), "native baseline cannot wrap this optional representation"));
+                    }
                 }
                 CfgInstructionKind::Binary {
                     operator,
@@ -22157,7 +22154,7 @@ fn preflight_native_instruction_support(
         | CfgInstructionKind::StoreLocal { .. }
         | CfgInstructionKind::StoreGlobal { .. }
         | CfgInstructionKind::ClearArrayIteration(_)
-        | CfgInstructionKind::OptionalIntWrap(_)
+        | CfgInstructionKind::OptionalWrap(_)
         | CfgInstructionKind::OptionalUnwrap(_)
         | CfgInstructionKind::Call { .. }
         | CfgInstructionKind::CallableNarrow(_)

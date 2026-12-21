@@ -8234,7 +8234,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     Self::borrow_value(values, *operand, function.module, instruction.source)?;
                 Some(unary(operator, operand).map_err(&fail)?)
             }
-            CfgInstructionKind::OptionalIntWrap(operand) => {
+            CfgInstructionKind::OptionalWrap(operand) => {
                 Some(self.value(values, *operand, function.module, instruction.source)?)
             }
             CfgInstructionKind::OptionalUnwrap(operand) => {

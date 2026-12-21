@@ -40,7 +40,8 @@ pub struct ModuleBodyAnalysis {
     pub variadic_calls: HashMap<crate::syntax::Span, (usize, TypeId)>,
     pub method_references: HashMap<crate::syntax::Span, crate::semantic::MethodDeclarationId>,
     /// Source types for values that need the checked scalar-to-optional wrapper.
-    pub optional_int_injections: HashMap<crate::syntax::Span, TypeId>,
+    pub narrowed_reads: HashMap<crate::syntax::Span, TypeId>,
+    pub optional_injections: HashMap<crate::syntax::Span, TypeId>,
     /// Canonical types for lexical bindings in this module.
     pub local_types: HashMap<LocalBindingId, TypeId>,
     /// Whether a resolved lexical binding can be reassigned in its scope.
@@ -316,7 +317,9 @@ pub fn analyze_bodies(
             method_references: HashMap::new(),
             variadic_calls: HashMap::new(),
             protected_writes: Vec::new(),
-            optional_int_injections: HashMap::new(),
+            optional_injections: HashMap::new(),
+            narrowed_reads: HashMap::new(),
+            non_null_locals: HashSet::new(),
             local_constants: HashMap::new(),
             evaluated_local_constants: HashMap::new(),
             return_type: None,
@@ -362,6 +365,7 @@ pub fn analyze_bodies(
                 continue;
             };
             checker.locals.clear();
+            checker.non_null_locals.clear();
             checker.mutable_locals.clear();
             checker.local_constants.clear();
             checker.initialized_locals.clear();
@@ -432,7 +436,8 @@ pub fn analyze_bodies(
         let checked_expression_types = std::mem::take(&mut checker.expression_types);
         let checked_variadic_calls = std::mem::take(&mut checker.variadic_calls);
         let checked_method_references = std::mem::take(&mut checker.method_references);
-        let checked_optional_int_injections = std::mem::take(&mut checker.optional_int_injections);
+        let checked_narrowed_reads = std::mem::take(&mut checker.narrowed_reads);
+        let checked_optional_injections = std::mem::take(&mut checker.optional_injections);
         let checked_local_types = std::mem::take(&mut checker.all_local_types);
         let checked_local_mutability = std::mem::take(&mut checker.all_local_mutability);
         drop(checker);
@@ -470,7 +475,8 @@ pub fn analyze_bodies(
             expression_types: checked_expression_types,
             method_references: checked_method_references,
             variadic_calls: checked_variadic_calls,
-            optional_int_injections: checked_optional_int_injections,
+            optional_injections: checked_optional_injections,
+            narrowed_reads: checked_narrowed_reads,
             local_types: checked_local_types,
             local_mutability: checked_local_mutability,
         });
@@ -517,7 +523,9 @@ struct FunctionBodyChecker<'a> {
     method_references: HashMap<crate::syntax::Span, crate::semantic::MethodDeclarationId>,
     protected_writes: Vec<HashSet<LocalBindingId>>,
     variadic_calls: HashMap<crate::syntax::Span, (usize, TypeId)>,
-    optional_int_injections: HashMap<crate::syntax::Span, TypeId>,
+    narrowed_reads: HashMap<crate::syntax::Span, TypeId>,
+    non_null_locals: HashSet<LocalBindingId>,
+    optional_injections: HashMap<crate::syntax::Span, TypeId>,
     local_constants: HashMap<LocalBindingId, crate::constant_analysis::ConstantValue>,
     evaluated_local_constants: HashMap<LocalBindingId, crate::constant_analysis::ConstantValue>,
     return_type: Option<TypeId>,
@@ -565,6 +573,7 @@ impl FunctionBodyChecker<'_> {
             let initialized_before = self.initialized_locals.clone();
             let maybe_before = self.maybe_initialized_locals.clone();
             let inferred_before = self.inferred_returns.as_ref().map(Vec::len);
+            let non_null_before = self.non_null_locals.clone();
             let statement_flow = self.statement(statement);
             if flow.falls_through {
                 flow = flow.then(statement_flow);
@@ -573,6 +582,7 @@ impl FunctionBodyChecker<'_> {
                 // cannot affect any reachable successor state.
                 self.initialized_locals = initialized_before;
                 self.maybe_initialized_locals = maybe_before;
+                self.non_null_locals = non_null_before;
                 if let (Some(returns), Some(before)) = (&mut self.inferred_returns, inferred_before) {
                     returns.truncate(before);
                 }
@@ -723,7 +733,12 @@ impl FunctionBodyChecker<'_> {
                     }
                     local
                 } else {
+                    let already_narrowed = self.non_null_guard(condition)
+                        .filter(|(local, _)| self.non_null_locals.remove(local));
                     self.require_bool(condition);
+                    if let Some((local, _)) = already_narrowed {
+                        self.non_null_locals.insert(local);
+                    }
                     None
                 };
                 let mut before = self.initialized_locals.clone();
@@ -732,7 +747,13 @@ impl FunctionBodyChecker<'_> {
                     before.remove(&local);
                     maybe_before.remove(&local);
                 }
+                let non_null_before = self.non_null_locals.clone();
+                let guard = if binding.is_none() { self.non_null_guard(condition) } else { None };
+                if let Some((local, present)) = guard {
+                    self.set_non_null(local, present);
+                }
                 let then_flow = self.block(then_branch);
+                let non_null_then = self.non_null_locals.clone();
                 if let Some(local) = conditional_local {
                     self.locals.remove(&local);
                     self.mutable_locals.remove(&local);
@@ -743,10 +764,20 @@ impl FunctionBodyChecker<'_> {
                 let maybe_then_state = self.maybe_initialized_locals.clone();
                 self.initialized_locals.clone_from(&before);
                 self.maybe_initialized_locals.clone_from(&maybe_before);
+                self.non_null_locals.clone_from(&non_null_before);
+                if let Some((local, present)) = guard {
+                    self.set_non_null(local, !present);
+                }
                 let else_flow = else_branch
                     .as_deref()
                     .map_or_else(ControlFlow::fallthrough, |branch| self.statement(branch));
                 let else_falls = else_flow.falls_through;
+                self.non_null_locals = match (then_flow.falls_through, else_falls) {
+                    (true, true) => self.non_null_locals.intersection(&non_null_then).copied().collect(),
+                    (true, false) => non_null_then,
+                    (false, true) => std::mem::take(&mut self.non_null_locals),
+                    (false, false) => non_null_before,
+                };
                 let else_state = self.initialized_locals.clone();
                 let maybe_else_state = self.maybe_initialized_locals.clone();
                 let reachable = [
@@ -782,7 +813,9 @@ impl FunctionBodyChecker<'_> {
                 self.require_bool(condition);
                 let after_condition = self.initialized_locals.clone();
                 let maybe_after_condition = self.maybe_initialized_locals.clone();
+                let non_null_before = self.non_null_locals.clone();
                 let body_flow = self.block(body);
+                self.non_null_locals = non_null_before;
                 self.loop_depth -= 1;
                 self.initialized_locals = after_condition;
                 self.maybe_initialized_locals
@@ -813,7 +846,9 @@ impl FunctionBodyChecker<'_> {
                 if let Some(update) = update {
                     self.expression(update, None);
                 }
+                let non_null_before = self.non_null_locals.clone();
                 let body_flow = self.block(body);
+                self.non_null_locals = non_null_before;
                 self.loop_depth -= 1;
                 self.initialized_locals = after_condition;
                 self.maybe_initialized_locals
@@ -883,7 +918,9 @@ impl FunctionBodyChecker<'_> {
                 self.initialized_locals.insert(binding);
                 self.maybe_initialized_locals.insert(binding);
                 self.loop_depth += 1;
+                let non_null_before = self.non_null_locals.clone();
                 let body_flow = self.block(body);
+                self.non_null_locals = non_null_before;
                 self.loop_depth -= 1;
                 self.for_in_bindings.remove(&binding);
                 self.initialized_locals = initialized_before;
@@ -897,7 +934,15 @@ impl FunctionBodyChecker<'_> {
                     continues: false,
                 }
             }
-            StmtKind::Match { value, arms } => self.check_match(statement.span, value, arms, Self::block),
+            StmtKind::Match { value, arms } => {
+                let non_null_before = self.non_null_locals.clone();
+                let flow = self.check_match(statement.span, value, arms, |checker, body| {
+                    checker.non_null_locals.clone_from(&non_null_before);
+                    checker.block(body)
+                });
+                self.non_null_locals = non_null_before;
+                flow
+            }
             StmtKind::Return(value) => {
                 if self.inferred_returns.is_some() {
                     let (span, ty) = match value {
@@ -987,6 +1032,7 @@ impl FunctionBodyChecker<'_> {
             StmtKind::Try { body, catches } => {
                 let before = self.initialized_locals.clone();
                 let maybe_before = self.maybe_initialized_locals.clone();
+                let non_null_before = self.non_null_locals.clone();
                 self.protected_writes.push(HashSet::new());
                 let mut flow = self.block(body);
                 let mut maybe_after_try = self.maybe_initialized_locals.clone();
@@ -996,6 +1042,7 @@ impl FunctionBodyChecker<'_> {
                     exits.push((self.initialized_locals.clone(), self.maybe_initialized_locals.clone()));
                 }
                 for clause in catches {
+                    self.non_null_locals.clone_from(&non_null_before);
                     self.initialized_locals = before.clone();
                     self.maybe_initialized_locals = maybe_after_try.clone();
                     let binding = clause.name.and_then(|name| self.names.locals.get(&name.span).copied());
@@ -1025,6 +1072,7 @@ impl FunctionBodyChecker<'_> {
                         exits.push((self.initialized_locals.clone(), self.maybe_initialized_locals.clone()));
                     }
                 }
+                self.non_null_locals = non_null_before;
                 if let Some((first, _)) = exits.first() {
                     self.initialized_locals = exits.iter().skip(1).fold(first.clone(), |current, (next, _)| {
                         current.intersection(next).copied().collect()
@@ -1037,7 +1085,9 @@ impl FunctionBodyChecker<'_> {
                 flow
             }
             StmtKind::Defer(block) => {
+                let non_null_before = self.non_null_locals.clone();
                 self.block(block);
+                self.non_null_locals = non_null_before;
                 ControlFlow::fallthrough()
             }
         }
@@ -1497,11 +1547,10 @@ impl FunctionBodyChecker<'_> {
         actual: TypeId,
         expected: TypeId,
     ) -> bool {
-        if self.is_optional_int_injection(actual, expected) {
-            self.optional_int_injections.insert(span, actual);
-        } else if !self.is_optional_string_injection(actual, expected) {
+        if !self.is_optional_injection(actual, expected) {
             return false;
         }
+        self.optional_injections.insert(span, actual);
         self.expression_types.insert(span, expected);
         true
     }
@@ -1687,6 +1736,7 @@ impl FunctionBodyChecker<'_> {
         let saved_loop_depth = self.loop_depth;
         let saved_async_context = self.asynchronous_context;
         let saved_for_in_bindings = self.for_in_bindings.clone();
+        let saved_non_null = self.non_null_locals.clone();
         let saved_protected_writes = std::mem::take(&mut self.protected_writes);
 
         self.return_type = result;
@@ -1768,6 +1818,7 @@ impl FunctionBodyChecker<'_> {
         self.loop_depth = saved_loop_depth;
         self.asynchronous_context = saved_async_context;
         self.for_in_bindings = saved_for_in_bindings;
+        self.non_null_locals = saved_non_null;
         self.protected_writes = saved_protected_writes;
 
         if !valid_parameters {
@@ -1808,6 +1859,50 @@ impl FunctionBodyChecker<'_> {
         Some(result)
     }
 
+    fn local_read_binding(&self, expression: &Expr) -> Option<LocalBindingId> {
+        match &expression.kind {
+            ExprKind::Group(inner) => self.local_read_binding(inner),
+            ExprKind::Name(name) => match self.names.references.get(&name.span) {
+                Some(ResolvedValue::Local(binding)) => Some(*binding),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn non_null_guard(&self, condition: &Expr) -> Option<(LocalBindingId, bool)> {
+        let ExprKind::Binary { operator, left, right } = &condition.kind else {
+            return match &condition.kind {
+                ExprKind::Group(inner) => self.non_null_guard(inner),
+                _ => None,
+            };
+        };
+        let present = match operator.as_str() {
+            "!=" => true,
+            "==" => false,
+            _ => return None,
+        };
+        let name = match (&left.kind, &right.kind) {
+            (ExprKind::Name(name), ExprKind::Null) | (ExprKind::Null, ExprKind::Name(name)) => name,
+            _ => return None,
+        };
+        let ResolvedValue::Local(local) = *self.names.references.get(&name.span)? else {
+            return None;
+        };
+        let ty = *self.locals.get(&local)?;
+        (self.mutable_locals.get(&local) == Some(&false)
+            && matches!(self.types.get(ty), Ok(TypeKind::Optional(_))))
+            .then_some((local, present))
+    }
+
+    fn set_non_null(&mut self, local: LocalBindingId, present: bool) {
+        if present {
+            self.non_null_locals.insert(local);
+        } else {
+            self.non_null_locals.remove(&local);
+        }
+    }
+
     fn name_type(&mut self, name: crate::syntax::Name) -> Option<TypeId> {
         let Some(resolved) = self.names.references.get(&name.span).copied() else {
             self.report(
@@ -1817,7 +1912,15 @@ impl FunctionBodyChecker<'_> {
             );
             return None;
         };
-        self.resolved_type(resolved, name.span.start)
+        let ty = self.resolved_type(resolved, name.span.start)?;
+        if let ResolvedValue::Local(local) = resolved
+            && self.non_null_locals.contains(&local)
+            && let Ok(TypeKind::Optional(inner)) = self.types.get(ty)
+        {
+            self.narrowed_reads.insert(name.span, ty);
+            return Some(*inner);
+        }
+        Some(ty)
     }
 
     fn module_member_type(
@@ -2155,7 +2258,16 @@ impl FunctionBodyChecker<'_> {
             );
             return None;
         }
-        let left_type = self.expression(left, None)?;
+        let coalesced = if operator == "??" {
+            self.local_read_binding(left).filter(|local| self.non_null_locals.remove(local))
+        } else {
+            None
+        };
+        let left_type = self.expression(left, None);
+        if let Some(local) = coalesced {
+            self.non_null_locals.insert(local);
+        }
+        let left_type = left_type?;
         let left_kind = self.types.get(left_type).ok()?.clone();
         let right_expected = if operator == "??" {
             match left_kind {
@@ -3293,10 +3405,7 @@ impl FunctionBodyChecker<'_> {
         if actual == expected {
             return true;
         }
-        if self.is_optional_string_injection(actual, expected) {
-            return true;
-        }
-        if self.is_optional_int_injection(actual, expected) {
+        if self.is_optional_injection(actual, expected) {
             return true;
         }
         if let (Ok(TypeKind::Nominal { declaration: concrete, .. }), Ok(TypeKind::Interface(interface))) =
@@ -3340,28 +3449,8 @@ impl FunctionBodyChecker<'_> {
         )
     }
 
-    fn is_optional_string_injection(&self, actual: TypeId, expected: TypeId) -> bool {
-        matches!(
-            self.types.get(expected),
-            Ok(TypeKind::Optional(inner))
-                if *inner == actual
-                    && matches!(
-                        self.types.get(*inner),
-                        Ok(TypeKind::Builtin(BuiltinType::String))
-                    )
-        )
-    }
-
-    fn is_optional_int_injection(&self, actual: TypeId, expected: TypeId) -> bool {
-        matches!(
-            self.types.get(expected),
-            Ok(TypeKind::Optional(inner))
-                if *inner == actual
-                    && matches!(
-                        self.types.get(*inner),
-                        Ok(TypeKind::Builtin(BuiltinType::Int))
-                    )
-        )
+    fn is_optional_injection(&self, actual: TypeId, expected: TypeId) -> bool {
+        matches!(self.types.get(expected), Ok(TypeKind::Optional(inner)) if *inner == actual)
     }
 
     fn is_void(&self, ty: TypeId) -> bool {
