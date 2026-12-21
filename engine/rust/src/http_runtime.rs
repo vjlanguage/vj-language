@@ -7,12 +7,14 @@
 use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::pin::Pin;
+use std::task::{Context, Poll};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use bytes::{Bytes, BytesMut};
 use http_body_util::BodyExt;
-use hyper::body::Incoming;
+use hyper::body::{Body, Frame, Incoming, SizeHint};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
@@ -597,11 +599,100 @@ async fn accept_connections(
     .await
 }
 
+#[derive(Default)]
+pub(crate) struct HttpConnections {
+    next_id: AtomicU64,
+    sockets: Mutex<HashMap<u64, (Arc<AtomicUsize>, watch::Sender<bool>)>>,
+}
+
+impl HttpConnections {
+    fn register(self: &Arc<Self>) -> ConnectionLease {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let active = Arc::new(AtomicUsize::new(0));
+        let (disconnect, disconnected) = watch::channel(false);
+        self.sockets.lock().unwrap().insert(id, (active.clone(), disconnect));
+        ConnectionLease { id, connections: self.clone(), active, disconnected }
+    }
+
+    pub(crate) fn disconnect(&self, target: i64) {
+        for (&id, (active, disconnect)) in self.sockets.lock().unwrap().iter() {
+            if target == -1 || u64::try_from(target) == Ok(id)
+                || (target == 0 && active.load(Ordering::Acquire) == 0)
+            {
+                disconnect.send_replace(true);
+            }
+        }
+    }
+}
+
+struct ConnectionLease {
+    id: u64,
+    connections: Arc<HttpConnections>,
+    active: Arc<AtomicUsize>,
+    disconnected: watch::Receiver<bool>,
+}
+
+impl Drop for ConnectionLease {
+    fn drop(&mut self) {
+        self.connections.sockets.lock().unwrap().remove(&self.id);
+    }
+}
+
+struct ActiveHttpRequest(Arc<AtomicUsize>);
+
+impl ActiveHttpRequest {
+    fn new(active: Arc<AtomicUsize>) -> Self {
+        active.fetch_add(1, Ordering::AcqRel);
+        Self(active)
+    }
+}
+
+impl Drop for ActiveHttpRequest {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+struct TrackedHttpBody {
+    body: HttpBody,
+    _request: ActiveHttpRequest,
+}
+
+impl Body for TrackedHttpBody {
+    type Data = Bytes;
+    type Error = io::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+        Pin::new(&mut self.body).poll_frame(context)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.body.size_hint()
+    }
+}
+
 pub(crate) async fn accept_connections_until_shutdown(
     listener: TcpListener,
     workers: &[(HttpDispatcher, HostCallbackHandle)],
     max_request_body_bytes: usize,
+    shutdown: Option<watch::Receiver<bool>>,
+) -> Result<(), String> {
+    accept_tracked_connections(listener, workers, max_request_body_bytes, shutdown, None).await
+}
+
+pub(crate) async fn accept_tracked_connections(
+    listener: TcpListener,
+    workers: &[(HttpDispatcher, HostCallbackHandle)],
+    max_request_body_bytes: usize,
     mut shutdown: Option<watch::Receiver<bool>>,
+    tracked: Option<&Arc<HttpConnections>>,
 ) -> Result<(), String> {
     if workers.is_empty() {
         return Err("HTTP listener requires at least one execution worker".to_owned());
@@ -634,23 +725,44 @@ pub(crate) async fn accept_connections_until_shutdown(
                     let (dispatcher, callback) = workers[next_worker].clone();
                     next_worker = (next_worker + 1) % workers.len();
                     let mut shutdown = connection_shutdown_receiver.clone();
+                    let mut lease = tracked.map(HttpConnections::register);
                     connections.spawn(async move {
+                        let active = lease.as_ref().map(|lease| lease.active.clone());
                         let io = TokioIo::new(stream);
                         let service = service_fn(move |request| {
                             let dispatcher = dispatcher.clone();
-                            async move { dispatcher.handle_request(request, callback, peer, max_request_body_bytes).await }
+                            let active = active.clone().map(ActiveHttpRequest::new);
+                            async move {
+                                let response = dispatcher.handle_request(request, callback, peer, max_request_body_bytes).await?;
+                                Ok::<_, io::Error>(match active {
+                                    Some(request) => response.map(|body| TrackedHttpBody {
+                                        body,
+                                        _request: request,
+                                    }.boxed()),
+                                    None => response,
+                                })
+                            }
                         });
                         let builder = http1::Builder::new();
                         let mut connection = Box::pin(builder.serve_connection(io, service));
-                        let result = tokio::select! {
-                            result = &mut connection => result,
-                            _ = async {
-                                if !*shutdown.borrow() {
-                                    let _ = shutdown.changed().await;
+                        let mut draining = false;
+                        let result = loop {
+                            tokio::select! {
+                                biased;
+                                _ = async {
+                                    if let Some(lease) = &mut lease {
+                                        let _ = lease.disconnected.wait_for(|requested| *requested).await;
+                                    } else {
+                                        std::future::pending::<()>().await;
+                                    }
+                                } => break Ok(()),
+                                _ = async {
+                                    let _ = shutdown.wait_for(|requested| *requested).await;
+                                }, if !draining => {
+                                    connection.as_mut().graceful_shutdown();
+                                    draining = true;
                                 }
-                            } => {
-                                connection.as_mut().graceful_shutdown();
-                                connection.await
+                                result = &mut connection => break result,
                             }
                         };
                         if let Err(error) = result {

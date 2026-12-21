@@ -1498,7 +1498,7 @@ impl ProcessHost {
                 .map_err(|error| format!("{error:?}"))?;
             return Ok(RuntimeValue::Task(task));
         }
-        if matches!(function.ordinal(), 15..=17) {
+        if matches!(function.ordinal(), 15..=17 | 26) {
             return self.call_http_listener(function.ordinal(), arguments, tasks);
         }
         if matches!(function.ordinal(), 5..=10 | 12 | 21..=25) {
@@ -1758,6 +1758,9 @@ impl ProcessHost {
                 let task = context.create_pending_task_for_call().map_err(|error| format!("{error:?}"))?;
                 settle_listener_observer(listener, task, context)?;
                 Ok(RuntimeValue::Task(task))
+            }
+            (26, [RuntimeValue::Integer(target)]) => {
+                Ok(RuntimeValue::Boolean(listener.disconnect(*target)))
             }
             _ => Err("invalid HTTP listener operation".to_owned()),
         }
@@ -2778,6 +2781,8 @@ fn http_module() -> HostModuleSpec {
         function("liveNextWithError", vec![ExternalType::Nominal(http_type_key("ResponseHandle")),
             builtin(BuiltinType::Int), ExternalType::Array(Box::new(ExternalType::Nominal(http_type_key("Header")))),
             builtin(BuiltinType::Int), builtin(BuiltinType::String)], builtin(BuiltinType::Bool)),
+        function("serverDisconnect", vec![ExternalType::Nominal(http_type_key("ServerHandle")),
+            builtin(BuiltinType::Int)], builtin(BuiltinType::Bool)),
     ];
     HostModuleSpec {
         key: module_key(HTTP_MODULE_NAME),

@@ -1,5 +1,5 @@
 use std::net::SocketAddr;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use tokio::net::TcpListener;
@@ -8,7 +8,7 @@ use tokio::time::Instant;
 
 use crate::execution::{HostCallbackHandle, HostEvent, HostTaskCompletion, HostValue, TaskId};
 use crate::host_event_queue::HostEventSender;
-use crate::http_runtime::{HttpDispatcher, accept_connections_until_shutdown};
+use crate::http_runtime::{HttpConnections, HttpDispatcher, accept_tracked_connections};
 use crate::types::ExternalNominalType;
 
 #[derive(Clone, Copy)]
@@ -44,6 +44,7 @@ pub(crate) struct HttpListener {
     address: SocketAddr,
     close: watch::Sender<Option<Close>>,
     observers: Mutex<Observers>,
+    connections: Arc<HttpConnections>,
 }
 
 impl HttpListener {
@@ -52,6 +53,7 @@ impl HttpListener {
             address,
             close: watch::channel(None).0,
             observers: Mutex::new(Observers::default()),
+            connections: Arc::new(HttpConnections::default()),
         }
     }
 
@@ -83,6 +85,14 @@ impl HttpListener {
             true
         });
         Ok(())
+    }
+
+    pub(crate) fn disconnect(&self, target: i64) -> bool {
+        if self.observers().outcome.is_some() {
+            return false;
+        }
+        self.connections.disconnect(target);
+        true
     }
 
     pub(crate) fn observe(&self, task: TaskId) -> Option<Result<HostValue, String>> {
@@ -137,7 +147,7 @@ impl HttpListener {
         let (stop, stopped) = watch::channel(false);
         let workers = [(dispatcher, callback)];
         let serving =
-            accept_connections_until_shutdown(listener, &workers, body_limit, Some(stopped));
+            accept_tracked_connections(listener, &workers, body_limit, Some(stopped), Some(&self.connections));
         tokio::pin!(serving);
         let mut close = self.close.subscribe();
         let request = tokio::select! {
