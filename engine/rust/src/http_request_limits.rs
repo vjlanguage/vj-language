@@ -1,10 +1,11 @@
-pub(crate) const MAX_REQUEST_BODY_BYTES: usize = 64 << 20;
+// Mirrors the public HTTP listener limit used by the C++ transport.
+pub(crate) const MAX_REQUEST_BODY_BYTES: usize = 4097 << 20;
 
 pub(crate) fn configured_limit(value: i64) -> Result<usize, String> {
     usize::try_from(value)
         .ok()
         .filter(|limit| *limit > 0 && *limit <= MAX_REQUEST_BODY_BYTES)
-        .ok_or_else(|| "HTTP maxRequestBodyBytes must be in the range 1..67108864".to_owned())
+        .ok_or_else(|| format!("HTTP maxRequestBodyBytes must be in the range 1..{MAX_REQUEST_BODY_BYTES}"))
 }
 
 pub(crate) fn effective_limit(configured: usize) -> usize {

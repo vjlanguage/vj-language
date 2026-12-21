@@ -13,7 +13,7 @@ use std::time::Duration;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use bytes::{Bytes, BytesMut};
+use bytes::Bytes;
 use http_body_util::BodyExt;
 use hyper::body::{Body, Frame, Incoming, SizeHint};
 use hyper::server::conn::http1;
@@ -300,17 +300,20 @@ impl HttpDispatcher {
             .await;
         }
         let (parts, mut body) = request.into_parts();
-        let mut body_bytes = BytesMut::new();
+        let body_limit = crate::http_request_limits::effective_limit(max_request_body_bytes);
+        if body.size_hint().exact().is_some_and(|length| length > body_limit as u64) {
+            return Ok(request_body_too_large());
+        }
+        let mut body_bytes = Vec::new();
         let mut trailers = Vec::new();
         while let Some(frame) = body.frame().await {
             let frame = frame.map_err(io::Error::other)?;
             match frame.into_data() {
                 Ok(data) => {
-                    if body_bytes.len().saturating_add(data.len())
-                        > crate::http_request_limits::effective_limit(max_request_body_bytes)
-                    {
-                        return Ok(text_response(StatusCode::PAYLOAD_TOO_LARGE, "request body too large"));
+                    if data.len() > body_limit - body_bytes.len() {
+                        return Ok(request_body_too_large());
                     }
+                    body_bytes.try_reserve(data.len()).map_err(io::Error::other)?;
                     body_bytes.extend_from_slice(&data);
                 }
                 Err(frame) => {
@@ -337,7 +340,7 @@ impl HttpDispatcher {
             | crate::http_request_headers::ContentTypeSelection::Duplicate => String::new(),
         };
         let is_multipart = crate::http_request_headers::is_multipart_form_data(&content_type);
-        let raw_body = body_bytes.freeze();
+        let raw_body = Bytes::from(body_bytes);
         let body = crate::http_text::request_body_text(&raw_body, is_multipart);
         let (multipart_parts, multipart_error) = if duplicate_content_type {
             (
@@ -349,7 +352,7 @@ impl HttpDispatcher {
                 &content_type,
                 raw_body.clone(),
                 max_request_body_bytes,
-                crate::http_request_limits::effective_limit(max_request_body_bytes),
+                body_limit,
             )
             .await
             {
@@ -1090,6 +1093,12 @@ pub(crate) async fn accept_tracked_connections(
             Some(_) = connections.join_next(), if !connections.is_empty() => {}
         }
     }
+}
+
+fn request_body_too_large() -> Response<HttpBody> {
+    let mut response = text_response(StatusCode::PAYLOAD_TOO_LARGE, "request body too large");
+    response.headers_mut().insert(hyper::header::CONNECTION, hyper::header::HeaderValue::from_static("close"));
+    response
 }
 
 fn text_response(status: StatusCode, body: &str) -> Response<HttpBody> {
