@@ -807,17 +807,29 @@ impl FunctionBodyChecker<'_> {
                 iterable,
                 body,
             } => {
-                let Some(iterable_type) = self.expression(iterable, None) else {
-                    return ControlFlow::fallthrough();
-                };
-                let element_type = match self.types.get(iterable_type).ok().cloned() {
-                    Some(TypeKind::Array(element)) => element,
-                    _ => {
-                        self.unsupported(
-                            iterable.span.start,
-                            "for-in over a value that is not an array",
-                        );
+                let element_type = if let Some((start, end, _)) = iterable.range_bounds() {
+                    let Some(int) = self.builtin(BuiltinType::Int, iterable.span.start) else {
                         return ControlFlow::fallthrough();
+                    };
+                    if self.builtin(BuiltinType::Bool, iterable.span.start).is_none() {
+                        return ControlFlow::fallthrough();
+                    }
+                    for bound in [start, end] {
+                        if self.expression(bound, None).is_some_and(|ty| ty != int) {
+                            self.mismatch(bound.span.start, "integer range bounds must have int type");
+                        }
+                    }
+                    int
+                } else {
+                    let Some(iterable_type) = self.expression(iterable, None) else {
+                        return ControlFlow::fallthrough();
+                    };
+                    match self.types.get(iterable_type).ok().cloned() {
+                        Some(TypeKind::Array(element)) => element,
+                        _ => {
+                            self.unsupported(iterable.span.start, "for-in over a value that is not an array or integer range");
+                            return ControlFlow::fallthrough();
+                        }
                     }
                 };
                 let Some(binding) = self.names.locals.get(&binding.span).copied() else {
@@ -851,7 +863,7 @@ impl FunctionBodyChecker<'_> {
                 self.initialized_locals = initialized_before;
                 self.maybe_initialized_locals = maybe_before;
                 ControlFlow {
-                    // The array may be empty, so the loop always has an exit
+                    // The iterable may be empty, so the loop always has an exit
                     // edge even when every body path returns.
                     falls_through: true,
                     returns: body_flow.returns,

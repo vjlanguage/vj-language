@@ -303,6 +303,18 @@ pub struct Expr {
     pub span: Span,
 }
 
+impl Expr {
+    pub(crate) fn range_bounds(&self) -> Option<(&Expr, &Expr, bool)> {
+        match &self.kind {
+            ExprKind::Group(value) => value.range_bounds(),
+            ExprKind::Binary { operator, left, right } if matches!(operator.as_str(), ".." | "..=") => {
+                Some((left, right, operator == "..="))
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ExprKind {
     Name(Name),

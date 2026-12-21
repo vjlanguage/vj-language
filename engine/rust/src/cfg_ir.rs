@@ -1292,6 +1292,8 @@ impl<'a> FunctionBuilder<'a> {
                 update.as_ref(),
                 body,
             ),
+            TypedStmtKind::ForRange { binding, start, end, inclusive, body } =>
+                self.for_range_statement(*binding, start, end, *inclusive, body),
             TypedStmtKind::ForEach {
                 binding,
                 iterable,
@@ -1502,6 +1504,73 @@ impl<'a> FunctionBuilder<'a> {
         if let Some(update) = update {
             self.expression(update)?;
         }
+        self.terminate(CfgTerminator::Jump(header))?;
+        self.current = Some(exit);
+        Ok(())
+    }
+
+    fn for_range_statement(
+        &mut self,
+        binding: LocalBindingId,
+        start: &TypedExpr,
+        end: &TypedExpr,
+        inclusive: bool,
+        body: &TypedBlock,
+    ) -> Result<(), CfgLoweringError> {
+        let start = self.expression(start)?;
+        let end = self.expression(end)?;
+        let span = body.span;
+        let int = self.types.builtin(BuiltinType::Int).ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+        let boolean = self.types.builtin(BuiltinType::Bool).ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+        let slot = self.ensure_local(binding, int);
+        self.emit(span, None, CfgInstructionKind::StoreLocal { slot, value: start })?;
+        let one = self.emit(span, Some(int), CfgInstructionKind::Literal(CfgLiteral::Integer("1".to_owned())))?
+            .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+        let header = self.new_block()?;
+        let body_id = self.new_block()?;
+        let latch = self.new_block()?;
+        let exit = self.new_block()?;
+        self.terminate(CfgTerminator::Jump(header))?;
+
+        self.current = Some(header);
+        let index = self.emit(span, Some(int), CfgInstructionKind::LoadLocal(slot))?
+            .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+        let condition = self.emit(span, Some(boolean), CfgInstructionKind::Binary {
+            operator: if inclusive { "<=" } else { "<" }.to_owned(),
+            left: index,
+            right: end,
+        })?.ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+        self.terminate(CfgTerminator::Branch { condition, if_true: body_id, if_false: exit })?;
+
+        self.current = Some(body_id);
+        self.loops.push(LoopTargets {
+            break_target: exit,
+            continue_target: latch,
+            cleanup_scope_depth: self.cleanup_scopes.len(),
+        });
+        self.block(body)?;
+        self.loops.pop();
+        if let Some(from) = self.current {
+            self.jump_from(from, latch)?;
+        }
+
+        self.current = Some(latch);
+        if inclusive {
+            let increment = self.new_block()?;
+            let at_end = self.emit(span, Some(boolean), CfgInstructionKind::Binary {
+                operator: "==".to_owned(),
+                left: index,
+                right: end,
+            })?.ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+            self.terminate(CfgTerminator::Branch { condition: at_end, if_true: exit, if_false: increment })?;
+            self.current = Some(increment);
+        }
+        let next = self.emit(span, Some(int), CfgInstructionKind::Binary {
+            operator: "+".to_owned(),
+            left: index,
+            right: one,
+        })?.ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+        self.emit(span, None, CfgInstructionKind::StoreLocal { slot, value: next })?;
         self.terminate(CfgTerminator::Jump(header))?;
         self.current = Some(exit);
         Ok(())

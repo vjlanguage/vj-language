@@ -227,6 +227,13 @@ pub enum TypedStmtKind {
         update: Option<TypedExpr>,
         body: TypedBlock,
     },
+    ForRange {
+        binding: LocalBindingId,
+        start: TypedExpr,
+        end: TypedExpr,
+        inclusive: bool,
+        body: TypedBlock,
+    },
     ForEach {
         binding: LocalBindingId,
         iterable: TypedExpr,
@@ -994,30 +1001,27 @@ impl Lowerer<'_> {
                     .transpose()?,
                 body: self.block(body)?,
             },
-            StmtKind::ForEach {
-                binding,
-                iterable,
-                body,
-            } => TypedStmtKind::ForEach {
-                binding: self
-                    .names
-                    .locals
-                    .get(&binding.span)
-                    .copied()
-                    .ok_or(TypedHirError::MissingLocalBinding)?,
-                iterable: self.expression(iterable)?,
-                element_type: *self
-                    .body
-                    .local_types
-                    .get(
-                        self.names
-                            .locals
-                            .get(&binding.span)
-                            .ok_or(TypedHirError::MissingLocalBinding)?,
-                    )
-                    .ok_or(TypedHirError::MissingLocalType)?,
-                body: self.block(body)?,
-            },
+            StmtKind::ForEach { binding, iterable, body } => {
+                let binding = self.names.locals.get(&binding.span).copied()
+                    .ok_or(TypedHirError::MissingLocalBinding)?;
+                if let Some((start, end, inclusive)) = iterable.range_bounds() {
+                    TypedStmtKind::ForRange {
+                        binding,
+                        start: self.expression(start)?,
+                        end: self.expression(end)?,
+                        inclusive,
+                        body: self.block(body)?,
+                    }
+                } else {
+                    TypedStmtKind::ForEach {
+                        binding,
+                        iterable: self.expression(iterable)?,
+                        element_type: *self.body.local_types.get(&binding)
+                            .ok_or(TypedHirError::MissingLocalType)?,
+                        body: self.block(body)?,
+                    }
+                }
+            }
             StmtKind::Match { value, arms } => {
                 let (value, declaration, arms) = self.match_arms(value, arms, Self::block)?;
                 TypedStmtKind::Match { value, declaration, arms }
