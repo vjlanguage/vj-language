@@ -1501,7 +1501,7 @@ impl ProcessHost {
         if matches!(function.ordinal(), 15..=17) {
             return self.call_http_listener(function.ordinal(), arguments, tasks);
         }
-        if matches!(function.ordinal(), 5..=10 | 12 | 21 | 22) {
+        if matches!(function.ordinal(), 5..=10 | 12 | 21..=25) {
             return self.call_live_http(function.ordinal(), arguments, tasks);
         }
         if !matches!(function.ordinal(), 0 | 2 | 4) {
@@ -1669,6 +1669,15 @@ impl ProcessHost {
                 let headers = runtime_http_headers(headers, header_type)?;
                 let status = status(*code)?;
                 dispatcher.live_response(token, owner, |response, head| response.send(status, &headers, body.clone(), head))?
+            }
+            // Standalone listeners have no downstream Node middleware.
+            (23, [])
+            | (24, [RuntimeValue::Integer(_), RuntimeValue::Array(_)])
+            | (25, [RuntimeValue::Integer(_), RuntimeValue::Array(_), RuntimeValue::Integer(_), RuntimeValue::String(_)]) => {
+                if let Some(RuntimeValue::Array(headers)) = arguments.get(2) {
+                    runtime_http_headers(headers, header_type)?;
+                }
+                false
             }
             _ => return Err("invalid live HTTP response operation".to_owned()),
         };
@@ -2761,6 +2770,14 @@ fn http_module() -> HostModuleSpec {
         ),
         function("liveWaitDrain", vec![ExternalType::Nominal(http_type_key("ResponseHandle"))],
             task(builtin(BuiltinType::Void))),
+        function("liveNext", vec![ExternalType::Nominal(http_type_key("ResponseHandle"))],
+            builtin(BuiltinType::Bool)),
+        function("liveNextWithHeaders", vec![ExternalType::Nominal(http_type_key("ResponseHandle")),
+            builtin(BuiltinType::Int), ExternalType::Array(Box::new(ExternalType::Nominal(http_type_key("Header"))))],
+            builtin(BuiltinType::Bool)),
+        function("liveNextWithError", vec![ExternalType::Nominal(http_type_key("ResponseHandle")),
+            builtin(BuiltinType::Int), ExternalType::Array(Box::new(ExternalType::Nominal(http_type_key("Header")))),
+            builtin(BuiltinType::Int), builtin(BuiltinType::String)], builtin(BuiltinType::Bool)),
     ];
     HostModuleSpec {
         key: module_key(HTTP_MODULE_NAME),
