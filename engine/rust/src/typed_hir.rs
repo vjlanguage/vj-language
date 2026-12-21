@@ -502,7 +502,11 @@ pub fn lower_checked_program<'checked, 'session>(
                             }
                             Ok(TypedParameter {
                                 binding,
-                                ty: signature.ty,
+                                ty: if signature.variadic {
+                                    *body.local_types.get(&binding).ok_or(TypedHirError::MissingLocalType)?
+                                } else {
+                                    signature.ty
+                                },
                                 mutable: parameter.mutable,
                                 variadic: signature.variadic,
                             })
@@ -538,10 +542,16 @@ pub fn lower_checked_program<'checked, 'session>(
                         let signature = checked.module_analysis().function_signatures.get_method(method)
                             .ok_or(TypedHirError::MissingFunctionSignature)?;
                         let mut parameters = function.parameters.iter().zip(&signature.parameters)
-                            .map(|(parameter, signature)| Ok(TypedParameter {
-                                binding: names.locals.get(&parameter.name.span).copied().ok_or(TypedHirError::MissingLocalBinding)?,
-                                ty: signature.ty, mutable: parameter.mutable, variadic: signature.variadic,
-                            })).collect::<Result<Vec<_>, TypedHirError>>()?;
+                            .map(|(parameter, signature)| {
+                                let binding = names.locals.get(&parameter.name.span).copied()
+                                    .ok_or(TypedHirError::MissingLocalBinding)?;
+                                let ty = if signature.variadic {
+                                    *body.local_types.get(&binding).ok_or(TypedHirError::MissingLocalType)?
+                                } else {
+                                    signature.ty
+                                };
+                                Ok(TypedParameter { binding, ty, mutable: parameter.mutable, variadic: signature.variadic })
+                            }).collect::<Result<Vec<_>, TypedHirError>>()?;
                         if !function.parameters.iter().any(|parameter| module.syntax.name_text(parameter.name) == "self") {
                             parameters.insert(0, TypedParameter {
                                 binding: names.locals.get(&function.name.span).copied().ok_or(TypedHirError::MissingLocalBinding)?,
@@ -1097,6 +1107,16 @@ impl Lowerer<'_> {
         Ok((value, *declaration, typed_arms))
     }
 
+    fn call_arguments(&mut self, span: Span, arguments: &[Expr]) -> Result<Vec<TypedExpr>, TypedHirError> {
+        let mut values = arguments.iter().map(|argument| self.expression(argument))
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some(&(fixed, ty)) = self.body.variadic_calls.get(&span) {
+            let tail = values.split_off(fixed);
+            values.push(TypedExpr { span, ty, kind: TypedExprKind::Array(tail) });
+        }
+        Ok(values)
+    }
+
     fn expression(&mut self, expression: &Expr) -> Result<TypedExpr, TypedHirError> {
         let ty = self
             .body
@@ -1407,7 +1427,7 @@ impl Lowerer<'_> {
                         implementation_target: None,
                         method: self.source.get(name.span.start..name.span.end).ok_or(TypedHirError::UnsupportedCheckedForm)?.to_owned(),
                         receiver: Box::new(self.expression(receiver)?),
-                        arguments: arguments.iter().map(|argument| self.expression(argument)).collect::<Result<_, _>>()?,
+                        arguments: self.call_arguments(expression.span, arguments)?,
                     }
                 } else if let ExprKind::Member { receiver, name, optional: false, scoped: false } = &callee.kind
                     && let Some(TypeKind::Nominal { declaration, .. }) = self.body.expression_types.get(&receiver.span)
@@ -1420,7 +1440,7 @@ impl Lowerer<'_> {
                         implementation_target: Some(*declaration),
                         method: self.source.get(name.span.start..name.span.end).ok_or(TypedHirError::UnsupportedCheckedForm)?.to_owned(),
                         receiver: Box::new(self.expression(receiver)?),
-                        arguments: arguments.iter().map(|argument| self.expression(argument)).collect::<Result<_, _>>()?,
+                        arguments: self.call_arguments(expression.span, arguments)?,
                     }
                 } else if let ExprKind::Member {
                     receiver,
@@ -1440,10 +1460,7 @@ impl Lowerer<'_> {
                 } else {
                     TypedExprKind::Call {
                         callee: Box::new(self.expression(callee)?),
-                        arguments: arguments
-                            .iter()
-                            .map(|argument| self.expression(argument))
-                            .collect::<Result<_, _>>()?,
+                        arguments: self.call_arguments(expression.span, arguments)?,
                     }
                 }
             }

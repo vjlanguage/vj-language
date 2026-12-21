@@ -37,6 +37,7 @@ pub struct ModuleBodyAnalysis {
     /// Inferred types for expressions, keyed by source span.
     pub expression_types: HashMap<crate::syntax::Span, TypeId>,
     /// Nominal method calls resolved across the complete source graph.
+    pub variadic_calls: HashMap<crate::syntax::Span, (usize, TypeId)>,
     pub method_references: HashMap<crate::syntax::Span, crate::semantic::MethodDeclarationId>,
     /// Source types for values that need the checked scalar-to-optional wrapper.
     pub optional_int_injections: HashMap<crate::syntax::Span, TypeId>,
@@ -302,6 +303,7 @@ pub fn analyze_bodies(
             maybe_initialized_locals: HashSet::new(),
             expression_types: HashMap::new(),
             method_references: HashMap::new(),
+            variadic_calls: HashMap::new(),
             optional_int_injections: HashMap::new(),
             local_constants: HashMap::new(),
             evaluated_local_constants: HashMap::new(),
@@ -365,10 +367,18 @@ pub fn analyze_bodies(
                     );
                     continue;
                 };
-                checker.locals.insert(binding, parameter_signature.ty);
-                checker
-                    .all_local_types
-                    .insert(binding, parameter_signature.ty);
+                let ty = if parameter_signature.variadic {
+                    let Ok(array) = checker.types.intern(TypeKind::Array(parameter_signature.ty)) else {
+                        checker.report(parameter.name.span.start, SemanticDiagnosticCode::ResourceLimit,
+                            "could not construct variadic parameter array type");
+                        continue;
+                    };
+                    array
+                } else {
+                    parameter_signature.ty
+                };
+                checker.locals.insert(binding, ty);
+                checker.all_local_types.insert(binding, ty);
                 checker
                     .all_local_mutability
                     .insert(binding, parameter.mutable);
@@ -407,6 +417,7 @@ pub fn analyze_bodies(
         }
         let evaluated_constants = std::mem::take(&mut checker.evaluated_local_constants);
         let checked_expression_types = std::mem::take(&mut checker.expression_types);
+        let checked_variadic_calls = std::mem::take(&mut checker.variadic_calls);
         let checked_method_references = std::mem::take(&mut checker.method_references);
         let checked_optional_int_injections = std::mem::take(&mut checker.optional_int_injections);
         let checked_local_types = std::mem::take(&mut checker.all_local_types);
@@ -445,6 +456,7 @@ pub fn analyze_bodies(
             module: module.id,
             expression_types: checked_expression_types,
             method_references: checked_method_references,
+            variadic_calls: checked_variadic_calls,
             optional_int_injections: checked_optional_int_injections,
             local_types: checked_local_types,
             local_mutability: checked_local_mutability,
@@ -489,6 +501,7 @@ struct FunctionBodyChecker<'a> {
     maybe_initialized_locals: HashSet<LocalBindingId>,
     expression_types: HashMap<crate::syntax::Span, TypeId>,
     method_references: HashMap<crate::syntax::Span, crate::semantic::MethodDeclarationId>,
+    variadic_calls: HashMap<crate::syntax::Span, (usize, TypeId)>,
     optional_int_injections: HashMap<crate::syntax::Span, TypeId>,
     local_constants: HashMap<LocalBindingId, crate::constant_analysis::ConstantValue>,
     evaluated_local_constants: HashMap<LocalBindingId, crate::constant_analysis::ConstantValue>,
@@ -2584,7 +2597,9 @@ impl FunctionBodyChecker<'_> {
                                 module.syntax.name_text(parameter.name) == "self"
                             }));
                             let parameters = &signature.parameters[receiver_parameter..];
-                            if parameters.len() == arguments.len() {
+                            let variadic = parameters.last().is_some_and(|parameter| parameter.variadic);
+                            let fixed = parameters.len() - usize::from(variadic);
+                            if fixed == arguments.len() || (variadic && fixed < arguments.len()) {
                                 candidates.push((method, parameters.to_vec(), signature.result, signature.asynchronous));
                             }
                         }
@@ -2600,27 +2615,24 @@ impl FunctionBodyChecker<'_> {
                         for argument in arguments {
                             let contextual = matches!(&argument.kind, ExprKind::Null)
                                 || matches!(&argument.kind, ExprKind::Array(elements) if elements.is_empty())
-                                || matches!(&argument.kind, ExprKind::Lambda { parameters, .. }
-                                    if parameters.iter().any(|parameter| parameter.ty.is_none()));
+                                || matches!(&argument.kind, ExprKind::Lambda { .. });
                             actual_types.push(if contextual { None } else { Some(self.expression(argument, None)?) });
                         }
 
                         let mut best_score = None;
                         let mut best = None;
                         for (index, (_, parameters, _, _)) in candidates.iter().enumerate() {
-                            let mut score = 0;
+                            let mut cost = if parameters.last().is_some_and(|parameter| parameter.variadic) { 100 } else { 0 };
                             let mut compatible = true;
-                            for ((parameter, actual), argument) in parameters.iter().zip(&actual_types).zip(arguments) {
+                            for (position, (actual, argument)) in actual_types.iter().zip(arguments).enumerate() {
+                                let parameter = parameters.get(position).unwrap_or_else(|| parameters.last().unwrap());
                                 match actual {
-                                    Some(actual) if *actual == parameter.ty => score += 2,
+                                    Some(actual) if *actual == parameter.ty => {}
                                     Some(actual) if self.assignable(*actual, parameter.ty) => {
-                                        score += usize::from(!self.is_any(parameter.ty));
+                                        cost += if self.is_any(parameter.ty) { 2 } else { 1 };
                                     }
-                                    None if matches!((&argument.kind, self.types.get(parameter.ty)),
-                                        (ExprKind::Null, Ok(TypeKind::Optional(_) | TypeKind::Builtin(BuiltinType::Null | BuiltinType::Any)))
-                                        | (ExprKind::Array(_), Ok(TypeKind::Array(_)))
-                                        | (ExprKind::Lambda { .. }, Ok(TypeKind::Function { .. }))) => {
-                                        score += usize::from(!self.is_any(parameter.ty));
+                                    None if self.contextual_argument_matches(argument, parameter.ty) => {
+                                        cost += if self.is_any(parameter.ty) { 2 } else { 0 };
                                     }
                                     _ => {
                                         compatible = false;
@@ -2629,10 +2641,10 @@ impl FunctionBodyChecker<'_> {
                                 }
                             }
                             if compatible {
-                                if best_score.is_none_or(|previous| score > previous) {
-                                    best_score = Some(score);
+                                if best_score.is_none_or(|previous| cost < previous) {
+                                    best_score = Some(cost);
                                     best = Some(index);
-                                } else if best_score == Some(score) {
+                                } else if best_score == Some(cost) {
                                     best = None;
                                 }
                             }
@@ -2647,7 +2659,8 @@ impl FunctionBodyChecker<'_> {
                         candidates.push(selected);
                     }
                     let (method, parameters, result, asynchronous) = candidates.pop()?;
-                    for (index, (argument, parameter)) in arguments.iter().zip(&parameters).enumerate() {
+                    for (index, argument) in arguments.iter().enumerate() {
+                        let parameter = parameters.get(index).unwrap_or_else(|| parameters.last().unwrap());
                         if let Some(actual) = actual_types.get(index).copied().flatten() {
                             self.require_assignable(argument.span.start, actual, parameter.ty);
                             self.record_contextual_conversion(argument.span, actual, parameter.ty);
@@ -2656,7 +2669,7 @@ impl FunctionBodyChecker<'_> {
                         }
                     }
                     let result = if asynchronous { self.types.intern(TypeKind::Task(result)).ok()? } else { result };
-                    let function_type = self.types.intern(TypeKind::Function { parameters: parameters.iter().map(|parameter| parameter.ty).collect(), result }).ok()?;
+                    let function_type = self.call_signature(expression.span, &parameters, result)?;
                     self.expression_types.insert(callee.span, function_type);
                     self.method_references.insert(name.span, method);
                     return Some(result);
@@ -2695,24 +2708,84 @@ impl FunctionBodyChecker<'_> {
         }
 
         if let Some(declaration) = self.direct_function_declaration(callee)
-            && let Some(ItemKind::Function(function)) = self
-                .graph
-                .module(declaration.module)
+            && let Some(ItemKind::Function(function)) = self.graph.module(declaration.module)
                 .and_then(|module| module.syntax.items.get(declaration.item_index))
                 .map(|item| &item.kind)
-            && !function.type_parameters.is_empty()
         {
-            return self.generic_call_type(expression, callee, declaration, arguments);
+            if !function.type_parameters.is_empty() {
+                return self.generic_call_type(expression, callee, declaration, arguments);
+            }
+            if let Some(signature) = self.signatures.get(declaration).cloned()
+                && let Some(rest) = signature.parameters.last().filter(|parameter| parameter.variadic)
+            {
+                let fixed = signature.parameters.len() - 1;
+                if arguments.len() < fixed || signature.parameters.iter().any(|parameter| parameter.has_default) {
+                    self.mismatch(expression.span.start, "variadic function arguments do not match its signature");
+                    return None;
+                }
+                for (index, argument) in arguments.iter().enumerate() {
+                    let parameter = signature.parameters.get(index).unwrap_or(rest);
+                    self.expression(argument, Some(parameter.ty))?;
+                }
+                let result = if signature.asynchronous {
+                    self.types.intern(TypeKind::Task(signature.result)).ok()?
+                } else {
+                    signature.result
+                };
+                let callee_type = self.call_signature(expression.span, &signature.parameters, result)?;
+                let mut inner = callee;
+                self.expression_types.insert(inner.span, callee_type);
+                while let ExprKind::Group(value) = &inner.kind {
+                    inner = value;
+                    self.expression_types.insert(inner.span, callee_type);
+                }
+                return Some(result);
+            }
         }
 
         let callee_type = self.expression(callee, None)?;
         self.apply_call_type(expression, callee.span.start, callee_type, arguments)
     }
 
+    fn contextual_argument_matches(&self, argument: &Expr, expected: TypeId) -> bool {
+        match (&argument.kind, self.types.get(expected)) {
+            (ExprKind::Null, Ok(TypeKind::Optional(_) | TypeKind::Builtin(BuiltinType::Null | BuiltinType::Any)))
+            | (ExprKind::Array(_), Ok(TypeKind::Array(_))) => true,
+            (ExprKind::Lambda { parameters, asynchronous, .. },
+                Ok(TypeKind::Function { parameters: expected, result })) => {
+                parameters.len() == expected.len()
+                    && (!asynchronous || matches!(self.types.get(*result), Ok(TypeKind::Task(_))))
+                    && parameters.iter().zip(expected).all(|(parameter, ty)| {
+                        parameter.ty.as_ref().is_none_or(|annotation| {
+                            self.type_roots.get(&annotation.span) == Some(ty)
+                        })
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    fn call_signature(
+        &mut self,
+        span: crate::syntax::Span,
+        parameters: &[crate::signatures::ParameterSignature],
+        result: TypeId,
+    ) -> Option<TypeId> {
+        let mut types = parameters.iter().map(|parameter| parameter.ty).collect::<Vec<_>>();
+        if let Some(rest) = parameters.last().filter(|parameter| parameter.variadic) {
+            let index = types.len() - 1;
+            let array = self.types.intern(TypeKind::Array(rest.ty)).ok()?;
+            types[index] = array;
+            self.variadic_calls.insert(span, (index, array));
+        }
+        self.types.intern(TypeKind::Function { parameters: types, result }).ok()
+    }
+
     fn direct_function_declaration(&self, callee: &Expr) -> Option<DeclarationId> {
         let resolved = match &callee.kind {
             ExprKind::Name(name) => self.names.references.get(&name.span).copied(),
             ExprKind::Member { name, .. } => self.names.member_references.get(&name.span).copied(),
+            ExprKind::Group(value) => return self.direct_function_declaration(value),
             _ => None,
         }?;
         match resolved {
