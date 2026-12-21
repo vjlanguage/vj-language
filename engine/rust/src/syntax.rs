@@ -266,10 +266,16 @@ pub enum StmtKind {
     Throw(Expr),
     Try {
         body: Block,
-        catch_name: Option<Name>,
-        catch_body: Block,
+        catches: Vec<CatchClause>,
     },
     Defer(Block),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CatchClause {
+    pub name: Option<Name>,
+    pub ty: Option<Type>,
+    pub body: Block,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1138,20 +1144,23 @@ impl Parser<'_> {
             StmtKind::Throw(value)
         } else if self.eat_word("try") {
             let body = self.block()?;
+            let mut catches = Vec::new();
             self.expect_word("catch")?;
-            let catch_name = if self.eat_punct('(') {
-                let name = self.identifier("expected catch binding")?.0;
-                self.expect_punct(')')?;
-                Some(name)
-            } else {
-                None
-            };
-            let catch_body = self.block()?;
-            StmtKind::Try {
-                body,
-                catch_name,
-                catch_body,
+            loop {
+                let (name, ty) = if self.eat_punct('(') {
+                    let name = self.identifier("expected catch binding")?.0;
+                    let ty = if self.eat_punct(':') { Some(self.ty()?) } else { None };
+                    self.expect_punct(')')?;
+                    (Some(name), ty)
+                } else {
+                    (None, None)
+                };
+                catches.push(CatchClause { name, ty, body: self.block()? });
+                if !self.eat_word("catch") {
+                    break;
+                }
             }
+            StmtKind::Try { body, catches }
         } else if self.eat_word("defer") {
             StmtKind::Defer(self.block()?)
         } else {

@@ -538,11 +538,14 @@ impl<'graph, 'symbols, 'diagnostics> TypeNameResolver<'graph, 'symbols, 'diagnos
                 }
             }
             StmtKind::Break | StmtKind::Continue => {}
-            StmtKind::Try {
-                body, catch_body, ..
-            } => {
+            StmtKind::Try { body, catches } => {
                 self.block(body);
-                self.block(catch_body);
+                for clause in catches {
+                    if let Some(ty) = &clause.ty {
+                        self.ty(ty);
+                    }
+                    self.block(&clause.body);
+                }
             }
         }
     }

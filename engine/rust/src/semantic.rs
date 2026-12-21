@@ -1030,18 +1030,16 @@ impl ValueNameResolver<'_> {
                 }
             }
             StmtKind::Break | StmtKind::Continue => {}
-            StmtKind::Try {
-                body,
-                catch_name,
-                catch_body,
-            } => {
+            StmtKind::Try { body, catches } => {
                 self.block(body, true);
-                self.push_scope();
-                if let Some(name) = catch_name {
-                    self.declare(*name);
+                for clause in catches {
+                    self.push_scope();
+                    if let Some(name) = clause.name {
+                        self.declare(name);
+                    }
+                    self.block(&clause.body, true);
+                    self.pop_scope();
                 }
-                self.block(catch_body, true);
-                self.pop_scope();
             }
             StmtKind::Defer(block) => self.block(block, true),
         }

@@ -883,13 +883,13 @@ impl FunctionBodyChecker<'_> {
                 }
                 ControlFlow::terminating()
             }
-            StmtKind::Try {
-                body, catch_body, ..
-            } => {
-                let body_flow = self.block(body);
-                let catch_flow = self.block(catch_body);
+            StmtKind::Try { body, catches } => {
+                let mut flow = self.block(body);
+                for clause in catches {
+                    flow = flow.union(self.block(&clause.body));
+                }
                 self.unsupported(statement.span.start, "try/catch exception flow");
-                body_flow.union(catch_flow)
+                flow
             }
             StmtKind::Defer(block) => {
                 self.block(block);

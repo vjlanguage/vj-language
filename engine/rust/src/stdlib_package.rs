@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub const FILE_NAME: &str = "stdlib.vjp";
-const MAGIC: &[u8] = b"VJRSTD\x01";
+const MAGIC: &[u8] = b"VJRSTD\x02";
 
 pub(crate) type Modules = BTreeMap<PathBuf, syntax::Module>;
 
