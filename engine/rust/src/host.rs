@@ -2275,11 +2275,10 @@ fn io_module() -> HostModuleSpec {
     HostModuleSpec {
         key: module_key(IO_MODULE_NAME),
         nominal_types: Vec::new(),
-        functions: vec![function(
-            "writeStdout",
-            vec![builtin(BuiltinType::String)],
-            builtin(BuiltinType::Void),
-        )],
+        functions: ["writeStdout", "writeStderr"]
+            .into_iter()
+            .map(|name| function(name, vec![builtin(BuiltinType::String)], builtin(BuiltinType::Void)))
+            .collect(),
     }
 }
 
@@ -4055,16 +4054,15 @@ fn builtin(ty: BuiltinType) -> ExternalType {
 }
 
 fn call_io(function: HostFunctionId, arguments: &[RuntimeValue]) -> Result<RuntimeValue, String> {
-    if function.ordinal() != 0 {
-        return Err("intrinsic.io function identity is invalid".to_owned());
-    }
     let [RuntimeValue::String(text)] = arguments else {
-        return Err("intrinsic.io.writeStdout expects one string".to_owned());
+        return Err("intrinsic.io expects one string".to_owned());
     };
-    io::stdout()
-        .lock()
-        .write_all(text.as_bytes())
-        .map_err(|error| format!("could not write standard output: {error}"))?;
+    let result = match function.ordinal() {
+        0 => io::stdout().lock().write_all(text.as_bytes()),
+        1 => io::stderr().lock().write_all(text.as_bytes()),
+        _ => return Err("intrinsic.io function identity is invalid".to_owned()),
+    };
+    result.map_err(|error| format!("could not write to the standard stream: {error}"))?;
     Ok(RuntimeValue::Null)
 }
 
