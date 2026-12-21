@@ -33,6 +33,10 @@ path = "src/lib.rs"
 name = "vj"
 path = "src/main.rs"
 
+[[bin]]
+name = "vj-run"
+path = "src/run_main.rs"
+
 [[test]]
 name = "cli"
 path = "tests/cli.rs"

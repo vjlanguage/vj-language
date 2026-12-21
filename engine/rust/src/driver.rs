@@ -341,29 +341,7 @@ fn run_entry_with_policy(
     }
     let checked = CheckedProgram::check(&session, prelude).map_err(RunFailure::Semantic)?;
     startup_trace.record("semantic.check", "");
-    let entry_module = session.graph().entry();
-    let entry = checked.module_analysis().module_symbols[entry_module.index()]
-        .declaration("main")
-        .ok_or(RunFailure::MissingEntryFunction)?;
-    let signature = checked
-        .module_analysis()
-        .function_signatures
-        .get(entry)
-        .ok_or(RunFailure::MissingEntryFunction)?;
-    if signature.asynchronous && !executable_entry {
-        return Err(RunFailure::AsyncEntryUnsupported);
-    }
-    if !signature.parameters.is_empty() {
-        return Err(RunFailure::EntryFunctionRequiresNoArguments);
-    }
-    if executable_entry
-        && !matches!(
-            checked.module_analysis().types.get(signature.result),
-            Ok(TypeKind::Builtin(BuiltinType::Void | BuiltinType::Int))
-        )
-    {
-        return Err(RunFailure::EntryFunctionResultUnsupported);
-    }
+    let entry = checked_entry(&checked, session.graph().entry(), executable_entry)?;
     let source_cfg = checked.lower_source_cfg().map_err(RunFailure::Lowering)?;
     let cfg = source_cfg.program();
     if startup_trace.is_enabled() {
@@ -416,6 +394,64 @@ fn run_entry_with_policy(
         return execute_http_worker_group(cfg, entry, source, count).map_err(RunFailure::Resolver);
     }
     execute_cfg_entry(cfg, entry, host, executable_entry)
+}
+
+fn checked_entry(
+    checked: &CheckedProgram<'_>,
+    entry_module: crate::module_graph::ModuleId,
+    executable_entry: bool,
+) -> Result<crate::semantic::DeclarationId, RunFailure> {
+
+    let entry = checked.module_analysis().module_symbols[entry_module.index()]
+        .declaration("main")
+        .ok_or(RunFailure::MissingEntryFunction)?;
+    let signature = checked
+        .module_analysis()
+        .function_signatures
+        .get(entry)
+        .ok_or(RunFailure::MissingEntryFunction)?;
+    if signature.asynchronous && !executable_entry {
+        return Err(RunFailure::AsyncEntryUnsupported);
+    }
+    if !signature.parameters.is_empty() {
+        return Err(RunFailure::EntryFunctionRequiresNoArguments);
+    }
+    if executable_entry
+        && !matches!(
+            checked.module_analysis().types.get(signature.result),
+            Ok(TypeKind::Builtin(BuiltinType::Void | BuiltinType::Int))
+        )
+    {
+        return Err(RunFailure::EntryFunctionResultUnsupported);
+    }
+    Ok(entry)
+}
+
+pub fn build_executable(entry: &Path, stdlib: &Path, output: &Path) -> Result<(), RunFailure> {
+    let prelude = PreludeSymbols::default();
+    let resolver = PackageResolver::load(entry, stdlib, crate::host::modules())
+        .map_err(RunFailure::Resolver)?;
+    let session = CompilationSession::load(entry, &VjSourceParser, &resolver)
+        .map_err(RunFailure::Frontend)?;
+    let checked = CheckedProgram::check(&session, &prelude).map_err(RunFailure::Semantic)?;
+    let entry = checked_entry(&checked, session.graph().entry(), true)?;
+    let cfg = checked.lower_source_cfg().map_err(RunFailure::Lowering)?;
+    let identity = CompilationInputManifest::from_graph_with_prelude(session.graph(), &resolver, &prelude)
+        .map_err(|error| RunFailure::Resolver(format!("{error:?}")))?;
+    let artifact = cfg.to_portable_artifact(identity, entry)
+        .and_then(|artifact| artifact.encode())
+        .map_err(|error| RunFailure::Resolver(format!("{error:?}")))?;
+    fs::write(output, artifact).map_err(|error| RunFailure::Resolver(error.to_string()))
+}
+
+pub fn run_executable_artifact(path: &Path, host: &mut dyn HostFunctions) -> Result<RuntimeValue, RunFailure> {
+    let path = fs::canonicalize(path).map_err(|error| RunFailure::Resolver(error.to_string()))?;
+    host.configure_entry_source(&path).map_err(RunFailure::Resolver)?;
+    let bytes = fs::read(path).map_err(|error| RunFailure::Resolver(error.to_string()))?;
+    let artifact = PortableCfgArtifact::decode_executable(&bytes)
+        .and_then(PortableCfgArtifact::restore)
+        .map_err(|error| RunFailure::Resolver(format!("{error:?}")))?;
+    execute_cfg_entry(&artifact.program(), artifact.entry_declaration(), host, true)
 }
 
 fn cfg_uses_http_serve(cfg: &crate::cfg_ir::TypedCfgProgram) -> bool {

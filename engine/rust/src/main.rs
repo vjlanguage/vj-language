@@ -40,19 +40,39 @@ fn run_cli(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u8
         );
         return Ok(0);
     }
-    if command != "run" {
+    if command == "build-stdlib" {
+        let root = arguments.next().ok_or_else(usage)?;
+        let output = arguments.next().ok_or_else(usage)?;
+        if arguments.next().is_some() {
+            return Err(usage());
+        }
+        vj_engine::stdlib_package::build(Path::new(&root), Path::new(&output))?;
+        return Ok(0);
+    }
+    if command != "run" && command != "build" {
         return Err(usage());
     }
     let entry = arguments.next().ok_or_else(usage)?;
-    let mut stdlib_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../vj/rust/std");
-    if let Some(argument) = arguments.next() {
-        if argument != "--stdlib" {
+    let output = if command == "build" {
+        if arguments.next().as_deref() != Some(std::ffi::OsStr::new("-o")) {
             return Err(usage());
         }
-        stdlib_root = PathBuf::from(arguments.next().ok_or_else(usage)?);
-    }
+        Some(arguments.next().ok_or_else(usage)?)
+    } else {
+        None
+    };
+    let stdlib_root = match arguments.next() {
+        Some(argument) if argument == "--stdlib" => PathBuf::from(arguments.next().ok_or_else(usage)?),
+        Some(_) => return Err(usage()),
+        None => default_stdlib(),
+    };
     if arguments.next().is_some() {
         return Err(usage());
+    }
+    if let Some(output) = output {
+        vj_engine::driver::build_executable(Path::new(&entry), &stdlib_root, Path::new(&output))
+            .map_err(format_run_failure)?;
+        return Ok(0);
     }
 
     let result = if let Some(count) = env::var_os("VJ_HTTP_EXECUTION_WORKERS").filter(|value| !value.is_empty()) {
@@ -90,8 +110,22 @@ fn run_cli(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u8
     }
 }
 
+fn default_stdlib() -> PathBuf {
+    if let Ok(executable) = env::current_exe() {
+        if let Some(prefix) = executable.parent().and_then(Path::parent) {
+            let installed = prefix.join("stdlib");
+            if option_env!("VJ_RUST_DISTRIBUTION").is_some()
+                || installed.join(vj_engine::stdlib_package::FILE_NAME).is_file()
+            {
+                return installed;
+            }
+        }
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../vj/rust/std")
+}
+
 fn usage() -> String {
-    "usage: vj run <entry.vj> [--stdlib <directory>] | vj build-info".to_owned()
+    "usage: vj run <entry.vj> [--stdlib <directory>] | vj build <entry.vj> -o <program.vjp> [--stdlib <directory>] | vj build-info".to_owned()
 }
 
 fn format_run_failure(failure: RunFailure) -> String {

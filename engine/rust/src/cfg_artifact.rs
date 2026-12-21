@@ -206,7 +206,7 @@ impl PortableCfgArtifact {
         resolver: &PackageResolver,
         prelude: &PreludeSymbols,
     ) -> Result<Self, CfgArtifactError> {
-        Self::decode_validated_impl::<false>(bytes, entry, resolver, prelude, &mut |_, _| {})
+        Self::decode_validated_impl::<false>(bytes, Some((entry, resolver)), prelude, &mut |_, _| {})
     }
 
     /// Decode a cached artifact while attributing the validation subphases.
@@ -220,13 +220,16 @@ impl PortableCfgArtifact {
         prelude: &PreludeSymbols,
         record: &mut impl FnMut(&'static str, u128),
     ) -> Result<Self, CfgArtifactError> {
-        Self::decode_validated_impl::<true>(bytes, entry, resolver, prelude, record)
+        Self::decode_validated_impl::<true>(bytes, Some((entry, resolver)), prelude, record)
+    }
+
+    pub(crate) fn decode_executable(bytes: &[u8]) -> Result<Self, CfgArtifactError> {
+        Self::decode_validated_impl::<false>(bytes, None, &PreludeSymbols::default(), &mut |_, _| {})
     }
 
     fn decode_validated_impl<const TRACE: bool>(
         bytes: &[u8],
-        entry: &Path,
-        resolver: &PackageResolver,
+        inputs: Option<(&Path, &PackageResolver)>,
         prelude: &PreludeSymbols,
         record: &mut impl FnMut(&'static str, u128),
     ) -> Result<Self, CfgArtifactError> {
@@ -279,26 +282,28 @@ impl PortableCfgArtifact {
         if artifact.identity.compiler_abi_version != COMPILER_ABI_VERSION {
             return Err(CfgArtifactError::CompilerAbiMismatch);
         }
-        let canonical_entry =
-            std::fs::canonicalize(entry).map_err(|_| CfgArtifactError::InputMismatch)?;
-        if artifact.identity.entry != canonical_entry {
-            return Err(CfgArtifactError::InputMismatch);
+        if let Some((entry, resolver)) = inputs {
+            let canonical_entry =
+                std::fs::canonicalize(entry).map_err(|_| CfgArtifactError::InputMismatch)?;
+            if artifact.identity.entry != canonical_entry {
+                return Err(CfgArtifactError::InputMismatch);
+            }
+            finish_phase!("artifact.decode.entry_identity");
+            if !artifact.identity.inputs_unchanged_with_prelude(resolver, prelude) {
+                return Err(CfgArtifactError::InputMismatch);
+            }
+            finish_phase!("artifact.decode.input_identity");
         }
-        finish_phase!("artifact.decode.entry_identity");
-        if !artifact
-            .identity
-            .inputs_unchanged_with_prelude(resolver, prelude)
-        {
-            return Err(CfgArtifactError::InputMismatch);
-        }
-        finish_phase!("artifact.decode.input_identity");
         artifact.validate_shape()?;
         finish_phase!("artifact.decode.shape");
-        if artifact
-            .host_modules
-            .iter()
-            .any(|module| resolver.host_module_spec(&module.spec.key.name) != Some(&module.spec))
-        {
+        let host_specs = inputs.is_none().then(crate::host::modules);
+        if artifact.host_modules.iter().any(|module| {
+            if let Some((_, resolver)) = inputs {
+                resolver.host_module_spec(&module.spec.key.name) != Some(&module.spec)
+            } else {
+                !host_specs.as_ref().is_some_and(|specs| specs.iter().any(|spec| spec == &module.spec))
+            }
+        }) {
             return Err(CfgArtifactError::InputMismatch);
         }
         if TRACE {

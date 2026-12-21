@@ -1,4 +1,9 @@
 fn main() {
+    println!("cargo:rerun-if-env-changed=VJ_RUST_DISTRIBUTION");
+    if std::env::var_os("VJ_RUST_DISTRIBUTION").is_some() {
+        println!("cargo:rustc-env=VJ_RUST_DISTRIBUTION=1");
+    }
+
     let specialized_interpreter =
         std::env::var_os("CARGO_FEATURE_SOLUTION_SPECIALIZED_INTERPRETER").is_some();
     let native_baseline = std::env::var_os("CARGO_FEATURE_SOLUTION_NATIVE_BASELINE").is_some();
