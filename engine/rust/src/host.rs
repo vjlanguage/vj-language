@@ -1492,9 +1492,7 @@ impl ProcessHost {
             let task = tasks.create_pending_task_for_call().map_err(|error| format!("{error:?}"))?;
             let outcome = dispatcher.read_request_body(token, tasks.current_host_request(), function.ordinal() == 19)
                 .map(RuntimeValue::Bytes)
-                .map_err(|message| RuntimeError {
-                    module: None, span: None, kind: RuntimeErrorKind::HostFailure(message),
-                });
+                .map_err(host_http_error);
             tasks.settle_created_task(task, outcome)
                 .map_err(|error| format!("{error:?}"))?;
             return Ok(RuntimeValue::Task(task));
@@ -1587,11 +1585,7 @@ impl ProcessHost {
             tasks
                 .settle_created_task(
                     task,
-                    Err(RuntimeError {
-                        module: None,
-                        span: None,
-                        kind: RuntimeErrorKind::HostFailure(message),
-                    }),
+                    Err(host_http_error(message)),
                 )
                 .map_err(|error| {
                     format!(
@@ -1921,7 +1915,7 @@ impl ProcessHost {
 }
 
 fn host_http_error(message: String) -> RuntimeError {
-    RuntimeError { module: None, span: None, kind: RuntimeErrorKind::HostFailure(message) }
+    RuntimeError::global(RuntimeErrorKind::HostFailure(message))
 }
 
 fn settle_listener_observer(
@@ -1954,11 +1948,7 @@ fn settle_host_task_submission(
         tasks
             .settle_created_task(
                 task,
-                Err(RuntimeError {
-                    module: None,
-                    span: None,
-                    kind: RuntimeErrorKind::HostFailure(message),
-                }),
+                Err(host_http_error(message)),
             )
             .map_err(|error| {
                 format!("could not settle rejected host operation: {:?}", error.kind)

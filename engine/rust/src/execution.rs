@@ -273,28 +273,56 @@ pub enum RuntimeErrorKind {
     NativeBackendCompile(String),
 }
 
+/// A language failure carries its value separately from engine diagnostics.
+/// Clones of one failure refer to the same payload, including non-reflexive floats.
+#[derive(Clone, Debug)]
+pub(crate) struct ThrownValue(Arc<RuntimeValue>);
+
+impl PartialEq for ThrownValue {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for ThrownValue {}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RuntimeError {
     pub module: Option<ModuleId>,
     pub span: Option<Span>,
     pub kind: RuntimeErrorKind,
+    pub(crate) thrown: Option<ThrownValue>,
 }
 
 impl RuntimeError {
-    fn at(module: ModuleId, span: Span, kind: RuntimeErrorKind) -> Self {
+    pub fn at(module: ModuleId, span: Span, kind: RuntimeErrorKind) -> Self {
         Self {
             module: Some(module),
             span: Some(span),
             kind,
+            thrown: None,
         }
     }
 
-    pub(crate) fn global(kind: RuntimeErrorKind) -> Self {
+    pub fn global(kind: RuntimeErrorKind) -> Self {
         Self {
             module: None,
             span: None,
             kind,
+            thrown: None,
         }
+    }
+
+    fn language_throw(module: ModuleId, span: Span, value: RuntimeValue) -> Self {
+        let mut error = Self::at(module, span, RuntimeErrorKind::LanguageThrow);
+        error.thrown = Some(ThrownValue(Arc::new(value)));
+        error
+    }
+
+    /// The thrown value is owned by this interpreter session. Managed values
+    /// follow the same rooting rules as other runtime values returned to a host.
+    pub fn thrown_value(&self) -> Option<&RuntimeValue> {
+        self.thrown.as_ref().map(|value| value.0.as_ref())
     }
 }
 
@@ -4733,6 +4761,11 @@ impl<'program> ExecutionState<'program> {
         #[cfg(not(feature = "solution-native-baseline"))]
         let _ = additional_roots;
 
+        if let InitializationState::Failed(error) = &self.initialization
+            && let Some(value) = error.thrown_value()
+        {
+            enqueue_runtime_root(RuntimeRoot::Value(value), &mut workspace.pending);
+        }
         self.visit_runtime_roots(current_frame, &mut |root| {
             enqueue_runtime_root(root, &mut workspace.pending);
         })?;
@@ -4935,6 +4968,9 @@ impl<'program> ExecutionState<'program> {
                 TaskContinuation::Interpreted(frame) => visit_frame_roots(frame, visitor),
                 #[cfg(feature = "solution-native-baseline")]
                 TaskContinuation::Native { activation, .. } => {
+                    if let Some(value) = activation.resume_throw() {
+                        visitor(RuntimeRoot::Value(value));
+                    }
                     if !activation.is_root_safe() {
                         return Err(RuntimeError::global(RuntimeErrorKind::InvalidHeapHandle));
                     }
@@ -4951,6 +4987,11 @@ impl<'program> ExecutionState<'program> {
             }
         }
         if let RuntimeTaskState::Fulfilled(value) = &record.state {
+            visitor(RuntimeRoot::Value(value));
+        }
+        if let RuntimeTaskState::Failed(error) = &record.state
+            && let Some(value) = error.thrown_value()
+        {
             visitor(RuntimeRoot::Value(value));
         }
         #[cfg(feature = "solution-native-baseline")]
@@ -7887,12 +7928,8 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     continue 'dispatch;
                 }
                 CfgTerminator::Failure(value) => {
-                    self.value(&frame.values, *value, active_function.module, UNKNOWN_SPAN)?;
-                    return Err(RuntimeError::at(
-                        active_function.module,
-                        UNKNOWN_SPAN,
-                        RuntimeErrorKind::LanguageThrow,
-                    ));
+                    let thrown = self.value(&frame.values, *value, active_function.module, UNKNOWN_SPAN)?;
+                    return Err(RuntimeError::language_throw(active_function.module, UNKNOWN_SPAN, thrown));
                 }
                 CfgTerminator::Suspend {
                     task,
@@ -9610,7 +9647,12 @@ fn visit_frame_roots(frame: &ExecutionFrame, visitor: &mut impl FnMut(RuntimeRoo
     for value in frame.locals.values().chain(frame.values.values()) {
         visitor(RuntimeRoot::Value(value));
     }
-    if let Some(Ok(value)) = &frame.resume_value {
+    let resumed = match &frame.resume_value {
+        Some(Ok(value)) => Some(value),
+        Some(Err(error)) => error.thrown_value(),
+        None => None,
+    };
+    if let Some(value) = resumed {
         visitor(RuntimeRoot::Value(value));
     }
 }
@@ -12452,6 +12494,45 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(interpreter.task_result(task), Some(Err(failure)));
+    }
+
+    #[test]
+    fn language_throw_retains_closure_across_rejected_await() {
+        crate::isolate_test!(
+            language_throw_retains_closure_across_rejected_await,
+            __isolated_body_language_throw_retains_closure_across_rejected_await
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_language_throw_retains_closure_across_rejected_await() {
+        let tree = TempTree::new();
+        let session = tree.checked(r#"
+            func raise() -> int {
+                let captured = 41
+                let work: func() -> int = () => captured + 1
+                throw work
+            }
+            async func inner() -> int { return raise(); }
+            async func main() -> int { return await inner(); }
+        "#);
+        let checked = CheckedProgram::check(&session, &PreludeSymbols::default()).unwrap();
+        let cfg = checked.lower_typed_cfg().unwrap();
+        let entry = cfg.modules[0].functions[2].declaration.unwrap();
+        let mut host = NoHostFunctions;
+        let mut interpreter = Interpreter::new(&cfg, &mut host).unwrap();
+        let RuntimeValue::Task(task) = interpreter.run_entry(entry, Vec::new()).unwrap() else {
+            panic!("expected asynchronous entry task");
+        };
+        interpreter.retain_task(task).unwrap();
+        interpreter.collect_unreachable_runtime().unwrap();
+
+        let failure = interpreter.task_result(task).unwrap().unwrap_err();
+        assert_eq!(failure.kind, RuntimeErrorKind::LanguageThrow);
+        let closure = failure.thrown_value().expect("language throw carries a value");
+        assert!(matches!(closure, RuntimeValue::Closure(_)));
+        assert_eq!(interpreter.invoke_closure_value(closure, Vec::new()).unwrap(), RuntimeValue::Integer(42));
+        interpreter.release_task(task).unwrap();
     }
 
     #[test]

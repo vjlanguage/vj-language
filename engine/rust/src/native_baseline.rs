@@ -1774,6 +1774,11 @@ impl NativeActivation {
         self.slot_initialized[index] = 1;
     }
 
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn resume_throw(&self) -> Option<&RuntimeValue> {
+        self.resume_error.as_ref().and_then(RuntimeError::thrown_value)
+    }
+
     #[cfg(all(test, feature = "solution-native-baseline"))]
     pub(crate) fn resume_outcome(&self) -> Result<VjValue, RuntimeError> {
         self.resume_error.clone().map_or(Ok(self.resume_value), Err)
@@ -10685,6 +10690,7 @@ unsafe extern "C" fn native_create_task(
                 let native = normalize_native_argument(native_arguments[argument_index]);
                 if native.tag != VJ_VALUE_HEAP_HANDLE || native.auxiliary != value_arena_id {
                     Err(RuntimeError {
+                        thrown: None,
                         module: Some(function.module),
                         span: Some(crate::syntax::Span { start: 0, end: 0 }),
                         kind: RuntimeErrorKind::ArgumentTypeMismatch,
@@ -11077,6 +11083,7 @@ impl NativeHostAdapter<'_, '_> {
                 Some(result_type),
             )
             .map_err(|message| RuntimeError {
+                thrown: None,
                 module: None,
                 span: None,
                 kind: RuntimeErrorKind::HostFailure(message),
@@ -11100,6 +11107,7 @@ impl NativeHostAdapter<'_, '_> {
             && encoded == VjValue::null();
         if encoded.tag != expected_tag && !nullable_heap_value {
             return Err(RuntimeError {
+                thrown: None,
                 module: None,
                 span: None,
                 kind: RuntimeErrorKind::CallResultTypeMismatch,
@@ -11141,6 +11149,7 @@ fn validate_native_task_argument(
     value_arena_id: u32,
 ) -> Result<(), RuntimeError> {
     let mismatch = || RuntimeError {
+        thrown: None,
         module: Some(module),
         span: Some(crate::syntax::Span { start: 0, end: 0 }),
         kind: RuntimeErrorKind::ArgumentTypeMismatch,
@@ -11627,6 +11636,7 @@ fn encode_native_value(value: RuntimeValue) -> Result<VjValue, RuntimeError> {
 
 fn native_abi_error(message: &str) -> RuntimeError {
     RuntimeError {
+        thrown: None,
         module: None,
         span: None,
         kind: RuntimeErrorKind::NativeBackendCompile(message.to_owned()),
@@ -11659,6 +11669,7 @@ unsafe extern "C" fn native_frame_enter(context: *mut NativeRuntimeContext) -> i
             // for the complete generated call tree.
             let adapter = unsafe { &mut *context.user_data.cast::<NativeHostAdapter<'_, '_>>() };
             adapter.error = Some(RuntimeError {
+                thrown: None,
                 module: None,
                 span: None,
                 kind: RuntimeErrorKind::RecursionLimit,
@@ -21384,6 +21395,7 @@ fn decode_native_task_result(
 #[cfg(feature = "solution-native-baseline")]
 fn native_task_result_mismatch() -> RuntimeError {
     RuntimeError {
+        thrown: None,
         module: None,
         span: None,
         kind: RuntimeErrorKind::TaskResultTypeMismatch,
@@ -24247,6 +24259,7 @@ fn backend_error(
     message: impl Into<String>,
 ) -> RuntimeError {
     RuntimeError {
+        thrown: None,
         module,
         span,
         kind: RuntimeErrorKind::NativeBackendCompile(message.into()),
@@ -25881,6 +25894,7 @@ mod tests {
         assert!(activation.is_root_safe());
 
         let error = RuntimeError {
+            thrown: None,
             module: None,
             span: None,
             kind: RuntimeErrorKind::HostFailure("host failed".to_owned()),
