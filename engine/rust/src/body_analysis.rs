@@ -2186,6 +2186,13 @@ impl FunctionBodyChecker<'_> {
             {
                 return self.builtin(BuiltinType::Bool, expression.span.start);
             }
+            if matches!(self.types.get(left_type), Ok(TypeKind::Function { .. })) {
+                if left_type == right_type {
+                    return self.builtin(BuiltinType::Bool, expression.span.start);
+                }
+                self.mismatch(expression.span.start, "function equality requires matching signatures");
+                return None;
+            }
             match is_equality_comparable(left_type, self.definitions, self.types) {
                 Ok(true) => {}
                 Ok(false) => {
