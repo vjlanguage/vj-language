@@ -8254,7 +8254,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     });
                 let left = Self::borrow_value(values, *left, function.module, instruction.source)?;
                 let right = Self::borrow_value(values, *right, function.module, instruction.source)?;
-                if dynamic_equality {
+                if dynamic_equality && (matches!(left, RuntimeValue::Null) || matches!(right, RuntimeValue::Null)) {
                     let equal = matches!(left, RuntimeValue::Null | RuntimeValue::Undefined)
                         && matches!(right, RuntimeValue::Null | RuntimeValue::Undefined);
                     Some(RuntimeValue::Boolean(equal == (operator == "==")))

@@ -2239,6 +2239,14 @@ impl FunctionBodyChecker<'_> {
         }
     }
 
+    fn is_null_literal(expression: &Expr) -> bool {
+        match &expression.kind {
+            ExprKind::Null => true,
+            ExprKind::Group(inner) => Self::is_null_literal(inner),
+            _ => false,
+        }
+    }
+
     fn binary_type(
         &mut self,
         expression: &Expr,
@@ -2246,7 +2254,7 @@ impl FunctionBodyChecker<'_> {
         left: &Expr,
         right: &Expr,
     ) -> Option<TypeId> {
-        if matches!(operator, "==" | "!=") && matches!(&left.kind, ExprKind::Null) {
+        if matches!(operator, "==" | "!=") && Self::is_null_literal(left) {
             let right_type = self.expression(right, None)?;
             if matches!(self.types.get(right_type), Ok(TypeKind::Optional(_) | TypeKind::Builtin(BuiltinType::Null | BuiltinType::Any))) {
                 self.expression(left, Some(right_type))?;
@@ -2282,7 +2290,7 @@ impl FunctionBodyChecker<'_> {
         };
         let right_type = self.expression(right, Some(right_expected))?;
         if self.is_any(left_type) || self.is_any(right_type) {
-            if matches!(operator, "==" | "!=") && matches!(&right.kind, ExprKind::Null) {
+            if matches!(operator, "==" | "!=") && Self::is_null_literal(right) {
                 return self.builtin(BuiltinType::Bool, expression.span.start);
             }
             self.unsupported(expression.span.start, "operators on dynamic any values");
@@ -2296,7 +2304,7 @@ impl FunctionBodyChecker<'_> {
             return self.builtin(BuiltinType::Bool, expression.span.start);
         }
         if matches!(operator, "==" | "!=") {
-            if matches!(&right.kind, ExprKind::Null)
+            if Self::is_null_literal(right)
                 && matches!(self.types.get(left_type), Ok(TypeKind::Optional(_)))
             {
                 return self.builtin(BuiltinType::Bool, expression.span.start);
