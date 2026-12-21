@@ -4,7 +4,7 @@
 //! ownership of VJ values, callbacks, and tasks; only owned request DTOs and
 //! completion events cross the bounded host event bridge.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -603,6 +603,15 @@ async fn accept_connections(
 pub(crate) struct HttpConnections {
     next_id: AtomicU64,
     sockets: Mutex<HashMap<u64, (Arc<AtomicUsize>, watch::Sender<bool>)>>,
+    events: Mutex<ConnectionEvents>,
+}
+
+#[derive(Default)]
+struct ConnectionEvents {
+    subscribed: bool,
+    closed: bool,
+    pending: VecDeque<i64>,
+    waiter: Option<oneshot::Sender<i64>>,
 }
 
 impl HttpConnections {
@@ -611,7 +620,50 @@ impl HttpConnections {
         let active = Arc::new(AtomicUsize::new(0));
         let (disconnect, disconnected) = watch::channel(false);
         self.sockets.lock().unwrap().insert(id, (active.clone(), disconnect));
+        self.emit(id, 1);
         ConnectionLease { id, connections: self.clone(), active, disconnected }
+    }
+
+    pub(crate) fn next_event(&self) -> Result<oneshot::Receiver<i64>, String> {
+        let mut events = self.events.lock().unwrap();
+        if events.waiter.as_ref().is_some_and(|waiter| !waiter.is_closed()) {
+            return Err("HTTP server already has an event consumer".to_owned());
+        }
+        events.subscribed = true;
+        let (send, receive) = oneshot::channel();
+        if let Some(event) = events.pending.pop_front().or_else(|| events.closed.then_some(0)) {
+            let _ = send.send(event);
+        } else {
+            events.waiter = Some(send);
+        }
+        Ok(receive)
+    }
+
+    fn emit(&self, id: u64, kind: i64) {
+        let mut events = self.events.lock().unwrap();
+        if events.closed || !events.subscribed {
+            return;
+        }
+        let event = ((id as i64) << 3) | kind;
+        if let Some(waiter) = events.waiter.take() {
+            if waiter.send(event).is_ok() {
+                return;
+            }
+        }
+        events.pending.push_back(event);
+    }
+
+    pub(crate) fn finish_events(&self) {
+        // A shutdown deadline aborts the connection tasks before their leases drop.
+        let mut sockets = self.sockets.lock().unwrap();
+        for (id, _) in sockets.drain() {
+            self.emit(id, 3);
+        }
+        let mut events = self.events.lock().unwrap();
+        events.closed = true;
+        if let Some(waiter) = events.waiter.take() {
+            let _ = waiter.send(0);
+        }
     }
 
     pub(crate) fn disconnect(&self, target: i64) {
@@ -634,7 +686,10 @@ struct ConnectionLease {
 
 impl Drop for ConnectionLease {
     fn drop(&mut self) {
-        self.connections.sockets.lock().unwrap().remove(&self.id);
+        let mut sockets = self.connections.sockets.lock().unwrap();
+        if sockets.remove(&self.id).is_some() {
+            self.connections.emit(self.id, 3);
+        }
     }
 }
 

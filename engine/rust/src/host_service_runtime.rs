@@ -92,6 +92,10 @@ enum HostServiceCommand {
         dispatcher: HttpDispatcher,
         control: Arc<crate::http_listener::HttpListener>,
     },
+    WaitHttpEvent {
+        event: tokio::sync::oneshot::Receiver<i64>,
+        task: TaskId,
+    },
     WaitHttpDrain {
         drain: crate::http_live_response::DrainHandle,
         task: TaskId,
@@ -388,6 +392,21 @@ impl HostServiceRuntime {
                 mpsc::error::TrySendError::Full(_) => "host service command queue is full".to_owned(),
                 mpsc::error::TrySendError::Closed(_) => "host service runtime is closed".to_owned(),
             })
+    }
+
+    pub(crate) fn submit_http_event(
+        &mut self, listener: &crate::http_listener::HttpListener, task: TaskId,
+    ) -> Result<(), String> {
+        self.start_runtime()?;
+        let permit = self.commands.as_ref().ok_or("host service command channel is closed")?
+            .try_reserve()
+            .map_err(|error| match error {
+                mpsc::error::TrySendError::Full(_) => "host service command queue is full".to_owned(),
+                mpsc::error::TrySendError::Closed(_) => "host service runtime is closed".to_owned(),
+            })?;
+        let event = listener.next_event()?;
+        permit.send(HostServiceCommand::WaitHttpEvent { event, task });
+        Ok(())
     }
 
     pub(crate) fn submit_http_drain(
@@ -832,6 +851,14 @@ async fn run_services(
                     let shutdown = shutdown.as_ref().map(watch::Receiver::clone);
                     servers.spawn(async move {
                         control.run(listener, body_limit, dispatcher, callback, events, shutdown).await;
+                    });
+                }
+                Some(HostServiceCommand::WaitHttpEvent { event, task }) => {
+                    let events = event_sender.clone();
+                    servers.spawn(async move {
+                        let outcome = event.await.map(HostValue::Integer)
+                            .map_err(|_| "HTTP event stream was dropped".to_owned());
+                        let _ = events.send(HostEvent::TaskCompletion(crate::execution::HostTaskCompletion { task, outcome })).await;
                     });
                 }
                 Some(HostServiceCommand::WaitHttpDrain { drain, task }) => {

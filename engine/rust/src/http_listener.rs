@@ -87,6 +87,10 @@ impl HttpListener {
         Ok(())
     }
 
+    pub(crate) fn next_event(&self) -> Result<tokio::sync::oneshot::Receiver<i64>, String> {
+        self.connections.next_event()
+    }
+
     pub(crate) fn disconnect(&self, target: i64) -> bool {
         if self.observers().outcome.is_some() {
             return false;
@@ -120,6 +124,7 @@ impl HttpListener {
             }
             Err(error) => Err(format!("could not attach HTTP listener: {error}")),
         };
+        self.connections.finish_events();
         let tasks = {
             let mut observers = self.observers();
             observers.outcome = Some(result.clone());
