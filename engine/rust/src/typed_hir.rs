@@ -385,6 +385,7 @@ pub enum TypedExprKind {
         arguments: Vec<TypedExpr>,
     },
     InterfaceCall {
+        direct_method: Option<crate::semantic::MethodDeclarationId>,
         interface: Option<DeclarationId>,
         implementation_target: Option<DeclarationId>,
         method: String,
@@ -1400,6 +1401,7 @@ impl Lowerer<'_> {
                         .and_then(|ty| self.types.get(*ty).ok())
                 {
                     TypedExprKind::InterfaceCall {
+                        direct_method: None,
                         interface: Some(*interface),
                         implementation_target: None,
                         method: self.source.get(name.span.start..name.span.end).ok_or(TypedHirError::UnsupportedCheckedForm)?.to_owned(),
@@ -1412,6 +1414,7 @@ impl Lowerer<'_> {
                     && self.body.method_references.contains_key(&name.span)
                 {
                     TypedExprKind::InterfaceCall {
+                        direct_method: self.body.method_references.get(&name.span).copied(),
                         interface: None,
                         implementation_target: Some(*declaration),
                         method: self.source.get(name.span.start..name.span.end).ok_or(TypedHirError::UnsupportedCheckedForm)?.to_owned(),

@@ -8135,7 +8135,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     instruction.result.map(|result| result.ty),
                 )?)
             }
-            CfgInstructionKind::InterfaceCall { interface, implementation_target, method, receiver, arguments } => {
+            CfgInstructionKind::InterfaceCall { direct_method, interface, implementation_target, method, receiver, arguments } => {
                 let receiver_value = self.value(values, *receiver, function.module, instruction.source)?;
                 let RuntimeValue::Struct { declaration, .. } = &receiver_value else {
                     return Err(fail(RuntimeErrorKind::InvalidOperand));
@@ -8144,7 +8144,8 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     .find(|candidate| candidate.implementation_target == Some(*declaration)
                         && interface.is_none_or(|interface| candidate.implementation_interface.is_none() || candidate.implementation_interface == Some(interface))
                         && implementation_target.is_none_or(|target| candidate.implementation_target == Some(target))
-                        && candidate.method_name.as_deref() == Some(method.as_str()))
+                        && candidate.method_name.as_deref() == Some(method.as_str())
+                        && direct_method.is_none_or(|method| candidate.method == Some(method)))
                     .ok_or_else(|| fail(RuntimeErrorKind::MissingFunction))?;
                 let mut values_to_call = Vec::with_capacity(arguments.len() + 1);
                 values_to_call.push(receiver_value);

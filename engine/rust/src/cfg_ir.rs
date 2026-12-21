@@ -477,6 +477,8 @@ pub enum CfgInstructionKind {
         arguments: Vec<CfgCallArgument>,
     },
     InterfaceCall {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        direct_method: Option<MethodDeclarationId>,
         interface: Option<DeclarationId>,
         implementation_target: Option<DeclarationId>,
         method: String,
@@ -2341,13 +2343,13 @@ impl<'a> FunctionBuilder<'a> {
                 )?
                 .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
             }
-            TypedExprKind::InterfaceCall { interface, implementation_target, method, receiver, arguments } => {
+            TypedExprKind::InterfaceCall { direct_method, interface, implementation_target, method, receiver, arguments } => {
                 let receiver = self.expression(receiver)?;
                 let arguments = arguments.iter().map(|argument| {
                     self.expression(argument).map(|value| CfgCallArgument { value, transfer: false })
                 }).collect::<Result<_, _>>()?;
                 self.emit(expression.span, Some(expression.ty), CfgInstructionKind::InterfaceCall {
-                    interface: *interface, implementation_target: *implementation_target, method: method.clone(), receiver, arguments,
+                    direct_method: *direct_method, interface: *interface, implementation_target: *implementation_target, method: method.clone(), receiver, arguments,
                 })?.ok_or(CfgLoweringError::InvalidCheckedControlFlow)
             }
             TypedExprKind::CallableNarrow(value) => {

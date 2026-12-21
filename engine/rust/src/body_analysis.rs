@@ -2561,39 +2561,103 @@ impl FunctionBodyChecker<'_> {
                 && let Ok(TypeKind::Nominal { declaration: concrete, .. }) = self.types.get(receiver_type).cloned()
             {
                 let method_name = self.graph.module(self.module)?.syntax.name_text(*name).to_owned();
-                let method = self.graph.modules().iter().find_map(|module| {
-                    let type_roots = self.lowered_type_roots.get(module.id.index())?;
-                    module.syntax.items.iter().enumerate().find_map(|(impl_item_index, item)| {
-                        let ItemKind::Impl(implementation) = &item.kind else { return None; };
-                        let target = type_roots.get(&implementation.target_type.span).copied()?;
-                        if !matches!(self.types.get(target), Ok(TypeKind::Nominal { declaration, .. }) if *declaration == concrete) {
-                            return None;
+                let mut candidates = Vec::new();
+                let mut found_name = false;
+                for module in self.graph.modules() {
+                    let Some(type_roots) = self.lowered_type_roots.get(module.id.index()) else { continue };
+                    for (impl_item_index, item) in module.syntax.items.iter().enumerate() {
+                        let ItemKind::Impl(implementation) = &item.kind else { continue };
+                        let Some(target) = type_roots.get(&implementation.target_type.span) else { continue };
+                        if !matches!(self.types.get(*target), Ok(TypeKind::Nominal { declaration, .. }) if *declaration == concrete) {
+                            continue;
                         }
-                        implementation.methods.iter().enumerate().find_map(|(method_index, function)| {
-                            (module.syntax.name_text(function.name) == method_name).then_some((
-                                crate::semantic::MethodDeclarationId { module: module.id, impl_item_index, method_index },
-                                function,
-                                module.id,
-                            ))
-                        })
-                    })
-                });
-                if let Some((method, function, method_module)) = method
-                    && let Some(signature) = self.signatures.get_method(method).cloned()
-                {
-                    let receiver_parameter = usize::from(function.parameters.first().is_some_and(|parameter| self.graph.module(method_module).is_some_and(|module| module.syntax.name_text(parameter.name) == "self")));
-                    let parameters = &signature.parameters[receiver_parameter..];
-                    if parameters.len() != arguments.len() {
+                        for (method_index, function) in implementation.methods.iter().enumerate() {
+                            if module.syntax.name_text(function.name) != method_name {
+                                continue;
+                            }
+                            found_name = true;
+                            let method = crate::semantic::MethodDeclarationId { module: module.id, impl_item_index, method_index };
+                            let Some(signature) = self.signatures.get_method(method) else { continue };
+                            let receiver_parameter = usize::from(function.parameters.first().is_some_and(|parameter| {
+                                module.syntax.name_text(parameter.name) == "self"
+                            }));
+                            let parameters = &signature.parameters[receiver_parameter..];
+                            if parameters.len() == arguments.len() {
+                                candidates.push((method, parameters.to_vec(), signature.result, signature.asynchronous));
+                            }
+                        }
+                    }
+                }
+                if found_name {
+                    if candidates.is_empty() {
                         self.mismatch(expression.span.start, "method argument count does not match its signature");
                         return None;
                     }
-                    for (argument, parameter) in arguments.iter().zip(parameters) {
-                        self.expression(argument, Some(parameter.ty));
+                    let mut actual_types = Vec::new();
+                    if candidates.len() > 1 {
+                        for argument in arguments {
+                            let contextual = matches!(&argument.kind, ExprKind::Null)
+                                || matches!(&argument.kind, ExprKind::Array(elements) if elements.is_empty())
+                                || matches!(&argument.kind, ExprKind::Lambda { parameters, .. }
+                                    if parameters.iter().any(|parameter| parameter.ty.is_none()));
+                            actual_types.push(if contextual { None } else { Some(self.expression(argument, None)?) });
+                        }
+
+                        let mut best_score = None;
+                        let mut best = None;
+                        for (index, (_, parameters, _, _)) in candidates.iter().enumerate() {
+                            let mut score = 0;
+                            let mut compatible = true;
+                            for ((parameter, actual), argument) in parameters.iter().zip(&actual_types).zip(arguments) {
+                                match actual {
+                                    Some(actual) if *actual == parameter.ty => score += 2,
+                                    Some(actual) if self.assignable(*actual, parameter.ty) => {
+                                        score += usize::from(!self.is_any(parameter.ty));
+                                    }
+                                    None if matches!((&argument.kind, self.types.get(parameter.ty)),
+                                        (ExprKind::Null, Ok(TypeKind::Optional(_) | TypeKind::Builtin(BuiltinType::Null | BuiltinType::Any)))
+                                        | (ExprKind::Array(_), Ok(TypeKind::Array(_)))
+                                        | (ExprKind::Lambda { .. }, Ok(TypeKind::Function { .. }))) => {
+                                        score += usize::from(!self.is_any(parameter.ty));
+                                    }
+                                    _ => {
+                                        compatible = false;
+                                        break;
+                                    }
+                                }
+                            }
+                            if compatible {
+                                if best_score.is_none_or(|previous| score > previous) {
+                                    best_score = Some(score);
+                                    best = Some(index);
+                                } else if best_score == Some(score) {
+                                    best = None;
+                                }
+                            }
+                        }
+                        let Some(best) = best else {
+                            let message = if best_score.is_some() { "method call is ambiguous" } else { "no method overload matches the argument types" };
+                            self.mismatch(expression.span.start, message);
+                            return None;
+                        };
+                        let selected = candidates.swap_remove(best);
+                        candidates.clear();
+                        candidates.push(selected);
                     }
-                    let function_type = self.types.intern(TypeKind::Function { parameters: parameters.iter().map(|parameter| parameter.ty).collect(), result: signature.result }).ok()?;
+                    let (method, parameters, result, asynchronous) = candidates.pop()?;
+                    for (index, (argument, parameter)) in arguments.iter().zip(&parameters).enumerate() {
+                        if let Some(actual) = actual_types.get(index).copied().flatten() {
+                            self.require_assignable(argument.span.start, actual, parameter.ty);
+                            self.record_contextual_conversion(argument.span, actual, parameter.ty);
+                        } else {
+                            self.expression(argument, Some(parameter.ty))?;
+                        }
+                    }
+                    let result = if asynchronous { self.types.intern(TypeKind::Task(result)).ok()? } else { result };
+                    let function_type = self.types.intern(TypeKind::Function { parameters: parameters.iter().map(|parameter| parameter.ty).collect(), result }).ok()?;
                     self.expression_types.insert(callee.span, function_type);
                     self.method_references.insert(name.span, method);
-                    return Some(signature.result);
+                    return Some(result);
                 }
             }
         }
