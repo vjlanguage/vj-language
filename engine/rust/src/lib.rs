@@ -8,6 +8,7 @@ pub mod cfg_ir;
 pub mod cfg_liveness;
 pub mod checked_program;
 pub mod compilation_identity;
+mod compression_runtime;
 pub mod constant_analysis;
 pub mod database_runtime;
 pub mod diagnostics;

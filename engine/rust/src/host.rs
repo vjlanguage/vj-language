@@ -49,6 +49,7 @@ const FILESYSTEM_MODULE_NAME: &str = "intrinsic.fs";
 const FILESYSTEM_ASYNC_MODULE_NAME: &str = "intrinsic.fsAsync";
 const URL_MODULE_NAME: &str = "intrinsic.url";
 const CRYPTO_MODULE_NAME: &str = "intrinsic.crypto";
+const COMPRESSION_MODULE_NAME: &str = "intrinsic.compression";
 const ENCODING_MODULE_NAME: &str = "intrinsic.encoding";
 const MARKDOWN_MODULE_NAME: &str = "intrinsic.markdown";
 const MAX_CRYPTO_KEY_CAPABILITIES: usize = 1024;
@@ -131,6 +132,7 @@ pub fn modules() -> Vec<HostModuleSpec> {
         crypto_module(),
         markdown_module(),
         encoding_module(),
+        compression_module(),
     ]
 }
 
@@ -188,6 +190,7 @@ pub struct ProcessHost {
     crypto_module: Option<HostModuleId>,
     markdown_module: Option<HostModuleId>,
     encoding_module: Option<HostModuleId>,
+    compression_module: Option<HostModuleId>,
     crypto_abi: Option<CryptoAbi>,
     crypto_signing_keys: HashMap<i64, Arc<ring::signature::Ed25519KeyPair>>,
     crypto_verifying_keys: HashMap<i64, Arc<[u8]>>,
@@ -239,6 +242,7 @@ impl Default for ProcessHost {
             crypto_module: None,
             markdown_module: None,
             encoding_module: None,
+            compression_module: None,
             crypto_abi: None,
             crypto_signing_keys: HashMap::new(),
             crypto_verifying_keys: HashMap::new(),
@@ -310,6 +314,7 @@ impl HostFunctions for ProcessHost {
         self.crypto_module = None;
         self.markdown_module = None;
         self.encoding_module = None;
+        self.compression_module = None;
         self.crypto_abi = None;
         self.crypto_signing_keys.clear();
         self.crypto_verifying_keys.clear();
@@ -398,6 +403,9 @@ impl HostFunctions for ProcessHost {
                     self.crypto_abi = Some(validate_crypto_layout(types)?);
                     self.crypto_module = Some(module.id);
                 }
+                COMPRESSION_MODULE_NAME if module.spec == compression_module() => {
+                    self.compression_module = Some(module.id);
+                }
                 ENCODING_MODULE_NAME if module.spec == encoding_module() => {
                     self.encoding_module = Some(module.id);
                 }
@@ -421,6 +429,7 @@ impl HostFunctions for ProcessHost {
                 | FILESYSTEM_ASYNC_MODULE_NAME
                 | URL_MODULE_NAME
                 | CRYPTO_MODULE_NAME
+                | COMPRESSION_MODULE_NAME
                 | ENCODING_MODULE_NAME
                 | MARKDOWN_MODULE_NAME => {
                     return Err(format!(
@@ -511,6 +520,9 @@ impl HostFunctions for ProcessHost {
         }
         if Some(function.module()) == self.crypto_module {
             return self.call_crypto(function, arguments, tasks);
+        }
+        if Some(function.module()) == self.compression_module {
+            return call_compression(function, arguments, tasks);
         }
         if Some(function.module()) == self.encoding_module {
             return call_encoding(function, arguments);
@@ -3100,6 +3112,42 @@ fn crypto_module() -> HostModuleSpec {
             function("sha1Base64Bytes", vec![builtin(BuiltinType::Bytes)], string),
         ],
     }
+}
+
+fn inflation_key() -> ExternalNominalType {
+    ExternalNominalType {
+        module: "std.compressionTypes".to_owned(),
+        name: "Inflation".to_owned(),
+    }
+}
+
+fn compression_module() -> HostModuleSpec {
+    HostModuleSpec {
+        key: module_key(COMPRESSION_MODULE_NAME),
+        nominal_types: vec![inflation_key()],
+        functions: vec![function(
+            "inflate",
+            vec![builtin(BuiltinType::Bytes), builtin(BuiltinType::String), builtin(BuiltinType::Int)],
+            ExternalType::Nominal(inflation_key()),
+        )],
+    }
+}
+
+fn call_compression(
+    function: HostFunctionId,
+    arguments: &[RuntimeValue],
+    context: &HostCallContext<'_>,
+) -> Result<RuntimeValue, String> {
+    let (0, [RuntimeValue::Bytes(input), RuntimeValue::String(encoding), RuntimeValue::Integer(limit)]) =
+        (function.ordinal(), arguments)
+    else {
+        return Err("intrinsic.compression.inflate expects bytes, an encoding and a limit".to_owned());
+    };
+    let (status, bytes) = crate::compression_runtime::inflate(input, encoding, *limit);
+    context.external_struct_value(&inflation_key(), &[
+        ("status".to_owned(), RuntimeValue::Integer(status)),
+        ("bytes".to_owned(), RuntimeValue::Bytes(bytes.into())),
+    ]).map_err(|error| format!("{error:?}"))
 }
 
 fn encoding_module() -> HostModuleSpec {
