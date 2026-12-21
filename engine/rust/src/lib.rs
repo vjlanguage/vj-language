@@ -48,6 +48,7 @@ pub(crate) mod native_baseline;
 mod native_frame_layout;
 #[cfg(feature = "solution-native-baseline")]
 pub(crate) mod native_values;
+mod regexp_runtime;
 pub mod resolver;
 pub mod semantic;
 pub mod signatures;

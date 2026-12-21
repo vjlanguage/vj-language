@@ -92,6 +92,7 @@ cranelift-native = { version = "=0.135.2", optional = true }
 flate2 = "1.1.11"
 brotli = "9.1.6"
 zstd = "0.14.5"
+regress = { version = "0.12.0", features = ["utf16", "prohibit-unsafe"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }

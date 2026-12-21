@@ -49,6 +49,7 @@ const FILESYSTEM_MODULE_NAME: &str = "intrinsic.fs";
 const FILESYSTEM_ASYNC_MODULE_NAME: &str = "intrinsic.fsAsync";
 const URL_MODULE_NAME: &str = "intrinsic.url";
 const CRYPTO_MODULE_NAME: &str = "intrinsic.crypto";
+const REGEXP_MODULE_NAME: &str = "intrinsic.regexp";
 const COMPRESSION_MODULE_NAME: &str = "intrinsic.compression";
 const ENCODING_MODULE_NAME: &str = "intrinsic.encoding";
 const MARKDOWN_MODULE_NAME: &str = "intrinsic.markdown";
@@ -133,6 +134,7 @@ pub fn modules() -> Vec<HostModuleSpec> {
         markdown_module(),
         encoding_module(),
         compression_module(),
+        regexp_module(),
     ]
 }
 
@@ -191,6 +193,8 @@ pub struct ProcessHost {
     markdown_module: Option<HostModuleId>,
     encoding_module: Option<HostModuleId>,
     compression_module: Option<HostModuleId>,
+    regexp_module: Option<HostModuleId>,
+    regular_expressions: Vec<crate::regexp_runtime::RegExp>,
     crypto_abi: Option<CryptoAbi>,
     crypto_signing_keys: HashMap<i64, Arc<ring::signature::Ed25519KeyPair>>,
     crypto_verifying_keys: HashMap<i64, Arc<[u8]>>,
@@ -243,6 +247,8 @@ impl Default for ProcessHost {
             markdown_module: None,
             encoding_module: None,
             compression_module: None,
+            regexp_module: None,
+            regular_expressions: Vec::new(),
             crypto_abi: None,
             crypto_signing_keys: HashMap::new(),
             crypto_verifying_keys: HashMap::new(),
@@ -315,6 +321,8 @@ impl HostFunctions for ProcessHost {
         self.markdown_module = None;
         self.encoding_module = None;
         self.compression_module = None;
+        self.regexp_module = None;
+        self.regular_expressions.clear();
         self.crypto_abi = None;
         self.crypto_signing_keys.clear();
         self.crypto_verifying_keys.clear();
@@ -403,6 +411,9 @@ impl HostFunctions for ProcessHost {
                     self.crypto_abi = Some(validate_crypto_layout(types)?);
                     self.crypto_module = Some(module.id);
                 }
+                REGEXP_MODULE_NAME if module.spec == regexp_module() => {
+                    self.regexp_module = Some(module.id);
+                }
                 COMPRESSION_MODULE_NAME if module.spec == compression_module() => {
                     self.compression_module = Some(module.id);
                 }
@@ -429,6 +440,7 @@ impl HostFunctions for ProcessHost {
                 | FILESYSTEM_ASYNC_MODULE_NAME
                 | URL_MODULE_NAME
                 | CRYPTO_MODULE_NAME
+                | REGEXP_MODULE_NAME
                 | COMPRESSION_MODULE_NAME
                 | ENCODING_MODULE_NAME
                 | MARKDOWN_MODULE_NAME => {
@@ -520,6 +532,9 @@ impl HostFunctions for ProcessHost {
         }
         if Some(function.module()) == self.crypto_module {
             return self.call_crypto(function, arguments, tasks);
+        }
+        if Some(function.module()) == self.regexp_module {
+            return crate::regexp_runtime::call(&mut self.regular_expressions, function.ordinal(), arguments, tasks);
         }
         if Some(function.module()) == self.compression_module {
             return call_compression(function, arguments, tasks);
@@ -3112,6 +3127,27 @@ fn crypto_module() -> HostModuleSpec {
             ),
             function("sha1Base64", vec![string.clone()], string.clone()),
             function("sha1Base64Bytes", vec![builtin(BuiltinType::Bytes)], string),
+        ],
+    }
+}
+
+fn regexp_module() -> HostModuleSpec {
+    use crate::regexp_runtime::key;
+    let expression = ExternalType::Nominal(key("RegExp"));
+    let string = builtin(BuiltinType::String);
+    let integer = builtin(BuiltinType::Int);
+    HostModuleSpec {
+        key: module_key(REGEXP_MODULE_NAME),
+        nominal_types: ["RegExp", "RegExpCapture", "RegExpMatch", "RegExpCompilation"]
+            .into_iter().map(key).collect(),
+        functions: vec![
+            function("compile", vec![string.clone(), string.clone()], ExternalType::Nominal(key("RegExpCompilation"))),
+            function("exec", vec![expression.clone(), string.clone()],
+                ExternalType::Optional(Box::new(ExternalType::Nominal(key("RegExpMatch"))))),
+            function("lastIndex", vec![expression.clone()], integer.clone()),
+            function("setLastIndex", vec![expression.clone(), integer], builtin(BuiltinType::Void)),
+            function("source", vec![expression.clone()], string.clone()),
+            function("flags", vec![expression], string),
         ],
     }
 }
