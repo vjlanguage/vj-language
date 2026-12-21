@@ -22,7 +22,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-pub const CFG_ARTIFACT_FORMAT_VERSION: u32 = 13;
+pub const CFG_ARTIFACT_FORMAT_VERSION: u32 = 14;
 const MAX_ARTIFACT_BYTES: usize = 256 * 1024 * 1024;
 const ARTIFACT_ENVELOPE_BYTES: usize = 48;
 const ARTIFACT_ENVELOPE_PREFIX_BYTES: usize = 16;
@@ -604,7 +604,8 @@ fn remap_instruction_types(
             value: receiver, ..
         }
         | Kind::ArrayLength(receiver)
-        | Kind::CallableNarrow(receiver) => remap(receiver)?,
+        | Kind::CallableNarrow(receiver)
+        | Kind::CheckedCast(receiver) => remap(receiver)?,
         Kind::Phi(inputs) => {
             for input in inputs {
                 remap(&mut input.value)?;
@@ -766,7 +767,8 @@ fn validate_function(
                 CfgInstructionKind::Unary { operand, .. }
                 | CfgInstructionKind::OptionalIntWrap(operand)
                 | CfgInstructionKind::OptionalUnwrap(operand)
-                | CfgInstructionKind::CallableNarrow(operand) => value_valid(*operand),
+                | CfgInstructionKind::CallableNarrow(operand)
+                | CfgInstructionKind::CheckedCast(operand) => value_valid(*operand),
                 CfgInstructionKind::ArrayLength(operand) => value_valid(*operand),
                 CfgInstructionKind::Binary { operator, .. } if operator == "??" => false,
                 CfgInstructionKind::Binary { left, right, .. } => {

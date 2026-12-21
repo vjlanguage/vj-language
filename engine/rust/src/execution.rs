@@ -256,6 +256,7 @@ pub enum RuntimeErrorKind {
     ClosureRootCountOverflow,
     ArgumentTypeMismatch,
     InvalidCallableCast,
+    InvalidValueCast,
     TaskArenaIdExhausted,
     ForeignCancellationScope,
     Cancelled,
@@ -6759,6 +6760,39 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         runtime_value_matches_type(self.program.types(), &self.state.tasks, value, expected)
     }
 
+    fn checked_cast_matches(
+        &self,
+        value: &RuntimeValue,
+        expected: TypeId,
+        module: ModuleId,
+        span: Span,
+    ) -> Result<bool, RuntimeError> {
+        match self.program.types().get(expected) {
+            Ok(TypeKind::Function { .. }) => self.callable_matches_type(value, expected, module, span),
+            Ok(TypeKind::Array(element)) => {
+                let RuntimeValue::Array(values) = value else { return Ok(false) };
+                for value in values.iter() {
+                    if !self.checked_cast_matches(value, *element, module, span)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            Ok(TypeKind::Optional(inner)) if !matches!(value, RuntimeValue::Null) => {
+                self.checked_cast_matches(value, *inner, module, span)
+            }
+            Ok(TypeKind::Union(members)) => {
+                for member in members {
+                    if self.checked_cast_matches(value, *member, module, span)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            _ => Ok(runtime_value_matches_type(self.program.types(), &self.state.tasks, value, expected)),
+        }
+    }
+
     fn callable_matches_type(
         &self,
         value: &RuntimeValue,
@@ -8153,6 +8187,14 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     values, argument.value, argument.transfer, function.module, instruction.source,
                 )).collect::<Result<Vec<_>, _>>()?);
                 Some(self.invoke_cfg_function(target, values_to_call)?)
+            }
+            CfgInstructionKind::CheckedCast(value) => {
+                let value = self.value(values, *value, function.module, instruction.source)?;
+                let result = instruction.result.ok_or_else(|| fail(RuntimeErrorKind::InvalidControlFlow))?;
+                if !self.checked_cast_matches(&value, result.ty, function.module, instruction.source)? {
+                    return Err(fail(RuntimeErrorKind::InvalidValueCast));
+                }
+                Some(value)
             }
             CfgInstructionKind::CallableNarrow(value) => {
                 let callable = self.value(values, *value, function.module, instruction.source)?;

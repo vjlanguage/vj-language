@@ -17947,6 +17947,9 @@ fn lower_function(
                         })?
                     }
                 }
+                CfgInstructionKind::CheckedCast(_) => {
+                    return Err(fail(Some(instruction.source), "native baseline does not lower checked value casts"));
+                }
                 CfgInstructionKind::CallableNarrow(value) => {
                     if !is_function_type(program, result.ty)
                         || !is_builtin(program, Some(value.ty), BuiltinType::Any)
@@ -22095,6 +22098,7 @@ fn preflight_native_instruction_support(
             Some("native null literal has an unsupported checked type")
         }
         CfgInstructionKind::Literal(CfgLiteral::Null) => None,
+        CfgInstructionKind::CheckedCast(_) => Some("native baseline does not lower checked value casts"),
         CfgInstructionKind::Literal(CfgLiteral::Undefined) => Some("native baseline does not lower undefined"),
         CfgInstructionKind::MakeObject(_) => {
             Some("native baseline does not lower dynamic object construction")

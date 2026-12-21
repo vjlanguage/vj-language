@@ -1376,10 +1376,12 @@ impl FunctionBodyChecker<'_> {
                     );
                     return None;
                 };
-                let source_is_any = self.is_any(source);
-                let target_is_function =
-                    matches!(self.types.get(target), Ok(TypeKind::Function { .. }));
-                if (source_is_any && target_is_function) || source == target {
+                let source_type = self.types.get(source).ok()?;
+                let target_type = self.types.get(target).ok()?;
+                let dynamic_cast = matches!(source_type, TypeKind::Builtin(BuiltinType::Any | BuiltinType::Object))
+                    && !matches!(target_type, TypeKind::Builtin(BuiltinType::Void) | TypeKind::Interface(_));
+                let array_cast = matches!((source_type, target_type), (TypeKind::Array(_), TypeKind::Array(_)));
+                if dynamic_cast || array_cast || source == target {
                     Some(target)
                 } else {
                     self.unsupported(expression.span.start, "this cast type pair");

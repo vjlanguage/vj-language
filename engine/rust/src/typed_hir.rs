@@ -393,6 +393,7 @@ pub enum TypedExprKind {
         arguments: Vec<TypedExpr>,
     },
     CallableNarrow(Box<TypedExpr>),
+    CheckedCast(Box<TypedExpr>),
     MakeClosure {
         code: ClosureCodeId,
         captures: Vec<TypedCapture>,
@@ -1576,16 +1577,12 @@ impl Lowerer<'_> {
             }
             ExprKind::Cast { value, .. } => {
                 let value = self.expression(value)?;
-                if matches!(
-                    self.types.get(value.ty),
-                    Ok(TypeKind::Builtin(crate::types::BuiltinType::Any))
-                ) && matches!(self.types.get(ty), Ok(TypeKind::Function { .. }))
-                {
-                    TypedExprKind::CallableNarrow(Box::new(value))
-                } else if value.ty == ty {
+                if value.ty == ty {
                     TypedExprKind::Group(Box::new(value))
+                } else if matches!(self.types.get(ty), Ok(TypeKind::Function { .. })) {
+                    TypedExprKind::CallableNarrow(Box::new(value))
                 } else {
-                    return Err(TypedHirError::UnsupportedCheckedForm);
+                    TypedExprKind::CheckedCast(Box::new(value))
                 }
             }
             ExprKind::Function(_) => {

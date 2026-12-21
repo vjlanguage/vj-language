@@ -793,6 +793,8 @@ pub(crate) fn instruction_uses(kind: &CfgInstructionKind) -> (Vec<LocalSlotId>, 
         | CfgInstructionKind::Unary { operand: value, .. }
         | CfgInstructionKind::OptionalIntWrap(value)
         | CfgInstructionKind::OptionalUnwrap(value)
+        | CfgInstructionKind::CallableNarrow(value)
+        | CfgInstructionKind::CheckedCast(value)
         | CfgInstructionKind::EnumPayload { value, .. }
         | CfgInstructionKind::ArrayLength(value)
         | CfgInstructionKind::StructField {

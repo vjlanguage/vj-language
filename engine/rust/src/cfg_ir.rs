@@ -486,6 +486,7 @@ pub enum CfgInstructionKind {
         arguments: Vec<CfgCallArgument>,
     },
     CallableNarrow(CfgValue),
+    CheckedCast(CfgValue),
     MakeClosure {
         code: ClosureCodeId,
         captures: Vec<CfgCapture>,
@@ -2351,6 +2352,11 @@ impl<'a> FunctionBuilder<'a> {
                 self.emit(expression.span, Some(expression.ty), CfgInstructionKind::InterfaceCall {
                     direct_method: *direct_method, interface: *interface, implementation_target: *implementation_target, method: method.clone(), receiver, arguments,
                 })?.ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+            }
+            TypedExprKind::CheckedCast(value) => {
+                let value = self.expression(value)?;
+                self.emit(expression.span, Some(expression.ty), CfgInstructionKind::CheckedCast(value))?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
             }
             TypedExprKind::CallableNarrow(value) => {
                 let value = self.expression(value)?;
