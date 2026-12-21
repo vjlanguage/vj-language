@@ -1,5 +1,5 @@
 import { isValidJson, parseJson, stringifyJson } from "intrinsic.json"
-import { parseJsonValue, stringifyJsonValue } from "intrinsic.json"
+import { parseJsonValue, stringifyJsonValue, valueType as hostValueType, text as hostText } from "intrinsic.json"
 import { JsonValue, JsonField } from "std.jsonValue"
 
 /// Parse JSON into dynamic VJ values. Invalid input is a runtime error.
@@ -15,6 +15,16 @@ export func stringify(value: any) -> string {
 /// Return whether the complete input is one valid JSON document.
 export func isValid(text: string) -> bool {
     return isValidJson(text)
+}
+
+/// Get the runtime JSON-facing type of a value.
+export func valueType(value: any) -> string {
+    return hostValueType(value)
+}
+
+/// Return strings unquoted and serialize other JSON values.
+export func text(value: any) -> string {
+    return hostText(value)
 }
 
 /// Parse JSON into the recursive, statically checked JSON value type.

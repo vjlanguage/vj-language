@@ -4,7 +4,6 @@ import clock from "std.clock"
 import crypto from "std.crypto"
 import datetime from "std.datetime"
 import json from "std.json"
-import jsonRuntime from "intrinsic.json"
 import { JsonValue } from "std.jsonValue"
 import http from "std.http"
 import { Header, Response, ResponseHandle, RequestBodyStream } from "std.http"
@@ -1047,7 +1046,7 @@ func stringCandidates(first: string, rest: [any]) -> [string] {
 }
 
 func stringCandidate(value: any) -> string {
-    if jsonRuntime.valueType(value) == "string" { return value as string; }
+    if json.valueType(value) == "string" { return json.text(value); }
     throw FrameworkError { status: 500, message: "Request negotiation candidates must be strings" }
 }
 

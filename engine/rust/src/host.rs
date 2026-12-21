@@ -2363,6 +2363,8 @@ fn json_module() -> HostModuleSpec {
                 vec![ExternalType::Nominal(json_value_key())],
                 builtin(BuiltinType::String),
             ),
+            function("valueType", vec![builtin(BuiltinType::Any)], builtin(BuiltinType::String)),
+            function("text", vec![builtin(BuiltinType::Any)], builtin(BuiltinType::String)),
         ],
     }
 }
@@ -4445,6 +4447,29 @@ fn call_json(
         }
         (4, [value]) => stringify_typed_json(value, json_value, json_field)
             .map(|text| RuntimeValue::String(Arc::from(text))),
+        (5, [value]) => Ok(RuntimeValue::String(Arc::from(match value {
+            RuntimeValue::Null => "null",
+            RuntimeValue::Boolean(_) => "bool",
+            RuntimeValue::Integer(_) => "int",
+            RuntimeValue::Float(_) => "float",
+            RuntimeValue::String(_) => "string",
+            RuntimeValue::Array(_) => "array",
+            RuntimeValue::Object(_) | RuntimeValue::Struct { .. } => "object",
+            RuntimeValue::Enum { declaration, .. } if *declaration == json_value => "json",
+            _ => "unknown",
+        }))),
+        (6, [RuntimeValue::String(text)]) => Ok(RuntimeValue::String(Arc::clone(text))),
+        (6, [value @ RuntimeValue::Enum { declaration, payload, variant, .. }])
+            if *declaration == json_value =>
+        {
+            if let (4, [RuntimeValue::String(text)]) = (*variant, payload.as_ref()) {
+                Ok(RuntimeValue::String(Arc::clone(text)))
+            } else {
+                stringify_typed_json(value, json_value, json_field)
+                    .map(|text| RuntimeValue::String(Arc::from(text)))
+            }
+        }
+        (6, [value]) => stringify_json(value).map(|text| RuntimeValue::String(Arc::from(text))),
         (0, _) => Err("intrinsic.json.parseJson expects one string".to_owned()),
         (1, _) => Err("intrinsic.json.stringifyJson expects one value".to_owned()),
         (2, _) => Err("intrinsic.json.isValidJson expects one string".to_owned()),
