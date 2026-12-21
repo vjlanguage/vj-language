@@ -4675,7 +4675,7 @@ fn write_json(value: &RuntimeValue, output: &mut String) -> Result<(), String> {
             }
             output.push(']');
         }
-        RuntimeValue::Object(properties) => {
+        RuntimeValue::Object(properties) | RuntimeValue::Struct { fields: properties, .. } => {
             output.push('{');
             for (index, (key, value)) in properties.iter().enumerate() {
                 if index != 0 {
@@ -4688,7 +4688,6 @@ fn write_json(value: &RuntimeValue, output: &mut String) -> Result<(), String> {
             output.push('}');
         }
         RuntimeValue::Enum { .. }
-        | RuntimeValue::Struct { .. }
         | RuntimeValue::EnumConstructor { .. }
         | RuntimeValue::HttpRouteIndex(_)
         | RuntimeValue::Function(_)
