@@ -76,10 +76,11 @@ run_extracted() {
     fi
 }
 run_extracted "$bin/vj" build-info
-run_extracted "$bin/vj" run main.vj
-run_extracted "$bin/vj" build main.vj -o smoke.vjp
+run_extracted "$bin/vj" run --no-env main.vj
+run_extracted "$bin/vj" build --no-env main.vj --emit program -o smoke.vjp
 rm main.vj vj.json
 run_extracted "$bin/vj-run" smoke.vjp
+run_extracted "$bin/vj" run --no-env smoke.vjp
 
 archive_tmp="$(mktemp "$output/.$name.XXXXXXXX")"
 cat "$work/$name.tar.gz" > "$archive_tmp"

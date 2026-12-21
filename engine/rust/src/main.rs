@@ -52,25 +52,45 @@ fn run_cli(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u8
     if command != "run" && command != "build" {
         return Err(usage());
     }
-    let entry = arguments.next().ok_or_else(usage)?;
-    let output = if command == "build" {
-        if arguments.next().as_deref() != Some(std::ffi::OsStr::new("-o")) {
+    // Rust uses the inherited process environment and never auto-loads dotenv files.
+    let first = arguments.next().ok_or_else(usage)?;
+    let entry = if first == "--no-env" {
+        arguments.next().ok_or_else(usage)?
+    } else {
+        first
+    };
+    let mut output = None;
+    let mut stdlib_root = None;
+    let mut emit_program = false;
+    while let Some(argument) = arguments.next() {
+        if argument == "--stdlib" && stdlib_root.is_none() {
+            stdlib_root = Some(PathBuf::from(arguments.next().ok_or_else(usage)?));
+        } else if command == "build" && argument == "-o" && output.is_none() {
+            output = Some(arguments.next().ok_or_else(usage)?);
+        } else if command == "build" && argument == "--emit" && !emit_program {
+            if arguments.next().as_deref() != Some(std::ffi::OsStr::new("program")) {
+                return Err(usage());
+            }
+            emit_program = true;
+        } else {
             return Err(usage());
         }
-        Some(arguments.next().ok_or_else(usage)?)
-    } else {
-        None
-    };
-    let stdlib_root = match arguments.next() {
-        Some(argument) if argument == "--stdlib" => PathBuf::from(arguments.next().ok_or_else(usage)?),
-        Some(_) => return Err(usage()),
-        None => default_stdlib(),
-    };
-    if arguments.next().is_some() {
+    }
+    if command == "build" && output.is_none() {
         return Err(usage());
     }
+    let entry = Path::new(&entry);
+    if command == "run" && entry.extension().is_some_and(|extension| extension == "vjp") {
+        if stdlib_root.is_some() {
+            return Err(usage());
+        }
+        let mut host = ProcessHost::default();
+        host.enable_standalone_shutdown();
+        return exit_status(vj_engine::driver::run_executable_artifact(entry, &mut host));
+    }
+    let stdlib_root = stdlib_root.unwrap_or_else(default_stdlib);
     if let Some(output) = output {
-        vj_engine::driver::build_executable(Path::new(&entry), &stdlib_root, Path::new(&output))
+        vj_engine::driver::build_executable(entry, &stdlib_root, Path::new(&output))
             .map_err(format_run_failure)?;
         return Ok(0);
     }
@@ -80,13 +100,13 @@ fn run_cli(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u8
             "1" | "2" | "3" | "4" => value.parse().ok(),
             _ => None,
         }).ok_or_else(|| "VJ_HTTP_EXECUTION_WORKERS requires a count from 1 to 4".to_owned())?;
-        vj_engine::driver::run_http_worker_entry(Path::new(&entry), &stdlib_root, count)
+        vj_engine::driver::run_http_worker_entry(entry, &stdlib_root, count)
     } else {
         let mut host = ProcessHost::default();
         host.enable_standalone_shutdown();
         match default_artifact_cache_directory() {
             Some(cache_directory) => run_executable_entry_cached(
-                Path::new(&entry),
+                entry,
                 stdlib_root,
                 host::modules(),
                 &PreludeSymbols::default(),
@@ -94,16 +114,19 @@ fn run_cli(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u8
                 cache_directory,
             ),
             None => run_executable_entry(
-                Path::new(&entry),
+                entry,
                 stdlib_root,
                 host::modules(),
                 &PreludeSymbols::default(),
                 &mut host,
             ),
         }
-    }
-    .map_err(format_run_failure)?;
-    match result {
+    };
+    exit_status(result)
+}
+
+fn exit_status(result: Result<RuntimeValue, RunFailure>) -> Result<u8, String> {
+    match result.map_err(format_run_failure)? {
         RuntimeValue::Null => Ok(0),
         RuntimeValue::Integer(status) => Ok(status.rem_euclid(256) as u8),
         _ => Err("entry function must return void or int".to_owned()),
@@ -125,7 +148,7 @@ fn default_stdlib() -> PathBuf {
 }
 
 fn usage() -> String {
-    "usage: vj run <entry.vj> [--stdlib <directory>] | vj build <entry.vj> -o <program.vjp> [--stdlib <directory>] | vj build-info".to_owned()
+    "usage: vj run [--no-env] <entry.vj|program.vjp> [--stdlib <directory>] | vj build [--no-env] <entry.vj> [--emit program] -o <program.vjp> [--stdlib <directory>] | vj build-info".to_owned()
 }
 
 fn format_run_failure(failure: RunFailure) -> String {
