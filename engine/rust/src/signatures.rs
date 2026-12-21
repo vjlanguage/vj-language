@@ -507,7 +507,7 @@ pub fn resolve_function_signatures(
                     methods.insert(method, method_signature).is_some()
                 } else {
                     functions.insert(declaration, signature).is_some()
-                        || symbols.declaration(module.syntax.name_text(function.name)) != Some(declaration)
+                        || !symbols.contains_declaration(module.syntax.name_text(function.name), declaration)
                 };
                 if inconsistent {
                     diagnostics.push(diagnostic(

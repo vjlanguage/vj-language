@@ -12,7 +12,7 @@ use crate::syntax::{
 };
 use crate::types::ExternalFunctionSignature;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
@@ -88,11 +88,26 @@ pub struct ModuleSymbols {
     declarations: HashMap<String, DeclarationId>,
     exports: HashMap<String, DeclarationId>,
     bindings: HashMap<String, ModuleBinding>,
+    overloads: HashMap<String, Overloads>,
+    exported_overloads: HashMap<String, Overloads>,
+}
+
+type Overloads = BTreeMap<usize, DeclarationId>;
+
+fn fixed_arity(item: &ItemKind) -> Option<usize> {
+    let ItemKind::Function(function) = item else { return None };
+    function.parameters.iter().all(|parameter| !parameter.variadic && parameter.default.is_none())
+        .then_some(function.parameters.len())
 }
 
 impl ModuleSymbols {
     pub fn declaration(&self, name: &str) -> Option<DeclarationId> {
         self.declarations.get(name).copied()
+    }
+
+    pub(crate) fn contains_declaration(&self, name: &str, declaration: DeclarationId) -> bool {
+        self.declaration(name) == Some(declaration)
+            || self.overloads.get(name).is_some_and(|family| family.values().any(|id| *id == declaration))
     }
 
     pub fn exported_declaration(&self, name: &str) -> Option<DeclarationId> {
@@ -151,6 +166,8 @@ pub fn resolve_module_symbols(
             declarations: HashMap::new(),
             exports: HashMap::new(),
             bindings: HashMap::new(),
+            overloads: HashMap::new(),
+            exported_overloads: HashMap::new(),
         };
 
         for (item_index, item) in module.syntax.items.iter().enumerate() {
@@ -162,8 +179,30 @@ pub fn resolve_module_symbols(
                 module: module.id,
                 item_index,
             };
-            if let Some(previous) = symbols.declarations.get(name_text) {
+            if let Some(&previous) = symbols.declarations.get(name_text) {
                 let previous_item = &module.syntax.items[previous.item_index];
+                if name_text != "main"
+                    && let (Some(arity), Some(previous_arity)) =
+                        (fixed_arity(&item.kind), fixed_arity(&previous_item.kind))
+                    && arity != previous_arity
+                    && !symbols.overloads.get(name_text).is_some_and(|family| family.contains_key(&arity))
+                {
+                    symbols.overloads.entry(name_text.to_owned())
+                        .or_insert_with(|| BTreeMap::from([(previous_arity, previous)]))
+                        .insert(arity, declaration);
+                    if item.exported {
+                        if let Some(&public) = symbols.exports.get(name_text) {
+                            let public_arity = fixed_arity(&module.syntax.items[public.item_index].kind)
+                                .expect("exported member of a fixed-arity overload family");
+                            symbols.exported_overloads.entry(name_text.to_owned())
+                                .or_insert_with(|| BTreeMap::from([(public_arity, public)]))
+                                .insert(arity, declaration);
+                        } else {
+                            symbols.exports.insert(name_text.to_owned(), declaration);
+                        }
+                    }
+                    continue;
+                }
                 diagnostics.push(SemanticDiagnostic {
                     path: module.path.clone(),
                     byte_offset: span.start,
@@ -197,6 +236,7 @@ pub fn resolve_module_symbols(
         for import in &module.imports {
             for binding in &import.bindings {
                 let local_name = binding.local_name.as_str();
+                let mut overloads = None;
                 let resolved = match import.target {
                     ImportTarget::Source(target_id) => {
                         let Some(target) = graph.module(target_id) else {
@@ -210,6 +250,7 @@ pub fn resolve_module_symbols(
                             ImportBindingKind::Named(imported_name) => {
                                 match target_symbols.exported_declaration(imported_name) {
                                     Some(declaration) => {
+                                        overloads = target_symbols.exported_overloads.get(imported_name).cloned();
                                         Some(ModuleBinding::Declaration(declaration))
                                     }
                                     None => {
@@ -278,20 +319,24 @@ pub fn resolve_module_symbols(
                     binding.local_byte_offset,
                     resolved,
                     import.exported,
+                    overloads,
                 ));
             }
         }
 
         let module_symbols = &mut modules[index];
-        for (local_name, byte_offset, resolved, exported) in pending_bindings {
+        for (local_name, byte_offset, resolved, exported, overloads) in pending_bindings {
             if let Some(existing) = module_symbols.bindings.get(&local_name).copied() {
                 // A public re-export normally has a matching local import so
                 // declarations in the current module can use the type/value.
                 // Treat that pair as one binding when both imports resolve to
                 // the same declaration; a genuinely conflicting import still
                 // fails closed below.
-                if existing == resolved {
+                if existing == resolved && module_symbols.overloads.get(&local_name) == overloads.as_ref() {
                     if exported {
+                        if let Some(family) = overloads {
+                            module_symbols.exported_overloads.insert(local_name.clone(), family);
+                        }
                         if let ModuleBinding::Declaration(declaration) = resolved {
                             module_symbols
                                 .exports
@@ -309,6 +354,12 @@ pub fn resolve_module_symbols(
                     ),
                 });
                 continue;
+            }
+            if let Some(family) = overloads {
+                if exported {
+                    module_symbols.exported_overloads.insert(local_name.clone(), family.clone());
+                }
+                module_symbols.overloads.insert(local_name.clone(), family);
             }
             if exported {
                 if let ModuleBinding::Declaration(declaration) = resolved {
@@ -900,24 +951,43 @@ impl ValueNameResolver<'_> {
             .insert(binding, self.closure_stack.len());
     }
 
-    fn resolve_name(&mut self, name: Name) {
+    fn select_overload(
+        &mut self,
+        name: Name,
+        arity: Option<usize>,
+        family: &Overloads,
+    ) -> Option<DeclarationId> {
+        if let Some(declaration) = arity.and_then(|arity| family.get(&arity)) {
+            return Some(*declaration);
+        }
         let spelling = self.module.name_text(name);
-        let resolved = self
-            .scopes
-            .iter()
-            .rev()
-            .find_map(|scope| {
-                scope
-                    .bindings
-                    .get(spelling)
-                    .map(|(id, _)| ResolvedValue::Local(*id))
-            })
-            .or_else(|| {
-                self.module_symbols
-                    .binding(spelling)
-                    .map(ResolvedValue::Module)
-            })
-            .or_else(|| self.prelude.binding(spelling).map(ResolvedValue::Prelude));
+        let message = match arity {
+            Some(arity) => format!("no overload of '{spelling}' accepts {arity} argument(s)"),
+            None => format!("overloaded function '{spelling}' requires a direct call"),
+        };
+        self.diagnostics.push(SemanticDiagnostic {
+            path: self.path.to_path_buf(),
+            byte_offset: name.span.start,
+            code: SemanticDiagnosticCode::UnresolvedValueName,
+            message,
+        });
+        None
+    }
+
+    fn resolve_name(&mut self, name: Name, arity: Option<usize>) {
+        let spelling = self.module.name_text(name);
+        let local = self.scopes.iter().rev().find_map(|scope| {
+            scope.bindings.get(spelling).map(|(id, _)| ResolvedValue::Local(*id))
+        });
+        let resolved = if let Some(local) = local {
+            Some(local)
+        } else if let Some(family) = self.module_symbols.overloads.get(spelling) {
+            let Some(declaration) = self.select_overload(name, arity, family) else { return };
+            Some(ResolvedValue::Module(ModuleBinding::Declaration(declaration)))
+        } else {
+            self.module_symbols.binding(spelling).map(ResolvedValue::Module)
+                .or_else(|| self.prelude.binding(spelling).map(ResolvedValue::Prelude))
+        };
         if let Some(resolved) = resolved {
             if let ResolvedValue::Local(binding) = resolved {
                 self.record_capture(binding, name.span);
@@ -1063,11 +1133,14 @@ impl ValueNameResolver<'_> {
     }
 
     fn expression(&mut self, expression: &Expr) {
+        self.expression_with_arity(expression, None);
+    }
+
+    fn expression_with_arity(&mut self, expression: &Expr, arity: Option<usize>) {
         match &expression.kind {
-            ExprKind::Name(name) => self.resolve_name(*name),
-            ExprKind::Group(inner) | ExprKind::Unary { operand: inner, .. } => {
-                self.expression(inner)
-            }
+            ExprKind::Name(name) => self.resolve_name(*name, arity),
+            ExprKind::Group(inner) => self.expression_with_arity(inner, arity),
+            ExprKind::Unary { operand, .. } => self.expression(operand),
             ExprKind::Number { .. } | ExprKind::String(_) | ExprKind::Bool(_) | ExprKind::Null => {}
             ExprKind::Template(parts) => {
                 for part in parts {
@@ -1099,7 +1172,7 @@ impl ValueNameResolver<'_> {
                 self.expression(value);
             }
             ExprKind::Call { callee, arguments } => {
-                self.expression(callee);
+                self.expression_with_arity(callee, Some(arguments.len()));
                 for argument in arguments {
                     self.expression(argument);
                 }
@@ -1123,7 +1196,9 @@ impl ValueNameResolver<'_> {
                     _ => None,
                 }
                 .copied();
-                if !*scoped {
+                if !*scoped
+                    && !matches!(receiver_value, Some(ResolvedValue::Module(ModuleBinding::Namespace(_))))
+                {
                     let method_name = self.module.name_text(*name).to_owned();
                     let candidates =
                         self.module
@@ -1167,7 +1242,14 @@ impl ValueNameResolver<'_> {
                             });
                             return;
                         };
-                        match target_symbols.exported_declaration(self.module.name_text(*name)) {
+                        let spelling = self.module.name_text(*name);
+                        let declaration = if let Some(family) = target_symbols.exported_overloads.get(spelling) {
+                            let Some(declaration) = self.select_overload(*name, arity, family) else { return };
+                            Some(declaration)
+                        } else {
+                            target_symbols.exported_declaration(spelling)
+                        };
+                        match declaration {
                             Some(declaration) => {
                                 self.member_references.insert(
                                     name.span,
