@@ -1053,7 +1053,9 @@ impl Parser<'_> {
             if self.eof() {
                 return self.fail("unterminated block");
             }
-            statements.push(self.statement()?);
+            if !self.eat_punct(';') {
+                statements.push(self.statement()?);
+            }
         }
         Ok(Block {
             statements,
