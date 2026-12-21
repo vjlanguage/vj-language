@@ -17,11 +17,13 @@ use tokio::time::sleep;
 use crate::execution::WeakCancellationScope;
 
 pub(crate) const MAX_OPTIONS_BYTES: usize = 64 * 1024;
-const MAX_TRANSFER_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_TRANSFER_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(24);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
-const DEADLINE_MARGIN_SECONDS: u64 = 30;
+const LARGE_UPLOAD_THRESHOLD_BYTES: u64 = 128 * 1024 * 1024;
+const LARGE_UPLOAD_TIMEOUT: Duration = Duration::from_secs(1800);
+const DEADLINE_EXTRA_SECONDS: u64 = 6;
 const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 const FORBIDDEN_REQUEST_HEADERS: [&str; 5] = [
     "content-length",
@@ -86,7 +88,6 @@ async fn run_transfer_inner(
     };
     if !allowed_method(&options.method)
         || options.max_body_bytes > MAX_TRANSFER_BYTES
-        || !valid_deadline(options.deadline_unix_seconds)
         || !valid_url(&options.url)
         || ((!options.request_body_path.is_empty())
             && matches!(options.method.as_str(), "GET" | "HEAD"))
@@ -118,6 +119,14 @@ async fn run_transfer_inner(
         },
         None => 0,
     };
+    let timeout = if request_size > LARGE_UPLOAD_THRESHOLD_BYTES {
+        LARGE_UPLOAD_TIMEOUT
+    } else {
+        REQUEST_TIMEOUT
+    };
+    if !valid_deadline(options.deadline_unix_seconds, timeout) {
+        return Ok(false);
+    }
     let response_file = match response_path.as_deref() {
         Some(path) => match open_regular_file(path, true) {
             Ok(file) => Some(file),
@@ -165,7 +174,7 @@ async fn run_transfer_inner(
 
     let method = Method::from_bytes(options.method.as_bytes()).map_err(|_| "invalid method")?;
     let url = Url::parse(&options.url).map_err(|_| "invalid URL")?;
-    let mut request = client.request(method, url).headers(headers);
+    let mut request = client.request(method, url).headers(headers).timeout(timeout);
     if let Some(file) = request_file {
         let file = tokio::fs::File::from_std(file);
         request = request.body(reqwest::Body::wrap_stream(file_stream(file, request_size)));
@@ -258,7 +267,6 @@ fn build_client(certificate_file: Option<PathBuf>) -> Result<Client, String> {
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(CONNECT_TIMEOUT)
-        .timeout(REQUEST_TIMEOUT)
         .http1_max_headers(1024)
         .http2_max_header_list_size(MAX_HEADER_BYTES as u32);
     if let Some(path) = certificate_file {
@@ -290,7 +298,7 @@ fn file_stream(
         if remaining == 0 {
             return Ok(None);
         }
-        let mut buffer = vec![0; STREAM_CHUNK_BYTES.min(remaining as usize)];
+        let mut buffer = vec![0; remaining.min(STREAM_CHUNK_BYTES as u64) as usize];
         let count = file.read(&mut buffer).await?;
         if count == 0 {
             return Err(io::Error::new(
@@ -316,14 +324,14 @@ fn cancelled(scope: &WeakCancellationScope) -> bool {
     !scope.is_alive() || scope.is_cancelled()
 }
 
-fn valid_deadline(deadline: u64) -> bool {
+fn valid_deadline(deadline: u64, timeout: Duration) -> bool {
     if deadline == 0 {
         return true;
     }
     let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
         return false;
     };
-    deadline > now.as_secs().saturating_add(DEADLINE_MARGIN_SECONDS)
+    deadline > now.as_secs().saturating_add(timeout.as_secs() + DEADLINE_EXTRA_SECONDS)
 }
 
 fn valid_url(value: &str) -> bool {
@@ -484,7 +492,7 @@ mod tests {
         assert!(!valid_url("http://example.invalid/path"));
         assert!(!valid_url("https://user:password@example.invalid/path"));
         assert!(!valid_url("https://example.invalid/white space"));
-        assert!(valid_deadline(0));
+        assert!(valid_deadline(0, REQUEST_TIMEOUT));
     }
 
     #[tokio::test]
@@ -570,7 +578,7 @@ mod tests {
             "headers": [],
             "requestBodyPath": "",
             "responseBodyPath": response_body,
-            "maxBodyBytes": 128,
+            "maxBodyBytes": 4_294_967_296_u64,
             "deadlineUnixSeconds": 0,
         });
         let options = serde_json::to_vec(&options).expect("encode HTTPS request options");
