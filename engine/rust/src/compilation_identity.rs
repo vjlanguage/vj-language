@@ -2,6 +2,7 @@
 
 use crate::module_graph::{ModuleGraph, ModuleId};
 use crate::resolver::PackageResolver;
+use crate::module_graph::ModuleResolver;
 use crate::semantic::PreludeSymbols;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -119,7 +120,9 @@ impl CompilationInputManifest {
             .clone();
         let mut modules = Vec::with_capacity(graph.modules().len());
         for module in graph.modules() {
-            if fs::canonicalize(&module.path).ok().as_ref() != Some(&module.path) {
+            if resolver.compiled_module(&module.path).is_none()
+                && fs::canonicalize(&module.path).ok().as_ref() != Some(&module.path)
+            {
                 return Err(CompilationIdentityError::NonCanonicalSourcePath);
             }
             modules.push(ModuleSourceFingerprint {
@@ -158,6 +161,9 @@ impl CompilationInputManifest {
             return false;
         }
         self.modules.iter().all(|module| {
+            if resolver.compiled_module(&module.path).is_some() {
+                return false;
+            }
             let Ok(canonical_path) = fs::canonicalize(&module.path) else {
                 return false;
             };
@@ -261,6 +267,7 @@ mod tests {
         CompilationSession, HostFunctionSpec, HostModuleKey, HostModuleSpec,
     };
     use crate::resolver::PackageResolver;
+use crate::module_graph::ModuleResolver;
     use crate::source_parser::VjSourceParser;
     use crate::types::{BuiltinType, ExternalFunctionSignature, ExternalNominalType, ExternalType};
     use std::fs;

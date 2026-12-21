@@ -13,11 +13,12 @@ use std::path::{Component, Path, PathBuf};
 const MANIFEST_FILE: &str = "vj.json";
 const MANIFEST_VERSION: u32 = 1;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PackageResolver {
     packages: BTreeMap<String, Package>,
     package_by_root: BTreeMap<PathBuf, String>,
     stdlib_root: PathBuf,
+    stdlib_modules: crate::stdlib_package::Modules,
     extension: String,
     host_modules: BTreeMap<String, HostModuleSpec>,
     entry_source: Option<PathBuf>,
@@ -344,6 +345,7 @@ impl PackageResolver {
         let resolver = Self {
             packages,
             package_by_root,
+            stdlib_modules: crate::stdlib_package::load(&stdlib_root)?,
             stdlib_root,
             extension: ".vj".to_owned(),
             host_modules: registered_host_modules,
@@ -408,6 +410,9 @@ impl PackageResolver {
             path.push(segment);
         }
         append_extension(&mut path, &self.extension);
+        if self.compiled_module(&path).is_some() {
+            return Ok(CanonicalSourcePath::compiled(path));
+        }
         canonical_within(&self.stdlib_root, &path, "standard-library import")
     }
 
@@ -529,6 +534,11 @@ fn hash_external_type(hasher: &mut blake3::Hasher, ty: &crate::types::ExternalTy
 }
 
 impl ModuleResolver for PackageResolver {
+    fn compiled_module(&self, path: &Path) -> Option<&crate::syntax::Module> {
+        let relative = path.strip_prefix(&self.stdlib_root).ok()?;
+        self.stdlib_modules.get(relative)
+    }
+
     fn resolve(&self, importer: &Path, specifier: &str) -> Result<ResolvedModule, String> {
         if specifier == "intrinsic" || specifier.starts_with("intrinsic/") {
             return Err(format!("invalid host intrinsic import: {specifier}"));

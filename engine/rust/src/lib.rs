@@ -51,6 +51,7 @@ pub mod resolver;
 pub mod semantic;
 pub mod signatures;
 pub mod source_parser;
+pub mod stdlib_package;
 pub mod syntax;
 pub mod type_definitions;
 pub mod type_layout;

@@ -153,6 +153,10 @@ pub struct HostModule {
 pub struct CanonicalSourcePath(PathBuf);
 
 impl CanonicalSourcePath {
+    pub(crate) fn compiled(path: PathBuf) -> Self {
+        Self(path)
+    }
+
     pub fn resolve(path: impl AsRef<Path>) -> std::io::Result<Self> {
         fs::canonicalize(path).map(Self)
     }
@@ -183,6 +187,10 @@ pub trait SourceParser {
 }
 
 pub trait ModuleResolver {
+    fn compiled_module(&self, _path: &Path) -> Option<&SyntaxModule> {
+        None
+    }
+
     /// Resolve a static import from a canonical importer path to either source
     /// or an immutable toolchain-owned host interface module.
     fn resolve(&self, importer: &Path, specifier: &str) -> Result<ResolvedModule, String>;
@@ -250,7 +258,7 @@ impl ModuleGraph {
                 }]);
             }
         };
-        let entry = match builder.register(&entry_path) {
+        let entry = match builder.register(&entry_path, resolver) {
             Ok(id) => id,
             Err(failure) => return Err(vec![failure]),
         };
@@ -258,7 +266,9 @@ impl ModuleGraph {
         while let Some(module_id) = builder.pending.pop_front() {
             let index = module_id.index();
             let path = builder.modules[index].path.clone();
-            let syntax =
+            let syntax = if let Some(module) = resolver.compiled_module(&path) {
+                module.clone()
+            } else {
                 match parser.parse_module(Arc::clone(&builder.modules[index].syntax.source)) {
                     Ok(syntax) => syntax,
                     Err(errors) => {
@@ -272,7 +282,8 @@ impl ModuleGraph {
                             }));
                         continue;
                     }
-                };
+                }
+            };
             let imports = syntax::imports(&syntax);
             builder.modules[index].syntax = syntax;
 
@@ -290,7 +301,7 @@ impl ModuleGraph {
                     }
                 };
                 let target = match resolved_target {
-                    ResolvedModule::Source(target_path) => match builder.register(&target_path) {
+                    ResolvedModule::Source(target_path) => match builder.register(&target_path, resolver) {
                         Ok(id) => ImportTarget::Source(id),
                         Err(mut failure) => {
                             failure.byte_offset = Some(import.byte_offset);
@@ -432,6 +443,7 @@ impl GraphBuilder {
     fn register(
         &mut self,
         canonical_path: &CanonicalSourcePath,
+        resolver: &impl ModuleResolver,
     ) -> Result<ModuleId, FrontendFailure> {
         let path = canonical_path.as_path();
 
@@ -439,14 +451,18 @@ impl GraphBuilder {
             return Ok(*id);
         }
 
-        let source = fs::read_to_string(path)
-            .map(Arc::<str>::from)
-            .map_err(|error| FrontendFailure {
-                path: path.to_path_buf(),
-                phase: FailurePhase::Load,
-                byte_offset: None,
-                message: format!("could not read UTF-8 source file: {error}"),
-            })?;
+        let source = if let Some(module) = resolver.compiled_module(path) {
+            Arc::clone(&module.source)
+        } else {
+            fs::read_to_string(path)
+                .map(Arc::<str>::from)
+                .map_err(|error| FrontendFailure {
+                    path: path.to_path_buf(),
+                    phase: FailurePhase::Load,
+                    byte_offset: None,
+                    message: format!("could not read UTF-8 source file: {error}"),
+                })?
+        };
         let id = ModuleId(
             u32::try_from(self.modules.len()).map_err(|_| FrontendFailure {
                 path: path.to_path_buf(),

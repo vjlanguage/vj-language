@@ -37,7 +37,7 @@ pub struct Span {
     pub end: usize,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Name {
     pub span: Span,
 }
@@ -48,14 +48,14 @@ impl Name {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ImportSyntax {
     pub specifier: String,
     pub byte_offset: usize,
     pub bindings: Vec<ImportBindingSyntax>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ImportBindingSyntax {
     pub kind: ImportBindingKindSyntax,
     pub local_name: Name,
@@ -63,14 +63,14 @@ pub struct ImportBindingSyntax {
     pub local_byte_offset: usize,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ImportBindingKindSyntax {
     Default,
     Named(Name),
     Namespace,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Module {
     pub source: Arc<str>,
     pub items: Vec<Item>,
@@ -87,14 +87,14 @@ impl Module {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub exported: bool,
     pub kind: ItemKind,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ItemKind {
     Import(ImportSyntax),
     Function(Function),
@@ -107,7 +107,7 @@ pub enum ItemKind {
     TopLevel(Stmt),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Function {
     pub asynchronous: bool,
     pub name: Name,
@@ -117,7 +117,7 @@ pub struct Function {
     pub body: Block,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Parameter {
     pub name: Name,
     pub mutable: bool,
@@ -127,7 +127,7 @@ pub struct Parameter {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Variable {
     pub name: Name,
     pub kind: VariableKind,
@@ -142,14 +142,14 @@ pub enum VariableKind {
     Mutable,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StructDecl {
     pub name: Name,
     pub type_parameters: Vec<Name>,
     pub fields: Vec<Parameter>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ImplDecl {
     pub type_parameters: Vec<Name>,
     pub interface_type: Option<Type>,
@@ -157,46 +157,46 @@ pub struct ImplDecl {
     pub methods: Vec<Function>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct InterfaceDecl {
     pub name: Name,
     pub methods: Vec<InterfaceMethod>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct InterfaceMethod {
     pub name: Name,
     pub parameters: Vec<Parameter>,
     pub return_type: Option<Type>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EnumDecl {
     pub name: Name,
     pub type_parameters: Vec<Name>,
     pub variants: Vec<EnumVariant>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EnumVariant {
     pub name: Name,
     pub payload: Vec<Type>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TypeAlias {
     pub name: Name,
     pub type_parameters: Vec<Name>,
     pub ty: Type,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Type {
     pub kind: TypeKind,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum TypeKind {
     Name(TypePath),
     Apply {
@@ -213,25 +213,25 @@ pub enum TypeKind {
     },
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum TypePath {
     Single(Name),
     Qualified(Vec<Name>),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Block {
     pub statements: Vec<Stmt>,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Stmt {
     pub kind: StmtKind,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum StmtKind {
     Block(Block),
     Variable(Variable),
@@ -272,14 +272,14 @@ pub enum StmtKind {
     Defer(Block),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MatchArm {
     pub pattern: MatchPattern,
     pub body: Block,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum MatchPattern {
     Wildcard(Span),
     EnumVariant {
@@ -289,13 +289,13 @@ pub enum MatchPattern {
     },
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Expr {
     pub kind: ExprKind,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ExprKind {
     Name(Name),
     Group(Box<Expr>),
@@ -360,32 +360,32 @@ pub enum ExprKind {
     },
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum TemplatePart {
     Text(Span),
     Expression(Expr),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum PropertyName {
     Identifier(Name),
     String(String),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum NumberLiteralKind {
     Integer,
     Float,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FunctionExpr {
     pub parameters: Vec<Parameter>,
     pub return_type: Option<Type>,
     pub body: Block,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum LambdaBody {
     Block(Block),
     Expression(Box<Expr>),
@@ -396,12 +396,20 @@ pub fn parse_module(source: &str) -> Result<Module, Vec<ParseError>> {
 }
 
 pub fn parse_shared_module(source: Arc<str>) -> Result<Module, Vec<ParseError>> {
+    parse_with_spellings(source, None)
+}
+
+pub(crate) fn parse_with_spellings(
+    source: Arc<str>,
+    spellings: Option<&std::cell::RefCell<Vec<Span>>>,
+) -> Result<Module, Vec<ParseError>> {
     let tokens = lexer::tokenize(&source).map_err(|error| vec![error])?;
     Parser {
         source: &source,
         tokens,
         index: 0,
         limit: source.len(),
+        spellings,
     }
     .module(Arc::clone(&source))
 }
@@ -442,9 +450,18 @@ struct Parser<'a> {
     tokens: Vec<Token>,
     index: usize,
     limit: usize,
+    spellings: Option<&'a std::cell::RefCell<Vec<Span>>>,
 }
 
 impl Parser<'_> {
+    fn spelling(&self, start: usize, end: usize) -> Span {
+        let span = Span { start, end };
+        if let Some(spellings) = self.spellings {
+            spellings.borrow_mut().push(span);
+        }
+        span
+    }
+
     fn module(mut self, source: Arc<str>) -> Result<Module, Vec<ParseError>> {
         let start = 0;
         let mut items = Vec::new();
@@ -1535,10 +1552,7 @@ impl Parser<'_> {
                 "false" => ExprKind::Bool(false),
                 "null" => ExprKind::Null,
                 _ => ExprKind::Name(Name {
-                    span: Span {
-                        start: token.start,
-                        end: token.end,
-                    },
+                    span: self.spelling(token.start, token.end),
                 }),
             },
             TokenKind::Number(kind) => ExprKind::Number {
@@ -1653,10 +1667,7 @@ impl Parser<'_> {
                 if text_start < cursor {
                     decode_template_text(&self.source[text_start..cursor], text_start)
                         .map_err(|error| vec![error])?;
-                    parts.push(TemplatePart::Text(Span {
-                        start: text_start,
-                        end: cursor,
-                    }));
+                    parts.push(TemplatePart::Text(self.spelling(text_start, cursor)));
                 }
                 let expression_end = lexer::template_interpolation_end(self.source, cursor)
                     .map_err(|error| vec![error])?;
@@ -1679,10 +1690,7 @@ impl Parser<'_> {
         if text_start < content_end {
             decode_template_text(&self.source[text_start..content_end], text_start)
                 .map_err(|error| vec![error])?;
-            parts.push(TemplatePart::Text(Span {
-                start: text_start,
-                end: content_end,
-            }));
+            parts.push(TemplatePart::Text(self.spelling(text_start, content_end)));
         }
         Ok(parts)
     }
@@ -1702,6 +1710,7 @@ impl Parser<'_> {
             tokens,
             index: 0,
             limit: end,
+            spellings: self.spellings,
         };
         let expression = parser.expression(0)?;
         if !parser.eof() {
@@ -1930,10 +1939,7 @@ impl Parser<'_> {
         };
         Ok((
             Name {
-                span: Span {
-                    start: token.start,
-                    end: token.end,
-                },
+                span: self.spelling(token.start, token.end),
             },
             token.start,
         ))
