@@ -85,6 +85,13 @@ enum HostServiceCommand {
         task: TaskId,
         dispatcher: HttpDispatcher,
     },
+    ListenHttp {
+        listener: std::net::TcpListener,
+        body_limit: usize,
+        callback: HostCallbackHandle,
+        dispatcher: HttpDispatcher,
+        control: Arc<crate::http_listener::HttpListener>,
+    },
     OpenDatabase {
         url: String,
         token: i64,
@@ -357,6 +364,24 @@ impl HostServiceRuntime {
                 mpsc::error::TrySendError::Full(_) => {
                     "host service command queue is full".to_owned()
                 }
+                mpsc::error::TrySendError::Closed(_) => "host service runtime is closed".to_owned(),
+            })
+    }
+
+    pub(crate) fn submit_http_listener(
+        &mut self,
+        listener: std::net::TcpListener,
+        body_limit: usize,
+        callback: HostCallbackHandle,
+        dispatcher: HttpDispatcher,
+        control: Arc<crate::http_listener::HttpListener>,
+    ) -> Result<(), String> {
+        self.start_runtime()?;
+        self.commands.as_ref()
+            .ok_or_else(|| "host service command channel is closed".to_owned())?
+            .try_send(HostServiceCommand::ListenHttp { listener, body_limit, callback, dispatcher, control })
+            .map_err(|error| match error {
+                mpsc::error::TrySendError::Full(_) => "host service command queue is full".to_owned(),
                 mpsc::error::TrySendError::Closed(_) => "host service runtime is closed".to_owned(),
             })
     }
@@ -784,6 +809,13 @@ async fn run_services(
                         dispatcher
                             .run_server(address, max_request_body_bytes, callback, task, event_sender, shutdown)
                             .await;
+                    });
+                }
+                Some(HostServiceCommand::ListenHttp { listener, body_limit, callback, dispatcher, control }) => {
+                    let events = event_sender.clone();
+                    let shutdown = shutdown.as_ref().map(watch::Receiver::clone);
+                    servers.spawn(async move {
+                        control.run(listener, body_limit, dispatcher, callback, events, shutdown).await;
                     });
                 }
                 Some(HostServiceCommand::OpenDatabase { url, token, task }) => {

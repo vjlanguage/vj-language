@@ -208,6 +208,7 @@ pub struct ProcessHost {
     environment_generation: i64,
     services: Option<HostServiceRuntime>,
     http_dispatcher: Option<HttpDispatcher>,
+    http_listeners: Vec<Arc<crate::http_listener::HttpListener>>,
     standalone_shutdown: bool,
 }
 
@@ -263,6 +264,7 @@ impl Default for ProcessHost {
             environment_generation: 0,
             services: None,
             http_dispatcher: None,
+            http_listeners: Vec::new(),
             standalone_shutdown: false,
         }
     }
@@ -334,6 +336,7 @@ impl HostFunctions for ProcessHost {
         self.crypto_verifying_keys.clear();
         self.services = None;
         self.http_dispatcher = None;
+        self.http_listeners.clear();
         for module in modules {
             validate_nominal_bindings(&module.spec, types)?;
             match module.spec.key.name.as_str() {
@@ -1492,8 +1495,11 @@ impl ProcessHost {
                 .map_err(|error| format!("{error:?}"))?;
             return Ok(RuntimeValue::Task(task));
         }
-        if function.ordinal() != 0 {
-            return Err("intrinsic.http function identity is invalid".to_owned());
+        if matches!(function.ordinal(), 15..=17) {
+            return self.call_http_listener(function.ordinal(), arguments, tasks);
+        }
+        if !matches!(function.ordinal(), 0 | 2) {
+            return Err("intrinsic.http operation is unavailable in the Rust HTTP transport".to_owned());
         }
         let abi = self
             .http_abi
@@ -1524,6 +1530,9 @@ impl ProcessHost {
             .map_err(|error| format!("could not resolve HTTP listen host '{host}': {error}"))?
             .next()
             .ok_or_else(|| format!("HTTP listen host '{host}' resolved to no addresses"))?;
+        if function.ordinal() == 2 {
+            return self.listen_http(address, max_request_body_bytes, callback, tasks);
+        }
         let task = tasks
             .create_pending_task_for_call()
             .map_err(|error| format!("could not create HTTP service task: {:?}", error.kind))?;
@@ -1585,6 +1594,83 @@ impl ProcessHost {
                 })?;
         }
         Ok(RuntimeValue::Task(task))
+    }
+
+    fn listen_http(
+        &mut self,
+        address: SocketAddr,
+        limit: usize,
+        handler: &RuntimeValue,
+        context: &mut HostCallContext<'_>,
+    ) -> Result<RuntimeValue, String> {
+        let task = context.create_pending_task_for_call().map_err(|error| format!("{error:?}"))?;
+        let outcome = (|| {
+            let listener = std::net::TcpListener::bind(address)
+                .map_err(|error| format!("could not bind HTTP listener at {address}: {error}"))?;
+            listener.set_nonblocking(true).map_err(|error| error.to_string())?;
+            let bound = listener.local_addr().map_err(|error| error.to_string())?;
+            let token = i64::try_from(self.http_listeners.len()).map_err(|_| "HTTP listener ID space exhausted")?;
+            let handle = context.external_struct_value(&http_type_key("ServerHandle"),
+                &[("token".to_owned(), RuntimeValue::Integer(token))])
+                .map_err(|error| format!("{error:?}"))?;
+            let dispatcher = self.http_dispatcher.clone().ok_or("HTTP dispatcher is not linked")?;
+            let services = self.services.as_mut().ok_or("HTTP services are not linked")?;
+            let callback = context.retain_callback(handler).map_err(|error| format!("{error:?}"))?;
+            let control = Arc::new(crate::http_listener::HttpListener::new(bound));
+            if let Err(error) = services.submit_http_listener(listener, limit, callback, dispatcher, Arc::clone(&control)) {
+                context.release_callback(callback).map_err(|error| format!("{error:?}"))?;
+                return Err(error);
+            }
+            self.http_listeners.push(control);
+            Ok(handle)
+        })();
+        context.settle_created_task(task, outcome.map_err(host_http_error))
+            .map_err(|error| format!("{error:?}"))?;
+        Ok(RuntimeValue::Task(task))
+    }
+
+    fn call_http_listener(
+        &self,
+        ordinal: usize,
+        arguments: &[RuntimeValue],
+        context: &mut HostCallContext<'_>,
+    ) -> Result<RuntimeValue, String> {
+        let Some(RuntimeValue::Struct { declaration, fields, .. }) = arguments.first() else {
+            return Err("HTTP listener operation expects a ServerHandle".to_owned());
+        };
+        if context.external_nominal_declaration(&http_type_key("ServerHandle")) != Some(*declaration) {
+            return Err("HTTP listener handle has the wrong nominal type".to_owned());
+        }
+        let token = runtime_integer_field(fields, "token")?;
+        let listener = usize::try_from(token).ok().and_then(|slot| self.http_listeners.get(slot))
+            .ok_or_else(|| "unknown HTTP listener".to_owned())?;
+        match (ordinal, &arguments[1..]) {
+            (15, []) => {
+                let Some(address) = listener.address() else { return Ok(RuntimeValue::Null) };
+                let family = if address.is_ipv4() { "IPv4" } else { "IPv6" };
+                context.external_struct_value(&http_type_key("ServerAddress"), &[
+                    ("address".to_owned(), RuntimeValue::String(Arc::from(address.ip().to_string()))),
+                    ("family".to_owned(), RuntimeValue::String(Arc::from(family))),
+                    ("port".to_owned(), RuntimeValue::Integer(i64::from(address.port()))),
+                ]).map_err(|error| format!("{error:?}"))
+            }
+            (16, [RuntimeValue::Integer(milliseconds)]) if *milliseconds >= -1 => {
+                let timeout = u64::try_from(*milliseconds).ok().map(Duration::from_millis);
+                let task = context.create_pending_task_for_call().map_err(|error| format!("{error:?}"))?;
+                match listener.close(timeout) {
+                    Ok(()) => settle_listener_observer(listener, task, context)?,
+                    Err(error) => context.settle_created_task(task, Err(host_http_error(error)))
+                        .map_err(|error| format!("{error:?}"))?,
+                }
+                Ok(RuntimeValue::Task(task))
+            }
+            (17, []) => {
+                let task = context.create_pending_task_for_call().map_err(|error| format!("{error:?}"))?;
+                settle_listener_observer(listener, task, context)?;
+                Ok(RuntimeValue::Task(task))
+            }
+            _ => Err("invalid HTTP listener operation".to_owned()),
+        }
     }
 
     fn call_http_router(
@@ -1722,6 +1808,24 @@ impl ProcessHost {
             ]),
         })
     }
+}
+
+fn host_http_error(message: String) -> RuntimeError {
+    RuntimeError { module: None, span: None, kind: RuntimeErrorKind::HostFailure(message) }
+}
+
+fn settle_listener_observer(
+    listener: &crate::http_listener::HttpListener,
+    task: crate::execution::TaskId,
+    context: &mut HostCallContext<'_>,
+) -> Result<(), String> {
+    if let Some(outcome) = listener.observe(task) {
+        let result = outcome.and_then(|value| context.materialize_created_task_result(task, &value)
+            .ok_or_else(|| "HTTP shutdown result does not match its task type".to_owned()));
+        context.settle_created_task(task, result.map_err(host_http_error))
+            .map_err(|error| format!("{error:?}"))?;
+    }
+    Ok(())
 }
 
 fn validate_environment_name(name: &str) -> Result<(), String> {

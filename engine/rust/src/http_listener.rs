@@ -1,0 +1,177 @@
+use std::net::SocketAddr;
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
+
+use tokio::net::TcpListener;
+use tokio::sync::watch;
+use tokio::time::Instant;
+
+use crate::execution::{HostCallbackHandle, HostEvent, HostTaskCompletion, HostValue, TaskId};
+use crate::host_event_queue::HostEventSender;
+use crate::http_runtime::{HttpDispatcher, accept_connections_until_shutdown};
+use crate::types::ExternalNominalType;
+
+#[derive(Clone, Copy)]
+enum Close {
+    Graceful,
+    Deadline(Instant),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ShutdownResult {
+    Drained,
+    DeadlineExceeded,
+}
+
+impl ShutdownResult {
+    fn variant(self) -> &'static str {
+        match self {
+            Self::Drained => "Drained",
+            Self::DeadlineExceeded => "DeadlineExceeded",
+        }
+    }
+}
+
+type Outcome = Result<ShutdownResult, String>;
+
+#[derive(Default)]
+struct Observers {
+    outcome: Option<Outcome>,
+    tasks: Vec<TaskId>,
+}
+
+pub(crate) struct HttpListener {
+    address: SocketAddr,
+    close: watch::Sender<Option<Close>>,
+    observers: Mutex<Observers>,
+}
+
+impl HttpListener {
+    pub(crate) fn new(address: SocketAddr) -> Self {
+        Self {
+            address,
+            close: watch::channel(None).0,
+            observers: Mutex::new(Observers::default()),
+        }
+    }
+
+    fn observers(&self) -> MutexGuard<'_, Observers> {
+        self.observers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn address(&self) -> Option<SocketAddr> {
+        let observers = self.observers();
+        (observers.outcome.is_none() && self.close.borrow().is_none()).then_some(self.address)
+    }
+
+    pub(crate) fn close(&self, timeout: Option<Duration>) -> Result<(), String> {
+        let request = match timeout {
+            None => Close::Graceful,
+            Some(timeout) => {
+                Close::Deadline(Instant::now().checked_add(timeout).ok_or_else(|| {
+                    "HTTP shutdown deadline is outside the timer range".to_owned()
+                })?)
+            }
+        };
+        self.close.send_if_modified(|current| {
+            if current.is_some() {
+                return false;
+            }
+            *current = Some(request);
+            true
+        });
+        Ok(())
+    }
+
+    pub(crate) fn observe(&self, task: TaskId) -> Option<Result<HostValue, String>> {
+        let mut observers = self.observers();
+        if let Some(outcome) = &observers.outcome {
+            return Some(shutdown_value(outcome.clone()));
+        }
+        observers.tasks.push(task);
+        None
+    }
+
+    pub(crate) async fn run(
+        &self,
+        listener: std::net::TcpListener,
+        body_limit: usize,
+        dispatcher: HttpDispatcher,
+        callback: HostCallbackHandle,
+        events: HostEventSender<HostEvent>,
+        shutdown: Option<watch::Receiver<bool>>,
+    ) {
+        let result = match TcpListener::from_std(listener) {
+            Ok(listener) => {
+                self.serve(listener, body_limit, dispatcher, callback, shutdown)
+                    .await
+            }
+            Err(error) => Err(format!("could not attach HTTP listener: {error}")),
+        };
+        let tasks = {
+            let mut observers = self.observers();
+            observers.outcome = Some(result.clone());
+            std::mem::take(&mut observers.tasks)
+        };
+        for task in tasks {
+            let _ = events
+                .send(HostEvent::TaskCompletion(HostTaskCompletion {
+                    task,
+                    outcome: shutdown_value(result.clone()),
+                }))
+                .await;
+        }
+        let _ = events.send(HostEvent::CallbackRelease(callback)).await;
+    }
+
+    async fn serve(
+        &self,
+        listener: TcpListener,
+        body_limit: usize,
+        dispatcher: HttpDispatcher,
+        callback: HostCallbackHandle,
+        mut shutdown: Option<watch::Receiver<bool>>,
+    ) -> Outcome {
+        let (stop, stopped) = watch::channel(false);
+        let workers = [(dispatcher, callback)];
+        let serving =
+            accept_connections_until_shutdown(listener, &workers, body_limit, Some(stopped));
+        tokio::pin!(serving);
+        let mut close = self.close.subscribe();
+        let request = tokio::select! {
+            result = &mut serving => return result.map(|()| ShutdownResult::Drained),
+            request = close.wait_for(Option::is_some) => {
+                request.expect("listener owns its close sender")
+                    .expect("close watch yielded a request")
+            },
+            _ = async {
+                if let Some(shutdown) = &mut shutdown {
+                    let _ = shutdown.wait_for(|requested| *requested).await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => Close::Graceful,
+        };
+        let _ = stop.send(true);
+        match request {
+            Close::Graceful => serving.await.map(|()| ShutdownResult::Drained),
+            Close::Deadline(deadline) => match tokio::time::timeout_at(deadline, serving).await {
+                Ok(result) => result.map(|()| ShutdownResult::Drained),
+                Err(_) => Ok(ShutdownResult::DeadlineExceeded),
+            },
+        }
+    }
+}
+
+fn shutdown_value(result: Outcome) -> Result<HostValue, String> {
+    result.map(|result| HostValue::Enum {
+        nominal: ExternalNominalType {
+            module: "std.http".to_owned(),
+            name: "ShutdownResult".to_owned(),
+        },
+        variant: result.variant().to_owned(),
+        payload: Vec::new(),
+    })
+}

@@ -122,11 +122,11 @@ impl HttpDispatcher {
         request: HostCallbackId,
         outcome: Result<HttpResponse, String>,
     ) -> Result<(), String> {
-        let pending = lock_recover(&self.pending)
-            .remove(&request)
-            .ok_or_else(|| "HTTP callback request is no longer active".to_owned())?;
-        pending.reply.send(outcome)
-            .map_err(|_| "HTTP client stopped waiting for its response".to_owned())
+        if let Some(pending) = lock_recover(&self.pending).remove(&request) {
+            // The connection may have gone away before the callback settled.
+            let _ = pending.reply.send(outcome);
+        }
+        Ok(())
     }
 
     pub(crate) async fn run_server(
@@ -533,7 +533,7 @@ async fn accept_connections(
     .await
 }
 
-async fn accept_connections_until_shutdown(
+pub(crate) async fn accept_connections_until_shutdown(
     listener: TcpListener,
     workers: &[(HttpDispatcher, HostCallbackHandle)],
     max_request_body_bytes: usize,
@@ -547,6 +547,7 @@ async fn accept_connections_until_shutdown(
     let (connection_shutdown, connection_shutdown_receiver) = watch::channel(false);
     loop {
         if shutdown.as_ref().is_some_and(|receiver| *receiver.borrow()) {
+            drop(listener);
             let _ = connection_shutdown.send(true);
             while connections.join_next().await.is_some() {}
             return Ok(());
@@ -559,6 +560,7 @@ async fn accept_connections_until_shutdown(
                     std::future::pending::<()>().await;
                 }
             }, if shutdown.is_some() => {
+                drop(listener);
                 let _ = connection_shutdown.send(true);
                 while connections.join_next().await.is_some() {}
                 return Ok(());

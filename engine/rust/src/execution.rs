@@ -442,6 +442,11 @@ impl HostCallContext<'_> {
         materialize_host_value(self.types, self.tasks, value, expected)
     }
 
+    pub(crate) fn materialize_created_task_result(&self, task: TaskId, value: &HostValue) -> Option<RuntimeValue> {
+        let expected = self.tasks.get(task)?.result_type;
+        materialize_host_value(self.types, self.tasks, value, expected)
+    }
+
     /// Resolve a stable host ABI type key to this program's nominal declaration.
     /// The returned identity is valid only for the owning interpreter session.
     pub fn external_nominal_declaration(
@@ -5308,6 +5313,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         let mut callback_tasks = HashMap::<TaskId, (HostCallbackId, HostCallbackHandle)>::new();
         let mut callback_requests = HashSet::<HostCallbackId>::new();
         let mut active_callbacks = HashMap::<HostCallbackHandle, usize>::new();
+        let mut pending_callback_releases = HashSet::<HostCallbackHandle>::new();
         loop {
             loop {
                 let task = self
@@ -5340,6 +5346,11 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                         RuntimeError::global(RuntimeErrorKind::HostFailure(message))
                     })?;
                 self.note_http_completion();
+                if !active_callbacks.contains_key(&callback)
+                    && pending_callback_releases.remove(&callback)
+                {
+                    self.release_completed_host_callback(callback)?;
+                }
                 // The host now owns a transport DTO, not a VJ RuntimeValue.
                 // This callback boundary has no executing frame, and every
                 // other in-flight callback remains rooted in callback_tasks.
@@ -5380,6 +5391,9 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 }
                 HostEventPoll::Event(HostEvent::Callback(invocation)) => {
                     self.note_http_callback();
+                    if pending_callback_releases.contains(&invocation.callback) {
+                        return Err(RuntimeError::global(RuntimeErrorKind::ClosureNotExternallyRooted));
+                    }
                     if callback_requests.contains(&invocation.request) {
                         return Err(RuntimeError::global(RuntimeErrorKind::HostFailure(
                             "host reused an outstanding callback request ID".to_owned(),
@@ -5419,17 +5433,9 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 }
                 HostEventPoll::Event(HostEvent::CallbackRelease(callback)) => {
                     if active_callbacks.contains_key(&callback) {
-                        return Err(RuntimeError::global(RuntimeErrorKind::HostFailure(
-                            "host released a callback with in-flight invocations".to_owned(),
-                        )));
-                    }
-                    let closure = self.state.callbacks.remove(&callback).ok_or_else(|| {
-                        RuntimeError::global(RuntimeErrorKind::ClosureNotExternallyRooted)
-                    })?;
-                    if matches!(closure, RuntimeValue::Closure(_)) {
-                        release_external_closure(&mut self.state.external_closure_roots, &closure)?;
-                    } else if !matches!(closure, RuntimeValue::Function(_)) {
-                        return Err(RuntimeError::global(RuntimeErrorKind::UnsupportedHostValue));
+                        pending_callback_releases.insert(callback);
+                    } else {
+                        self.release_completed_host_callback(callback)?;
                     }
                 }
                 HostEventPoll::TimedOut => {
@@ -5440,6 +5446,18 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 }
             }
         }
+    }
+
+    fn release_completed_host_callback(&mut self, callback: HostCallbackHandle) -> Result<(), RuntimeError> {
+        let closure = self.state.callbacks.remove(&callback).ok_or_else(|| {
+            RuntimeError::global(RuntimeErrorKind::ClosureNotExternallyRooted)
+        })?;
+        if matches!(closure, RuntimeValue::Closure(_)) {
+            release_external_closure(&mut self.state.external_closure_roots, &closure)?;
+        } else if !matches!(closure, RuntimeValue::Function(_)) {
+            return Err(RuntimeError::global(RuntimeErrorKind::UnsupportedHostValue));
+        }
+        Ok(())
     }
 
     fn invoke_host_callback(
