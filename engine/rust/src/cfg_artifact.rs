@@ -22,7 +22,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-pub const CFG_ARTIFACT_FORMAT_VERSION: u32 = 14;
+pub const CFG_ARTIFACT_FORMAT_VERSION: u32 = 15;
 const MAX_ARTIFACT_BYTES: usize = 256 * 1024 * 1024;
 const ARTIFACT_ENVELOPE_BYTES: usize = 48;
 const ARTIFACT_ENVELOPE_PREFIX_BYTES: usize = 16;
@@ -338,6 +338,9 @@ impl PortableCfgArtifact {
         for module in &mut modules {
             for constant in &mut module.constants {
                 constant.ty = remap_type(constant.ty, &type_remap, self.source_type_arena)?;
+                if !crate::constant_analysis::constant_matches_type(&constant.value, constant.ty, &types) {
+                    return Err(CfgArtifactError::InvalidStructure);
+                }
             }
             for global in &mut module.globals {
                 global.ty = remap_type(global.ty, &type_remap, self.source_type_arena)?;

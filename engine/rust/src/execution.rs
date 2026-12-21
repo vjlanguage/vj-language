@@ -8467,7 +8467,8 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     .flat_map(|module| &module.constants)
                     .find(|constant| constant.declaration == declaration)
                 {
-                    Ok(constant_value(&constant.value))
+                    Ok(self.state.globals.get(&declaration).cloned()
+                        .unwrap_or_else(|| constant_value(&constant.value)))
                 } else {
                     let ty = self
                         .program
@@ -9633,6 +9634,7 @@ fn constant_value(value: &ConstantValue) -> RuntimeValue {
         ConstantValue::Int(value) => RuntimeValue::Integer(*value),
         ConstantValue::Float(bits) => RuntimeValue::Float(f64::from_bits(*bits)),
         ConstantValue::String(value) => RuntimeValue::String(Arc::from(value.as_str())),
+        ConstantValue::Array(values) => RuntimeValue::Array(Arc::new(values.iter().map(constant_value).collect())),
     }
 }
 

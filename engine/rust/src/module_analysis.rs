@@ -33,7 +33,7 @@ pub struct ModuleAnalysis<'a> {
     /// This lets later passes reuse canonical IDs instead of lowering syntax again.
     pub lowered_type_roots: Vec<HashMap<Span, TypeId>>,
     pub function_signatures: FunctionSignatures,
-    /// Explicitly typed module values keyed by declaration identity.
+    /// Module value types keyed by declaration identity. Body analysis adds inferred types.
     pub module_values: HashMap<DeclarationId, TypeId>,
     /// Callable prelude values lowered into this analysis session's type arena.
     pub prelude_functions: HashMap<PreludeBindingId, TypeId>,

@@ -222,6 +222,7 @@ pub fn analyze_bodies(
 ) -> Result<BodyAnalysis, Vec<SemanticDiagnostic>> {
     let ModuleAnalysis {
         module_symbols,
+        initialization,
         value_names,
         function_signatures,
         type_names,
@@ -259,6 +260,15 @@ pub fn analyze_bodies(
         Ok(constants) => (constants, Vec::new()),
         Err(diagnostics) => (HashMap::new(), diagnostics),
     };
+    let mut inferred_constants = constants.iter().collect::<Vec<_>>();
+    inferred_constants.sort_by_key(|(declaration, _)| (declaration.module, declaration.item_index));
+    for (declaration, constant) in inferred_constants {
+        if let std::collections::hash_map::Entry::Vacant(entry) = module_values.entry(*declaration)
+            && let Some(ty) = crate::constant_analysis::inferred_constant_type(constant, types)
+        {
+            entry.insert(ty);
+        }
+    }
     if value_names.len() != graph.modules().len()
         || module_symbols.len() != graph.modules().len()
         || lowered_type_roots.len() != graph.modules().len()
@@ -282,7 +292,8 @@ pub fn analyze_bodies(
 
     let mut expression_types = Vec::with_capacity(graph.modules().len());
     let mut local_constants = HashMap::new();
-    for module in graph.modules() {
+    for &module in &initialization.modules {
+        let module = &graph.modules()[module.index()];
         let mut checker = FunctionBodyChecker {
             graph,
             module: module.id,
@@ -464,6 +475,7 @@ pub fn analyze_bodies(
     }
 
     if diagnostics.is_empty() {
+        expression_types.sort_by_key(|module| module.module);
         Ok(BodyAnalysis {
             modules: expression_types,
             constants,
@@ -487,7 +499,7 @@ struct FunctionBodyChecker<'a> {
     names: &'a crate::semantic::ModuleNameResolution,
     signatures: &'a crate::signatures::FunctionSignatures,
     definitions: &'a TypeDefinitionTable<'a>,
-    module_values: &'a HashMap<DeclarationId, TypeId>,
+    module_values: &'a mut HashMap<DeclarationId, TypeId>,
     module_constants: &'a HashMap<DeclarationId, crate::constant_analysis::ConstantValue>,
     prelude_functions: &'a HashMap<crate::semantic::PreludeBindingId, TypeId>,
     host_functions: &'a HashMap<crate::module_graph::HostFunctionId, TypeId>,
@@ -519,22 +531,28 @@ impl FunctionBodyChecker<'_> {
             module: self.module,
             item_index,
         };
-        let Some(ty) = self.module_values.get(&declaration).copied() else {
-            self.report(
-                variable.name.span.start,
-                SemanticDiagnosticCode::MissingModuleValueType,
-                "module-level values require an explicit type annotation",
-            );
-            return;
-        };
         let Some(initializer) = &variable.initializer else {
-            self.unsupported(
-                variable.name.span.start,
-                "module values without initializers",
-            );
+            self.unsupported(variable.name.span.start, "module values without initializers");
             return;
         };
-        self.expression(initializer, Some(ty));
+        let expected = self.module_values.get(&declaration).copied();
+        if expected.is_none() && variable.kind == VariableKind::Constant {
+            self.report(variable.name.span.start, SemanticDiagnosticCode::MissingModuleValueType,
+                "module constant requires a type annotation when its type cannot be inferred");
+            return;
+        }
+        if let Some(ty) = self.expression(initializer, expected) {
+            if expected.is_none() {
+                if self.is_void(ty) {
+                    self.mismatch(variable.name.span.start, "a module value cannot have void type");
+                } else {
+                    self.module_values.insert(declaration, ty);
+                }
+            }
+        } else if expected.is_none() {
+            self.report(variable.name.span.start, SemanticDiagnosticCode::MissingModuleValueType,
+                "module value requires a type annotation when its type cannot be inferred");
+        }
     }
 
     fn block(&mut self, block: &Block) -> ControlFlow {

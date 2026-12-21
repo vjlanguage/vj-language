@@ -1,9 +1,8 @@
 //! Compile-time constant expression validation.
 //!
 //! Constants are deliberately narrower than module variables: following Go's
-//! constant-expression boundary, they contain scalar literals, operators, and
-//! references to other constants, but never calls, mutable reads, allocation,
-//! or I/O. This pass validates purity and dependency order, then evaluates
+//! constant-expression boundary, they contain literals, operators, and
+//! references to other constants, but never calls, mutable reads, or I/O. This pass validates purity and dependency order, then evaluates
 //! values into the compilation session; expression typing remains owned by
 //! body analysis.
 
@@ -17,6 +16,7 @@ use crate::types::{BuiltinType, TypeId, TypeKind as SemanticTypeKind, TypeStore}
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 const MAX_CONSTANT_DEPENDENCY_DEPTH: usize = 1024;
 
@@ -26,6 +26,7 @@ pub enum ConstantValue {
     Int(i64),
     Float(u64),
     String(String),
+    Array(Arc<[ConstantValue]>),
 }
 
 pub(crate) fn is_scalar_constant_type(ty: TypeId, types: &TypeStore) -> bool {
@@ -37,13 +38,54 @@ pub(crate) fn is_scalar_constant_type(ty: TypeId, types: &TypeStore) -> bool {
     )
 }
 
+fn is_module_constant_type(ty: TypeId, types: &TypeStore) -> bool {
+    match types.get(ty) {
+        Ok(SemanticTypeKind::Array(element)) => is_module_constant_type(*element, types),
+        _ => is_scalar_constant_type(ty, types),
+    }
+}
+
+pub(crate) fn constant_matches_type(value: &ConstantValue, ty: TypeId, types: &TypeStore) -> bool {
+    match (value, types.get(ty)) {
+        (ConstantValue::Bool(_), Ok(SemanticTypeKind::Builtin(BuiltinType::Bool)))
+        | (ConstantValue::Int(_), Ok(SemanticTypeKind::Builtin(BuiltinType::Int)))
+        | (ConstantValue::String(_), Ok(SemanticTypeKind::Builtin(BuiltinType::String))) => true,
+        (ConstantValue::Float(bits), Ok(SemanticTypeKind::Builtin(BuiltinType::Float))) => f64::from_bits(*bits).is_finite(),
+        (ConstantValue::Array(values), Ok(SemanticTypeKind::Array(element))) => {
+            is_module_constant_type(*element, types)
+                && values.iter().all(|value| constant_matches_type(value, *element, types))
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn inferred_constant_type(value: &ConstantValue, types: &mut TypeStore) -> Option<TypeId> {
+    let kind = match value {
+        ConstantValue::Bool(_) => SemanticTypeKind::Builtin(BuiltinType::Bool),
+        ConstantValue::Int(_) => SemanticTypeKind::Builtin(BuiltinType::Int),
+        ConstantValue::Float(_) => SemanticTypeKind::Builtin(BuiltinType::Float),
+        ConstantValue::String(_) => SemanticTypeKind::Builtin(BuiltinType::String),
+        ConstantValue::Array(values) => {
+            let (first, rest) = values.split_first()?;
+            let element = inferred_constant_type(first, types)?;
+            for value in rest {
+                if inferred_constant_type(value, types)? != element {
+                    return None;
+                }
+            }
+            SemanticTypeKind::Array(element)
+        }
+    };
+    types.intern(kind).ok()
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ConstantDependency {
     target: DeclarationId,
     span: Span,
 }
 
-/// Require every module constant to have a scalar constant expression and an
+/// Require every module constant to have a compile-time expression and an
 /// acyclic dependency graph. This validation applies to all reachable modules.
 pub fn validate_constants(
     graph: &ModuleGraph,
@@ -102,16 +144,13 @@ pub fn validate_constants(
             ));
             continue;
         };
-        let Some(ty) = module_values.get(&declaration).copied() else {
-            continue;
-        };
-        if !is_scalar_constant_type(ty, types) {
+        if module_values.get(&declaration).is_some_and(|ty| !is_module_constant_type(*ty, types)) {
             diagnostics.push(diagnostic(
                 graph,
                 Some(declaration.module),
                 variable.name.span.start,
                 SemanticDiagnosticCode::UnsupportedTypeRule,
-                "constants currently require a scalar bool, int, float, or string type",
+                "module constants require scalar values or arrays of scalar values",
             ));
             continue;
         }
@@ -208,6 +247,9 @@ fn inspect_constant_expression(
 ) -> Result<(), Span> {
     match &expression.kind {
         ExprKind::Number { .. } | ExprKind::String(_) | ExprKind::Bool(_) => Ok(()),
+        ExprKind::Array(elements) => elements.iter().try_for_each(|element| {
+            inspect_constant_expression(element, names, graph, constants, dependencies)
+        }),
         ExprKind::Name(name) => {
             let resolved = names.references.get(&name.span).copied().ok_or(name.span)?;
             record_constant_reference(resolved, name.span, graph, constants, dependencies)
@@ -330,6 +372,9 @@ fn evaluate_expression(
     match &expression.kind {
         ExprKind::Bool(value) => Ok(ConstantValue::Bool(*value)),
         ExprKind::String(value) => Ok(ConstantValue::String(value.clone())),
+        ExprKind::Array(elements) => elements.iter().map(|element| {
+            evaluate_expression(element, names, graph, constants, all_names, values, active, depth + 1, local_constants)
+        }).collect::<Result<Arc<[_]>, _>>().map(ConstantValue::Array),
         ExprKind::Number { kind, source } => {
             let source = source.replace('_', "");
             match kind {

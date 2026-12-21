@@ -2524,7 +2524,7 @@ mod tests {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
-            "const answer = 42;\nfunc main() -> int { return 0; }\n",
+            "let answer = [];\nfunc main() -> int { return 0; }\n",
         );
         let graph = tree.graph(&entry);
         let mut analysis = crate::module_analysis::analyze_modules(
