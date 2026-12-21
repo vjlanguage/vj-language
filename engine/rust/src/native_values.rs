@@ -1500,6 +1500,7 @@ impl NativeValueStore {
             RuntimeValue::HostCallable(_) => "runtime-host-callable",
             RuntimeValue::Task(_) => "runtime-task",
             RuntimeValue::Null
+            | RuntimeValue::Undefined
             | RuntimeValue::Boolean(_)
             | RuntimeValue::Integer(_)
             | RuntimeValue::Float(_) => "runtime-scalar",

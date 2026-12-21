@@ -306,6 +306,10 @@ fn run_entry_with_policy(
                         crate::syntax::ItemKind::TypeAlias(declaration) => {
                             format!("alias:{}", module.syntax.name_text(declaration.name))
                         }
+                        crate::syntax::ItemKind::Interface(declaration) => {
+                            format!("interface:{}", module.syntax.name_text(declaration.name))
+                        }
+                        crate::syntax::ItemKind::Impl(_) => "impl".to_owned(),
                         crate::syntax::ItemKind::TopLevel(_) => "top-level".to_owned(),
                     };
                     eprintln!(
