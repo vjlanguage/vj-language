@@ -2248,7 +2248,7 @@ impl FunctionBodyChecker<'_> {
     ) -> Option<TypeId> {
         if matches!(operator, "==" | "!=") && matches!(&left.kind, ExprKind::Null) {
             let right_type = self.expression(right, None)?;
-            if matches!(self.types.get(right_type), Ok(TypeKind::Optional(_) | TypeKind::Builtin(BuiltinType::Null))) {
+            if matches!(self.types.get(right_type), Ok(TypeKind::Optional(_) | TypeKind::Builtin(BuiltinType::Null | BuiltinType::Any))) {
                 self.expression(left, Some(right_type))?;
                 return self.builtin(BuiltinType::Bool, expression.span.start);
             }
@@ -2282,6 +2282,9 @@ impl FunctionBodyChecker<'_> {
         };
         let right_type = self.expression(right, Some(right_expected))?;
         if self.is_any(left_type) || self.is_any(right_type) {
+            if matches!(operator, "==" | "!=") && matches!(&right.kind, ExprKind::Null) {
+                return self.builtin(BuiltinType::Bool, expression.span.start);
+            }
             self.unsupported(expression.span.start, "operators on dynamic any values");
             return None;
         }

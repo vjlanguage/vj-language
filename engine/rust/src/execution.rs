@@ -8248,10 +8248,19 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 left,
                 right,
             } => {
+                let dynamic_equality = matches!(operator.as_str(), "==" | "!=")
+                    && [left.ty, right.ty].iter().any(|ty| {
+                        matches!(self.program.types().get(*ty), Ok(TypeKind::Builtin(BuiltinType::Any)))
+                    });
                 let left = Self::borrow_value(values, *left, function.module, instruction.source)?;
-                let right =
-                    Self::borrow_value(values, *right, function.module, instruction.source)?;
-                Some(binary(operator, left, right).map_err(&fail)?)
+                let right = Self::borrow_value(values, *right, function.module, instruction.source)?;
+                if dynamic_equality {
+                    let equal = matches!(left, RuntimeValue::Null | RuntimeValue::Undefined)
+                        && matches!(right, RuntimeValue::Null | RuntimeValue::Undefined);
+                    Some(RuntimeValue::Boolean(equal == (operator == "==")))
+                } else {
+                    Some(binary(operator, left, right).map_err(&fail)?)
+                }
             }
             CfgInstructionKind::Call { callee, arguments } => {
                 let callee = self.value(values, *callee, function.module, instruction.source)?;
