@@ -695,6 +695,10 @@ impl Parser<'_> {
             } else {
                 None
             };
+            let suffix_variadic = self.eat_operator("...");
+            if variadic && suffix_variadic {
+                return self.fail("parameter has more than one variadic marker");
+            }
             let default = if self.eat_operator("=") {
                 Some(self.expression(0)?)
             } else {
@@ -703,7 +707,7 @@ impl Parser<'_> {
             parameters.push(Parameter {
                 name,
                 mutable,
-                variadic,
+                variadic: variadic || suffix_variadic,
                 ty,
                 default,
                 span: Span {
