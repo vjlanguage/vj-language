@@ -6,9 +6,9 @@ use bytes::Bytes;
 use futures_util::TryStreamExt;
 use http_body_util::{BodyExt, Full, StreamBody, combinators::BoxBody};
 use hyper::body::Frame;
-use hyper::header::{CONTENT_LENGTH, HeaderValue};
+use hyper::header::{CONTENT_LENGTH, CONTENT_RANGE, HeaderValue};
 use hyper::{Response, StatusCode};
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use crate::http_response_file::open_response_file;
 
@@ -24,8 +24,26 @@ pub struct HttpResponse {
 pub(crate) type HttpBody = BoxBody<Bytes, io::Error>;
 
 pub(crate) async fn build_response(
+    response: HttpResponse,
+    is_head: bool,
+) -> Result<Response<HttpBody>, io::Error> {
+    build(response, is_head, false).await
+}
+
+pub(crate) async fn build_live_file_response(
+    response: HttpResponse,
+    is_head: bool,
+) -> Result<Response<HttpBody>, io::Error> {
+    if response.file_path.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "HTTP file path is empty"));
+    }
+    build(response, is_head, true).await
+}
+
+async fn build(
     mut response: HttpResponse,
     is_head: bool,
+    live_file: bool,
 ) -> Result<Response<HttpBody>, io::Error> {
     // Validate the caller-owned response before opening or removing a file.
     // The native transport follows the same order so rejected responses have
@@ -38,6 +56,22 @@ pub(crate) async fn build_response(
     }
     let mut status = StatusCode::from_u16(response.status)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    let mut declared_length = None;
+    if live_file {
+        let mut application_headers = Vec::with_capacity(response.headers.len());
+        for (name, value) in std::mem::take(&mut response.headers) {
+            if name.eq_ignore_ascii_case("content-length") {
+                let length = decimal_length(value.trim_matches([' ', '\t']))
+                    .ok_or_else(|| io::Error::other("invalid HTTP file content length"))?;
+                if declared_length.replace(length).is_some() {
+                    return Err(io::Error::other("duplicate HTTP file content length"));
+                }
+            } else {
+                application_headers.push((name, value));
+            }
+        }
+        response.headers = application_headers;
+    }
     let mut headers = crate::http_response_headers::validate(&response.headers)?;
     let mut representation_length = content_length_for(response.body.len())?;
     let mut file_representation_length = None;
@@ -55,11 +89,24 @@ pub(crate) async fn build_response(
         // A response that sends no content must not consume a one-shot file.
         match open_response_file(
             &response.file_path,
-            response.remove_file_after_open && !response_content_suppressed,
+            !live_file && response.remove_file_after_open && !response_content_suppressed,
         )
         .await?
         {
-            Some((file, length)) => {
+            Some((mut file, length)) => {
+                let length = if live_file && status == StatusCode::PARTIAL_CONTENT {
+                    let range = headers.iter().find(|(name, _)| *name == CONTENT_RANGE)
+                        .and_then(|(_, value)| value.to_str().ok())
+                        .and_then(|value| file_range(value, length))
+                        .ok_or_else(|| io::Error::other("invalid HTTP file content range"))?;
+                    file.seek(io::SeekFrom::Start(range.0)).await?;
+                    range.1
+                } else {
+                    length
+                };
+                if declared_length.is_some_and(|declared| declared != length) {
+                    return Err(io::Error::other("HTTP file size does not match Content-Length"));
+                }
                 representation_length = length;
                 file_representation_length = Some(length);
                 let chunks = futures_util::stream::try_unfold(
@@ -82,6 +129,9 @@ pub(crate) async fn build_response(
                 )
                 .map_ok(Frame::data);
                 StreamBody::new(chunks).boxed()
+            }
+            None if live_file => {
+                return Err(io::Error::new(io::ErrorKind::NotFound, "HTTP file not found"));
             }
             None => {
                 status = StatusCode::NOT_FOUND;
@@ -120,6 +170,28 @@ pub(crate) async fn build_response(
         result.headers_mut().append(name, value);
     }
     Ok(result)
+}
+
+fn file_range(value: &str, actual_length: u64) -> Option<(u64, u64)> {
+    let value = value.trim_matches([' ', '\t']);
+    if !value.get(..6)?.eq_ignore_ascii_case("bytes ") {
+        return None;
+    }
+    let (bounds, length) = value[6..].split_once('/')?;
+    let (start, end) = bounds.split_once('-')?;
+    let start = decimal_length(start)?;
+    let end = decimal_length(end)?;
+    if decimal_length(length)? != actual_length || start > end || end >= actual_length {
+        return None;
+    }
+    Some((start, end - start + 1))
+}
+
+fn decimal_length(value: &str) -> Option<u64> {
+    if !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok()
 }
 
 fn content_length_for(length: usize) -> Result<u64, io::Error> {
@@ -224,6 +296,34 @@ mod tests {
             .to_ascii_lowercase();
         let body_length = bytes.len() - header_end - 4;
         (headers, body_length)
+    }
+
+    #[tokio::test]
+    async fn live_file_response_prepares_a_validated_range_before_cleanup() {
+        crate::isolate_async_test!(
+            live_file_response_prepares_a_validated_range_before_cleanup,
+            check_live_file_range
+        );
+    }
+
+    async fn check_live_file_range() {
+        let path = temporary_file("live-range");
+        fs::write(&path, b"abcdef").unwrap();
+        let _cleanup = TemporaryFile(path.clone());
+        let mut file = file_response(&path, true);
+        file.status = 206;
+        file.headers = vec![
+            ("content-range".to_owned(), "bytes 2-4/6".to_owned()),
+            ("content-length".to_owned(), " 3 ".to_owned()),
+        ];
+        let response = super::build_live_file_response(file.clone(), false).await.unwrap();
+        assert_eq!(response.headers()[CONTENT_LENGTH], "3");
+        assert_eq!(response.into_body().collect().await.unwrap().to_bytes(), "cde");
+        assert!(path.exists());
+
+        file.headers[1].1 = "4".to_owned();
+        assert!(super::build_live_file_response(file, false).await.is_err());
+        assert!(path.exists());
     }
 
     #[test]

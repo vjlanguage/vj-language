@@ -1500,7 +1500,7 @@ impl ProcessHost {
         if matches!(function.ordinal(), 15..=17 | 26..=31) {
             return self.call_http_listener(function.ordinal(), arguments, tasks);
         }
-        if matches!(function.ordinal(), 5..=10 | 12 | 21..=25) {
+        if matches!(function.ordinal(), 5..=12 | 21..=25) {
             return self.call_live_http(function.ordinal(), arguments, tasks);
         }
         if !matches!(function.ordinal(), 0 | 2 | 4) {
@@ -1620,6 +1620,17 @@ impl ProcessHost {
                 "live response end callbacks require a Node embedding host".to_owned(),
             ))).map_err(|error| format!("{error:?}"))?;
             return Ok(RuntimeValue::Task(task));
+        }
+        if ordinal == 11 {
+            let [_, file] = arguments else {
+                return Err("live HTTP file transfer expects a response description".to_owned());
+            };
+            let file = runtime_http_response(file.clone(), self.http_abi.ok_or("HTTP host ABI is not linked")?)?;
+            let task = context.create_pending_task_for_call().map_err(|error| format!("{error:?}"))?;
+            let dispatcher = dispatcher.clone();
+            let submitted = self.services.as_mut().ok_or("HTTP services are not linked".to_owned())
+                .and_then(|services| services.submit_http_file(dispatcher, token, owner, file, task));
+            return settle_host_task_submission(context, task, submitted);
         }
         if ordinal == 22 {
             if arguments.len() != 1 {

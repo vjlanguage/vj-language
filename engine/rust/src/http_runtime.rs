@@ -31,7 +31,7 @@ use crate::execution::{
 use crate::host_event_queue::HostEventSender;
 
 pub use crate::http_response_builder::HttpResponse;
-use crate::http_response_builder::{HttpBody, build_response, full_body};
+use crate::http_response_builder::{HttpBody, build_live_file_response, build_response, full_body};
 
 use crate::http_live_response::{HttpReply, LiveResponse, ReplySender};
 
@@ -109,6 +109,66 @@ impl HttpDispatcher {
             return Err("HTTP response handle is not a live exchange".to_owned());
         };
         Ok(operation(response, *is_head))
+    }
+
+    pub(crate) async fn send_live_file(
+        &self,
+        token: i64,
+        owner: Option<HostCallbackId>,
+        file: HttpResponse,
+    ) -> Result<HostValue, String> {
+        let is_head = self.live_response(token, owner, |response, is_head| {
+            response.accepts_reply().then_some(is_head)
+        })?.ok_or("HTTP file transfer requires an uncommitted response")?;
+        let removal_path = file.remove_file_after_open.then(|| file.file_path.clone());
+        let mut response = match build_live_file_response(file, is_head).await {
+            Ok(response) => response,
+            Err(error) => {
+                let status = match error.kind() {
+                    io::ErrorKind::NotFound => 404,
+                    io::ErrorKind::InvalidInput => 400,
+                    _ => 500,
+                };
+                return Ok(file_transfer_result(1, status, &error.to_string(), false));
+            }
+        };
+        let response_status = response.status().as_u16();
+        let status = i64::from(response_status);
+        let suppressed = crate::http_response_body::for_response(response_status, is_head, 0).suppress_body;
+        let length: u64 = response.headers().get(hyper::header::CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0);
+        let completion = if !suppressed && length != 0 {
+            let (complete, completion) = oneshot::channel();
+            let body = std::mem::replace(response.body_mut(), full_body(Bytes::new()));
+            *response.body_mut() = track_file_body(body, length, complete);
+            Some(completion)
+        } else {
+            None
+        };
+        let published = self.live_response(token, owner, |live, _| {
+            if !live.accepts_reply() {
+                return Ok(false);
+            }
+            if let Some(path) = removal_path.filter(|_| !suppressed) {
+                std::fs::remove_file(path)?;
+            }
+            Ok::<_, io::Error>(live.publish(response, LiveResponse::Finished))
+        });
+        match published {
+            Ok(Ok(true)) => {}
+            Ok(Err(error)) => return Ok(file_transfer_result(1, 500, &error.to_string(), false)),
+            _ => return Ok(file_transfer_result(2, status, "", false)),
+        }
+        match completion {
+            Some(completion) => match completion.await {
+                Ok(Ok(())) => Ok(file_transfer_result(0, status, "", true)),
+                Ok(Err(error)) => Ok(file_transfer_result(1, 500, &error, true)),
+                Err(_) => Ok(file_transfer_result(2, status, "", true)),
+            },
+            None => Ok(file_transfer_result(0, status, "", true)),
+        }
     }
 
     pub(crate) fn read_request_body(
@@ -929,6 +989,49 @@ impl Drop for ActiveHttpRequest {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::AcqRel);
     }
+}
+
+fn file_transfer_result(status: i64, http_status: i64, error: &str, headers_sent: bool) -> HostValue {
+    HostValue::Struct {
+        nominal: crate::types::ExternalNominalType {
+            module: "std.http".to_owned(),
+            name: "TransferResult".to_owned(),
+        },
+        fields: vec![
+            ("status".to_owned(), HostValue::Integer(status)),
+            ("httpStatus".to_owned(), HostValue::Integer(http_status)),
+            ("error".to_owned(), HostValue::String(Arc::from(error))),
+            ("headersSent".to_owned(), HostValue::Boolean(headers_sent)),
+        ],
+    }
+}
+
+fn track_file_body(
+    body: HttpBody,
+    length: u64,
+    complete: oneshot::Sender<Result<(), String>>,
+) -> HttpBody {
+    let frames = futures_util::stream::unfold(
+        (body, length, Some(complete)),
+        |(mut body, mut remaining, mut complete)| async move {
+            let frame = body.frame().await?;
+            match &frame {
+                Ok(frame) => {
+                    remaining -= frame.data_ref().map_or(0, |data| data.len() as u64);
+                    if remaining == 0 && let Some(complete) = complete.take() {
+                        let _ = complete.send(Ok(()));
+                    }
+                }
+                Err(error) => {
+                    if let Some(complete) = complete.take() {
+                        let _ = complete.send(Err(error.to_string()));
+                    }
+                }
+            }
+            Some((frame, (body, remaining, complete)))
+        },
+    );
+    http_body_util::StreamBody::new(frames).boxed()
 }
 
 struct TrackedHttpBody {

@@ -22,10 +22,10 @@ use tokio::task::JoinSet;
 
 use crate::execution::HostValue;
 use crate::execution::{
-    HostCallbackHandle, HostEvent, HostEventPoll, TaskId, WeakCancellationScope,
+    HostCallbackHandle, HostCallbackId, HostEvent, HostEventPoll, TaskId, WeakCancellationScope,
 };
 use crate::host_event_queue::{HostEventReceiver, HostEventSender, bounded};
-use crate::http_runtime::HttpDispatcher;
+use crate::http_runtime::{HttpDispatcher, HttpResponse};
 
 const EVENT_CAPACITY: usize = 128;
 const COMMAND_CAPACITY: usize = 128;
@@ -94,6 +94,13 @@ enum HostServiceCommand {
     },
     WaitHttpEvent {
         event: tokio::sync::oneshot::Receiver<i64>,
+        task: TaskId,
+    },
+    SendHttpFile {
+        dispatcher: HttpDispatcher,
+        token: i64,
+        owner: Option<HostCallbackId>,
+        file: HttpResponse,
         task: TaskId,
     },
     WaitHttpDrain {
@@ -407,6 +414,23 @@ impl HostServiceRuntime {
         let event = listener.next_event()?;
         permit.send(HostServiceCommand::WaitHttpEvent { event, task });
         Ok(())
+    }
+
+    pub(crate) fn submit_http_file(
+        &mut self,
+        dispatcher: HttpDispatcher,
+        token: i64,
+        owner: Option<HostCallbackId>,
+        file: HttpResponse,
+        task: TaskId,
+    ) -> Result<(), String> {
+        self.start_runtime()?;
+        self.commands.as_ref().ok_or("host service command channel is closed")?
+            .try_send(HostServiceCommand::SendHttpFile { dispatcher, token, owner, file, task })
+            .map_err(|error| match error {
+                mpsc::error::TrySendError::Full(_) => "host service command queue is full".to_owned(),
+                mpsc::error::TrySendError::Closed(_) => "host service runtime is closed".to_owned(),
+            })
     }
 
     pub(crate) fn submit_http_drain(
@@ -858,6 +882,13 @@ async fn run_services(
                     servers.spawn(async move {
                         let outcome = event.await.map(HostValue::Integer)
                             .map_err(|_| "HTTP event stream was dropped".to_owned());
+                        let _ = events.send(HostEvent::TaskCompletion(crate::execution::HostTaskCompletion { task, outcome })).await;
+                    });
+                }
+                Some(HostServiceCommand::SendHttpFile { dispatcher, token, owner, file, task }) => {
+                    let events = event_sender.clone();
+                    servers.spawn(async move {
+                        let outcome = dispatcher.send_live_file(token, owner, file).await;
                         let _ = events.send(HostEvent::TaskCompletion(crate::execution::HostTaskCompletion { task, outcome })).await;
                     });
                 }

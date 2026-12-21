@@ -78,6 +78,10 @@ pub(crate) enum LiveResponse {
 }
 
 impl LiveResponse {
+    pub(crate) fn accepts_reply(&self) -> bool {
+        matches!(self, Self::Waiting(reply) if !reply.is_closed())
+    }
+
     pub(crate) fn headers_sent(&self) -> bool {
         !matches!(self, Self::Waiting(_))
     }
@@ -149,7 +153,7 @@ impl LiveResponse {
         )
     }
 
-    fn publish(&mut self, response: Response<HttpBody>, next: Self) -> bool {
+    pub(crate) fn publish(&mut self, response: Response<HttpBody>, next: Self) -> bool {
         if !matches!(self, Self::Waiting(_)) {
             return false;
         }
