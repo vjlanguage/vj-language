@@ -24047,10 +24047,7 @@ fn native_function_identity(function: &TypedCfgFunction) -> Option<DeclarationId
 }
 
 fn cfg_function_identity(function: &TypedCfgFunction) -> Option<CfgFunctionIdentity> {
-    function
-        .declaration
-        .map(CfgFunctionIdentity::Declaration)
-        .or_else(|| function.closure_code.map(CfgFunctionIdentity::Closure))
+    CfgFunctionIdentity::of(function)
 }
 
 #[cfg(feature = "solution-native-baseline")]

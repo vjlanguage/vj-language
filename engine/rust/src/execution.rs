@@ -12,7 +12,7 @@ use crate::cfg_liveness::{CfgFunctionIdentity, CfgSuspensionLiveness};
 use crate::constant_analysis::ConstantValue;
 use crate::managed_heap::{HeapError, HeapId, ManagedHeap};
 use crate::module_graph::{HostModule, ModuleId};
-use crate::semantic::{DeclarationId, ModuleBinding, ResolvedValue};
+use crate::semantic::{DeclarationId, MethodDeclarationId, ModuleBinding, ResolvedValue};
 use crate::syntax::Span;
 use crate::typed_hir::{CaptureMode, ClosureCodeId};
 use crate::types::{
@@ -824,6 +824,7 @@ struct TieredCallProfile {
 /// runtime helpers without inventing a second scheduler or collector.
 pub(crate) struct ExecutionState<'program> {
     program: &'program TypedCfgProgram,
+    methods: HashMap<MethodDeclarationId, &'program TypedCfgFunction>,
     functions: HashMap<DeclarationId, &'program TypedCfgFunction>,
     closures: HashMap<ClosureCodeId, &'program TypedCfgFunction>,
     heap: ManagedHeap<RuntimeHeapObject>,
@@ -1182,6 +1183,10 @@ impl Drop for Interpreter<'_, '_> {
                     .unwrap_or("unknown")
                     .replace(' ', "_"),
             ),
+            CfgFunctionIdentity::Method(method) => (
+                format!("method:{}:{}:{}", method.module.index(), method.impl_item_index, method.method_index),
+                self.state.methods.get(&method).and_then(|function| function.method_name.as_deref()).unwrap_or("unknown").to_owned(),
+            ),
             CfgFunctionIdentity::Closure(closure) => (
                 format!(
                     "closure:{}:{}:{}",
@@ -1358,7 +1363,11 @@ impl<'program> ExecutionState<'program> {
             .modules
             .iter()
             .flat_map(|module| &module.functions)
+            .filter(|function| function.method.is_none())
             .filter_map(|function| function.declaration.map(|id| (id, function)))
+            .collect();
+        let methods = program.modules.iter().flat_map(|module| &module.functions)
+            .filter_map(|function| function.method.map(|id| (id, function)))
             .collect();
         let closures = program
             .modules
@@ -1372,6 +1381,7 @@ impl<'program> ExecutionState<'program> {
         Ok(Self {
             program,
             functions,
+            methods,
             closures,
             heap: ManagedHeap::new().map_err(heap_error)?,
             next_heap_collection_at: 1024,
@@ -1432,6 +1442,14 @@ impl<'program> ExecutionState<'program> {
         declaration: &DeclarationId,
     ) -> Option<&'program TypedCfgFunction> {
         self.functions.get(declaration).copied()
+    }
+
+    fn function_by_identity(&self, identity: CfgFunctionIdentity) -> Option<&'program TypedCfgFunction> {
+        match identity {
+            CfgFunctionIdentity::Declaration(declaration) => self.function(&declaration),
+            CfgFunctionIdentity::Method(method) => self.methods.get(&method).copied(),
+            CfgFunctionIdentity::Closure(closure) => self.closure_function(&closure),
+        }
     }
 
     fn take_execution_frame(
@@ -1562,10 +1580,7 @@ impl<'program> ExecutionState<'program> {
         }
         let identity = function_identity(function)
             .ok_or_else(|| RuntimeError::global(RuntimeErrorKind::InvalidControlFlow))?;
-        let registered = match identity {
-            CfgFunctionIdentity::Declaration(declaration) => self.function(&declaration),
-            CfgFunctionIdentity::Closure(closure) => self.closure_function(&closure),
-        };
+        let registered = self.function_by_identity(identity);
         if !registered.is_some_and(|registered| std::ptr::eq(registered, function)) {
             return Err(RuntimeError::global(RuntimeErrorKind::MissingFunction));
         }
@@ -1834,11 +1849,7 @@ impl<'program> ExecutionState<'program> {
         captures: Vec<RuntimeValue>,
         call_result: bool,
     ) -> Result<TaskId, RuntimeError> {
-        let function = match function_identity(function) {
-            Some(CfgFunctionIdentity::Declaration(declaration)) => self.function(&declaration),
-            Some(CfgFunctionIdentity::Closure(closure)) => self.closure_function(&closure),
-            None => None,
-        }
+        let function = CfgFunctionIdentity::of(function).and_then(|identity| self.function_by_identity(identity))
         .ok_or_else(|| RuntimeError::global(RuntimeErrorKind::MissingFunction))?;
         let task =
             self.create_interpreted_activation(function, arguments, captures, call_result)?;
@@ -3410,10 +3421,7 @@ impl<'program> ExecutionState<'program> {
         }
         let identity = function_identity(function)
             .ok_or_else(|| RuntimeError::global(RuntimeErrorKind::InvalidControlFlow))?;
-        let registered = match identity {
-            CfgFunctionIdentity::Declaration(declaration) => self.function(&declaration),
-            CfgFunctionIdentity::Closure(closure) => self.closure_function(&closure),
-        };
+        let registered = self.function_by_identity(identity);
         if !registered.is_some_and(|registered| std::ptr::eq(registered, function)) {
             return Err(RuntimeError::global(RuntimeErrorKind::MissingFunction));
         }
@@ -3481,10 +3489,7 @@ impl<'program> ExecutionState<'program> {
         }
         let identity = function_identity(function)
             .ok_or_else(|| RuntimeError::global(RuntimeErrorKind::InvalidControlFlow))?;
-        let registered = match identity {
-            CfgFunctionIdentity::Declaration(declaration) => self.function(&declaration),
-            CfgFunctionIdentity::Closure(closure) => self.closure_function(&closure),
-        };
+        let registered = self.function_by_identity(identity);
         if !registered.is_some_and(|registered| std::ptr::eq(registered, function)) {
             return Err(RuntimeError::global(RuntimeErrorKind::MissingFunction));
         }
@@ -4557,10 +4562,7 @@ type NativeTaskSettlementValue = Option<crate::native_abi::VjValue>;
 type NativeTaskSettlementValue = Option<()>;
 
 fn function_identity(function: &TypedCfgFunction) -> Option<CfgFunctionIdentity> {
-    function
-        .declaration
-        .map(CfgFunctionIdentity::Declaration)
-        .or_else(|| function.closure_code.map(CfgFunctionIdentity::Closure))
+    CfgFunctionIdentity::of(function)
 }
 
 struct TaskArena {
@@ -5824,6 +5826,9 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                                 .diagnostic_function_name(*declaration)
                                 .unwrap_or("unknown")
                         ),
+                        CfgFunctionIdentity::Method(method) => format!(
+                            "method:{}:{}:{}", method.module.index(), method.impl_item_index, method.method_index
+                        ),
                         CfgFunctionIdentity::Closure(closure) => format!(
                             "closure:{}:{}:{}",
                             closure.module.index(),
@@ -5860,6 +5865,9 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                         declaration.item_index
                     )
                 }
+                CfgFunctionIdentity::Method(method) => format!(
+                    "method:{}:{}:{}", method.module.index(), method.impl_item_index, method.method_index
+                ),
                 CfgFunctionIdentity::Closure(closure) => format!(
                     "closure:{}:{}:{}",
                     closure.module.index(),
@@ -6691,10 +6699,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 }
             };
             record.state = RuntimeTaskState::Running;
-            let function = match function_id {
-                CfgFunctionIdentity::Declaration(declaration) => self.state.function(&declaration),
-                CfgFunctionIdentity::Closure(closure) => self.state.closure_function(&closure),
-            };
+            let function = self.state.function_by_identity(function_id);
             let Some(function) = function else {
                 self.state.settle_task(
                     task,

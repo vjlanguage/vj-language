@@ -74,7 +74,9 @@ impl TypedCfgProgram {
             let mut index = HashMap::new();
             for (module_index, module) in modules.iter().enumerate() {
                 for (function_index, function) in module.functions.iter().enumerate() {
-                    if let Some(declaration) = function.declaration {
+                    if function.method.is_none()
+                        && let Some(declaration) = function.declaration
+                    {
                         index
                             .entry(declaration)
                             .or_insert((module_index, function_index, false));
@@ -99,7 +101,7 @@ impl TypedCfgProgram {
                 .iter()
                 .flat_map(|module| module.functions.iter().chain(&module.closures))
                 .find(|function| {
-                    function.declaration == Some(declaration)
+                    (function.method.is_none() && function.declaration == Some(declaration))
                         || function
                             .closure_code
                             .and_then(typed_cfg_closure_declaration)

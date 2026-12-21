@@ -8,7 +8,7 @@ use crate::cfg_ir::{
     CfgBlockId, CfgInstructionKind, CfgLiteral, CfgTerminator, CfgValue, CfgValueId, LocalSlotId,
     TypedCfgFunction, TypedCfgProgram,
 };
-use crate::semantic::{DeclarationId, LocalBindingId};
+use crate::semantic::{MethodDeclarationId, DeclarationId, LocalBindingId};
 use crate::typed_hir::{CaptureMode, ClosureCodeId};
 use crate::types::TypeId;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
@@ -41,7 +41,16 @@ pub type CfgAsyncFunctionLiveness = CfgFunctionLiveness;
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum CfgFunctionIdentity {
     Declaration(DeclarationId),
+    Method(MethodDeclarationId),
     Closure(ClosureCodeId),
+}
+
+impl CfgFunctionIdentity {
+    pub(crate) fn of(function: &TypedCfgFunction) -> Option<Self> {
+        function.method.map(Self::Method)
+            .or_else(|| function.declaration.map(Self::Declaration))
+            .or_else(|| function.closure_code.map(Self::Closure))
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -362,11 +371,7 @@ fn expected_call_argument_transfers(
 fn analyze_function(
     function: &TypedCfgFunction,
 ) -> Result<CfgAsyncFunctionLiveness, CfgLivenessError> {
-    let identity = function
-        .declaration
-        .map(CfgFunctionIdentity::Declaration)
-        .or_else(|| function.closure_code.map(CfgFunctionIdentity::Closure))
-        .ok_or(CfgLivenessError::MissingDeclaration)?;
+    let identity = CfgFunctionIdentity::of(function).ok_or(CfgLivenessError::MissingDeclaration)?;
     if function.blocks.is_empty() || function.entry.0 >= function.blocks.len() {
         return Err(CfgLivenessError::InvalidControlFlow);
     }

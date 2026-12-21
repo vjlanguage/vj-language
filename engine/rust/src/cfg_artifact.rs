@@ -397,6 +397,7 @@ impl PortableCfgArtifact {
         if !self.modules.iter().any(|module| {
             module.functions.iter().any(|function| {
                 function.declaration == Some(self.entry_declaration)
+                    && function.method.is_none()
                     && function.parameters.is_empty()
                     && function.result.is_some()
             })
@@ -412,6 +413,7 @@ impl PortableCfgArtifact {
                 return Err(CfgArtifactError::InvalidStructure);
             }
         }
+        let mut methods = std::collections::HashSet::new();
         for (index, module) in self.modules.iter().enumerate() {
             if module.module.index() != index {
                 return Err(CfgArtifactError::InvalidStructure);
@@ -422,6 +424,16 @@ impl PortableCfgArtifact {
                 .chain(&module.functions)
                 .chain(&module.closures)
             {
+                if let Some(method) = function.method
+                    && (method.module != module.module
+                        || !methods.insert(method)
+                        || function.declaration != Some(DeclarationId {
+                            module: method.module,
+                            item_index: method.impl_item_index,
+                        }))
+                {
+                    return Err(CfgArtifactError::InvalidStructure);
+                }
                 validate_function(
                     function,
                     self.types.len(),
