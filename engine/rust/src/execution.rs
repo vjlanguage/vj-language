@@ -16,7 +16,7 @@ use crate::semantic::{DeclarationId, ModuleBinding, ResolvedValue};
 use crate::syntax::Span;
 use crate::typed_hir::{CaptureMode, ClosureCodeId};
 use crate::types::{
-    BuiltinType, ExternalNominalLayout, ExternalNominalType, TypeId, TypeKind, TypeStore,
+    BuiltinType, ExternalNominalLayout, ExternalNominalType, TypeId, TypeKind, TypeStore, TypeVariableId,
 };
 use bytes::Bytes;
 use std::cell::RefCell;
@@ -3466,10 +3466,11 @@ impl<'program> ExecutionState<'program> {
     /// Register an async callee that is already executing on the current
     /// interpreter activation stack. Its frame remains owned by the dispatcher
     /// until it suspends; at that point the scheduler stores it in this task.
-    pub(crate) fn create_running_interpreted_task(
+    fn create_running_interpreted_task(
         &mut self,
         function: &'program TypedCfgFunction,
         cancellation_scope: Option<CancellationScope>,
+        bindings: &RuntimeTypeBindings,
     ) -> Result<TaskId, RuntimeError> {
         if !function.asynchronous {
             return Err(RuntimeError::at(
@@ -3490,6 +3491,7 @@ impl<'program> ExecutionState<'program> {
         let result_type = function
             .result
             .ok_or_else(|| RuntimeError::global(RuntimeErrorKind::InvalidControlFlow))?;
+        let result_type = bindings.resolve(self.program.types(), result_type);
         Ok(self.tasks.insert(RuntimeTask {
             function: Some(identity),
             result_type,
@@ -4001,11 +4003,118 @@ impl<'program> ExecutionState<'program> {
     }
 }
 
+#[derive(Default)]
+struct RuntimeTypeBindings(HashMap<TypeVariableId, TypeId>);
+
+impl RuntimeTypeBindings {
+    fn resolve(&self, types: &TypeStore, ty: TypeId) -> TypeId {
+        if self.0.is_empty() {
+            return ty;
+        }
+        let resolve = |child| self.resolve(types, child);
+        let kind = match types.get(ty) {
+            Ok(TypeKind::Variable(variable)) => return self.0.get(variable).copied().unwrap_or(ty),
+            Ok(TypeKind::Array(inner)) => TypeKind::Array(resolve(*inner)),
+            Ok(TypeKind::Pointer(inner)) => TypeKind::Pointer(resolve(*inner)),
+            Ok(TypeKind::Optional(inner)) => TypeKind::Optional(resolve(*inner)),
+            Ok(TypeKind::Task(inner)) => TypeKind::Task(resolve(*inner)),
+            Ok(TypeKind::Nominal { declaration, arguments }) => TypeKind::Nominal {
+                declaration: *declaration,
+                arguments: arguments.iter().copied().map(resolve).collect(),
+            },
+            Ok(TypeKind::Union(items)) => TypeKind::Union(items.iter().copied().map(resolve).collect()),
+            Ok(TypeKind::Function { parameters, result }) => TypeKind::Function {
+                parameters: parameters.iter().copied().map(resolve).collect(),
+                result: resolve(*result),
+            },
+            _ => return ty,
+        };
+        types.lookup(&kind).unwrap_or(ty)
+    }
+
+    fn from_call(
+        types: &TypeStore,
+        function: &TypedCfgFunction,
+        signature: TypeId,
+        caller: &Self,
+    ) -> Result<Self, RuntimeError> {
+        let mut bindings = Self::default();
+        let Ok(TypeKind::Function { parameters, result }) = types.get(signature) else {
+            return Ok(bindings);
+        };
+        let Some(declaration) = function.declaration else {
+            return Ok(bindings);
+        };
+        for (parameter, actual) in function.parameters.iter().zip(parameters) {
+            bindings.bind(types, declaration, parameter.ty, caller.resolve(types, *actual))?;
+        }
+        if let Some(declared) = function.result {
+            let result = caller.resolve(types, *result);
+            let actual = match (function.asynchronous, types.get(result)) {
+                (true, Ok(TypeKind::Task(actual))) => *actual,
+                _ => result,
+            };
+            bindings.bind(types, declaration, declared, actual)?;
+        }
+        Ok(bindings)
+    }
+
+    fn bind(
+        &mut self,
+        types: &TypeStore,
+        owner: DeclarationId,
+        declared: TypeId,
+        actual: TypeId,
+    ) -> Result<(), RuntimeError> {
+        if declared == actual {
+            return Ok(());
+        }
+        match (types.get(declared), types.get(actual)) {
+            (Ok(TypeKind::Variable(variable)), _) if variable.owner() == owner => {
+                match self.0.entry(*variable) {
+                    std::collections::hash_map::Entry::Vacant(entry) => { entry.insert(actual); }
+                    std::collections::hash_map::Entry::Occupied(entry) if *entry.get() != actual => {
+                        return Err(RuntimeError::global(RuntimeErrorKind::ArgumentTypeMismatch));
+                    }
+                    _ => {}
+                }
+            }
+            (Ok(TypeKind::Array(left)), Ok(TypeKind::Array(right)))
+            | (Ok(TypeKind::Pointer(left)), Ok(TypeKind::Pointer(right)))
+            | (Ok(TypeKind::Optional(left)), Ok(TypeKind::Optional(right)))
+            | (Ok(TypeKind::Task(left)), Ok(TypeKind::Task(right))) => {
+                self.bind(types, owner, *left, *right)?;
+            }
+            (Ok(TypeKind::Nominal { declaration: left, arguments: expected }),
+             Ok(TypeKind::Nominal { declaration: right, arguments: actual })) if left == right => {
+                for (&left, &right) in expected.iter().zip(actual) {
+                    self.bind(types, owner, left, right)?;
+                }
+            }
+            (Ok(TypeKind::Union(expected)), Ok(TypeKind::Union(actual))) => {
+                for (&left, &right) in expected.iter().zip(actual) {
+                    self.bind(types, owner, left, right)?;
+                }
+            }
+            (Ok(TypeKind::Function { parameters: expected, result: left }),
+             Ok(TypeKind::Function { parameters: actual, result: right })) => {
+                for (&left, &right) in expected.iter().zip(actual) {
+                    self.bind(types, owner, left, right)?;
+                }
+                self.bind(types, owner, *left, *right)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
 /// Per-activation VM state. The dispatcher owns the active frame, parked
 /// callers own their frames in `Interpreter::active_callers`, and async tasks
 /// take their frame when suspended.
 #[derive(Default)]
 struct ExecutionFrame {
+    type_bindings: RuntimeTypeBindings,
     locals: DenseLocalSlots,
     values: DenseValueSlots,
     array_iterations: HashMap<CfgBlockId, usize>,
@@ -4026,6 +4135,7 @@ struct RecycledFramePool {
 
 impl ExecutionFrame {
     fn prepare_for(&mut self, function: &TypedCfgFunction) {
+        self.type_bindings.0.clear();
         self.locals.prepare_for(function.local_count);
         self.values.prepare_for(function.value_count);
         self.array_iterations.clear();
@@ -4039,6 +4149,7 @@ impl ExecutionFrame {
     }
 
     fn clear_for_reuse(&mut self) {
+        self.type_bindings.0.clear();
         self.locals.slots.clear();
         self.values.slots.clear();
         self.array_iterations.clear();
@@ -4332,6 +4443,7 @@ enum FrameOutcome<'program> {
         function: &'program TypedCfgFunction,
         arguments: Vec<RuntimeValue>,
         captures: Vec<RuntimeValue>,
+        type_bindings: RuntimeTypeBindings,
         result: CfgValue,
         module: ModuleId,
         source: Span,
@@ -7152,6 +7264,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     function: child_function,
                     arguments,
                     captures,
+                    type_bindings,
                     result,
                     module,
                     source,
@@ -7167,9 +7280,9 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                         if self.state.call_depth >= MAX_ACTIVATION_DEPTH {
                             return Err(RuntimeError::global(RuntimeErrorKind::RecursionLimit));
                         }
-                        let child_frame =
-                            self.state
-                                .take_execution_frame(child_function, arguments, captures)?;
+                        let mut child_frame =
+                            self.state.take_execution_frame(child_function, arguments, captures)?;
+                        child_frame.type_bindings = type_bindings;
                         Ok(child_frame)
                     })();
                     let child_frame = match child_setup {
@@ -7196,7 +7309,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     let parent_scope = self.state.active_cancellation_scope.clone();
                     let child_task = match self
                         .state
-                        .create_running_interpreted_task(child_function, parent_scope.clone())
+                        .create_running_interpreted_task(child_function, parent_scope.clone(), &child_frame.type_bindings)
                     {
                         Ok(task) => task,
                         Err(error) => {
@@ -7369,7 +7482,8 @@ impl<'program, 'host> Interpreter<'program, 'host> {
             .result
             .ok_or_else(|| RuntimeError::global(RuntimeErrorKind::InvalidControlFlow))?;
         let value = RuntimeValue::Task(child_task);
-        if !self.value_matches_type(&value, result.ty) {
+        let expected = caller.frame.type_bindings.resolve(self.program.types(), result.ty);
+        if !self.value_matches_type(&value, expected) {
             return Err(RuntimeError::at(
                 caller.module,
                 caller.source,
@@ -7615,12 +7729,15 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                         _ => None,
                     };
                     if let Some((callee_function, capture_values)) = target {
+                        let type_bindings = RuntimeTypeBindings::from_call(
+                            self.program.types(), callee_function, callee.ty, &frame.type_bindings,
+                        )?;
                         if !callee_function.asynchronous {
                             if self.state.call_depth >= MAX_ACTIVATION_DEPTH {
                                 return Err(RuntimeError::global(RuntimeErrorKind::RecursionLimit));
                             }
                             #[cfg(feature = "solution-tiered-jit")]
-                            let child_frame = {
+                            let mut child_frame = {
                                 let argument_values = arguments
                                     .iter()
                                     .map(|argument| {
@@ -7660,7 +7777,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                                 )?
                             };
                             #[cfg(not(feature = "solution-tiered-jit"))]
-                            let child_frame = {
+                            let mut child_frame = {
                                 let argument_values = arguments.iter().map(|argument| {
                                     take_or_clone_frame_value(
                                         &mut frame.values,
@@ -7676,6 +7793,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                                     capture_values,
                                 )?
                             };
+                            child_frame.type_bindings = type_bindings;
                             frame.next_instruction += 1;
                             let caller_frame = std::mem::replace(frame, child_frame);
                             self.state.active_callers.push(ActiveCaller {
@@ -7717,6 +7835,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                                 function: callee_function,
                                 arguments: argument_values,
                                 captures: capture_values,
+                                type_bindings,
                                 result,
                                 module: active_function.module,
                                 source: instruction.source,
@@ -7737,6 +7856,9 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                             })
                             .collect::<Result<Vec<_>, _>>()?;
                         frame.next_instruction += 1;
+                        let result_type = instruction.result.map(|result| {
+                            frame.type_bindings.resolve(self.program.types(), result.ty)
+                        });
                         let caller_frame = std::mem::take(frame);
                         self.state.active_callers.push(ActiveCaller {
                             function: active_function,
@@ -7751,7 +7873,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                             argument_values,
                             active_function.module,
                             instruction.source,
-                            instruction.result.map(|result| result.ty),
+                            result_type,
                         );
                         let caller = self.state.active_callers.pop().ok_or_else(|| {
                             RuntimeError::global(RuntimeErrorKind::InvalidControlFlow)
@@ -7957,7 +8079,8 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                             RuntimeErrorKind::InvalidControlFlow,
                         ));
                     };
-                    if !self.value_matches_type(&value, result.ty) {
+                    let expected = frame.type_bindings.resolve(self.program.types(), result.ty);
+                    if !self.value_matches_type(&value, expected) {
                         return Err(RuntimeError::at(
                             caller.module,
                             caller.source,
@@ -7985,7 +8108,8 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                         .ok_or_else(|| RuntimeError::global(RuntimeErrorKind::InvalidControlFlow))?;
                     for arm in arms {
                         if let Some(filter) = arm.filter
-                            && !self.checked_cast_matches(value, filter, active_function.module, UNKNOWN_SPAN)?
+                            && !self.checked_cast_matches(value, frame.type_bindings.resolve(self.program.types(), filter),
+                                active_function.module, UNKNOWN_SPAN)?
                         {
                             continue;
                         }
@@ -8020,7 +8144,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     return Ok(FrameOutcome::Suspended {
                         function: active_function,
                         task,
-                        result_type: *result_type,
+                        result_type: frame.type_bindings.resolve(self.program.types(), *result_type),
                         block: current,
                     });
                 }
@@ -8054,6 +8178,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         let values = &mut frame.values;
         let array_iterations = &mut frame.array_iterations;
         let resume_value = &mut frame.resume_value;
+        let type_bindings = &frame.type_bindings;
         let fail = |kind| RuntimeError::at(function.module, instruction.source, kind);
         let produced = match &instruction.kind {
             CfgInstructionKind::Literal(literal) => Some(match literal {
@@ -8282,7 +8407,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     arguments,
                     function.module,
                     instruction.source,
-                    instruction.result.map(|result| result.ty),
+                    instruction.result.map(|result| type_bindings.resolve(self.program.types(), result.ty)),
                 )?)
             }
             CfgInstructionKind::InterfaceCall { direct_method, interface, implementation_target, method, receiver, arguments } => {
@@ -8307,7 +8432,8 @@ impl<'program, 'host> Interpreter<'program, 'host> {
             CfgInstructionKind::CheckedCast(value) => {
                 let value = self.value(values, *value, function.module, instruction.source)?;
                 let result = instruction.result.ok_or_else(|| fail(RuntimeErrorKind::InvalidControlFlow))?;
-                if !self.checked_cast_matches(&value, result.ty, function.module, instruction.source)? {
+                let target = type_bindings.resolve(self.program.types(), result.ty);
+                if !self.checked_cast_matches(&value, target, function.module, instruction.source)? {
                     return Err(fail(RuntimeErrorKind::InvalidValueCast));
                 }
                 Some(value)
@@ -8319,7 +8445,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 };
                 if !self.callable_matches_type(
                     &callable,
-                    result.ty,
+                    type_bindings.resolve(self.program.types(), result.ty),
                     function.module,
                     instruction.source,
                 )? {
@@ -8398,7 +8524,11 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 }
                 Some(RuntimeValue::Struct {
                     declaration: *declaration,
-                    type_arguments: shared_type_arguments(arguments),
+                    type_arguments: if type_bindings.0.is_empty() {
+                        shared_type_arguments(arguments)
+                    } else {
+                        Arc::from(arguments.iter().map(|ty| type_bindings.resolve(self.program.types(), *ty)).collect::<Vec<_>>())
+                    },
                     fields: Arc::from(fields),
                 })
             }
@@ -8502,6 +8632,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     .result
                     .ok_or_else(|| fail(RuntimeErrorKind::InvalidControlFlow))?
                     .ty;
+                let expected_type = type_bindings.resolve(self.program.types(), expected_type);
                 if !self.value_matches_type(&payload_value, expected_type) {
                     return Err(fail(RuntimeErrorKind::InvalidEnumValue));
                 }

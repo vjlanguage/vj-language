@@ -282,14 +282,10 @@ impl TypeStore {
 
     pub fn intern(&mut self, kind: TypeKind) -> Result<TypeId, TypeStoreError> {
         kind.for_each_child(|child| self.validate(child))?;
-        let hash = self.hash_builder.hash_one(&kind);
-        if let Some(id) = self.interned.get(&hash).and_then(|bucket| {
-            bucket
-                .iter()
-                .find(|id| self.types[id.index as usize] == kind)
-        }) {
-            return Ok(*id);
+        if let Some(id) = self.lookup(&kind) {
+            return Ok(id);
         }
+        let hash = self.hash_builder.hash_one(&kind);
         let index =
             u32::try_from(self.types.len()).map_err(|_| TypeStoreError::TypeIndexExhausted)?;
         let id = TypeId {
@@ -329,12 +325,15 @@ impl TypeStore {
     }
 
     pub fn builtin(&self, builtin: BuiltinType) -> Option<TypeId> {
-        let kind = TypeKind::Builtin(builtin);
-        let hash = self.hash_builder.hash_one(&kind);
+        self.lookup(&TypeKind::Builtin(builtin))
+    }
+
+    pub(crate) fn lookup(&self, kind: &TypeKind) -> Option<TypeId> {
+        let hash = self.hash_builder.hash_one(kind);
         self.interned.get(&hash)?.iter().copied().find(|id| {
             self.types
                 .get(id.index as usize)
-                .is_some_and(|candidate| candidate == &kind)
+                .is_some_and(|candidate| candidate == kind)
         })
     }
 
