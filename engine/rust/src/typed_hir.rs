@@ -1553,12 +1553,6 @@ impl Lowerer<'_> {
                 else_value: Box::new(self.expression(else_value)?),
             },
             ExprKind::StructInit { fields, .. } => {
-                let ty = self
-                    .body
-                    .expression_types
-                    .get(&expression.span)
-                    .copied()
-                    .ok_or(TypedHirError::MissingExpressionType)?;
                 let TypeKind::Nominal { declaration, .. } = self
                     .types
                     .get(ty)
