@@ -1,7 +1,8 @@
 import { contentId } from '@/lib/content-id'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
-import { iconIds, type Card, type Example, type IconId, type Intro, type RouteId, type Section, type Snippet } from '../../../../content/contracts'
+import { iconIds, isCustomRouteId, type Card, type Example, type IconId, type Intro, type RouteId, type Section, type Snippet } from '../../../../content/contracts'
 import { ActionList, type ActionCatalog } from './action-editor'
+import { useState } from 'react'
 import { OrderedFields, SelectField, TextField, TextList } from './editor-fields'
 import { fieldLabel, twoColumns } from './field-labels'
 
@@ -67,6 +68,13 @@ const listCard = [...iconCard, 'items'] as const
 const featureCard = [...iconCard, 'badges'] as const
 const cardSlots: Record<string, { fields: readonly CardSlotFields[]; named?: string[] }> = {
   priorities: { fields: ['body'] },
+  annualPlans: { fields: ['label', 'body', 'items'] },
+  agentDownloads: { fields: linksCard, named: ['releaseTarget'] },
+  ownerSources: { fields: linksCard },
+  reference: { fields: linksCard },
+  operations: { fields: linksCard },
+  architecture: { fields: linksCard },
+  customCards: { fields: linksCard },
   releaseEntries: { fields: ['items'], named: ['date', 'version', 'artifactStem', 'status'] },
   docsLinks: { fields: linksCard },
   evidenceLinks: { fields: linksCard },
@@ -133,7 +141,7 @@ function SectionItems({ value, onChange, catalog, page }: EditorProps<Section> &
     case 'steps':
       return <OrderedFields title={fieldLabel(value.kind)} itemLabel={cardLabels[value.kind]} values={value.cards}
         onChange={(cards) => onChange({ ...value, cards })} create={() => ({ id: contentId(), title: '' })}
-        identify={(card) => card.id} render={(card, set) => <CardFields value={card} onChange={set} catalog={catalog} slotId={value.id} />} />
+        identify={(card) => card.id} render={(card, set) => <CardFields value={card} onChange={set} catalog={catalog} slotId={isCustomRouteId(page) ? 'customCards' : value.id} />} />
     case 'code':
       return <Snippets value={value.snippets} onChange={(snippets) => onChange({ ...value, snippets: snippets ?? [] })} />
     case 'examples':
@@ -147,6 +155,18 @@ function SectionItems({ value, onChange, catalog, page }: EditorProps<Section> &
     case 'actions':
       return <ActionList fixed={fixedPlacements(page, value.id)} actions={value.actions} onChange={(actions) => onChange({ ...value, actions })} catalog={catalog} />
     case 'group':
+      if (page === 'roadmap' && value.id === 'timeline') {
+        return <OrderedFields<Section> title='Milestones' itemLabel='milestone' values={value.sections}
+          onChange={(sections) => onChange({ ...value, sections })}
+          identify={(milestone) => milestone.id}
+          create={() => ({ id: contentId(), kind: 'group', intro: { title: '', eyebrow: '', body: '' }, sections: [
+            { id: 'annualPlans', kind: 'cards', cards: [] },
+          ] })}
+          render={(milestone, set) => milestone.kind === 'group' && <>
+            <IntroFields value={milestone.intro ?? { title: '' }} onChange={(intro) => set({ ...milestone, intro })} catalog={catalog} />
+            <Sections value={milestone.sections} onChange={(sections) => set({ ...milestone, sections })} catalog={catalog} page={page} />
+          </>} />
+      }
       return <Sections value={value.sections} onChange={(sections) => onChange({ ...value, sections })} catalog={catalog} page={page} />
     case 'feed':
     case 'downloads':
@@ -178,5 +198,40 @@ export function Sections({ value, onChange, catalog, page }: EditorProps<Section
         )
       })}
     </Accordion>
+  )
+}
+
+const sectionKinds = [
+  { value: 'prose', label: 'Text' },
+  { value: 'cards', label: 'Cards' },
+  { value: 'actions', label: 'Links and download buttons' },
+  { value: 'list', label: 'List' },
+  { value: 'code', label: 'Code' },
+] as const
+
+export function CustomSections({ value, onChange, catalog, page }: EditorProps<Section[]> & { catalog: ActionCatalog; page: RouteId }) {
+  const [kind, setKind] = useState<typeof sectionKinds[number]['value']>('prose')
+  function create(): Section {
+    const block = { id: contentId(), intro: { title: '' } }
+    switch (kind) {
+      case 'prose': return { ...block, kind, paragraphs: [] }
+      case 'cards': return { ...block, kind, cards: [] }
+      case 'actions': return { ...block, kind, actions: [] }
+      case 'list': return { ...block, kind, ordered: false, items: [] }
+      case 'code': return { ...block, kind, snippets: [] }
+    }
+  }
+
+  return (
+    <>
+      <SelectField label='New section type' value={kind} options={sectionKinds} onChange={setKind} />
+      <OrderedFields title='Page sections' itemLabel='section' values={value} onChange={onChange}
+        create={create} identify={block => block.id}
+        render={(block, set) => <>
+          <p className='text-sm font-medium'>{sectionKinds.find(option => option.value === block.kind)?.label}</p>
+          {block.intro && <IntroFields value={block.intro} onChange={intro => set({ ...block, intro })} catalog={catalog} />}
+          <SectionItems value={block} onChange={set} catalog={catalog} page={page} />
+        </>} />
+    </>
   )
 }

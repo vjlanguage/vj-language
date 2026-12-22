@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Menu, X, Download, BookOpen, Code, FileText, Github, Rss } from 'lucide-react'
+import { Menu, X, Bot, Download, BookOpen, Code, FileText, Github, Rss } from 'lucide-react'
 import type { PublicSite, ResolvedAction } from '../../content/contracts'
 import { Button } from './ui/button'
 import LanguageSwitcher from './LanguageSwitcher'
@@ -12,6 +12,7 @@ const routeIcons = {
   download: Download,
   releases: FileText,
   blog: Rss,
+  'agent-tools': Bot,
 }
 
 function icon(action: ResolvedAction) {
@@ -40,7 +41,7 @@ export default function Navigation({ site }: { site: PublicSite }) {
             </div>
           </Link>
 
-          <nav className="hidden shrink-0 items-center gap-3 xl:flex xl:gap-5">
+          <nav className="hidden min-w-0 flex-wrap items-center justify-center gap-x-4 gap-y-2 py-2 xl:flex">
             {navigationItems.map(item => {
               const Icon = icon(item)
               return (

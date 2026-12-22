@@ -6,7 +6,7 @@ import { JsonValue } from "std.jsonValue"
 
 const pageIds: [string] = [
     "home", "getting-started", "download", "releases", "vscode-vj", "api",
-    "blog", "roadmap", "contributing", "features", "examples",
+    "blog", "roadmap", "agent-tools", "contributing", "features", "examples",
 ]
 
 const icons: [string] = [
@@ -20,6 +20,12 @@ const icons: [string] = [
   "Terminal", "TriangleAlert", "Users", "Wrench", "Zap",
 ]
 
+export func customPage(id: string) -> bool {
+    if !strings.startsWith(id, "page-") || strings.len(id) < 6 || strings.len(id) > 69 { return false }
+    let slug = strings.substring(id, 5, strings.len(id))
+    return !strings.startsWith(slug, "-") && strings.allAsciiIn(slug, "abcdefghijklmnopqrstuvwxyz0123456789-")
+}
+
 export func route(id: string) -> string {
     for page in pageIds {
         if page == id {
@@ -27,6 +33,7 @@ export func route(id: string) -> string {
             return `/${id}`
         }
     }
+    if customPage(id) { return "/pages/" + strings.substring(id, 5, strings.len(id)) }
     return ""
 }
 
@@ -231,7 +238,18 @@ func section(value: JsonValue, schema: JsonValue, page: string, parentId: string
     }
     if kind == "group" {
         fields.append("sections")
-        return values.fitsFields(value, fields) && sections(json.objectGet(value, "sections"), json.objectGet(schema, "sections"), page, json.objectGetString(value, "id"))
+        let children = json.objectGet(value, "sections")
+        let templates = json.objectGet(schema, "sections")
+        if page == "roadmap" && json.objectGetString(value, "id") == "timeline" {
+            let items = values.array(children)
+            if json.nodeType(children) != "array" || items.length > 200 || !values.identifiers(items) { return false }
+            let prototype = values.array(templates)[0]
+            for item in items {
+                if !intro(json.objectGet(item, "intro"), page) || !section(item, prototype, page, "timeline") { return false }
+            }
+            return values.fitsFields(value, fields)
+        }
+        return values.fitsFields(value, fields) && sections(children, templates, page, json.objectGetString(value, "id"))
     }
     fields.append("emptyLabel")
     mut fixed = "collection"
@@ -256,13 +274,25 @@ func sections(value: JsonValue, schema: JsonValue, page: string, parentId: strin
     return true
 }
 
+func pageSections(value: JsonValue, schema: JsonValue, id: string) -> bool {
+    if !customPage(id) { return sections(value, schema, id, "") }
+    let items = values.array(value)
+    if json.nodeType(value) != "array" || items.length > 200 || !values.identifiers(items) { return false }
+    for item in items {
+        let kind = json.objectGetString(item, "kind")
+        if kind != "prose" && kind != "cards" && kind != "actions" && kind != "list" && kind != "code" { return false }
+        if !section(item, item, id, "") { return false }
+    }
+    return true
+}
+
 export func page(value: JsonValue, schema: JsonValue, id: string, locale: string) -> bool {
     let seo = json.objectGet(value, "seo")
     return values.fitsFields(value, ["id", "locale", "seo", "hero", "sections", "archiveNotice"]) &&
         json.objectGetString(value, "id") == id && json.objectGetString(value, "locale") == locale &&
         values.fitsFields(seo, ["title", "description"]) && text(seo, "title", 500) && text(seo, "description", 1000) &&
         intro(json.objectGet(value, "hero"), id) && optionalText(value, "archiveNotice", 24000) &&
-        sections(json.objectGet(value, "sections"), json.objectGet(schema, "sections"), id, "")
+        pageSections(json.objectGet(value, "sections"), json.objectGet(schema, "sections"), id)
 }
 
 func textFields(value: JsonValue, fields: [string], limit: int) -> bool {

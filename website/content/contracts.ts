@@ -10,11 +10,22 @@ export const routePaths = {
   api: '/api',
   blog: '/blog',
   roadmap: '/roadmap',
+  'agent-tools': '/agent-tools',
   contributing: '/contributing',
   features: '/features',
   examples: '/examples',
 } as const
-export type RouteId = keyof typeof routePaths
+export type BuiltinRouteId = keyof typeof routePaths
+export type CustomRouteId = `page-${string}`
+export type RouteId = BuiltinRouteId | CustomRouteId
+
+export function isCustomRouteId(id: string): id is CustomRouteId {
+  return /^page-[a-z0-9][a-z0-9-]{0,63}$/.test(id)
+}
+
+export function routePath(id: RouteId): string {
+  return isCustomRouteId(id) ? `/pages/${id.slice(5)}` : routePaths[id as BuiltinRouteId]
+}
 
 export const pageAnchors = ['install-lanes', 'shipped-surface', 'owner-links'] as const
 export const iconIds = [

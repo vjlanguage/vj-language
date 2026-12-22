@@ -1,6 +1,6 @@
 import { contentId } from '@/lib/content-id'
 import {
-  pageAnchors, routePaths, type Action, type Destination, type RouteId, type Target,
+  pageAnchors, routePath, routePaths, type Action, type Destination, type RouteId, type Target,
 } from '../../../../content/contracts'
 import { OrderedFields, SelectField, TextField } from './editor-fields'
 import { fieldLabel, twoColumns } from './field-labels'
@@ -22,6 +22,7 @@ const openings = [
 ] as const
 
 export type ActionCatalog = {
+  pages: RouteId[]
   destinations: Destination[]
   assets: { id: string; filename: string }[]
   allowAnchors?: boolean
@@ -57,7 +58,10 @@ export function ActionFields({ action, onChange, catalog }: {
       <div className={twoColumns}>
         <SelectField label='Link type' value={target.kind} options={targetTypes.filter(({ value }) => value !== 'anchor' || catalog.allowAnchors)} onChange={changeTargetKind} />
         {target.kind === 'route' && (
-          <SelectField label='Website page' value={target.routeId} options={routeOptions}
+          <SelectField label='Website page' value={target.routeId} options={referenceOptions([
+              ...routeOptions.map(({ value, label }) => ({ id: value, label })),
+              ...catalog.pages.map(id => ({ id, label: routePath(id) })),
+            ], target.routeId) as { value: RouteId; label: string }[]}
             onChange={(routeId) => setTarget({ kind: 'route', routeId })} />
         )}
         {target.kind === 'anchor' && (

@@ -1,7 +1,7 @@
 import { useLayoutEffect, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { routePaths, type PublicPage, type RouteId } from '../../content/contracts'
+import { routePath, routePaths, type PublicPage, type RouteId } from '../../content/contracts'
 import { useLocale, useSite } from '../lib/public-content'
 import { usePublicResource } from '../lib/use-public-resource'
 import PageMetadata from './PageMetadata'
@@ -53,7 +53,7 @@ export default function ManagedPage({ id, children }: {
 
   return (
     <>
-      <PageMetadata canonicalPath={routePaths[id]} title={resource.value.seo.title} description={resource.value.seo.description} siteName={site?.siteName} />
+      <PageMetadata canonicalPath={routePath(id)} title={resource.value.seo.title} description={resource.value.seo.description} siteName={site?.siteName} />
       {children(resource.value)}
     </>
   )

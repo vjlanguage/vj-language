@@ -1,6 +1,6 @@
 import { useEffect, type ComponentType } from 'react'
 import { useTranslation } from 'react-i18next'
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom'
+import { BrowserRouter as Router, Routes, Route, useParams } from 'react-router-dom'
 import { EditorialDetail } from './components/Editorial'
 import Layout from './components/Layout'
 import ManagedPage, { MissingPage } from './components/ManagedPage'
@@ -14,10 +14,12 @@ import Contributing from './pages/Contributing'
 import Blog from './pages/Blog'
 import Roadmap from './pages/Roadmap'
 import Releases from './pages/Releases'
+import AgentTools from './pages/AgentTools'
 import VscodeVJ from './pages/VscodeVJ'
 import { ThemeProvider } from './lib/theme-provider'
 import { SITE_PATHS } from './lib/site-map'
-import type { PublicPage, RouteId } from '../content/contracts'
+import { isCustomRouteId, type PublicPage, type BuiltinRouteId } from '../content/contracts'
+import CustomPage from './pages/CustomPage'
 import './i18n'
 import './index.css'
 
@@ -35,9 +37,17 @@ const pages = {
   'vscode-vj': VscodeVJ,
   contributing: Contributing,
   blog: Blog,
-  roadmap: Roadmap,
   releases: Releases,
-} satisfies Record<RouteId, ComponentType<{ page: PublicPage }>>
+  roadmap: Roadmap,
+  'agent-tools': AgentTools,
+} satisfies Record<BuiltinRouteId, ComponentType<{ page: PublicPage }>>
+
+function CustomPageRoute() {
+  const { slug } = useParams()
+  const id = `page-${slug ?? ''}`
+  if (!isCustomRouteId(id)) return <MissingPage />
+  return <ManagedPage id={id}>{page => <CustomPage page={page} />}</ManagedPage>
+}
 
 function App() {
   const { i18n } = useTranslation()
@@ -51,12 +61,13 @@ function App() {
       <Router basename={routerBase}>
         <Layout>
           <Routes>
-            {(Object.keys(pages) as RouteId[]).map(id => {
+            {(Object.keys(pages) as (keyof typeof pages)[]).map(id => {
               const Page = pages[id]
               return <Route key={id} path={SITE_PATHS[id]} element={<ManagedPage id={id}>{page => <Page page={page} />}</ManagedPage>} />
             })}
             <Route path={`${SITE_PATHS.blog}/:slug`} element={<EditorialDetail collection="posts" />} />
             <Route path={`${SITE_PATHS.releases}/:slug`} element={<EditorialDetail collection="releases" />} />
+            <Route path="/pages/:slug" element={<CustomPageRoute />} />
             <Route path="*" element={<MissingPage />} />
           </Routes>
         </Layout>

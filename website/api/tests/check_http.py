@@ -172,15 +172,10 @@ def legacy_database(db_path):
 def exercise_cms(api):
     index, _ = api.request("GET", ADMIN + "/pages", 200)
     pages = index["items"]
-    assert len(pages) == 22, pages
-    assert {(item["id"], item["locale"]) for item in pages} == {
-        (name, locale) for locale in ["en", "zh"] for name in (
-            "home", "getting-started", "download", "releases", "vscode-vj", "api",
-            "blog", "roadmap", "contributing", "features", "examples",
-        )
-    }
     bootstrap = json.loads((ENTRY.parents[1] / "content/bootstrap.json").read_text())
     expected = {(page["id"], page["locale"]): page for page in bootstrap["pages"]}
+    assert len(pages) == len(expected), pages
+    assert {(item["id"], item["locale"]) for item in pages} == expected.keys()
     for entry in pages:
         suffix = f'/pages/{entry["id"]}/{entry["locale"]}'
         raw, _ = api.request("GET", ADMIN + suffix, 200)
@@ -222,7 +217,7 @@ def exercise_cms(api):
     api.request("PUT", ADMIN + "/pages/home/en", 400, zh)
     roadmap_path = ADMIN + "/pages/roadmap/en"
     roadmap, _ = api.request("GET", roadmap_path, 200)
-    roadmap["sections"][0]["ordered"] = not roadmap["sections"][0]["ordered"]
+    roadmap["sections"][0]["kind"] = "cards"
     api.request("PUT", roadmap_path, 400, roadmap)
     destination = {"id": "fixtureLink", "url": "https://example.test/one", "enabled": True, "newTab": True}
     api.request("POST", ADMIN + "/destinations", 400, dict(destination, url="javascript:alert(1)"))

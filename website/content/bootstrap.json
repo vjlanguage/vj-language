@@ -4139,43 +4139,238 @@
       "id": "roadmap",
       "locale": "en",
       "seo": {
-        "title": "Development priorities · VJ Language",
-        "description": "The team is testing language behavior in backend services and automation tasks. These priorities can change as the work progresses."
+        "title": "The VJ ten-year roadmap",
+        "description": "Enable developers and AI agents to turn readable, verifiable specifications into new languages for different operating systems, devices, and domains, then deploy those languages in the real world."
       },
       "hero": {
-        "title": "Development priorities",
-        "body": "The team is testing language behavior in backend services and automation tasks. These priorities can change as the work progresses."
+        "title": "The VJ ten-year roadmap",
+        "body": "Enable developers and AI agents to turn readable, verifiable specifications into new languages for different operating systems, devices, and domains, then deploy those languages in the real world.",
+        "eyebrow": "2027–2036"
       },
       "sections": [
         {
-          "id": "priorities",
-          "kind": "list",
-          "ordered": true,
-          "items": [
-            "Reconcile the contracts for values and sharing, errors, task lifecycle, and resource release.",
-            "Validate one backend task and one automation task with independent behavioral acceptance.",
-            "Develop version-aligned documentation, structured diagnostics, and semantic queries alongside the foundations.",
-            "Extend package distribution, interoperability, and independent platforms when real workloads justify them."
-          ]
-        },
-        {
-          "id": "review",
-          "kind": "list",
-          "ordered": false,
-          "intro": {
-            "title": "Review every functional change"
-          },
-          "items": [
-            "Does it improve backend services or automation development?",
-            "Does it help an agent understand, verify, or repair programs?",
-            "Does it belong in the core, standard library, a package, or an independent platform?"
-          ]
-        },
-        {
-          "id": "closing",
+          "id": "vision",
           "kind": "prose",
+          "intro": {
+            "title": "2036 vision · A language that can generate languages"
+          },
           "paragraphs": [
-            "We evaluate changes with working programs and compatibility tests. For features available in a particular build, check its release notes."
+            "Use VJ to describe a language’s syntax, types, dynamic behavior, and host capabilities. Generate interpreters, compilers, or runtime adapters for target operating systems. Shared semantics follow one specification and test suite, with declared extensions for platform-specific behavior."
+          ]
+        },
+        {
+          "id": "timeline",
+          "kind": "group",
+          "fields": {
+            "milestoneLabel": "Milestone",
+            "outcomeLabel": "Annual deliverable"
+          },
+          "sections": [
+            {
+              "id": "milestone-2027",
+              "kind": "group",
+              "intro": {
+                "eyebrow": "2027–2028",
+                "title": "Establish foundations that can evolve",
+                "body": "External developers and agents can build, deploy, and upgrade an application in a clean environment using public documentation."
+              },
+              "sections": [
+                {
+                  "id": "annualPlans",
+                  "kind": "cards",
+                  "cards": [
+                    {
+                      "id": "year-2027",
+                      "label": "2027",
+                      "title": "Stabilize the language and toolchain",
+                      "items": [
+                        "Publish compatibility contracts and executable examples for core syntax, types, error handling, and standard libraries.",
+                        "Align the compile, run, debug, and distribution workflows, and publish qualifications for individual engines and platforms.",
+                        "Connect editor tooling, machine-readable documentation, Documentation MCP, and Skills into a shared entry point for people and agents."
+                      ],
+                      "body": "A stable-release candidate and reproducible compatibility report."
+                    },
+                    {
+                      "id": "year-2028",
+                      "label": "2028",
+                      "title": "Ship real applications",
+                      "items": [
+                        "Validate networking, data access, concurrency, diagnostics, and upgrades with long-running services.",
+                        "Establish dependency locking, release inventories, and reproducible builds so external developers can ship independently.",
+                        "Publish the language proposal and contribution process and invite early adopters to validate it."
+                      ],
+                      "body": "A reference server application, upgrade guide, and clean-environment deployment record."
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "milestone-2029",
+              "kind": "group",
+              "intro": {
+                "eyebrow": "2029–2030",
+                "title": "Make agents reliable software collaborators",
+                "body": "A public workflow can be replayed from specification to deployment, with reviewable evidence and documented platform differences."
+              },
+              "sections": [
+                {
+                  "id": "annualPlans",
+                  "kind": "cards",
+                  "cards": [
+                    {
+                      "id": "year-2029",
+                      "label": "2029",
+                      "title": "Create verifiable agent workflows",
+                      "items": [
+                        "Define machine-readable interfaces for requirements, code, tests, builds, and review records.",
+                        "Let agents read compiler diagnostics and capability declarations, propose changes, and run targeted checks.",
+                        "Provide replayable examples for data processing, service operations, and business automation."
+                      ],
+                      "body": "A reference project that replays changes, tests, and human approval."
+                    },
+                    {
+                      "id": "year-2030",
+                      "label": "2030",
+                      "title": "Extend workflows to more hosts",
+                      "items": [
+                        "Define available capabilities and resource boundaries for servers, desktops, and edge devices.",
+                        "Specify minimal host contracts for files, networking, processes, clocks, and storage, with reference adapters.",
+                        "Validate offline execution, deployment updates, and recovery in public pilots."
+                      ],
+                      "body": "Deployment and recovery records for the same workflow on two classes of hosts."
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "milestone-2031",
+              "kind": "group",
+              "intro": {
+                "eyebrow": "2031–2032",
+                "title": "Build a portable platform for languages",
+                "body": "Third parties can implement a host and validate component and generated-language behavior with public suites."
+              },
+              "sections": [
+                {
+                  "id": "annualPlans",
+                  "kind": "cards",
+                  "cards": [
+                    {
+                      "id": "year-2031",
+                      "label": "2031",
+                      "title": "Open the component and host interfaces",
+                      "items": [
+                        "Define component boundaries, data representations, and capability negotiation for independent builds and composition.",
+                        "Validate runtime embedding, operating-system isolation, and language interoperability, and publish an adapter guide.",
+                        "Use portable and platform-specific tests to qualify Linux, macOS, and other target platforms within declared scopes."
+                      ],
+                      "body": "A draft component interface, reference hosts, and public interoperability tests."
+                    },
+                    {
+                      "id": "year-2032",
+                      "label": "2032",
+                      "title": "Make language specifications executable",
+                      "items": [
+                        "Describe syntax, name resolution, type constraints, and dynamic semantics in a machine-readable form.",
+                        "Prototype deriving a parser, diagnostics, a formatter, and editor tooling from one definition.",
+                        "Compare generated behavior against independent reference semantics and publish compatibility boundaries."
+                      ],
+                      "body": "A reference language with a generated toolchain that passes public semantic cases."
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "milestone-2033",
+              "kind": "group",
+              "intro": {
+                "eyebrow": "2033–2034",
+                "title": "Generate domain languages and platform variants",
+                "body": "External teams can independently generate dynamic languages and their platform variants, and explain each difference with conformance tests."
+              },
+              "sections": [
+                {
+                  "id": "annualPlans",
+                  "kind": "cards",
+                  "cards": [
+                    {
+                      "id": "year-2033",
+                      "label": "2033",
+                      "title": "Release tools for generating domain languages",
+                      "items": [
+                        "Compose definitions for syntax, types, interpretation, and host capabilities, with diagnostics traceable to the definition.",
+                        "Use data workflows and agent orchestration to validate generating interpreters, command-line tools, and editor support together.",
+                        "Establish versioned language definitions, behavioral diffs, and compatibility migrations."
+                      ],
+                      "body": "Two domain languages maintained by independent teams, with complete generator inputs."
+                    },
+                    {
+                      "id": "year-2034",
+                      "label": "2034",
+                      "title": "Generate language variants for different operating systems",
+                      "items": [
+                        "Let language definitions select event models, system interfaces, and resource constraints through host profiles while retaining common semantics.",
+                        "Generate and package dynamic-language runtimes for servers, desktops, and constrained devices.",
+                        "Validate portable behavior and declared differences across heterogeneous targets."
+                      ],
+                      "body": "One language definition generated, shipped, and verified on at least two operating systems."
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "milestone-2035",
+              "kind": "group",
+              "intro": {
+                "eyebrow": "2035–2036",
+                "title": "Sustain an independently evolving ecosystem",
+                "body": "External teams can use public specifications, tools, and tests to release and maintain their own generated languages across operating systems."
+              },
+              "sections": [
+                {
+                  "id": "annualPlans",
+                  "kind": "cards",
+                  "cards": [
+                    {
+                      "id": "year-2035",
+                      "label": "2035",
+                      "title": "Expand independent implementation and public governance",
+                      "items": [
+                        "Adopt compatibility and long-term maintenance policies for language definitions, generated components, and host capabilities.",
+                        "Support outside maintainers who implement backends, publish tools, and organize cross-implementation compatibility reviews.",
+                        "Publish maintenance costs, funding priorities, and contribution rules, and seek foundation guidance and industry investment."
+                      ],
+                      "body": "Independently maintained implementations or host adapters, public governance documents, and a maintenance budget."
+                    },
+                    {
+                      "id": "year-2036",
+                      "label": "2036",
+                      "title": "Deliver VJ as a platform for creating new languages",
+                      "items": [
+                        "Enable developers and agents to create, test, and release platform-aware dynamic languages from reviewable specifications.",
+                        "Validate language evolution across versions and hosts, and assess bootstrapping the core generator in VJ.",
+                        "Test technical handover, long-term maintenance, and cross-generation compatibility in real applications across organizations."
+                      ],
+                      "body": "A public end-to-end demonstration, independent reproduction records, and the next maintenance plan."
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "community",
+          "kind": "prose",
+          "intro": {
+            "title": "Build an open language ecosystem together"
+          },
+          "paragraphs": [
+            "We welcome universities, open-source organizations, and industry partners to collaborate on standards, reference implementations, pilots, and infrastructure. VJ will publish technical decisions, roadmap reviews, and milestone evidence. As governance matures, we intend to seek independent foundation guidance, explore incubation, and pursue long-term sponsorship for maintainers, public test infrastructure, and cross-platform validation."
           ]
         }
       ]
@@ -4206,7 +4401,8 @@
               "routeId": "getting-started"
             }
           }
-        ]
+        ],
+        "body": "Explore public guides for the language, standard library and tools."
       },
       "sections": [
         {
@@ -4347,6 +4543,144 @@
                 "routeId": "roadmap"
               }
             }
+          ],
+          "intro": {
+            "title": "Related pages",
+            "body": "Download a toolchain, check release notes or explore development plans."
+          }
+        },
+        {
+          "id": "ownerSources",
+          "kind": "cards",
+          "cards": [
+            {
+              "id": "docsIndex",
+              "title": "Documentation Index",
+              "body": "Find tutorials and reference material by topic.",
+              "icon": "Map"
+            },
+            {
+              "id": "releaseOwner",
+              "title": "Release guide",
+              "body": "Check release packaging and platform requirements.",
+              "icon": "Flag"
+            },
+            {
+              "id": "firstTimeSetup",
+              "title": "First-Time Setup",
+              "body": "Prepare a toolchain or a development environment.",
+              "icon": "Rocket"
+            },
+            {
+              "id": "languageReference",
+              "title": "Language Reference",
+              "body": "Look up syntax and language semantics.",
+              "icon": "Library"
+            }
+          ]
+        },
+        {
+          "id": "documentationGuide",
+          "kind": "list",
+          "ordered": false,
+          "intro": {
+            "title": "Explore the documentation",
+            "body": "Use the documentation for your toolchain version."
+          },
+          "items": [
+            "The language guide covers syntax and common features.",
+            "The API reference lists standard library modules and interfaces.",
+            "The getting started pages cover installation and your first program."
+          ]
+        },
+        {
+          "id": "documentationTopics",
+          "kind": "group",
+          "sections": [
+            {
+              "id": "reference",
+              "kind": "cards",
+              "intro": {
+                "title": "Language and API reference",
+                "body": "Choose a topic to explore."
+              },
+              "cards": [
+                {
+                  "id": "apiReference",
+                  "title": "API Reference",
+                  "body": "Look up API usage and examples.",
+                  "icon": "FileCode2"
+                },
+                {
+                  "id": "stdlibReference",
+                  "title": "Stdlib Reference",
+                  "body": "Explore standard library modules and functions.",
+                  "icon": "BookOpen"
+                },
+                {
+                  "id": "apiDirectory",
+                  "title": "API Directory Index",
+                  "body": "Find detailed guides for individual APIs.",
+                  "icon": "Boxes"
+                }
+              ]
+            },
+            {
+              "id": "operations",
+              "kind": "cards",
+              "intro": {
+                "title": "Guides & Operations",
+                "body": "Choose a topic to explore."
+              },
+              "cards": [
+                {
+                  "id": "guidesIndex",
+                  "title": "Guides Index",
+                  "body": "Find guides for setup, modules and development tools.",
+                  "icon": "Map"
+                },
+                {
+                  "id": "troubleshootingGuide",
+                  "title": "Troubleshooting",
+                  "body": "Investigate build and runtime errors.",
+                  "icon": "Wrench"
+                },
+                {
+                  "id": "testingGuide",
+                  "title": "Testing Guide",
+                  "body": "Choose tests for the code you changed.",
+                  "icon": "Scale"
+                }
+              ]
+            },
+            {
+              "id": "architecture",
+              "kind": "cards",
+              "intro": {
+                "title": "Architecture and project history",
+                "body": "Choose a topic to explore."
+              },
+              "cards": [
+                {
+                  "id": "architectureOverview",
+                  "title": "Architecture Overview",
+                  "body": "Explore compiler and runtime components.",
+                  "icon": "FolderTree"
+                },
+                {
+                  "id": "stagesIndex",
+                  "title": "Stages Index",
+                  "body": "Read historical project milestones.",
+                  "icon": "Flag"
+                },
+                {
+                  "id": "contributingGuide",
+                  "title": "Contributing",
+                  "body": "Review the contribution process.",
+                  "icon": "BookOpen"
+                }
+              ]
+            }
           ]
         }
       ]
@@ -4412,43 +4746,238 @@
       "id": "roadmap",
       "locale": "zh",
       "seo": {
-        "title": "开发重点 · VJ Language",
-        "description": "团队正在通过后端服务和自动化任务验证语言行为。开发重点会随验证结果调整。"
+        "title": "VJ 十年路线图",
+        "description": "让开发者和 AI 智能体从可读、可验证的规范出发，创造面向不同操作系统、设备和行业的新语言，并将这些语言交付到真实世界。"
       },
       "hero": {
-        "title": "开发重点",
-        "body": "团队正在通过后端服务和自动化任务验证语言行为。开发重点会随验证结果调整。"
+        "title": "VJ 十年路线图",
+        "body": "让开发者和 AI 智能体从可读、可验证的规范出发，创造面向不同操作系统、设备和行业的新语言，并将这些语言交付到真实世界。",
+        "eyebrow": "2027–2036"
       },
       "sections": [
         {
-          "id": "priorities",
-          "kind": "list",
-          "ordered": true,
-          "items": [
-            "统一值与共享、错误处理、任务生命周期和资源释放的契约。",
-            "用独立的行为验收验证一项后端任务和一项自动化任务。",
-            "同步完善基础能力、版本对齐的文档、结构化诊断与语义查询。",
-            "在实际工作负载有明确需求时，扩展包分发、互操作和独立平台。"
-          ]
-        },
-        {
-          "id": "review",
-          "kind": "list",
-          "ordered": false,
-          "intro": {
-            "title": "评审每项功能变更"
-          },
-          "items": [
-            "它能改进后端服务或自动化开发吗？",
-            "它能帮助智能体理解、验证或修复程序吗？",
-            "它应当归入语言核心、标准库、独立包还是独立平台？"
-          ]
-        },
-        {
-          "id": "closing",
+          "id": "vision",
           "kind": "prose",
+          "intro": {
+            "title": "2036 愿景 · 让语言能够生成语言"
+          },
           "paragraphs": [
-            "我们通过实际程序和兼容性测试评估改动。各版本提供的功能请查看对应的发布说明。"
+            "用 VJ 定义一门语言的语法、类型、动态行为和宿主能力，再为目标操作系统生成解释器、编译器或运行时适配层。通用语义由同一套规范和测试约束，平台特性通过明确声明的扩展接入。"
+          ]
+        },
+        {
+          "id": "timeline",
+          "kind": "group",
+          "fields": {
+            "milestoneLabel": "阶段里程碑",
+            "outcomeLabel": "年度交付"
+          },
+          "sections": [
+            {
+              "id": "milestone-2027",
+              "kind": "group",
+              "intro": {
+                "eyebrow": "2027–2028",
+                "title": "建立可长期演进的语言基础",
+                "body": "外部开发者和智能体能在干净环境中按公开文档完成开发、构建、部署与升级。"
+              },
+              "sections": [
+                {
+                  "id": "annualPlans",
+                  "kind": "cards",
+                  "cards": [
+                    {
+                      "id": "year-2027",
+                      "label": "2027",
+                      "title": "稳定语言与工具链",
+                      "items": [
+                        "发布核心语法、类型、错误处理和标准库的兼容契约，维护可执行语义样例。",
+                        "统一编译、运行、调试和分发的用户路径，为各引擎及平台分别公布资格验证。",
+                        "把编辑器、机器可读文档、文档 MCP 和 Skills 串成一套人和智能体共用的开发入口。"
+                      ],
+                      "body": "候选稳定版与可复现的兼容性报告。"
+                    },
+                    {
+                      "id": "year-2028",
+                      "label": "2028",
+                      "title": "跑通面向真实应用的交付",
+                      "items": [
+                        "完善网络、数据访问、并发、诊断和版本升级，并用长生命周期服务验证。",
+                        "建立依赖锁定、发布清单和可复现构建，让外部开发者能独立交付应用。",
+                        "公开语言提案流程和外部贡献路径，邀请早期项目共同验证。"
+                      ],
+                      "body": "服务端参考应用、升级指南和独立环境部署记录。"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "milestone-2029",
+              "kind": "group",
+              "intro": {
+                "eyebrow": "2029–2030",
+                "title": "让智能体成为可靠的软件协作者",
+                "body": "公开案例能从规范重放到部署，并输出可审查的运行证据和平台差异。"
+              },
+              "sections": [
+                {
+                  "id": "annualPlans",
+                  "kind": "cards",
+                  "cards": [
+                    {
+                      "id": "year-2029",
+                      "label": "2029",
+                      "title": "建立可验证的智能体开发流程",
+                      "items": [
+                        "为需求、代码、测试、构建产物和评审记录定义机器可读接口。",
+                        "让智能体读取编译诊断和公开能力清单，提出修改并运行针对性验证。",
+                        "提供可回放的数据处理、服务运维和业务自动化案例。"
+                      ],
+                      "body": "能在同一个项目中重放变更、测试和人工批准的参考工作流。"
+                    },
+                    {
+                      "id": "year-2030",
+                      "label": "2030",
+                      "title": "将工作流带到多种宿主",
+                      "items": [
+                        "为服务器、桌面、边缘设备定义可用能力和资源边界，明确平台专属行为。",
+                        "为文件、网络、进程、计时和数据存储建立最小宿主契约与适配样例。",
+                        "通过公开试点验证离线运行、部署更新和故障恢复。"
+                      ],
+                      "body": "相同工作流在两类宿主上的交付与恢复记录。"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "milestone-2031",
+              "kind": "group",
+              "intro": {
+                "eyebrow": "2031–2032",
+                "title": "建设可移植的语言运行平台",
+                "body": "第三方能实现一个宿主，并用公开套件验证组件和生成语言的行为。"
+              },
+              "sections": [
+                {
+                  "id": "annualPlans",
+                  "kind": "cards",
+                  "cards": [
+                    {
+                      "id": "year-2031",
+                      "label": "2031",
+                      "title": "公开组件与宿主接口",
+                      "items": [
+                        "定义组件边界、数据表示和能力协商，支持独立构建与组合。",
+                        "验证运行时嵌入、操作系统隔离和语言互操作，发布宿主适配指南。",
+                        "用可移植与平台专属两类测试覆盖 Linux、macOS 和其他目标平台的资格范围。"
+                      ],
+                      "body": "组件接口草案、参考宿主和公开的互操作测试。"
+                    },
+                    {
+                      "id": "year-2032",
+                      "label": "2032",
+                      "title": "将语言规范变成可执行资产",
+                      "items": [
+                        "用机器可读方式描述语法、名称解析、类型约束与动态语义。",
+                        "从一份定义派生解析器、诊断、格式化与编辑器支持的原型。",
+                        "比较生成产物与独立参考语义的行为，公开兼容边界。"
+                      ],
+                      "body": "由同一规范生成工具链并通过公开语义用例的参考语言。"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "milestone-2033",
+              "kind": "group",
+              "intro": {
+                "eyebrow": "2033–2034",
+                "title": "从领域语言走向多操作系统生成",
+                "body": "外部团队能独立生成动态语言及其平台变体，并用一致性测试解释每项差异。"
+              },
+              "sections": [
+                {
+                  "id": "annualPlans",
+                  "kind": "cards",
+                  "cards": [
+                    {
+                      "id": "year-2033",
+                      "label": "2033",
+                      "title": "推出面向领域的语言生成工具",
+                      "items": [
+                        "为语法、类型、解释执行和宿主能力提供组合式定义及可追踪的错误映射。",
+                        "用数据工作流与智能体编排两种领域验证解释器、命令行和编辑器的共同生成。",
+                        "建立语言定义版本控制、行为差异报告及兼容迁移机制。"
+                      ],
+                      "body": "两种由独立团队维护的领域语言及完整生成材料。"
+                    },
+                    {
+                      "id": "year-2034",
+                      "label": "2034",
+                      "title": "针对操作系统生成不同语言变体",
+                      "items": [
+                        "允许语言按照宿主规范选择事件模型、系统接口和资源约束，同时保留共同语义。",
+                        "生成适合服务器、桌面及受限设备的动态语言运行时与交付包。",
+                        "在异构目标上验证同一语言定义的可移植部分与经声明的行为差异。"
+                      ],
+                      "body": "同一语言定义可在至少两种操作系统上生成、交付和验证。"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "milestone-2035",
+              "kind": "group",
+              "intro": {
+                "eyebrow": "2035–2036",
+                "title": "形成可持续、自主演进的开放生态",
+                "body": "外部团队能凭公开规范、工具和测试，在不同操作系统上发布并长期维护自己生成的语言。"
+              },
+              "sections": [
+                {
+                  "id": "annualPlans",
+                  "kind": "cards",
+                  "cards": [
+                    {
+                      "id": "year-2035",
+                      "label": "2035",
+                      "title": "扩大独立实现与公共治理",
+                      "items": [
+                        "制定语言定义、生成组件和宿主能力的兼容政策与长期维护周期。",
+                        "支持外部维护者实现后端、发布工具和组织跨实现的兼容性评审。",
+                        "公布维护成本、资金用途和贡献治理规则，寻求基金会指导与产业共同投入。"
+                      ],
+                      "body": "独立维护的实现或宿主适配器、公开治理文件和维护预算。"
+                    },
+                    {
+                      "id": "year-2036",
+                      "label": "2036",
+                      "title": "交付能够生成新语言的 VJ 平台",
+                      "items": [
+                        "让开发者和智能体从一份可审查的规范创建、测试和发布带平台特性的动态语言。",
+                        "验证生成语言跨版本演进与多宿主运行，并评估以 VJ 自举核心生成工具的可行性。",
+                        "在不同组织的真实应用中验证技术移交、长期维护和跨代兼容。"
+                      ],
+                      "body": "公开端到端演示、独立复现记录和下一阶段维护计划。"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "community",
+          "kind": "prose",
+          "intro": {
+            "title": "共同建设开放语言生态"
+          },
+          "paragraphs": [
+            "欢迎高校、开源组织和产业伙伴参与标准、参考实现、试点和基础设施建设。项目将公开技术决策、路线图评审和阶段证据。治理成熟后，寻求独立基金会指导及孵化机会，并争取长期赞助，优先用于维护者、公共测试设施和跨平台验证。"
           ]
         }
       ]
@@ -4479,7 +5008,8 @@
               "routeId": "getting-started"
             }
           }
-        ]
+        ],
+        "body": "查阅语言教程、标准库与开发工具的公开文档。"
       },
       "sections": [
         {
@@ -4620,6 +5150,226 @@
                 "routeId": "roadmap"
               }
             }
+          ],
+          "intro": {
+            "title": "相关页面",
+            "body": "下载工具链、查看版本说明或了解开发计划。"
+          }
+        },
+        {
+          "id": "ownerSources",
+          "kind": "cards",
+          "cards": [
+            {
+              "id": "docsIndex",
+              "title": "文档总索引",
+              "body": "按主题查找教程与参考资料。",
+              "icon": "Map"
+            },
+            {
+              "id": "releaseOwner",
+              "title": "发布指南",
+              "body": "查看发布包结构和平台要求。",
+              "icon": "Flag"
+            },
+            {
+              "id": "firstTimeSetup",
+              "title": "首次搭建指南",
+              "body": "准备工具链或开发环境。",
+              "icon": "Rocket"
+            },
+            {
+              "id": "languageReference",
+              "title": "语言参考",
+              "body": "查询语法与语言语义。",
+              "icon": "Library"
+            }
+          ]
+        },
+        {
+          "id": "documentationGuide",
+          "kind": "list",
+          "ordered": false,
+          "intro": {
+            "title": "查找文档",
+            "body": "请阅读与你的工具链版本对应的文档。"
+          },
+          "items": [
+            "语言指南介绍基础语法和常用功能。",
+            "API 参考收录标准库模块与接口。",
+            "开始使用页面介绍安装和第一个程序。"
+          ]
+        },
+        {
+          "id": "documentationTopics",
+          "kind": "group",
+          "sections": [
+            {
+              "id": "reference",
+              "kind": "cards",
+              "intro": {
+                "title": "参考与 API 入口",
+                "body": "从以下文档中选择一个主题。"
+              },
+              "cards": [
+                {
+                  "id": "apiReference",
+                  "title": "API 参考",
+                  "body": "查看 API 用法与示例。",
+                  "icon": "FileCode2"
+                },
+                {
+                  "id": "stdlibReference",
+                  "title": "标准库参考",
+                  "body": "查找标准库模块与函数。",
+                  "icon": "BookOpen"
+                },
+                {
+                  "id": "apiDirectory",
+                  "title": "API 目录索引",
+                  "body": "查看特定 API 的详细说明。",
+                  "icon": "Boxes"
+                }
+              ]
+            },
+            {
+              "id": "operations",
+              "kind": "cards",
+              "intro": {
+                "title": "指南与操作文档",
+                "body": "从以下文档中选择一个主题。"
+              },
+              "cards": [
+                {
+                  "id": "guidesIndex",
+                  "title": "指南索引",
+                  "body": "查找安装、模块与开发工具指南。",
+                  "icon": "Map"
+                },
+                {
+                  "id": "troubleshootingGuide",
+                  "title": "故障排查",
+                  "body": "排查构建和运行错误。",
+                  "icon": "Wrench"
+                },
+                {
+                  "id": "testingGuide",
+                  "title": "测试指南",
+                  "body": "为修改的代码选择合适的测试。",
+                  "icon": "Scale"
+                }
+              ]
+            },
+            {
+              "id": "architecture",
+              "kind": "cards",
+              "intro": {
+                "title": "架构与项目历史",
+                "body": "从以下文档中选择一个主题。"
+              },
+              "cards": [
+                {
+                  "id": "architectureOverview",
+                  "title": "架构总览",
+                  "body": "了解编译器与运行时组件。",
+                  "icon": "FolderTree"
+                },
+                {
+                  "id": "stagesIndex",
+                  "title": "阶段索引",
+                  "body": "查阅项目历史里程碑。",
+                  "icon": "Flag"
+                },
+                {
+                  "id": "contributingGuide",
+                  "title": "贡献指南",
+                  "body": "了解参与开发的流程。",
+                  "icon": "BookOpen"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "agent-tools",
+      "locale": "en",
+      "seo": {
+        "title": "Agent tools",
+        "description": "Download VJ Documentation MCP and VJ Skills."
+      },
+      "hero": {
+        "title": "Agent tools"
+      },
+      "sections": [
+        {
+          "id": "agentDownloads",
+          "kind": "cards",
+          "fields": {
+            "downloadLabel": "Download",
+            "emptyLabel": "No download available yet"
+          },
+          "cards": [
+            {
+              "id": "docs-mcp",
+              "title": "VJ Documentation MCP",
+              "body": "Connect an MCP-compatible AI client to search and read VJ language documentation, tutorials, and API references.",
+              "icon": "BookOpen",
+              "fields": {
+                "releaseTarget": "docs-mcp"
+              }
+            },
+            {
+              "id": "agent-skills",
+              "title": "VJ Skills",
+              "body": "Add VJ workflows to your coding agent for writing, running, testing, and debugging VJ programs.",
+              "icon": "Layers",
+              "fields": {
+                "releaseTarget": "agent-skills"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "agent-tools",
+      "locale": "zh",
+      "seo": {
+        "title": "智能体工具",
+        "description": "下载 VJ 文档 MCP 和 VJ Skills。"
+      },
+      "hero": {
+        "title": "智能体工具"
+      },
+      "sections": [
+        {
+          "id": "agentDownloads",
+          "kind": "cards",
+          "fields": {
+            "downloadLabel": "下载",
+            "emptyLabel": "暂无可下载的版本"
+          },
+          "cards": [
+            {
+              "id": "docs-mcp",
+              "title": "VJ 文档 MCP",
+              "body": "连接支持 MCP 的 AI 客户端，让智能体搜索和阅读 VJ 语言文档、教程和 API 参考。",
+              "icon": "BookOpen",
+              "fields": {
+                "releaseTarget": "docs-mcp"
+              }
+            },
+            {
+              "id": "agent-skills",
+              "title": "VJ Skills",
+              "body": "为编码智能体添加 VJ 工作流，帮助它编写、运行、测试和调试 VJ 程序。",
+              "icon": "Layers",
+              "fields": {
+                "releaseTarget": "agent-skills"
+              }
+            }
           ]
         }
       ]
@@ -4671,6 +5421,14 @@
           "target": {
             "kind": "route",
             "routeId": "roadmap"
+          }
+        },
+        {
+          "id": "agent-tools",
+          "label": "Agent tools",
+          "target": {
+            "kind": "route",
+            "routeId": "agent-tools"
           }
         }
       ],
@@ -4880,6 +5638,14 @@
           "target": {
             "kind": "route",
             "routeId": "roadmap"
+          }
+        },
+        {
+          "id": "agent-tools",
+          "label": "智能体工具",
+          "target": {
+            "kind": "route",
+            "routeId": "agent-tools"
           }
         }
       ],

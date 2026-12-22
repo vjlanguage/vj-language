@@ -43,6 +43,41 @@ async func ensureSiteFooterFields(database: Database, site: JsonValue) -> void {
         [SqlValue::String(json.stringifyValue(updated)), SqlValue::String(locale)])
 }
 
+async func seedManagedContent(database: Database, initial: JsonValue) -> void {
+    let done = await db.query(database, "SELECT version FROM cms_seed_versions WHERE version = 2", [])
+    if done.length > 0 { return }
+    for locale in ["en", "zh"] {
+        let roadmap = pageSchema(initial, "roadmap", locale)
+        await insertDocument(database, "roadmap", roadmap)
+        await insertDocument(database, "agent-tools", pageSchema(initial, "agent-tools", locale))
+        let _ = await db.execute(database, "UPDATE cms_documents SET content = ? WHERE id = 'roadmap' AND locale = ? AND NOT EXISTS (SELECT 1 FROM json_each(content, '$.sections') WHERE json_extract(value, '$.id') = 'timeline')",
+            [SqlValue::String(json.stringifyValue(roadmap)), SqlValue::String(locale)])
+        let api = pageSchema(initial, "api", locale)
+        for block in values.array(json.objectGet(api, "sections")) {
+            let blockId = json.objectGetString(block, "id")
+            if blockId == "documentationLinks" { continue }
+            if blockId == "relatedPages" {
+                let _ = await db.execute(database, "UPDATE cms_documents SET content = json_insert(content, (SELECT '$.sections[' || key || '].intro' FROM json_each(content, '$.sections') WHERE json_extract(value, '$.id') = 'relatedPages'), json(?)) WHERE id = 'api' AND locale = ?",
+                    [SqlValue::String(json.stringifyValue(json.objectGet(block, "intro"))), SqlValue::String(locale)])
+            } else {
+                let _ = await db.execute(database, "UPDATE cms_documents SET content = json_insert(content, '$.sections[#]', json(?)) WHERE id = 'api' AND locale = ? AND NOT EXISTS (SELECT 1 FROM json_each(content, '$.sections') WHERE json_extract(value, '$.id') = ?)",
+                    [SqlValue::String(json.stringifyValue(block)), SqlValue::String(locale), SqlValue::String(blockId)])
+            }
+        }
+        let _ = await db.execute(database, "UPDATE cms_documents SET content = json_insert(content, '$.hero.body', ?) WHERE id = 'api' AND locale = ?",
+            [SqlValue::String(json.objectGetString(json.objectGet(api, "hero"), "body")), SqlValue::String(locale)])
+        for site in values.array(json.objectGet(initial, "sites")) {
+            if json.objectGetString(site, "locale") != locale { continue }
+            for action in values.array(json.objectGet(site, "navigation")) {
+                if json.objectGetString(action, "id") != "agent-tools" { continue }
+                let _ = await db.execute(database, "UPDATE cms_documents SET content = json_insert(content, '$.navigation[#]', json(?)) WHERE id = 'site' AND locale = ? AND NOT EXISTS (SELECT 1 FROM json_each(content, '$.navigation') WHERE json_extract(value, '$.id') = 'agent-tools' OR json_extract(value, '$.target.routeId') = 'agent-tools')",
+                    [SqlValue::String(json.stringifyValue(action)), SqlValue::String(locale)])
+            }
+        }
+    }
+    let _ = await db.execute(database, "INSERT INTO cms_seed_versions (version) VALUES (2) ON CONFLICT DO NOTHING", [])
+}
+
 export async func initialize(database: Database) -> void {
     let _ = await db.execute(database, "CREATE TABLE IF NOT EXISTS cms_documents (id TEXT NOT NULL, locale TEXT NOT NULL CHECK (locale IN ('en','zh')), content TEXT NOT NULL, PRIMARY KEY (id, locale))", [])
     let _ = await db.execute(database, "CREATE TABLE IF NOT EXISTS cms_destinations (id TEXT PRIMARY KEY NOT NULL, url TEXT NOT NULL, enabled INTEGER NOT NULL CHECK (enabled IN (0,1)), new_tab INTEGER NOT NULL CHECK (new_tab IN (0,1)))", [])
@@ -52,7 +87,10 @@ export async func initialize(database: Database) -> void {
         await ensureSiteFooterFields(database, site)
     }
     let done = await db.query(database, "SELECT version FROM cms_seed_versions WHERE version = 1", [])
-    if done.length > 0 { return }
+    if done.length > 0 {
+        await seedManagedContent(database, initial)
+        return
+    }
     for page in values.array(json.objectGet(initial, "pages")) {
         await insertDocument(database, json.objectGetString(page, "id"), page)
     }
@@ -73,6 +111,7 @@ export async func initialize(database: Database) -> void {
             destinationParameters(destination))
     }
     let _ = await db.execute(database, "INSERT INTO cms_seed_versions (version) VALUES (1) ON CONFLICT DO NOTHING", [])
+    await seedManagedContent(database, initial)
 }
 
 func destinationParameters(input: JsonValue) -> [SqlValue] {
@@ -137,7 +176,10 @@ func resolveAction(value: JsonValue, target: JsonValue, links: JsonValue, media:
     mut href = ""
     mut newTab = false
     if kind == "route" {
-        href = validation.route(json.objectGetString(target, "routeId"))
+        let id = json.objectGetString(target, "routeId")
+        if !validation.customPage(id) || json.objectHas(links, "page:" + id) {
+            href = validation.route(id)
+        }
     } else if kind == "anchor" {
         href = `#${json.objectGetString(target, "anchorId")}`
     } else if kind == "external" {
@@ -215,6 +257,11 @@ async func publicDocument(database: Database, value: JsonValue, stored: SqlValue
     for row in destinations {
         links.append(JsonField { key: values.text(row[0]), value: destinationJson(row) })
     }
+    let pages = await db.query(database, "SELECT id FROM cms_documents WHERE locale = ? AND id LIKE 'page-%' AND id IN (SELECT atom FROM json_tree(?) WHERE key = 'routeId')",
+        [SqlValue::String(json.objectGetString(value, "locale")), stored])
+    for row in pages {
+        links.append(JsonField { key: "page:" + values.text(row[0]), value: JsonValue::Bool(true) })
+    }
     let mediaRows = await db.query(database, "SELECT id FROM website_assets WHERE status = 'ready' AND kind = 'media' AND id IN (SELECT atom FROM json_tree(?) WHERE key = 'assetId')", [stored])
     mut media: [JsonField] = []
     for row in mediaRows {
@@ -242,14 +289,16 @@ async func saveDocument(database: Database, seed: JsonValue, site: bool, context
         valid = validation.site(input, locale)
     } else {
         let schema = pageSchema(seed, id, locale)
-        valid = values.exists(schema) && validation.page(input, schema, id, locale)
+        valid = (values.exists(schema) || validation.customPage(id)) && validation.page(input, schema, id, locale)
     }
     if !valid {
         return problem(400, "invalid_document", "Check the document identity, section types, text fields and action targets.")
     }
     let serialized = json.stringifyValue(input)
-    let rows = await db.query(database, "UPDATE cms_documents SET content = ?1 WHERE id = ?2 AND locale = ?3 AND NOT EXISTS (SELECT 1 FROM json_tree(?1) AS tree WHERE tree.key = 'target' AND tree.type = 'object' AND json_extract(tree.value, '$.kind') = 'asset' AND NOT EXISTS (SELECT 1 FROM website_assets AS a WHERE a.id = json_extract(tree.value, '$.assetId') AND a.kind = 'media' AND a.status = 'ready')) AND (COALESCE(json_extract(?1, '$.securityDeclarationIconAssetId'), '') = '' OR EXISTS (SELECT 1 FROM website_assets AS a WHERE a.id = json_extract(?1, '$.securityDeclarationIconAssetId') AND a.kind = 'media' AND a.status = 'ready')) RETURNING id",
-        [SqlValue::String(serialized), SqlValue::String(id), SqlValue::String(locale)])
+    mut allowCreate = 0
+    if validation.customPage(id) { allowCreate = 1 }
+    let rows = await db.query(database, "INSERT INTO cms_documents (id, locale, content) SELECT ?2, ?3, ?1 WHERE (?4 = 1 OR EXISTS (SELECT 1 FROM cms_documents WHERE id = ?2 AND locale = ?3)) AND NOT EXISTS (SELECT 1 FROM json_tree(?1) AS tree WHERE tree.key = 'target' AND tree.type = 'object' AND json_extract(tree.value, '$.kind') = 'asset' AND NOT EXISTS (SELECT 1 FROM website_assets AS a WHERE a.id = json_extract(tree.value, '$.assetId') AND a.kind = 'media' AND a.status = 'ready')) AND (COALESCE(json_extract(?1, '$.securityDeclarationIconAssetId'), '') = '' OR EXISTS (SELECT 1 FROM website_assets AS a WHERE a.id = json_extract(?1, '$.securityDeclarationIconAssetId') AND a.kind = 'media' AND a.status = 'ready')) ON CONFLICT (id, locale) DO UPDATE SET content = excluded.content RETURNING id",
+        [SqlValue::String(serialized), SqlValue::String(id), SqlValue::String(locale), SqlValue::Integer(allowCreate)])
     if rows.length == 0 { return problem(400, "invalid_reference", "Use ready media assets for file actions and the security declaration icon.") }
     return response(200, input, [])
 }

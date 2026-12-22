@@ -1,7 +1,7 @@
 import { useLayoutEffect, type ReactNode } from 'react'
 import DOMPurify from 'dompurify'
 import { useLocation } from 'react-router-dom'
-import type { PublicSite, RouteId } from '../../content/contracts'
+import type { PublicSite, BuiltinRouteId } from '../../content/contracts'
 import Navigation from './Navigation'
 import ManagedLink from './ManagedLink'
 import { ContentStatus } from './ManagedPage'
@@ -89,7 +89,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     window.scrollTo({ top: 0, behavior: 'instant' })
   }, [pathname])
   const path = pathname.replace(/\/+$/, '') || '/'
-  const route = Object.keys(SITE_PATHS).find(id => SITE_PATHS[id as RouteId] === path) as RouteId | undefined
+  const route = Object.keys(SITE_PATHS).find(id => SITE_PATHS[id as BuiltinRouteId] === path) as BuiltinRouteId | undefined
   const { resource, retry } = usePublicResource<PublicSite>(`/api/public/site/${locale}`, validLayout)
   const site = resource.status === 'ready' ? resource.value : null
   const notice = site && route ? site.notices[route] : undefined

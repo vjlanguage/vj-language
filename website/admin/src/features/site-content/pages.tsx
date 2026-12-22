@@ -1,14 +1,13 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { ArrowLeftIcon, ExternalLinkIcon, FileTextIcon } from 'lucide-react'
-import { locales, routePaths, type Locale, type PageDocument, type RouteId } from '../../../../content/contracts'
+import { isCustomRouteId, locales, routePath, type Locale, type PageDocument, type RouteId } from '../../../../content/contracts'
 import { Failure, Loading } from '@/components/status'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { pageQuery, pagesQuery, savePage } from '@/lib/cms-api'
-import { ActionList } from './action-editor'
-import { IntroFields, Sections } from './document-fields'
+import { CustomSections, IntroFields, Sections } from './document-fields'
 import { TextField } from './editor-fields'
 import { contentPanel, localeLabels } from './field-labels'
 import { PagePreview } from './page-preview'
@@ -17,34 +16,46 @@ import { useContentDraft } from './use-content-draft'
 
 export function Pages() {
   const pages = useQuery(pagesQuery)
+  const navigate = useNavigate()
+  const [slug, setSlug] = useState('')
+  const id = `page-${slug.trim()}`
+  const ids = [...new Set(pages.data?.items.map(page => page.id) ?? [])]
   return (
     <section className='grid gap-6'>
       <div>
         <h1 className='page-title'>Pages</h1>
         <p className='page-description'>Edit each website page in English and Simplified Chinese.</p>
       </div>
+      <form className={contentPanel} onSubmit={event => {
+        event.preventDefault()
+        if (isCustomRouteId(id) && !ids.includes(id)) void navigate({ to: '/pages/$page/$locale', params: { page: id, locale: 'en' } })
+      }}>
+        <TextField label='New page slug' value={slug} onChange={setSlug} />
+        <p className='text-sm text-muted-foreground'>Use lowercase letters, numbers and hyphens. The page will be available at /pages/{slug.trim() || 'your-slug'} after publishing.</p>
+        <Button type='submit' className='w-fit' disabled={!pages.data || !isCustomRouteId(id) || ids.includes(id)}>Create page</Button>
+      </form>
       {pages.isPending && <Loading>Loading pages…</Loading>}
       {pages.isError && <Failure error={pages.error} retry={() => void pages.refetch()} />}
       {pages.data && (
         <ul className='grid gap-3'>
-          {(Object.keys(routePaths) as RouteId[]).map((id) => {
+          {ids.map((id) => {
             const variants = pages.data.items.filter((page) => page.id === id)
             return (
               <li key={id} className='flex min-w-0 flex-col gap-4 rounded-xl border bg-card p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between'>
                 <div className='flex min-w-0 items-start gap-3'>
                   <FileTextIcon className='mt-0.5 size-5 shrink-0 text-muted-foreground' aria-hidden='true' />
                   <div className='min-w-0'>
-                    <h2 className='font-medium wrap-anywhere'>{variants.find(({ locale }) => locale === 'en')?.title ?? variants[0]?.title ?? routePaths[id]}</h2>
-                    <p className='font-mono text-xs text-muted-foreground'>{routePaths[id]}</p>
+                    <h2 className='font-medium wrap-anywhere'>{variants.find(({ locale }) => locale === 'en')?.title ?? variants[0]?.title ?? routePath(id)}</h2>
+                    <p className='font-mono text-xs text-muted-foreground'>{routePath(id)}</p>
                   </div>
                 </div>
                 <div className='flex flex-wrap items-center gap-2 sm:shrink-0'>
                   {locales.map((locale) => variants.some((variant) => variant.locale === locale)
                     ? (
                       <Button key={locale} variant='outline' size='sm' asChild>
-                        <Link to='/pages/$page/$locale' params={{ page: id, locale }} aria-label={`Edit ${routePaths[id]} in ${localeLabels[locale]}`}>{localeLabels[locale]}</Link>
+                        <Link to='/pages/$page/$locale' params={{ page: id, locale }} aria-label={`Edit ${routePath(id)} in ${localeLabels[locale]}`}>{localeLabels[locale]}</Link>
                       </Button>
-                    ) : <Badge key={locale} variant='outline'>{localeLabels[locale]} unavailable</Badge>)}
+                    ) : isCustomRouteId(id) ? <Button key={locale} variant='ghost' size='sm' asChild><Link to='/pages/$page/$locale' params={{ page: id, locale }}>Add {localeLabels[locale]}</Link></Button> : <Badge key={locale} variant='outline'>{localeLabels[locale]} unavailable</Badge>)}
                 </div>
               </li>
             )
@@ -67,7 +78,7 @@ export function PageEditor({ id, locale }: { id: RouteId; locale: Locale }) {
       <div className='flex flex-wrap items-end justify-between gap-4'>
         <div>
           <h1 className='page-title'>Edit page</h1>
-          <p className='page-description font-mono'>{routePaths[id]}</p>
+          <p className='page-description font-mono'>{routePath(id)}</p>
         </div>
         <div className='flex flex-wrap gap-2' role='group' aria-label='Page language'>
           {locales.map((language) => (
@@ -102,13 +113,13 @@ function PageForm({ document, catalog }: { document: PageDocument; catalog: Retu
   return (
     <form className='grid min-w-0 gap-5' onSubmit={(event) => { event.preventDefault(); draft.save() }}>
       <div className='flex flex-wrap items-center gap-2'>
-        <Badge variant='outline'>{draft.dirty ? 'Unpublished changes' : 'Published'}</Badge>
+        <Badge variant='outline'>{draft.dirty ? 'Unpublished changes' : document.hero.title ? 'Published' : 'New page'}</Badge>
         <Button type='button' size='sm' variant='outline' onClick={() => setPreview(!preview)}>{preview ? 'Back to editor' : 'Preview changes'}</Button>
-        <Button asChild size='sm' variant='ghost' className='ml-auto'>
-          <a href={`${routePaths[page.id]}?locale=${page.locale}`} target='_blank' rel='noreferrer'>View published page <ExternalLinkIcon aria-hidden='true' /></a>
-        </Button>
+        {document.hero.title && <Button asChild size='sm' variant='ghost' className='ml-auto'>
+          <a href={`${routePath(page.id)}?locale=${page.locale}`} target='_blank' rel='noreferrer'>View published page <ExternalLinkIcon aria-hidden='true' /></a>
+        </Button>}
       </div>
-      {page.id === 'api' && <p className='text-sm text-muted-foreground'>Edit the Language &amp; API links and search metadata.</p>}
+      {page.id === 'api' && <p className='text-sm text-muted-foreground'>Edit the Language &amp; API content, links and search metadata.</p>}
       {preview ? <PagePreview document={page} catalog={catalog} /> : (
         <fieldset disabled={draft.isPending} className='grid min-w-0 gap-4'>
           <section className={contentPanel}>
@@ -118,13 +129,13 @@ function PageForm({ document, catalog }: { document: PageDocument; catalog: Retu
           </section>
           <section className={contentPanel}>
             <h2 className='font-semibold'>Hero</h2>
-            {page.id === 'api'
-              ? <ApiHeroLinks page={page} catalog={catalog} change={draft.set} />
-              : <IntroFields value={page.hero} onChange={(hero) => draft.set({ ...page, hero })} catalog={catalog} />}
+            <IntroFields value={page.hero} onChange={(hero) => draft.set({ ...page, hero })} catalog={catalog} />
             {page.archiveNotice !== undefined && <TextField label='Archive notice' value={page.archiveNotice} multiline
               onChange={(archiveNotice) => draft.set({ ...page, archiveNotice })} />}
           </section>
-          <Sections value={page.sections} onChange={(sections) => draft.set({ ...page, sections })} catalog={catalog} page={page.id} />
+          {isCustomRouteId(page.id)
+            ? <CustomSections value={page.sections} onChange={(sections) => draft.set({ ...page, sections })} catalog={catalog} page={page.id} />
+            : <Sections value={page.sections} onChange={(sections) => draft.set({ ...page, sections })} catalog={catalog} page={page.id} />}
         </fieldset>
       )}
       {draft.error && <Failure error={draft.error} />}
@@ -134,12 +145,4 @@ function PageForm({ document, catalog }: { document: PageDocument; catalog: Retu
       </div>
     </form>
   )
-}
-
-function ApiHeroLinks({ page, catalog, change }: {
-  page: PageDocument
-  catalog: ReturnType<typeof useActionCatalog>['catalog']
-  change: (document: PageDocument) => void
-}) {
-  return <ActionList actions={page.hero.actions} onChange={(actions) => change({ ...page, hero: { ...page.hero, actions } })} catalog={catalog} />
 }

@@ -1,11 +1,12 @@
 import { queryOptions } from '@tanstack/react-query'
 import { z } from 'zod'
 import {
-  iconIds, locales, routePaths, type Locale, type PageDocument, type RouteId, type Section, type SiteDocument,
+  iconIds, isCustomRouteId, locales, routePaths, type BuiltinRouteId, type CustomRouteId, type Locale, type PageDocument, type RouteId, type Section, type SiteDocument,
 } from '../../../content/contracts'
-import { adminRequest } from '@/lib/api'
+import { adminRequest, ApiError } from '@/lib/api'
 
-export const routeSchema = z.enum(Object.keys(routePaths) as RouteId[])
+const builtinRouteSchema = z.enum(Object.keys(routePaths) as BuiltinRouteId[])
+export const routeSchema = z.union([builtinRouteSchema, z.custom<CustomRouteId>(value => typeof value === 'string' && isCustomRouteId(value))])
 export const localeSchema = z.enum(locales)
 const id = z.string()
 const date = z.iso.datetime()
@@ -60,7 +61,7 @@ const siteSchema: z.ZodType<SiteDocument> = z.object({
   description: z.string(), navigation: actions, primaryAction: actionSchema, headerLinks: actions,
   footerGroups: z.array(z.object({ id, title: z.string(), links: actions })),
   copyright: z.string(), securityDeclaration: z.string(), securityDeclarationIconAssetId: z.string(), legalLinks: actions,
-  notices: z.partialRecord(routeSchema, z.string()),
+  notices: z.partialRecord(builtinRouteSchema, z.string()),
   menuLabels: z.object({ open: z.string(), close: z.string(), language: z.string(), theme: z.string() }),
   editorial: z.object({ posts: editorial, releases: editorial }),
 })
@@ -105,7 +106,14 @@ export const pagesQuery = queryOptions({
 export function pageQuery(id: RouteId, locale: Locale) {
   return queryOptions({
     queryKey: ['admin', 'pages', id, locale],
-    queryFn: ({ signal }) => adminRequest(`/pages/${id}/${locale}`, pageSchema, { signal }),
+    queryFn: async ({ signal }): Promise<PageDocument> => {
+      try {
+        return await adminRequest(`/pages/${id}/${locale}`, pageSchema, { signal })
+      } catch (error) {
+        if (!isCustomRouteId(id) || !(error instanceof ApiError) || error.status !== 404) throw error
+        return { id, locale, seo: { title: '', description: '' }, hero: { title: '', body: '' }, sections: [] }
+      }
+    },
   })
 }
 

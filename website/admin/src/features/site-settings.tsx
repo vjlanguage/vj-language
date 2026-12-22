@@ -3,7 +3,7 @@ import { Link, useSearch } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { UploadIcon, XIcon } from 'lucide-react'
-import { locales, routePaths, type RouteId, type SiteDocument } from '../../../content/contracts'
+import { locales, routePaths, type BuiltinRouteId, type SiteDocument } from '../../../content/contracts'
 import { Failure, Loading } from '@/components/status'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -153,7 +153,7 @@ function SiteForm({ document, catalog }: { document: SiteDocument; catalog: Acti
         <AccordionItem value='4' className='rounded-xl border bg-card px-4 shadow-xs'>
           <AccordionTrigger className='py-4'>Page notices</AccordionTrigger>
           <AccordionContent className={`${twoColumns} border-t p-4 sm:p-6`}>
-            {(Object.keys(routePaths) as RouteId[]).map((id) => (
+            {(Object.keys(routePaths) as BuiltinRouteId[]).map((id) => (
               <TextField key={id} label={routePaths[id]} value={site.notices[id] ?? ''} multiline
                 onChange={(text) => draft.set({ ...site, notices: { ...site.notices, [id]: text || undefined } })} />
             ))}
