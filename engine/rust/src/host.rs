@@ -210,6 +210,7 @@ pub struct ProcessHost {
     http_dispatcher: Option<HttpDispatcher>,
     http_listeners: Vec<Arc<crate::http_listener::HttpListener>>,
     standalone_shutdown: bool,
+    pub(crate) debug_output: bool,
 }
 
 struct HttpExecutionWorker {
@@ -266,6 +267,7 @@ impl Default for ProcessHost {
             http_dispatcher: None,
             http_listeners: Vec::new(),
             standalone_shutdown: false,
+            debug_output: false,
         }
     }
 }
@@ -485,7 +487,7 @@ impl HostFunctions for ProcessHost {
             return Err("host runtime received an unexpected callable".to_owned());
         };
         if Some(function.module()) == self.io_module {
-            return call_io(function, arguments);
+            return call_io(function, arguments, self.debug_output);
         }
         if Some(function.module()) == self.task_module {
             return match (function.ordinal(), arguments) {
@@ -4536,10 +4538,14 @@ fn builtin(ty: BuiltinType) -> ExternalType {
     ExternalType::Builtin(ty)
 }
 
-fn call_io(function: HostFunctionId, arguments: &[RuntimeValue]) -> Result<RuntimeValue, String> {
+fn call_io(function: HostFunctionId, arguments: &[RuntimeValue], debug_output: bool) -> Result<RuntimeValue, String> {
     let [RuntimeValue::String(text)] = arguments else {
         return Err("intrinsic.io expects one string".to_owned());
     };
+    if debug_output {
+        return crate::debugger::program_output(text, function.ordinal())
+            .map(|()| RuntimeValue::Null).map_err(|error| error.to_string());
+    }
     let result = match function.ordinal() {
         0 => io::stdout().lock().write_all(text.as_bytes()),
         1 => io::stderr().lock().write_all(text.as_bytes()),

@@ -235,6 +235,35 @@ pub fn run_http_worker_entry(
     )
 }
 
+/// Debug the checked source using the Rust interpreter and stdio protocol.
+pub fn debug_executable_entry(
+    entry_source: &Path,
+    stdlib_root: &Path,
+) -> Result<RuntimeValue, RunFailure> {
+    let modules = crate::host::modules();
+    let resolver = PackageResolver::load(entry_source, stdlib_root, modules)
+        .map_err(RunFailure::Resolver)?;
+    let mut host = crate::host::ProcessHost::default();
+    host.debug_output = true;
+    host.enable_standalone_shutdown();
+    if let Some(source) = resolver.entry_source() {
+        host.configure_entry_source(source).map_err(RunFailure::Resolver)?;
+    }
+    let session = CompilationSession::load(entry_source, &VjSourceParser, &resolver)
+        .map_err(RunFailure::Frontend)?;
+    let checked = CheckedProgram::check(&session, &PreludeSymbols::default())
+        .map_err(RunFailure::Semantic)?;
+    let entry = checked_entry(&checked, session.graph().entry(), true)?;
+    let source_cfg = checked.lower_source_cfg().map_err(RunFailure::Lowering)?;
+    let cfg = source_cfg.program();
+    let mut interpreter = crate::execution::Interpreter::new(cfg, &mut host)
+        .map_err(RunFailure::Runtime)?;
+    interpreter.enable_debugger(crate::debugger::Debugger::new(&checked, cfg, entry));
+    let result = interpreter.run_entry_to_completion(entry, Vec::new())
+        .map_err(RunFailure::Runtime)?;
+    validate_cfg_result(result)
+}
+
 fn run_entry_with_policy(
     entry_source: impl AsRef<Path>,
     stdlib_root: impl AsRef<Path>,

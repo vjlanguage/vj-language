@@ -49,6 +49,20 @@ fn run_cli(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u8
         vj_engine::stdlib_package::build(Path::new(&root), Path::new(&output))?;
         return Ok(0);
     }
+    if command == "debug" {
+        let entry = arguments.next().ok_or_else(usage)?;
+        let stdlib = match arguments.next() {
+            None => default_stdlib(),
+            Some(flag) if flag == "--stdlib" => {
+                PathBuf::from(arguments.next().ok_or_else(usage)?)
+            }
+            _ => return Err(usage()),
+        };
+        if arguments.next().is_some() {
+            return Err(usage());
+        }
+        return exit_status(vj_engine::driver::debug_executable_entry(Path::new(&entry), &stdlib));
+    }
     if command != "run" && command != "build" {
         return Err(usage());
     }
@@ -148,7 +162,7 @@ fn default_stdlib() -> PathBuf {
 }
 
 fn usage() -> String {
-    "usage: vj run [--no-env] <entry.vj|program.vjp> [--stdlib <directory>] | vj build [--no-env] <entry.vj> [--emit program] -o <program.vjp> [--stdlib <directory>] | vj build-info".to_owned()
+    "usage: vj run [--no-env] <entry.vj|program.vjp> [--stdlib <directory>] | vj build [--no-env] <entry.vj> [--emit program] -o <program.vjp> [--stdlib <directory>] | vj debug <entry.vj> [--stdlib <directory>] | vj build-info".to_owned()
 }
 
 fn format_run_failure(failure: RunFailure) -> String {

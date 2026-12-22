@@ -777,6 +777,7 @@ pub struct Interpreter<'program, 'host> {
     #[cfg(feature = "solution-native-baseline")]
     state: InterpreterState<'program, 'host>,
     host: &'host mut dyn HostFunctions,
+    debugger: Option<crate::debugger::Debugger>,
     #[cfg(feature = "solution-tiered-jit")]
     tiered_profiles: HashMap<DeclarationId, TieredCallProfile>,
     #[cfg(feature = "solution-tiered-jit")]
@@ -5206,6 +5207,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
             #[cfg(feature = "solution-native-baseline")]
             state: InterpreterState::Owned(Box::new(ExecutionState::new(program)?)),
             host,
+            debugger: None,
             #[cfg(feature = "solution-tiered-jit")]
             tiered_profiles: HashMap::new(),
             #[cfg(feature = "solution-tiered-jit")]
@@ -7638,6 +7640,44 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         }
     }
 
+    pub(crate) fn enable_debugger(&mut self, debugger: crate::debugger::Debugger) {
+        self.debugger = Some(debugger);
+    }
+
+    fn debug_instruction(
+        &mut self,
+        function: &TypedCfgFunction,
+        frame: &ExecutionFrame,
+        source: Span,
+    ) -> Result<(), RuntimeError> {
+        let Some(debugger) = self.debugger.as_mut() else { return Ok(()) };
+        let Some(location) = debugger.location(function.module, source.start) else { return Ok(()) };
+        let depth = self.state.active_callers.len() + 1;
+        let Some(reason) = debugger.stop_reason(function, location, depth) else { return Ok(()) };
+        let debugger = self.debugger.as_ref().unwrap();
+        let frame_info = |function: &TypedCfgFunction, frame: &ExecutionFrame, location| {
+            let name = function.method_name.as_deref().or_else(|| {
+                function.declaration.and_then(|declaration| self.program.diagnostic_function_name(declaration))
+            }).unwrap_or("<closure>");
+            let locals = function.locals.iter().filter_map(|local| {
+                let name = debugger.name(local.binding)?;
+                let value = self.load_local(&frame.locals, local.slot, function.module, source).ok()?;
+                Some((name.to_owned(), display_value(&value)))
+            }).collect();
+            crate::debugger::DebugFrame { location, name: name.to_owned(), locals }
+        };
+        let mut frames = vec![frame_info(function, frame, location)];
+        frames.extend(self.state.active_callers.iter().rev().filter_map(|caller| {
+            let location = debugger.location(caller.function.module, caller.source.start)?;
+            Some(frame_info(caller.function, &caller.frame, location))
+        }));
+        match self.debugger.as_mut().unwrap().interact(reason, &frames) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(RuntimeError::global(RuntimeErrorKind::Cancelled)),
+            Err(error) => Err(RuntimeError::global(RuntimeErrorKind::HostFailure(error.to_string()))),
+        }
+    }
+
     fn run_frame_dispatch(
         &mut self,
         function: &'program TypedCfgFunction,
@@ -7685,10 +7725,19 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 ));
             }
 
+            if block.instructions.is_empty()
+                && let Some(source) = self.debugger.as_ref().and_then(|debugger| debugger.empty_entry_span(active_function))
+            {
+                self.debug_instruction(active_function, frame, source)?;
+            }
+
             loop {
                 let Some(instruction) = block.instructions.get(frame.next_instruction) else {
                     break;
                 };
+                if self.debugger.is_some() {
+                    self.debug_instruction(active_function, frame, instruction.source)?;
+                }
                 #[cfg(feature = "execution-diagnostics")]
                 {
                     self.state.diagnostics.cfg_instructions += 1;
@@ -8913,6 +8962,7 @@ pub(crate) fn start_task_immediately_from_native<'program>(
             program,
             state: InterpreterState::Borrowed(state),
             host,
+            debugger: None,
         }
         .advance_task(task);
         return;

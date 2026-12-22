@@ -6742,3 +6742,60 @@ fn __isolated_body_ordinary_run_reports_invalid_json_at_the_host_call() {
     assert_eq!(result.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&result.stderr).contains("invalid JSON"));
 }
+
+#[test]
+fn rust_debugger_stops_and_reads_checked_locals() {
+    crate::isolate_test!(
+        rust_debugger_stops_and_reads_checked_locals,
+        check_rust_debugger_stops_and_reads_checked_locals
+    );
+}
+
+fn check_rust_debugger_stops_and_reads_checked_locals() {
+    use serde_json::{Value, json};
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    let package = TemporaryPackage::new(
+        "func main() -> int {\n    let value = 40\n    let bonus = 2\n    return value + bonus - 42\n}\n",
+    );
+    let child = Command::new(env!("CARGO_BIN_EXE_vj"))
+        .arg("debug")
+        .arg(package.entry())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut child = KillOnDrop(Some(child));
+    let process = child.0.as_mut().unwrap();
+    let mut input = process.stdin.take().unwrap();
+    let mut output = BufReader::new(process.stdout.take().unwrap());
+    let read = |output: &mut BufReader<_>| -> Value {
+        let mut line = String::new();
+        output.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap_or_else(|_| panic!("missing debug response: {line:?}"))
+    };
+    let mut request = |output: &mut BufReader<_>, command: &str, args: Value| {
+        writeln!(input, "{}", json!({"type":"request","seq":1,"command":command,"arguments":args})).unwrap();
+        input.flush().unwrap();
+        let response = read(output);
+        assert_eq!(response["success"], true, "{response}");
+        response["body"].clone()
+    };
+    request(&mut output, "initialize", json!({}));
+    let stack = request(&mut output, "stackTrace", json!({}));
+    assert_eq!(stack["stackFrames"][0]["line"], 2);
+    let breakpoint = request(&mut output, "setBreakpoints", json!({
+        "source":{"path": package.entry()}, "breakpoints":[{"line":3}]
+    }));
+    assert_eq!(breakpoint["breakpoints"][0]["verified"], true);
+    request(&mut output, "continue", json!({}));
+    assert_eq!(read(&mut output)["body"]["reason"], "breakpoint");
+    let locals = request(&mut output, "variables", json!({"variablesReference":1}));
+    assert_eq!(locals["variables"][0]["name"], "value");
+    assert_eq!(locals["variables"][0]["value"], "40");
+    request(&mut output, "next", json!({}));
+    assert_eq!(read(&mut output)["body"]["reason"], "step");
+    request(&mut output, "continue", json!({}));
+    assert!(process.wait().unwrap().success());
+}
