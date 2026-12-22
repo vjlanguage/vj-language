@@ -43,6 +43,12 @@ The [editor documentation](../../vscode-vj/README.md#rust-release) describes the
 
 Sources [Rust package script](../../scripts/build/release/package_rust.sh) and [Rust HTTP runtime](../../engine/rust/src/http_runtime.rs).
 
+### RUST-01 and RUST-02 results
+
+The first Rust matrix covers macOS ARM64 and Linux glibc on ARM64 and x86-64. All three `v1.0.0-rc.3` archives passed content, architecture, binary version, source compilation, and checked-program execution through both `vj` and `vj-run`. macOS ran natively and reported a 13.3 deployment target for both binaries. Linux ran on Ubuntu 22.04 with glibc 2.35 and no checkout mounted, using ARM64 virtualization and x86-64 emulation for correctness.
+
+The [Rust candidate workflow](../../.github/workflows/rust-release-candidate.yml) stages each archive with source commit and tree, target, version, toolchain, and verification logs. The aggregate receipt gate passed against the three locally produced candidates. The hosted workflow is ready for dispatch on the release branch.
+
 ## Agent distribution and website
 
 | ID | Task | Prerequisite | Acceptance |
