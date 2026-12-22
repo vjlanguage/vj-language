@@ -25,6 +25,13 @@ Sources [LSP GA plan](vj-language-native-lsp-ga-plan-2026-08-07.md) and [Rust de
 - **EDITOR-03 workflow added.** The [VSIX workflow](../../.github/workflows/vscode-vsix.yml) stages platform archives for macOS ARM64, Linux ARM64 and Linux x64 after package checks and clean-editor validation. Marketplace publication uses a separate, explicitly selected channel with a frozen commit and version tag. Hosted matrix and Marketplace dispatch remain release operations.
 
 
+### EDITOR-04 through EDITOR-07 results
+
+The macOS ARM64 Rust release and platform VSIX passed in a clean VS Code profile outside the checkout. VS Code attached to a real loopback debug process, inspected its source frame, paused the running interpreter twice, and detached without terminating it. The debuggee resumed and exited successfully. A conditional breakpoint skipped false hits and stopped with the expected typed local. An invalid assignment condition produced an unverified breakpoint with a message. Launch arguments preserved spaces, an option-like argument, and an empty string through `std.processArgs.args()`. Focused Rust CLI checks also covered the socket lifecycle, the stdio session, and argv through source and checked program execution.
+
+The [editor documentation](../../vscode-vj/README.md#rust-release) describes the one-session loopback attachment, detach behavior, and argument contract.
+
+
 ## Rust release and runtime
 
 | ID | Task | Prerequisite | Acceptance |

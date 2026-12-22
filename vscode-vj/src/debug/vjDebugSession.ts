@@ -137,6 +137,14 @@ export class VjDebugSession extends LoggingDebugSession {
         this.sendResponse(response);
     }
 
+    private enableRuntimeCapabilities(capabilities: { runtime?: string; supportsConditionalBreakpoints?: boolean } | undefined): void {
+        if (capabilities?.runtime !== 'rust') {
+            this.enableLegacyCapabilities();
+        } else if (capabilities.supportsConditionalBreakpoints) {
+            this.sendEvent(new CapabilitiesEvent({ supportsConditionalBreakpoints: true }));
+        }
+    }
+
     private enableLegacyCapabilities(): void {
         const capabilities: DebugProtocol.Capabilities = {};
 
@@ -253,7 +261,7 @@ export class VjDebugSession extends LoggingDebugSession {
 
         // Start the debug session
         try {
-            const runtime = await this._runtime.start(
+            const capabilities = await this._runtime.start(
                 args.program,
                 args.args || [],
                 args.cwd,
@@ -261,9 +269,7 @@ export class VjDebugSession extends LoggingDebugSession {
                 args.trace
             );
 
-            if (runtime !== 'rust') {
-                this.enableLegacyCapabilities();
-            }
+            this.enableRuntimeCapabilities(capabilities);
             this.sendEvent(new InitializedEvent());
             await this._configured;
         } catch (error) {
@@ -289,15 +295,16 @@ export class VjDebugSession extends LoggingDebugSession {
      */
     protected async attachRequest(response: DebugProtocol.AttachResponse, args: AttachRequestArguments): Promise<void> {
         try {
-            const host = args.host || 'localhost';
+            const host = args.host || '127.0.0.1';
             const port = args.port || 9229;
 
             // Connect to running debug server
-            await this._runtime.attach(host, port);
-            this.enableLegacyCapabilities();
-
-            this.sendResponse(response);
+            const capabilities = await this._runtime.attach(host, port);
+            this.enableRuntimeCapabilities(capabilities);
             this.sendEvent(new InitializedEvent());
+            await this._configured;
+            this.sendResponse(response);
+            this.sendEvent(new StoppedEvent('entry', VjDebugSession.THREAD_ID));
         } catch (error) {
             this.sendErrorResponse(response, 1003, `Failed to attach: ${error}`);
         }
@@ -307,8 +314,12 @@ export class VjDebugSession extends LoggingDebugSession {
      * Disconnect request - end debug session
      */
     protected async disconnectRequest(response: DebugProtocol.DisconnectResponse, args: DebugProtocol.DisconnectArguments): Promise<void> {
-        await this._runtime.disconnect();
-        this.sendResponse(response);
+        try {
+            await this._runtime.disconnect(args.terminateDebuggee);
+            this.sendResponse(response);
+        } catch (error) {
+            this.sendErrorResponse(response, 1004, `Failed to disconnect: ${error}`);
+        }
     }
 
     /**
@@ -344,6 +355,7 @@ export class VjDebugSession extends LoggingDebugSession {
             id: bp.id,
             verified: bp.verified,
             line: this.convertDebuggerLineToClient(bp.line),
+            message: bp.message,
             source: this.createSource(sourcePath)
         }));
 
@@ -909,8 +921,12 @@ export class VjDebugSession extends LoggingDebugSession {
      * Pause request
      */
     protected async pauseRequest(response: DebugProtocol.PauseResponse, args: DebugProtocol.PauseArguments): Promise<void> {
-        await this._runtime.pause();
-        this.sendResponse(response);
+        try {
+            await this._runtime.pause();
+            this.sendResponse(response);
+        } catch (error) {
+            this.sendErrorResponse(response, 1005, `Failed to pause: ${error}`);
+        }
     }
 
     /**

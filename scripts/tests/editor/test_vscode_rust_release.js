@@ -5,9 +5,11 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 
-const [codeArg, vsixArg, compilerArg, vjls, vjfmt] = process.argv.slice(2);
+const argsFromCli = process.argv.slice(2);
+const advancedDebug = argsFromCli.includes('--advanced-debug');
+const [codeArg, vsixArg, compilerArg, vjls, vjfmt] = argsFromCli.filter(value => value !== '--advanced-debug');
 if (!codeArg || !vsixArg || !compilerArg) {
-    throw new Error('usage: test_vscode_rust_release.js <code> <vsix> <extracted-rust-vj> [vjls [vjfmt]]');
+    throw new Error('usage: test_vscode_rust_release.js <code> <vsix> <extracted-rust-vj> [vjls [vjfmt]] [--advanced-debug]');
 }
 const [code, vsix, compiler] = [codeArg, vsixArg, compilerArg].map(value => path.resolve(value));
 
@@ -53,9 +55,12 @@ writeJson(path.join(harness, 'package.json'), {
 
 fs.writeFileSync(path.join(harness, 'extension.js'), String.raw`
 const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const vscode = require('vscode');
+const messages = [];
+const debugSessions = new Map();
 
 async function waitFor(label, probe) {
     const deadline = Date.now() + 20000;
@@ -65,6 +70,123 @@ async function waitFor(label, probe) {
         await new Promise(resolve => setTimeout(resolve, 100));
     } while (Date.now() < deadline);
     throw new Error('Timed out waiting for ' + label);
+}
+
+async function local(session, name) {
+    const trace = await session.customRequest('stackTrace', { threadId: 1 });
+    const frame = trace.stackFrames.find(item => item.name === 'main');
+    assert.ok(frame, 'main frame');
+    const scopes = await session.customRequest('scopes', { frameId: frame.id });
+    const scope = scopes.scopes.find(item => item.name === 'Locals');
+    assert.ok(scope);
+    const result = await session.customRequest('variables', { variablesReference: scope.variablesReference });
+    return { frame, value: result.variables.find(item => item.name === name)?.value };
+}
+
+async function checkAdvancedDebug(folder, compiler, messages) {
+    const launch = vscode.Uri.joinPath(folder.uri, 'conditional.vj');
+    fs.writeFileSync(launch.fsPath, [
+        'import { args } from "std.processArgs"',
+        'import { print } from "std.io"',
+        'func main() -> int {',
+        '    let input = args()',
+        '    mut count = 0',
+        '    while count < 5 {',
+        '        count = count + 1',
+        '    }',
+        '    if input.length != 4 { return 3 }',
+        '    if input[1] != "with spaces" || input[2] != "--flag" || input[3] != "" { return 4 }',
+        '    print("argv-ok")',
+        '    return 0',
+        '}',
+        ''
+    ].join('\n'));
+    const bp = new vscode.SourceBreakpoint(
+        new vscode.Location(launch, new vscode.Position(6, 0)), true, 'count == 3');
+    const invalid = new vscode.SourceBreakpoint(
+        new vscode.Location(launch, new vscode.Position(4, 0)), true, 'count = 9');
+    vscode.debug.addBreakpoints([bp, invalid]);
+    const from = messages.length;
+    assert.equal(await vscode.debug.startDebugging(folder, {
+        type: 'vj', request: 'launch', name: 'Rust arguments and condition',
+        program: launch.fsPath, cwd: folder.uri.fsPath, stopOnEntry: false,
+        args: ['with spaces', '--flag', '']
+    }), true);
+    const conditionalStop = await waitFor('conditional stop', () => messages.slice(from).find(item =>
+        item.event === 'stopped' && item.body.reason === 'breakpoint'));
+    assert.ok(conditionalStop);
+    const rejected = messages.slice(from).flatMap(item =>
+        item.command === 'setBreakpoints' ? (item.body?.breakpoints || []) : [])
+        .find(item => item.line === 5);
+    assert.equal(rejected?.verified, false);
+    assert.ok(rejected.message, 'invalid condition should report why it was rejected');
+    const session = debugSessions.get('Rust arguments and condition');
+    assert.ok(session);
+    const condition = await local(session, 'count');
+    assert.equal(condition.value, '3');
+    assert.equal(condition.frame.line, 7);
+    await session.customRequest('continue', { threadId: 1 });
+    await waitFor('debuggee received exact argv', () => messages.slice(from).some(item =>
+        item.event === 'output' && item.body.output.includes('argv-ok')));
+    await waitFor('conditional session termination', () => messages.slice(from).some(item => item.event === 'terminated'));
+    vscode.debug.removeBreakpoints([bp, invalid]);
+
+    const attach = vscode.Uri.joinPath(folder.uri, 'attach.vj');
+    const release = path.join(folder.uri.fsPath, 'detach-ok');
+    fs.writeFileSync(attach.fsPath, [
+        'import { exists } from "std.fs"',
+        'import { print } from "std.io"',
+        'func main() -> int {',
+        '    mut count = 42',
+        '    print("running")',
+        '    while !exists("detach-ok") { count = count + 1 }',
+        '    if count > 42 { print("detach-resumed") }',
+        '    return 0',
+        '}',
+        ''
+    ].join('\n'));
+    const child = spawn(compiler, ['debug', attach.fsPath, '--listen', '0'], { cwd: folder.uri.fsPath });
+    let stdout = '';
+    let stderr = '';
+    let exit;
+    child.stdout.setEncoding('utf8').on('data', data => { stdout += data; });
+    child.stderr.setEncoding('utf8').on('data', data => { stderr += data; });
+    child.on('close', code => { exit = { code }; });
+    try {
+        const address = await waitFor('Rust debugger listening', () => /listening on 127\.0\.0\.1:(\d+)/.exec(stderr));
+        const attachedFrom = messages.length;
+        assert.equal(await vscode.debug.startDebugging(folder, {
+            type: 'vj', request: 'attach', name: 'Attach to Rust debug process',
+            host: '127.0.0.1', port: Number(address[1])
+        }), true);
+        await waitFor('attached entry stop', () => messages.slice(attachedFrom).some(item =>
+            item.event === 'stopped' && item.body.reason === 'entry'));
+        const attached = debugSessions.get('Attach to Rust debug process');
+        assert.ok(attached);
+        const frames = await attached.customRequest('stackTrace', { threadId: 1 });
+        assert.equal(fs.realpathSync(frames.stackFrames[0].source.path), fs.realpathSync(attach.fsPath));
+        await attached.customRequest('continue', { threadId: 1 });
+        await waitFor('attached process started executing', () => stdout.includes('running'));
+        await attached.customRequest('pause', { threadId: 1 });
+        await waitFor('running Rust process paused', () => messages.slice(attachedFrom).some(item =>
+            item.event === 'stopped' && item.body.reason === 'pause'));
+        const paused = await local(attached, 'count');
+        assert.ok(Number(paused.value) >= 42, JSON.stringify(paused));
+        await attached.customRequest('continue', { threadId: 1 });
+        await attached.customRequest('pause', { threadId: 1 });
+        await waitFor('running Rust process paused again', () => messages.slice(attachedFrom)
+            .filter(item => item.event === 'stopped' && item.body.reason === 'pause').length === 2);
+        await attached.customRequest('disconnect', { terminateDebuggee: false });
+        assert.equal(exit, undefined, 'detach must leave the process alive');
+        fs.writeFileSync(release, '');
+        const finished = await waitFor('detached Rust process exited normally', () => exit);
+        assert.equal(finished.code, 0, stderr);
+        assert.match(stdout, /detach-resumed/);
+        return { conditionalBreakpoint: condition.value, argv: ['with spaces', '--flag', ''],
+            attached: true, pausedLocal: paused.value, detachExitCode: finished.code };
+    } finally {
+        if (!exit) child.kill();
+    }
 }
 
 async function run() {
@@ -121,9 +243,9 @@ async function run() {
     assert.equal(finished.exitCode, 0);
     taskTracker.dispose();
 
-    const messages = [];
     const tracker = vscode.debug.registerDebugAdapterTrackerFactory('vj', {
-        createDebugAdapterTracker() {
+        createDebugAdapterTracker(session) {
+            debugSessions.set(session.name, session);
             return { onDidSendMessage: message => messages.push(message) };
         }
     });
@@ -161,8 +283,13 @@ async function run() {
     assert.ok(step.stackFrames[0].line > breakpointLine + 1);
     await session.customRequest('continue', { threadId: 1 });
     await waitFor('terminated', () => messages.find(message => message.event === 'terminated'));
+    vscode.debug.removeBreakpoints([breakpoint]);
+    const compiler = vscode.workspace.getConfiguration('vj').get('compiler.path');
+    const advanced = process.env.VJ_RUST_EDITOR_ADVANCED_DEBUG === '1'
+        ? await checkAdvancedDebug(folder, compiler, messages) : undefined;
     tracker.dispose();
     return {
+        advanced,
         compiler: vscode.workspace.getConfiguration('vj').get('compiler.path'),
         moduleCompletion: 'std.string', memberCompletion: 'byteLen', definition: target.fsPath,
         formatEdits: formatting.length, runExitCode: finished.exitCode,
@@ -175,7 +302,7 @@ exports.activate = async () => {
     try {
         fs.writeFileSync(resultPath, JSON.stringify(await run(), null, 2));
     } catch (error) {
-        fs.writeFileSync(resultPath, JSON.stringify({ error: String(error.stack || error) }, null, 2));
+        fs.writeFileSync(resultPath, JSON.stringify({ error: String(error.stack || error), debugMessages: messages.slice(-18) }, null, 2));
     }
     await vscode.commands.executeCommand('workbench.action.closeWindow');
 };
@@ -187,7 +314,8 @@ const install = spawnSync(code, [...args, '--install-extension', vsix], { cwd: r
 if (install.status !== 0) throw new Error('VSIX installation failed');
 const editor = spawn(code, [...args, '--new-window', '--extensionDevelopmentPath', harness, workspace], {
     cwd: root,
-    env: { ...process.env, VJ_RUST_EDITOR_SMOKE_RESULT: result, VJ_RUST_EDITOR_SMOKE_CHECKOUT: checkout },
+    env: { ...process.env, VJ_RUST_EDITOR_SMOKE_RESULT: result, VJ_RUST_EDITOR_SMOKE_CHECKOUT: checkout,
+        VJ_RUST_EDITOR_ADVANCED_DEBUG: advancedDebug ? '1' : '0' },
     stdio: 'inherit'
 });
 console.log('Clean editor profile: ' + root);

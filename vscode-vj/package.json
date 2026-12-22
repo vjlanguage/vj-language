@@ -199,7 +199,7 @@
               "host": {
                 "type": "string",
                 "description": "Host to connect to",
-                "default": "localhost"
+                "default": "127.0.0.1"
               }
             }
           }
@@ -215,6 +215,17 @@
           }
         ],
         "configurationSnippets": [
+          {
+            "label": "VJ: Attach to Process",
+            "description": "Attach to a VJ debug process listening on a local port",
+            "body": {
+              "type": "vj",
+              "request": "attach",
+              "name": "Attach to VJ Process",
+              "host": "127.0.0.1",
+              "port": 9229
+            }
+          },
           {
             "label": "VJ: Launch Program",
             "description": "Launch and debug a VJ program",

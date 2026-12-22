@@ -5,7 +5,7 @@
  * This is the bridge between the Debug Adapter and the VJ VM's debugger.
  */
 
-import { EventEmitter } from 'events';
+import { EventEmitter, once } from 'events';
 import { spawn, ChildProcess } from 'child_process';
 import * as net from 'net';
 import * as path from 'path';
@@ -19,6 +19,7 @@ export interface VjBreakpoint {
     id: number;
     line: number;
     verified: boolean;
+    message?: string;
     source?: string;
     condition?: string;
     hitCount?: number;
@@ -122,6 +123,8 @@ interface DebugEvent {
 export class VjDebugRuntime extends EventEmitter {
     private _process: ChildProcess | null = null;
     private _socket: net.Socket | null = null;
+    private _runtimeKind: string | undefined;
+    private _finished = false;
     private _seq: number = 1;
     private _pendingRequests: Map<number, { resolve: (value: any) => void; reject: (error: any) => void }> = new Map();
     private _breakpoints: Map<string, VjBreakpoint[]> = new Map();
@@ -153,7 +156,7 @@ export class VjDebugRuntime extends EventEmitter {
      * Start debugging a VJ program
      */
     public async start(program: string, args: string[] = [], cwd?: string,
-        compilerPath?: string, trace = false): Promise<string | undefined> {
+        compilerPath?: string, trace = false): Promise<any> {
         this._trace = trace;
         const programPath = this.resolveProgramPath(program, cwd || path.dirname(program));
         if (!programPath) {
@@ -178,7 +181,7 @@ export class VjDebugRuntime extends EventEmitter {
             let spawnError: Error | null = null;
 
             // Spawn the VJ debug process
-            const debugArgs = ['debug', programPath, ...args];
+            const debugArgs = ['debug', programPath, ...(args.length ? ['--', ...args] : [])];
             this.log(`Command: ${vjPath} ${debugArgs.join(' ')}`);
 
             this._process = spawn(vjPath, debugArgs, {
@@ -201,15 +204,15 @@ export class VjDebugRuntime extends EventEmitter {
             // Handle process exit
             this._process.on('exit', (code: number | null) => {
                 this.log(`VJ process exited with code: ${code}`);
-                this._isRunning = false;
-                this.emit('end');
+                this._process = null;
+                this.finish();
             });
 
             this._process.on('error', (error: Error) => {
                 spawnError = error;
                 this.log(`VJ process error: ${error.message}`);
-                this._isRunning = false;
-                this.emit('end');
+                this._process = null;
+                this.finish(error);
             });
 
             // Wait a bit for the process to start
@@ -220,7 +223,8 @@ export class VjDebugRuntime extends EventEmitter {
             }
 
             const capabilities = await this.sendRequest('initialize', {});
-            return capabilities?.runtime;
+            this._runtimeKind = capabilities?.runtime;
+            return capabilities;
         } catch (error) {
             this.log(`Failed to start VJ: ${error}`);
             throw error;
@@ -297,14 +301,19 @@ export class VjDebugRuntime extends EventEmitter {
             case 'stopped':
                 const reason = event.body?.reason as StopReason;
                 this._currentLine = event.body?.line || this._currentLine;
-                this.emit('stopOnBreakpoint', reason);
+                if (reason === 'pause') {
+                    this.emit('stopOnPause');
+                } else if (reason === 'step') {
+                    this.emit('stopOnStep');
+                } else {
+                    this.emit('stopOnBreakpoint', reason);
+                }
                 break;
             case 'output':
                 this.emit('output', event.body?.output, event.body?.category || 'stdout');
                 break;
             case 'terminated':
-                this._isRunning = false;
-                this.emit('end');
+                this.finish();
                 break;
             case 'breakpointValidated':
                 const bp = event.body?.breakpoint as VjBreakpoint;
@@ -313,6 +322,17 @@ export class VjDebugRuntime extends EventEmitter {
                 }
                 break;
         }
+    }
+
+    private finish(error = new Error('VJ debugger disconnected')): void {
+        if (this._finished) return;
+        this._finished = true;
+        this._isRunning = false;
+        for (const pending of this._pendingRequests.values()) {
+            pending.reject(error);
+        }
+        this._pendingRequests.clear();
+        this.emit('end');
     }
 
     /**
@@ -649,6 +669,7 @@ export class VjDebugRuntime extends EventEmitter {
             line: bp.line || breakpoints[index].line,
             verified: bp.verified !== false,
             source: path,
+            message: bp.message,
             condition: breakpoints[index].condition
         }));
 
@@ -709,51 +730,40 @@ export class VjDebugRuntime extends EventEmitter {
     /**
      * Disconnect from the debug session
      */
-    public async disconnect(): Promise<void> {
-        await this.terminate();
+    public async disconnect(terminateDebuggee?: boolean): Promise<void> {
+        if (!this._socket || this._runtimeKind !== 'rust' || terminateDebuggee === true) {
+            await this.terminate();
+            return;
+        }
+        const socket = this._socket;
+        try {
+            await this.sendRequest('disconnect');
+        } finally {
+            socket.destroy();
+        }
     }
 
-    /**
-     * Attach to a running VJ debug server
-     */
-    public async attach(host: string, port: number): Promise<void> {
+    public async attach(host: string, port: number): Promise<any> {
         this.log(`Attaching to ${host}:${port}`);
-
-        return new Promise((resolve, reject) => {
-            this._socket = new net.Socket();
-
-            this._socket.on('connect', async () => {
-                this.log('Connected to debug server');
-                this._isRunning = true;
-
-                // Handle data from socket
-                this._socket!.on('data', (data: Buffer) => {
-                    this.handleData(data.toString());
-                });
-
-                try {
-                    // Initialize the debug session
-                    await this.sendRequest('initialize', {});
-                    this.emit('stopOnEntry');
-                    resolve();
-                } catch (error) {
-                    reject(error);
-                }
-            });
-
-            this._socket.on('error', (error: Error) => {
-                this.log(`Socket error: ${error.message}`);
-                reject(error);
-            });
-
-            this._socket.on('close', () => {
-                this.log('Connection closed');
-                this._isRunning = false;
-                this.emit('end');
-            });
-
-            this._socket.connect(port, host);
+        const socket = net.createConnection({ host, port });
+        this._socket = socket;
+        socket.setEncoding('utf8');
+        socket.on('data', data => this.handleData(String(data)));
+        socket.on('error', error => this.finish(error));
+        socket.once('close', () => {
+            this._socket = null;
+            this.finish();
         });
+        try {
+            await once(socket, 'connect');
+            this._isRunning = true;
+            const capabilities = await this.sendRequest('initialize', {});
+            this._runtimeKind = capabilities?.runtime;
+            return capabilities;
+        } catch (error) {
+            socket.destroy();
+            throw error;
+        }
     }
 
     /**

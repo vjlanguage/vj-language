@@ -57,9 +57,21 @@ member completions. Go to Definition opens a declaration view.
 
 Use **VJ: Run VJ File** from the Command Palette to run the current file in an
 integrated terminal. The **VJ: Launch Program** debug configuration supports
-entry stops, source breakpoints, stack frames, local variables, stepping, and
-continuing with the Rust compiler. Rust debug sessions use local source files
-and manage breakpoints while stopped.
+entry stops, source and conditional breakpoints, stack frames, local variables,
+stepping, and pausing while the Rust interpreter executes checked instructions.
+Launch `args` are passed after the CLI's `--` separator and available through
+`std.processArgs.args()`. Element zero identifies the entry file.
+
+For attachment, start the released Rust compiler in listener mode:
+
+```sh
+vj debug main.vj --listen 9229 -- "argument with spaces" --flag
+```
+
+Choose **VJ: Attach to Process** with host `127.0.0.1` and port `9229`. The
+listener accepts a single local connection, and the program waits at entry for
+the debugger. Disconnect resumes the program and closes that debug session.
+The separate Terminate action ends the debuggee.
 
 ### 📌 Shipped Surface Scope
 - This extension intentionally documents only the currently shipped language feature set:

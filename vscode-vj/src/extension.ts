@@ -98,6 +98,9 @@ class VjDebugConfigurationProvider implements vscode.DebugConfigurationProvider 
         }
 
         // Validate program path
+        if (config.request === 'attach') {
+            return config;
+        }
         if (!config.program) {
             return vscode.window.showInformationMessage('Cannot find a VJ program to debug').then(_ => {
                 return undefined;
