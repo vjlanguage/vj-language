@@ -487,9 +487,9 @@ static const char* semantic_resolve_default_stdlib_path(Arena* arena, const char
     }
 
 #ifdef VJ_CPP_PRODUCT_EXECUTION
-    if (const char* resolved = semantic_canonical_stdlib_path(arena, "engine/vj/cpp/std")) {
+    if (const char* resolved = semantic_canonical_stdlib_path(arena, "engine/vj/cpp/product/std")) {
 #else
-    if (const char* resolved = semantic_canonical_stdlib_path(arena, "engine/vj/rust/std")) {
+    if (const char* resolved = semantic_canonical_stdlib_path(arena, "engine/vj/cpp/std")) {
 #endif
         return resolved;
     }
@@ -1896,7 +1896,7 @@ bool semantic_register_builtins(SemanticAnalyzer* analyzer) { // NOLINT(readabil
     if (!trusted_stdlib_source && source_path) {
         const std::string_view source(source_path);
         trusted_stdlib_source = source.rfind("/engine/vj/cpp/std/") != std::string_view::npos ||
-                                source.rfind("/engine/vj/rust/std/") != std::string_view::npos ||
+                                source.rfind("/engine/vj/cpp/product/std/") != std::string_view::npos ||
                                 source.rfind("/stdlib/std/") != std::string_view::npos;
     }
     if (!trusted_stdlib_source) return true;

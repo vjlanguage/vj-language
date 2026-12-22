@@ -1,0 +1,9 @@
+/// Process-local capability for signing Ed25519 messages.
+export struct SigningKey {
+    token: int
+}
+
+/// Process-local capability for verifying Ed25519 signatures.
+export struct VerificationKey {
+    token: int
+}

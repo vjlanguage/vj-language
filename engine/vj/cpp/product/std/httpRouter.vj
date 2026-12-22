@@ -1,0 +1,199 @@
+import { Header, Handler, Request, Response, ServerConfig, serve as serveHttp } from "std.http"
+import { concatParts, contains, len as stringLen, split as stringSplit, startsWith, substring } from "std.string"
+import { RouteIndex } from "std.httpRouterTypes"
+import { compileRoutes as compileRouteIndex, resolveRoute as resolveRouteIndex } from "intrinsic.httpRouter"
+import url from "std.url"
+
+/// One named value extracted from a dynamic path segment.
+export struct PathParameter {
+    name: string,
+    value: string,
+}
+
+/// A VJ-owned handler receives the matched path parameters as owned values.
+export type RouteHandler = func(Request, [PathParameter]) -> Task<Response>
+
+/// Wrap a complete request handler with reusable request/response behavior.
+export type Middleware = func(Handler) -> Handler
+
+/// One method and path pattern mapping owned by the VJ application.
+export struct Route {
+    method: string,
+    pattern: string,
+    handler: RouteHandler,
+}
+
+struct CompiledRoute {
+    parameterSegmentIndices: [int],
+    parameterNames: [string],
+    exact: bool,
+    handler: RouteHandler,
+}
+
+/// Compiled route table preserving registration order for ambiguous patterns.
+struct Router {
+    routes: [CompiledRoute],
+    index: RouteIndex,
+    methods: [string],
+}
+
+struct RouteParameterResult {
+    valid: bool,
+    parameters: [PathParameter],
+}
+
+func compileRoute(route: Route) -> CompiledRoute {
+    if !contains(route.pattern, ":") {
+        return CompiledRoute {
+            parameterSegmentIndices: [],
+            parameterNames: [],
+            exact: true,
+            handler: route.handler,
+        }
+    }
+    let segments = stringSplit(route.pattern, "/")
+    mut parameterSegmentIndices: [int] = []
+    mut parameterNames: [string] = []
+    mut index = 0
+    while index < segments.length {
+        let segment = segments[index]
+        if startsWith(segment, ":") {
+            parameterSegmentIndices.append(index)
+            parameterNames.append(substring(segment, 1, stringLen(segment)))
+        }
+        index = index + 1
+    }
+    return CompiledRoute {
+        parameterSegmentIndices: parameterSegmentIndices,
+        parameterNames: parameterNames,
+        exact: parameterSegmentIndices.length == 0,
+        handler: route.handler,
+    }
+}
+
+func compileRoutes(routes: [Route]) -> Router {
+    mut compiled: [CompiledRoute] = []
+    mut methods: [string] = []
+    mut patterns: [string] = []
+    mut uniqueMethods: [string] = []
+    for route in routes {
+        compiled.append(compileRoute(route))
+        methods.append(route.method)
+        patterns.append(route.pattern)
+        mut seen = false
+        for method in uniqueMethods {
+            if method == route.method { seen = true; }
+        }
+        if !seen { uniqueMethods.append(route.method); }
+    }
+    // The native index matches paths and methods together. The VJ route table
+    // owns handlers and parameter names in the original registration order.
+    return Router {
+        routes: compiled,
+        index: compileRouteIndex(methods, patterns),
+        methods: uniqueMethods,
+    }
+}
+
+func routeParameters(route: CompiledRoute, pathSegments: [string]) -> RouteParameterResult {
+    mut parameters: [PathParameter] = []
+    mut i = 0
+    while i < route.parameterSegmentIndices.length {
+        let pathIndex = route.parameterSegmentIndices[i]
+        let decoded = url.decodePathSegment(pathSegments[pathIndex])
+        if decoded == null {
+            return RouteParameterResult { valid: false, parameters: [] }
+        }
+        parameters.append(PathParameter {
+            name: route.parameterNames[i],
+            value: decoded ?? "",
+        })
+        i = i + 1
+    }
+    return RouteParameterResult { valid: true, parameters: parameters }
+}
+
+/// Return one path parameter or an empty string when the name is absent.
+/// Matched parameter segments cannot be empty, so the absence value is unique.
+export func parameter(parameters: [PathParameter], name: string) -> string {
+    mut i = 0
+    while i < (parameters).length {
+        let candidate = parameters[i]
+        if candidate.name == name {
+            return candidate.value
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+async func dispatch(router: Router, request: Request) -> Response { let selectedIndex = resolveRouteIndex(router.index, request.method, request.path)
+    if selectedIndex >= 0 {
+        let route = router.routes[selectedIndex]
+        if route.exact {
+            return await route.handler(request, [])
+        }
+        let pathParts = stringSplit(request.path, "/")
+        let decoded = routeParameters(route, pathParts)
+        if !decoded.valid {
+            return Response { bodyBytes: null,
+                filePath: "", removeFileAfterOpen: false,
+                status: 400,
+                headers: [Header { name: "content-type", value: "text/plain; charset=utf-8" }],
+                body: "bad request",
+            }
+        }
+        return await route.handler(request, decoded.parameters)
+    }
+
+    if selectedIndex == -2 {
+        mut allowed: [string] = []
+        for method in router.methods {
+            if resolveRouteIndex(router.index, method, request.path) >= 0 {
+                if allowed.length > 0 { allowed.append(", "); }
+                allowed.append(method)
+            }
+        }
+        return Response { bodyBytes: null,
+            filePath: "", removeFileAfterOpen: false,
+            status: 405,
+            headers: [Header { name: "content-type", value: "text/plain; charset=utf-8" },
+                      Header { name: "allow", value: concatParts(allowed) }],
+            body: "method not allowed",
+        }
+    }
+    return Response { bodyBytes: null,
+        filePath: "", removeFileAfterOpen: false,
+        status: 404,
+        headers: [Header { name: "content-type", value: "text/plain; charset=utf-8" }],
+        body: "not found",
+    }
+}
+
+func composeMiddleware(handler: Handler, middleware: [Middleware]) -> Handler {
+    mut composed = handler
+    mut i = middleware.length
+    while i > 0 {
+        i = i - 1
+        composed = middleware[i](composed)
+    }
+    return composed
+}
+
+/// Compile and run a VJ-owned method and path-pattern table through HTTP.
+export func serve(config: ServerConfig, routes: [Route]) -> Task<void> {
+    return serveWithMiddleware(config, routes, [])
+}
+
+/// Compile routes, wrap the complete router in middleware, and serve HTTP.
+/// Middleware is listed outermost-first and applies to both matched routes
+/// and router-generated responses such as 404s.
+export func serveWithMiddleware(
+    config: ServerConfig,
+    routes: [Route],
+    middleware: [Middleware],
+) -> Task<void> {
+    let router = compileRoutes(routes)
+    let handler: Handler = (request: Request) => dispatch(router, request)
+    return serveHttp(config, composeMiddleware(handler, middleware))
+}

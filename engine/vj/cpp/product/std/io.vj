@@ -1,0 +1,16 @@
+import { writeStdout, writeStderr } from "intrinsic.io"
+
+/// Write a diagnostic to standard error without adding a newline.
+export func writeError(text: string) -> void {
+    writeStderr(text)
+}
+
+/// Write text to the process standard output without adding a newline.
+export func write(text: string) -> void {
+    writeStdout(text)
+}
+
+/// Write text to the process standard output followed by a newline.
+export func print(text: string) -> void {
+    writeStdout(text + "\n")
+}

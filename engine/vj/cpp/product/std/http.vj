@@ -1,0 +1,173 @@
+import { ServerConfig, ServerHandle, ServerAddress, ShutdownResult, RateLimitDecision, Header, Request, RequestBodyStream, MultipartPart, Response, Handler, LiveHandler, ResponseHandle, TransferResult } from "std.httpTypes"
+export { ServerConfig, ServerHandle, ServerAddress, ShutdownResult, RateLimitDecision, Header, Request, RequestBodyStream, MultipartPart, Response, Handler, LiveHandler, ResponseHandle, TransferResult } from "std.httpTypes"
+import { Value } from "std.nodeTypesTypes"
+import { rateLimitConsume as rateLimitConsumeHost, serveHttp, listenHttp, listenHttpNodeTargets, listenHttpLiveNodeTargets, liveWriteHead as writeHeadHost, liveWrite as writeHost, liveEnd as endHost, liveEndWithCallback as endWithCallbackHost, liveEndWithHeadAndCallback as endWithHeadAndCallbackHost, liveHeadersSent as headersSentHost, liveDestroy as destroyHost, liveSendFile as sendFileHost, liveSend as sendHost, liveWriteInformation as writeInformationHost, liveAddTrailers as addTrailersHost, liveNext as liveNextHost, liveNextWithHeaders as liveNextWithHeadersHost, liveNextWithError as liveNextWithErrorHost, liveWaitDrain as waitDrainHost, requestBodyChunk, requestBody, requestBodyTrailers as requestBodyTrailersHost, serverAddress, closeServer, serverClosed, serverTimeout, serverDisconnect, socketControl as controlSocket, socketRead, socketWrite, serverEvent } from "intrinsic.http"
+
+/// A bound listener with an application-owned lifetime.
+export struct Server {
+    handle: ServerHandle,
+}
+
+impl Server {
+    func configureTimeout(key: int, milliseconds: int) -> bool {
+        return serverTimeout(self.handle, key, milliseconds)
+    }
+
+    func closeAllConnections() -> void { let _ = serverDisconnect(self.handle, -1); }
+    func closeIdleConnections() -> void { let _ = serverDisconnect(self.handle, 0); }
+    func socketControl(id: int, key: int, value: int) -> int {
+        return controlSocket(self.handle, id, key, value)
+    }
+    func destroySocket(id: int) -> void {
+        if id > 0 { let _ = serverDisconnect(self.handle, id); }
+    }
+
+    func nextServerEvent() -> Task<int> {
+        return serverEvent(self.handle)
+    }
+
+    func listening() -> bool {
+        return self.address() != null
+    }
+
+    func address() -> ServerAddress? {
+        return serverAddress(self.handle)
+    }
+
+    func close() -> Task<ShutdownResult> {
+        return closeServer(self.handle, -1)
+    }
+
+    func closeWithin(milliseconds: int) -> Task<ShutdownResult> {
+        if milliseconds < 0 { throw "HTTP shutdown deadline must not be negative"; }
+        return closeServer(self.handle, milliseconds)
+    }
+
+    func closed() -> Task<ShutdownResult> {
+        return serverClosed(self.handle)
+    }
+}
+
+/// Resolve after the listener binds and return its independent server handle.
+export async func listen(config: ServerConfig, handler: Handler) -> Server {
+    return Server { handle: await listenHttp(config, handler) }
+}
+
+/// Bind a listener that accepts Node-style origin-form targets, including raw brackets
+/// and incomplete percent escapes. The handler receives the raw path and query
+/// components. Absolute-form targets follow the usual origin-server rules.
+export async func listenNodeTargets(config: ServerConfig, handler: Handler) -> Server {
+    return Server { handle: await listenHttpNodeTargets(config, handler) }
+}
+
+/// Submit the bind before the caller returns, even if it never awaits readiness.
+export func startLiveNodeTargets(config: ServerConfig, handler: LiveHandler) -> Task<ServerHandle> {
+    return listenHttpLiveNodeTargets(config, handler)
+}
+
+/// Bind a Node-target listener whose handlers own each response exchange.
+export async func listenLiveNodeTargets(config: ServerConfig, handler: LiveHandler) -> Server {
+    return Server { handle: await listenHttpLiveNodeTargets(config, handler) }
+}
+
+/// Commit status and headers before writing the body.
+export func liveWriteHead(response: ResponseHandle, status: int, headers: [Header]) -> bool {
+    return writeHeadHost(response, status, headers)
+}
+
+/// Write body bytes and return the writable state after admission.
+export func readSocketBytes(handle: ServerHandle, id: int) -> Bytes {
+    return socketRead(handle, id)
+}
+
+export func writeSocketBytes(handle: ServerHandle, id: int, chunk: Bytes, finish: bool) -> bool {
+    return socketWrite(handle, id, chunk, finish)
+}
+
+export func liveWrite(response: ResponseHandle, bytes: Bytes) -> bool {
+    return writeHost(response, bytes)
+}
+
+/// Complete after a backpressured live response becomes writable again.
+export func liveWaitDrain(response: ResponseHandle) -> Task<void> {
+    return waitDrainHost(response)
+}
+
+export func liveEnd(response: ResponseHandle, bytes: Bytes) -> bool {
+    return endHost(response, bytes)
+}
+
+export func liveEndWithCallback(response: ResponseHandle, bytes: Bytes) -> Task<Value?> {
+    return endWithCallbackHost(response, bytes)
+}
+
+export func liveEndWithHeadAndCallback(response: ResponseHandle, status: int, headers: [Header],
+    bytes: Bytes) -> Task<Value?> {
+    return endWithHeadAndCallbackHost(response, status, headers, bytes)
+}
+
+export func liveHeadersSent(response: ResponseHandle) -> bool {
+    return headersSentHost(response)
+}
+
+export func liveDestroy(response: ResponseHandle) -> void {
+    destroyHost(response)
+}
+
+export func liveSendFile(response: ResponseHandle, file: Response) -> Task<TransferResult> {
+    return sendFileHost(response, file)
+}
+
+/// Commit status, headers, and a complete body in one operation.
+export func liveSend(response: ResponseHandle, status: int, headers: [Header], bytes: Bytes) -> bool {
+    return sendHost(response, status, headers, bytes)
+}
+
+/// Send an informational response and complete after its bytes are written.
+export func liveWriteInformation(response: ResponseHandle, status: int, headers: [Header]) -> Task<void> {
+    return writeInformationHost(response, status, headers)
+}
+
+export func liveAddTrailers(response: ResponseHandle, headers: [Header]) -> bool {
+    return addTrailersHost(response, headers)
+}
+
+/// Continue an unmatched Node router request through its supplied middleware callback.
+export func liveNext(response: ResponseHandle) -> bool {
+    return liveNextHost(response)
+}
+
+export func liveNextWithHeaders(response: ResponseHandle, status: int, headers: [Header]) -> bool {
+    return liveNextWithHeadersHost(response, status, headers)
+}
+
+/// Forward a live middleware error through the supplied Node next callback.
+export func liveNextWithError(response: ResponseHandle, responseStatus: int, headers: [Header],
+    errorStatus: int, message: string) -> bool {
+    return liveNextWithErrorHost(response, responseStatus, headers, errorStatus, message)
+}
+
+/// Read the next request entity chunk. An empty Bytes value marks the end of the stream.
+export func readRequestBodyChunk(stream: RequestBodyStream) -> Task<Bytes> {
+    return requestBodyChunk(stream)
+}
+
+/// Consume the remaining request entity and resolve after its end.
+export func readRequestBody(stream: RequestBodyStream) -> Task<Bytes> {
+    return requestBody(stream)
+}
+
+/// Read current request trailer fields, preserving original names and duplicates.
+export func readRequestTrailers(stream: RequestBodyStream) -> [string] {
+    return requestBodyTrailersHost(stream)
+}
+
+/// Bind a TCP address and dispatch each request to the supplied VJ handler.
+export func serve(config: ServerConfig, handler: Handler) -> Task<void> {
+    return serveHttp(config, handler)
+}
+
+/// Atomically consume one request from a process-local fixed window.
+export func rateLimitConsume(scope: string, remoteAddress: string, windowMilliseconds: int, maximum: int) -> RateLimitDecision {
+    return rateLimitConsumeHost(scope, remoteAddress, windowMilliseconds, maximum)
+}

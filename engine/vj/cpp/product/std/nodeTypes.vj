@@ -1,0 +1,89 @@
+import { Value } from "std.nodeTypesTypes"
+export { Value } from "std.nodeTypesTypes"
+import { getProperty as getPropertyHost, callMethod as callMethodHost, callFunction as callFunctionHost, toString as toStringHost, fromJson as fromJsonHost, setProperty as setPropertyHost, createDictionary as createDictionaryHost, isObject as isObjectHost, copyProperties as copyPropertiesHost, loadViewEngine as loadViewEngineHost, callFunctionWithCallback as callFunctionWithCallbackHost, stringify as stringifyHost, typeOf as typeOfHost, logError as logErrorHost, truncateNumber as truncateNumberHost } from "intrinsic.nodeTypes"
+
+/// Read a property using JavaScript property lookup, including inherited
+/// properties and accessors. This operation requires a Node embedding host.
+export func getProperty(value: Value, key: Value) -> Value {
+    return getPropertyHost(value, key)
+}
+
+/// Call a JavaScript method with its original receiver and argument array.
+/// The operation requires a Node embedding host and returns a Node-backed value.
+export func callMethod(receiver: Value, key: Value, args: Value) -> Value {
+    return callMethodHost(receiver, key, args)
+}
+
+/// Calls a Node-backed function without a receiver and passes the supplied
+/// Node-backed argument array. The embedding host owns invocation semantics.
+export func callFunction(callback: Value, args: Value) -> Value {
+    return callFunctionHost(callback, args)
+}
+
+/// Convert the wrapped JavaScript value using JavaScript String(value) semantics.
+/// This operation requires a Node embedding host.
+export func toString(value: Value) -> string {
+    return toStringHost(value)
+}
+
+/// Parse a JSON value into a reference owned by the current Node host.
+/// The operation requires a Node embedding host.
+export func fromJson(value: string) -> Value {
+    return fromJsonHost(value)
+}
+
+/// Assign a Node-backed property using JavaScript Reflect.set semantics.
+/// A rejected assignment throws a TypeError. The operation requires a Node
+/// embedding host.
+export func setProperty(receiver: Value, key: Value, value: Value) -> void {
+    let _ = setPropertyHost(receiver, key, value)
+}
+
+/// Create a mutable object with no prototype.
+export func createDictionary() -> Value {
+    return createDictionaryHost()
+}
+
+/// Report whether the wrapped value is a non-null JavaScript object.
+export func isObject(value: Value) -> bool {
+    return toStringHost(isObjectHost(value)) == "true"
+}
+
+/// Apply JavaScript Object.assign(target, source) and return target.
+export func copyProperties(target: Value, source: Value) -> Value {
+    return copyPropertiesHost(target, source)
+}
+
+/// Resolve a Node view module by its extension and return its __express engine.
+/// The Node embedding host performs the require() and validates the export.
+export func loadViewEngine(moduleName: string) -> Value {
+    return loadViewEngineHost(moduleName)
+}
+
+/// Call a Node-style error-first callback function and return its result after
+/// the callback completes. The arguments value must be a JavaScript array.
+export func callFunctionWithCallback(callback: Value, args: Value) -> Value {
+    return callFunctionWithCallbackHost(callback, args)
+}
+
+/// Serialize a Node-backed value with JavaScript JSON.stringify semantics.
+/// Throws when JavaScript JSON.stringify does not produce a string.
+export func stringify(value: Value) -> string {
+    return stringifyHost(value)
+}
+
+/// Return the JavaScript typeof result without coercing or enumerating value.
+export func typeOf(value: Value) -> string {
+    return typeOfHost(value)
+}
+
+/// Schedule the native Node error log after the current event-loop turn.
+export func logError(value: Value) -> void {
+    let _ = logErrorHost(value)
+}
+
+/// Truncate a JavaScript Number toward zero and return the resulting Node value.
+/// The operation requires a JavaScript number and a Node embedding host.
+export func truncateNumber(value: Value) -> Value {
+    return truncateNumberHost(value)
+}

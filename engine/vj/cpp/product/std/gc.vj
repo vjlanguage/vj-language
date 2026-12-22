@@ -1,0 +1,99 @@
+import { metric as runtimeMetric, exportReport as runtimeExportReport } from "intrinsic.gc"
+
+/// Stable GC diagnostic surface (VJLANG-LT-023.3 / 023.4).
+/// Read-only snapshots for product tooling. Not a hard-real-time API.
+/// Metric IDs match include/vj/gc_diagnostics.hpp (use numeric literals so
+/// native link does not depend on module-const lowering).
+
+export func metric(id: int) -> int {
+    return runtimeMetric(id)
+}
+
+export func heapBytes() -> int {
+    return runtimeMetric(1)
+}
+
+export func peakHeapBytes() -> int {
+    return runtimeMetric(2)
+}
+
+export func liveObjects() -> int {
+    return runtimeMetric(3)
+}
+
+export func totalAllocatedBytes() -> int {
+    return runtimeMetric(4)
+}
+
+export func totalFreedBytes() -> int {
+    return runtimeMetric(5)
+}
+
+export func objectsAllocated() -> int {
+    return runtimeMetric(6)
+}
+
+export func objectsFreed() -> int {
+    return runtimeMetric(7)
+}
+
+export func gcCycles() -> int {
+    return runtimeMetric(8)
+}
+
+export func totalGcTimeUs() -> int {
+    return runtimeMetric(9)
+}
+
+export func lastGcTimeUs() -> int {
+    return runtimeMetric(10)
+}
+
+export func incrementalSteps() -> int {
+    return runtimeMetric(11)
+}
+
+export func incrementalCycles() -> int {
+    return runtimeMetric(12)
+}
+
+export func totalIncrementalTimeUs() -> int {
+    return runtimeMetric(13)
+}
+
+export func isCollecting() -> bool {
+    return runtimeMetric(14) != 0
+}
+
+export func allocationRateBytesPerSec() -> int {
+    return runtimeMetric(15)
+}
+
+export func rootCount() -> int {
+    return runtimeMetric(16)
+}
+
+export func rootStackCount() -> int {
+    return runtimeMetric(17)
+}
+
+export func rootGlobalCount() -> int {
+    return runtimeMetric(18)
+}
+
+export func rootTempCount() -> int {
+    return runtimeMetric(19)
+}
+
+export func rootReturnedCount() -> int {
+    return runtimeMetric(20)
+}
+
+export func finalizersInvoked() -> int {
+    return runtimeMetric(21)
+}
+
+/// Single-line JSON snapshot for benchmarks and bug reports (schema v1).
+export func exportReport() -> string {
+    return runtimeExportReport()
+}

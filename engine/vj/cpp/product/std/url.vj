@@ -1,0 +1,79 @@
+import { parseQueryPairs, decodePathSegment as decodePathSegmentIntrinsic } from "intrinsic.url"
+import strings from "std.string"
+
+/// One decoded query item. Array order and duplicate names are preserved.
+export struct QueryParameter {
+    name: string,
+    value: string,
+}
+
+/// Parse a raw form-urlencoded query string, with or without its leading '?'.
+/// '+' decodes to a space and percent-encoded bytes decode as UTF-8.
+export func parseQuery(query: string) -> [QueryParameter] {
+    let pairs = parseQueryPairs(query)
+    mut result: [QueryParameter] = []
+    for pair in pairs {
+        if pair.length == 2 {
+            result.append(QueryParameter { name: pair[0], value: pair[1] })
+        }
+    }
+    return result
+}
+
+/// Return every value for a query name in source order.
+export func getAll(parameters: [QueryParameter], name: string) -> [string] {
+    mut result: [string] = []
+    for parameter in parameters {
+        if parameter.name == name {
+            result.append(parameter.value)
+        }
+    }
+    return result
+}
+
+/// Return the first value or an empty string when the name is absent.
+/// Use getAll to distinguish an absent name from a present empty value.
+export func first(parameters: [QueryParameter], name: string) -> string {
+    let values = getAll(parameters, name)
+    if values.length == 0 {
+        return ""
+    }
+    return values[0]
+}
+
+/// Parse one positive decimal query value, or return the supplied fallback.
+/// Values follow JavaScript's safe-integer boundary used by the Node contract.
+export func positiveQueryInteger(value: string, fallback: int) -> int {
+    let trimmed = strings.trim(value)
+    if strings.len(trimmed) == 0 { return fallback; }
+    mut result = 0
+    mut index = 0
+    while index < strings.len(trimmed) {
+        let digit = strings.substring(trimmed, index, index + 1)
+        mut numericDigit = 0
+        if digit == "0" { numericDigit = 0; }
+        else if digit == "1" { numericDigit = 1; }
+        else if digit == "2" { numericDigit = 2; }
+        else if digit == "3" { numericDigit = 3; }
+        else if digit == "4" { numericDigit = 4; }
+        else if digit == "5" { numericDigit = 5; }
+        else if digit == "6" { numericDigit = 6; }
+        else if digit == "7" { numericDigit = 7; }
+        else if digit == "8" { numericDigit = 8; }
+        else if digit == "9" { numericDigit = 9; }
+        else { return fallback; }
+        if result > 900719925474099 || (result == 900719925474099 && numericDigit > 1) {
+            return fallback;
+        }
+        result = result * 10 + numericDigit
+        index = index + 1
+    }
+    if result <= 0 { return fallback; }
+    return result
+}
+
+/// Decode one percent-encoded path segment without translating '+'.
+/// Malformed escapes or invalid UTF-8 return null.
+export func decodePathSegment(segment: string) -> string? {
+    return decodePathSegmentIntrinsic(segment)
+}

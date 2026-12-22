@@ -1,0 +1,5 @@
+/// The inflated bytes and status. Failed operations return empty bytes.
+export struct Inflation {
+    status: int,
+    bytes: Bytes,
+}

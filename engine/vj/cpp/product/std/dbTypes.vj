@@ -1,0 +1,18 @@
+/// Opaque process-local capability for an open SQLite pool.
+export struct Database {
+    token: int,
+}
+
+/// A transaction capability pinned to one connection from its database pool.
+export struct Transaction {
+    token: int,
+}
+
+/// A SQLite value detached from its connection and row lifetime.
+export enum SqlValue {
+    Null,
+    Bool(bool),
+    Integer(int),
+    Float(float),
+    String(string),
+}

@@ -1,0 +1,11 @@
+import { formatUtc as formatUtcValue, parseUtc as parseUtcValue } from "intrinsic.datetime"
+
+/// Format Unix seconds as UTC using the runtime's strftime-compatible format.
+export func formatUtc(unixSeconds: int, format: string) -> string {
+    return formatUtcValue(unixSeconds, format)
+}
+
+/// Parse a UTC date-time, returning null when input or format is invalid.
+export func parseUtc(value: string, format: string) -> int? {
+    return parseUtcValue(value, format)
+}

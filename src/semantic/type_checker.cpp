@@ -228,7 +228,7 @@ static bool type_checker_source_owns_builtin(const char* source_path, const char
     const char* module_name = nullptr;
     if (strncmp(owner_module, "std.", 4) == 0) {
         const auto cpp_source_prefix = "/engine/vj/cpp/std/";
-        const auto rust_source_prefix = "/engine/vj/rust/std/";
+        const auto product_source_prefix = "/engine/vj/cpp/product/std/";
         const auto legacy_source_prefix = "/stdlib/std/";
         module_name = owner_module + 4;
         size_t module_path_length = 0;
@@ -240,7 +240,7 @@ static bool type_checker_source_owns_builtin(const char* source_path, const char
         snprintf(candidate, sizeof(candidate), "%s%s.vj", cpp_source_prefix, module_path);
         if (type_checker_path_ends_with(source_path, candidate) ||
             type_checker_path_ends_with(source_path, candidate + 1)) return true;
-        snprintf(candidate, sizeof(candidate), "%s%s.vj", rust_source_prefix, module_path);
+        snprintf(candidate, sizeof(candidate), "%s%s.vj", product_source_prefix, module_path);
         if (type_checker_path_ends_with(source_path, candidate) ||
             type_checker_path_ends_with(source_path, candidate + 1)) return true;
         snprintf(candidate, sizeof(candidate), "%s%s.vj", legacy_source_prefix, module_path);

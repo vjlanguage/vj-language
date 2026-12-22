@@ -1,0 +1,4 @@
+/// Process-local immutable route index. Source fields do not grant authority.
+export struct RouteIndex {
+    routeCount: int,
+}

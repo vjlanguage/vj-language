@@ -1,0 +1,5 @@
+/// Opaque reference to the original JavaScript value owned by a Node host.
+/// Only the Node embedding provider may construct a usable value.
+export struct Value {
+    token: int,
+}

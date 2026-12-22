@@ -1,0 +1,110 @@
+/// Shared HTTP nominal types used by the public API and transport host.
+/// Request.nodeRequest is an optional Node host capability; non-Node transports leave it null.
+import { Value } from "std.nodeTypesTypes"
+
+/// A host name or IPv4/IPv6 literal and TCP port for an HTTP listener.
+export struct ServerConfig {
+    host: string,
+    port: int,
+    maxRequestBodyBytes: int,
+    /// Time a persistent socket stays idle after a response, in milliseconds.
+    keepAliveTimeout: int = 5000,
+    /// Additional idle time before the transport closes a persistent socket.
+    keepAliveTimeoutBuffer: int = 1000,
+}
+
+/// Opaque process-local capability for one HTTP listener.
+export struct ServerHandle {
+    token: int,
+}
+
+/// The actual local IP address of an open HTTP listener.
+export struct ServerAddress {
+    address: string,
+    family: string,
+    port: int,
+}
+
+/// The completed shutdown policy shared by all listener observers.
+export enum ShutdownResult {
+    Drained,
+    DeadlineExceeded,
+}
+
+/// Atomic result of consuming one request from a fixed-window limit.
+export struct RateLimitDecision {
+    allowed: bool,
+    remaining: int,
+    retryAfterMilliseconds: int,
+}
+
+/// One HTTP header field.
+export struct Header {
+    name: string,
+    value: string,
+}
+
+/// Process-local capability for reading the request entity as it arrives.
+export struct RequestBodyStream { token: int }
+
+/// HTTP request metadata and its buffered body values when body middleware has read the entity.
+export struct Request {
+    method: string,
+    path: string,
+    query: string,
+    headers: [Header],
+    body: string,
+    bodyBytes: Bytes,
+    multipartParts: [MultipartPart],
+    multipartError: string?,
+    remoteAddress: string,
+    isSecure: bool,
+    url: string,
+    rawHeaders: [string],
+    rawTrailers: [string],
+    httpVersion: string,
+    httpVersionMajor: int,
+    httpVersionMinor: int,
+    bodyStreamToken: int = 0,
+    /// Original Node IncomingMessage when the request came from the Node host.
+    nodeRequest: Value? = null,
+}
+
+/// One parsed multipart field. File data remains binary.
+export struct MultipartPart {
+    fieldName: string,
+    fileName: string?,
+    contentType: string?,
+    text: string?,
+    bytes: Bytes,
+}
+
+/// An HTTP response with a text body, a byte body, or a local file representation.
+export struct Response {
+    status: int,
+    headers: [Header],
+    body: string,
+    bodyBytes: Bytes? = null,
+    filePath: string = "",
+    // Transfer ownership of a temporary file to the HTTP transport.
+    removeFileAfterOpen: bool = false,
+}
+
+/// A request handler that may suspend before returning a response.
+export type Handler = func(Request) -> Task<Response>
+
+/// Process-local capability for an admitted HTTP response exchange.
+export struct ResponseHandle {
+    token: int,
+}
+
+/// A live handler commits and ends the response through its handle.
+export type LiveHandler = func(Request, ResponseHandle) -> Task<void>
+
+/// File transfer outcome. Status is 0 for completion, 1 for failure, 2 for abort.
+export struct TransferResult {
+    status: int,
+    httpStatus: int,
+    error: string,
+    headersSent: bool,
+}

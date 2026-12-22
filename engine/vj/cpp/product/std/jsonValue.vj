@@ -1,0 +1,21 @@
+/// Recursive JSON values exposed by the standard library.
+export enum JsonValue {
+    Null,
+    Bool(bool),
+    Integer(int),
+    Float(float),
+    String(string),
+    Array([JsonValue]),
+    Object([JsonField])
+}
+
+/// One insertion-ordered JSON object property.
+export struct JsonField {
+    key: string,
+    value: JsonValue
+}
+
+/// Opaque component-owned object used by the dynamic JSON API.
+export struct JsonObject {
+    token: int
+}

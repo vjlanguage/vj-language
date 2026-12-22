@@ -897,7 +897,7 @@ pub fn addSteps(context: *const Context) Result {
     }) |fixture| {
         const args_test = product.run(b);
         args_test.setEnvironmentVariable("VJ_DISABLE_INSTALLED_PACKAGES", "1");
-        args_test.setEnvironmentVariable("VJ_STDLIB_PATH", b.pathFromRoot("engine/vj/rust/std"));
+        args_test.setEnvironmentVariable("VJ_STDLIB_PATH", b.pathFromRoot("engine/vj/cpp/product/std"));
         args_test.addArg("run");
         args_test.addFileArg(b.path(fixture));
         if (std.mem.eql(u8, fixture, "tests/integration/argsSnapshot.vj"))
@@ -921,7 +921,7 @@ pub fn addSteps(context: *const Context) Result {
     }) |fixture| {
         const destructure_test = product.run(b);
         destructure_test.setEnvironmentVariable("VJ_DISABLE_INSTALLED_PACKAGES", "1");
-        destructure_test.setEnvironmentVariable("VJ_STDLIB_PATH", b.pathFromRoot("engine/vj/rust/std"));
+        destructure_test.setEnvironmentVariable("VJ_STDLIB_PATH", b.pathFromRoot("engine/vj/cpp/product/std"));
         destructure_test.addArg("run");
         destructure_test.addFileArg(b.path(fixture));
         if (std.mem.eql(u8, fixture, "tests/integration/arrayDestructuringDeclaration.vj"))
@@ -1010,7 +1010,7 @@ pub fn addSteps(context: *const Context) Result {
     });
     clean_stdlib.setCwd(b.path("."));
     const vj_install_stdlib = b.addInstallDirectory(.{
-        .source_dir = b.path("engine/vj/rust"),
+        .source_dir = b.path("engine/vj/cpp/product"),
         .install_dir = .prefix,
         .install_subdir = stdlib_install_subdir,
     });

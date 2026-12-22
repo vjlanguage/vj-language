@@ -1,0 +1,10 @@
+import intrinsicJson from "intrinsic.json"
+
+export func create() -> object { return intrinsicJson.asObjectValue(null) }
+export func asObject(value: any) -> object { return intrinsicJson.asObjectValue(value) }
+export func set(obj: object, key: string, value: any) -> bool { return intrinsicJson.setJsonObject(obj, key, value) }
+export func get(obj: object, key: string) -> any { return obj[key] }
+export func has(obj: object, key: string) -> bool { return intrinsicJson.hasObjectKey(obj, key) }
+export func remove(obj: object, key: string) -> bool { return intrinsicJson.removeObjectKey(obj, key) }
+export func keys(obj: object) -> [string] { return intrinsicJson.objectKeys(obj) }
+export func keyCount(obj: object) -> int { return keys(obj).length }

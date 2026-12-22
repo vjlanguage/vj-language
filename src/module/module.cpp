@@ -2889,13 +2889,13 @@ static bool module_loader_publish_direct_stdlib_owner(VJModuleLoader* loader,
         if (!name || !length || !identity) return false;
         const std::string resolved_owner = [&] {
             constexpr std::string_view canonical_root = "/engine/vj/cpp/std/";
-            constexpr std::string_view rust_root = "/engine/vj/rust/std/";
+            constexpr std::string_view product_root = "/engine/vj/cpp/product/std/";
             constexpr std::string_view installed_root = "/stdlib/std/";
             auto owner_path = resolved.rfind(canonical_root);
             std::size_t root_length = canonical_root.size();
             if (owner_path == std::string::npos) {
-                owner_path = resolved.rfind(rust_root);
-                root_length = rust_root.size();
+                owner_path = resolved.rfind(product_root);
+                root_length = product_root.size();
             }
             if (owner_path == std::string::npos) {
                 owner_path = resolved.rfind(installed_root);

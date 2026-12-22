@@ -1,0 +1,27 @@
+/// Process-local RegExp with an independent execution cursor.
+export struct RegExp {
+    token: int,
+}
+
+/// Capture group in declaration order. Unnamed groups have an empty name.
+export struct RegExpCapture {
+    name: string,
+    value: string?,
+    start: int?,
+    end: int?,
+    codeUnits: [int]?,
+}
+
+/// Full matched text, its half-open UTF-16 span, and the capture groups.
+export struct RegExpMatch {
+    text: string,
+    start: int,
+    end: int,
+    captures: [RegExpCapture],
+    codeUnits: [int]?,
+}
+
+export enum RegExpCompilation {
+    Compiled(RegExp),
+    Invalid(string),
+}
