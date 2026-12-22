@@ -42,7 +42,6 @@ pub const Options = struct {
     extra_include_paths: []const []const u8 = &.{},
     add_revision_macro: bool = false,
     add_docgen_sources: bool = false,
-    add_arena_sources: bool = false,
     add_yyjson_source: bool = false,
 };
 
@@ -79,13 +78,6 @@ pub fn addCoreTool(context: *const Context, options: Options) Artifact {
     }
     if (options.add_docgen_sources) {
         compiler_core.addCompilerCoreDocgen(b, executable, context.base.cpp_flags, false);
-    }
-    if (options.add_arena_sources) {
-        // Formatter/LSP code is intentionally standalone. It uses the same
-        // arena owner as the compiler, but must declare that ownership on the
-        // tool itself instead of relying on incidental symbols from a shared
-        // library.
-        compiler_core.addCompilerCoreArenaOnly(b, executable, context.base.cpp_flags);
     }
     if (options.add_yyjson_source) {
         executable.root_module.addCSourceFile(.{
@@ -132,7 +124,6 @@ pub fn addLanguageServer(context: *const Context) Artifact {
         },
         .extra_include_paths = &.{"src/vendor/yyjson/src"},
         .add_revision_macro = true,
-        .add_arena_sources = true,
         .add_yyjson_source = true,
     });
     const base = context.base;
