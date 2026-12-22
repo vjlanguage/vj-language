@@ -66,6 +66,13 @@ The [Rust candidate workflow](../../.github/workflows/rust-release-candidate.yml
 
 Sources [Agent distribution roadmap](vj-agent-documentation-distribution-2026-12-14.md) and [product artifact release SOP](../guides/product-artifact-release-sop.md).
 
+### AGENT-01 and AGENT-02 results
+
+- **AGENT-01.** The independently installable npm archive contains 144 official Markdown documents for `v1.0.0-rc.3`. A fresh Codex CLI 0.167.0 profile installed the stdio service, confirmed the release, searched the catalog and read the official modules guide using its canonical URL.
+- **AGENT-02.** The separate Skills archive installs `vj-development` and `vj-editor-debugging` into a Codex workspace. In a fresh macOS ARM64 workspace outside the checkout, Codex used the development skill and MCP to write a two-module program. Source execution and checked-program execution with the matching Rust candidate produced `VJ AGENT`. The same program built and ran as a standalone AOT executable with the published C++ release.
+
+[Build and installation instructions](../../integrations/agent/README.md).
+
 ## VJBlog production acceptance
 
 | ID | Task | Prerequisite | Acceptance |
