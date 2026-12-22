@@ -4,6 +4,7 @@
  * Provides language features for VJ programming language
  */
 
+import { openInstalledStdlib } from './installedStdlib';
 import {
     createConnection,
     TextDocuments,
@@ -229,6 +230,7 @@ let canonicalMetadataKey = '';
 let canonicalMetadataPath = '';
 /** Optional vjfmt path from initialize / configuration. */
 let configuredVjfmtPath = '';
+let installedStdlibRoot: string | null = null;
 
 function refreshCanonicalMetadata(settings: VJSettings): void {
     const metadataPath = settings.metadataPath || discoverVJMetadataPath();
@@ -261,6 +263,14 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
     };
     if (typeof initOptions.vjfmtPath === 'string' && initOptions.vjfmtPath.trim()) {
         configuredVjfmtPath = initOptions.vjfmtPath.trim();
+    }
+
+    if (typeof initOptions.compilerPath === 'string' && initOptions.compilerPath.trim()) {
+        try {
+            installedStdlibRoot = openInstalledStdlib(initOptions.compilerPath.trim());
+        } catch (error) {
+            connection.console.error(`Could not load installed VJ standard library: ${String(error)}`);
+        }
     }
 
     const result: InitializeResult = {
@@ -1595,7 +1605,8 @@ function resolveImportPath(importPath: string, currentDocUri: string): string | 
             return URI.file(resolved).toString();
         }
 
-        const stdlibRoot = findWorkspaceStdlibRoot(currentFilePath);
+        const stdlibRoot = (normalizedImportPath.startsWith(`std${path.sep}`) ? installedStdlibRoot : null)
+            ?? findWorkspaceStdlibRoot(currentFilePath);
         if (stdlibRoot) {
             let fromStdlib = path.join(stdlibRoot, normalizedImportPath);
             if (!fromStdlib.endsWith('.vj')) {
@@ -1898,6 +1909,33 @@ function normalizeImportPath(importPath: string): string {
     return importPath.split('::').join(require('path').sep).split('.').join(require('path').sep);
 }
 
+function installedStdlibDefinition(moduleUri: string, symbol: string, visited = new Set<string>()): Location | null {
+    if (!installedStdlibRoot || visited.has(moduleUri)) return null;
+    const fs = require('fs');
+    const path = require('path');
+    const file = URI.parse(moduleUri).fsPath;
+    if (path.dirname(file) !== path.join(installedStdlibRoot, 'std')) return null;
+    visited.add(moduleUri);
+    const declarations = fs.readFileSync(file, 'utf8') as string;
+    const position = findSymbolInFile(declarations, symbol);
+    if (position) {
+        return Location.create(moduleUri, Range.create(
+            position.line, position.column, position.line, position.column + symbol.length
+        ));
+    }
+    for (const line of declarations.split('\n')) {
+        const reexport = /^export \{ (.+) \} from "([^"]+)"$/.exec(line);
+        if (!reexport) continue;
+        for (const binding of reexport[1].split(', ')) {
+            const [original, alias] = binding.split(' as ');
+            if ((alias ?? original) !== symbol) continue;
+            const target = resolveImportPath(reexport[2], moduleUri);
+            return target ? installedStdlibDefinition(target, original, visited) : null;
+        }
+    }
+    return null;
+}
+
 connection.onDefinition((params: TextDocumentPositionParams): Definition | null => {
     const document = documents.get(params.textDocument.uri);
     if (!document) return null;
@@ -1966,6 +2004,8 @@ connection.onDefinition((params: TextDocumentPositionParams): Definition | null 
             );
             if (targetUri) {
                 try {
+                    const stdlibDefinition = installedStdlibDefinition(targetUri, access.name);
+                    if (stdlibDefinition) return stdlibDefinition;
                     const content = fs.readFileSync(URI.parse(targetUri).fsPath, 'utf-8');
                     const symbolPos = findSymbolInFile(content, access.name);
                     if (symbolPos) {
@@ -2016,8 +2056,10 @@ connection.onDefinition((params: TextDocumentPositionParams): Definition | null 
             // Try to read the target file and find the symbol definition
             try {
                 const targetPath = URI.parse(targetUri).fsPath;
-                const content = fs.readFileSync(targetPath, 'utf-8');
                 if (importedSymbol.name !== 'default' && !importedSymbol.resolveToModule) {
+                    const stdlibDefinition = installedStdlibDefinition(targetUri, importedSymbol.name);
+                    if (stdlibDefinition) return stdlibDefinition;
+                    const content = fs.readFileSync(targetPath, 'utf-8');
                     const symbolPos = findSymbolInFile(content, importedSymbol.name);
                     if (symbolPos) {
                         return Location.create(
@@ -5693,7 +5735,7 @@ function collectImportPathCompletions(
     const path = require('path');
     const fs = require('fs');
     const currentFilePath = URI.parse(documentUri).fsPath;
-    const stdlibRoot = findWorkspaceStdlibRoot(currentFilePath);
+    const workspaceStdlibRoot = findWorkspaceStdlibRoot(currentFilePath);
     const items: CompletionItem[] = [];
 
     const pushEntry = (label: string, detail: string, insertText: string, isDir: boolean) => {
@@ -5707,6 +5749,7 @@ function collectImportPathCompletions(
 
     // std. / std/
     if (partial === 'std' || partial.startsWith('std.') || partial.startsWith('std/')) {
+        const stdlibRoot = installedStdlibRoot ?? workspaceStdlibRoot;
         if (stdlibRoot) {
             const stdDir = path.join(stdlibRoot, 'std');
             if (fs.existsSync(stdDir)) {
@@ -5728,6 +5771,7 @@ function collectImportPathCompletions(
 
     // express/
     if (partial === 'express' || partial.startsWith('express/')) {
+        const stdlibRoot = workspaceStdlibRoot;
         if (stdlibRoot) {
             const expressDir = path.join(stdlibRoot, 'express');
             if (fs.existsSync(expressDir)) {
