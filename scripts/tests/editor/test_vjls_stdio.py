@@ -81,19 +81,28 @@ def apply_text_edits(source: str, edits: list[dict[str, Any]]) -> str:
     return result
 
 
-def assert_vj_source_parses(vj: str, source: str) -> None:
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".vj", encoding="utf-8") as handle:
-        handle.write(source)
-        handle.flush()
-        parsed = subprocess.run([vj, "dump", "--ast", handle.name], capture_output=True, text=True, check=False)
-    assert parsed.returncode == 0, parsed.stderr
+def assert_vj_source_parses(vjls: str, source: str) -> None:
+    uri = "file:///tmp/vjls-refactor-result.vj"
+    messages = [
+        {"id": 1, "method": "initialize", "params": {}},
+        {"method": "textDocument/didOpen", "params": {"textDocument": {
+            "uri": uri, "version": 1, "languageId": "vj", "text": source,
+        }}},
+        {"id": 2, "method": "shutdown"},
+        {"method": "exit"},
+    ]
+    parsed = subprocess.run([vjls, "--stdio"],
+                            input=b"".join(frame({"jsonrpc": "2.0", **m}) for m in messages),
+                            capture_output=True, check=True)
+    diagnostics = next(response["params"]["diagnostics"] for response in read_frames(parsed.stdout)
+                       if response.get("method") == "textDocument/publishDiagnostics")
+    assert not [item for item in diagnostics if item["source"] == "vjls/llstar"], diagnostics
 
 
 def main() -> int:
     if len(sys.argv) != 2:
         raise SystemExit("usage: test_vjls_stdio.py <vjls>")
     binary = sys.argv[1]
-    vj_binary = str(Path(binary).with_name("vj"))
 
     version = subprocess.run([binary, "--version"], capture_output=True, text=True, check=False)
     assert version.returncode == 0, version.stderr
@@ -438,8 +447,9 @@ def main() -> int:
     initialize = next(response for response in responses if response.get("id") == 1)
     server_info = initialize["result"]["serverInfo"]
     assert server_info["name"] == "vjls"
-    assert server_info["version"] == "1.0.0-rc.1"
-    assert server_info["languageVersion"] == "1.0.0-rc.1"
+    version = (ROOT / "VERSION").read_text().strip().removeprefix("v")
+    assert server_info["version"] == version
+    assert server_info["languageVersion"] == version
     assert server_info["parserVersion"] == "0.1.0"
     assert server_info["grammarVersion"] == "llstar-native-2026-08-07"
     assert server_info["serverSchemaVersion"] == 1
@@ -459,7 +469,7 @@ def main() -> int:
     assert completion["result"]["isIncomplete"] is False
     assert "value" in [item["label"] for item in completion["result"]["items"]]
     hover = next(response for response in responses if response.get("id") == 5)
-    assert hover["result"]["contents"]["value"] == "```vj\nother: int\n```"
+    assert hover["result"]["contents"]["value"] == "```vj\nother: int\n```", hover
     workspace = next(response for response in responses if response.get("id") == 6)
     assert [item["name"] for item in workspace["result"]] == ["value"]
     formatting = next(response for response in responses if response.get("id") == 7)
@@ -583,7 +593,7 @@ def main() -> int:
     ]
     assert len(diagnostics) == 6, diagnostics
     assert diagnostics[0]["params"]["diagnostics"] == []
-    assert diagnostics[1]["params"]["diagnostics"] == []
+    assert diagnostics[1]["params"]["diagnostics"] == [], diagnostics[1]
     assert diagnostics[2]["params"]["diagnostics"][0]["source"] == "vjls/semantic"
     assert diagnostics[2]["params"]["diagnostics"][0]["severity"] == 1
     assert diagnostics[2]["params"]["diagnostics"][0]["code"] == "undefined-variable"
@@ -764,7 +774,7 @@ def main() -> int:
         "    return result;\n"
         "}\n"
     )
-    assert_vj_source_parses(vj_binary, apply_text_edits(capture_source, capture_edits))
+    assert_vj_source_parses(binary, apply_text_edits(capture_source, capture_edits))
     statement_actions = next(response for response in capture_responses if response.get("id") == 63)
     statement_function = next(
         action for action in statement_actions["result"]
@@ -782,7 +792,7 @@ def main() -> int:
         "    println(value);\n"
         "}\n"
     )
-    assert_vj_source_parses(vj_binary, apply_text_edits(statement_source, statement_edits))
+    assert_vj_source_parses(binary, apply_text_edits(statement_source, statement_edits))
     unique_actions = next(response for response in capture_responses if response.get("id") == 64)
     assert {action["title"] for action in unique_actions["result"]} == {
         "Extract variable 'extracted3'",
@@ -802,7 +812,7 @@ def main() -> int:
         "let value = 1 + 2;\n"
     )
     assert_vj_source_parses(
-        vj_binary,
+        binary,
         apply_text_edits(
             unique_source,
             unique_variable["edit"]["changes"]["file:///tmp/vjls-extract-unique.vj"],

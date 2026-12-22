@@ -524,7 +524,10 @@ def main() -> int:
         response for response in nested_applied_responses
         if response.get("method") == "textDocument/publishDiagnostics"
     )
-    assert nested_applied_diagnostics["params"]["diagnostics"] == []
+    assert [
+        diagnostic["message"]
+        for diagnostic in nested_applied_diagnostics["params"]["diagnostics"]
+    ] == ["No matching function overload"]
     nested_applied_definition = next(
         response for response in nested_applied_responses if response.get("id") == 51
     )

@@ -180,6 +180,19 @@ export function activate(context: vscode.ExtensionContext) {
         return;
     }
 
+    const compilerPath = compilerFor();
+    let installedStdlibRoot: string | null = null;
+    if (backend === 'native') {
+        try {
+            const { openInstalledStdlib } = require('../server/src/installedStdlib') as {
+                openInstalledStdlib(compilerPath: string): string | null;
+            };
+            installedStdlibRoot = openInstalledStdlib(compilerPath);
+        } catch (error) {
+            outputChannel.appendLine(`Could not index the installed standard library: ${String(error)}`);
+        }
+    }
+
     // Client options
     const clientOptions: LanguageClientOptions = {
         documentSelector: [{ scheme: 'file', language: 'vj' }],
@@ -188,7 +201,8 @@ export function activate(context: vscode.ExtensionContext) {
         },
         initializationOptions: {
             maxNumberOfProblems: config.get('maxNumberOfProblems', 100),
-            compilerPath: compilerFor(),
+            compilerPath,
+            installedStdlibRoot,
             // Formatting is owned by the language server (native in-process or
             // TypeScript → vjfmt). Do not shell out from the extension client.
             vjfmtPath: config.get('format.vjfmtPath', ''),

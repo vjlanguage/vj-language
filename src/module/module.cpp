@@ -4094,6 +4094,17 @@ VJModule* module_loader_register_cli_module(VJModuleLoader* loader, const char* 
     return module;
 }
 
+bool module_loader_bind_cached_import(VJModuleLoader* loader, const char* spelling,
+                                      const char* importer, const char* snapshot_path) {
+    if (!loader || !spelling || !importer || !snapshot_path || loader->read_only_view ||
+        !module_cache_get(loader->cache, snapshot_path)) return false;
+    auto* resolution = static_cast<VJModuleResolutionCache*>(loader->resolution_cache);
+    if (!resolution) return false;
+    const std::lock_guard lock(resolution->mutex);
+    resolution->paths.insert_or_assign(module_resolution_cache_key(spelling, importer), snapshot_path);
+    return true;
+}
+
 VJModule* module_loader_get_cached(VJModuleLoader* loader, const char* resolved_path) {
     if (!loader || !resolved_path) return nullptr;
 

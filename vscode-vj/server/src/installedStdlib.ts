@@ -55,6 +55,7 @@ function declarationView(module: CompiledModule): string {
         `${value.asynchronous ? 'async ' : ''}func ${name(value.name)}${parameters(value.type_parameters)}` +
         `(${value.parameters.map(parameter).join(', ')})${value.return_type ? ` -> ${type(value.return_type)}` : ''}`;
     const output = ['// Declarations from the installed VJ standard library.'];
+    const declarationBody = '{ throw "Editor declaration has no implementation" }';
     for (const { exported, kind } of module.items) {
         if ('Import' in kind) {
             const { specifier, bindings } = kind.Import;
@@ -71,7 +72,7 @@ function declarationView(module: CompiledModule): string {
             }
             if (named.length) output.push(`${exported ? 'export' : 'import'} { ${named.join(', ')} } from ${source}`);
         } else if ('Function' in kind && exported) {
-            output.push(`export ${signature(kind.Function)} {}`);
+            output.push(`export ${signature(kind.Function)} ${declarationBody}`);
         } else if ('Struct' in kind && exported) {
             const value = kind.Struct;
             output.push(`export struct ${name(value.name)}${parameters(value.type_parameters)} { ${value.fields.map(parameter).join(', ')} }`);
@@ -85,7 +86,7 @@ function declarationView(module: CompiledModule): string {
             output.push(`export type ${name(value.name)}${parameters(value.type_parameters)} = ${type(value.ty)}`);
         } else if ('Impl' in kind && !kind.Impl.interface_type) {
             output.push(`impl ${type(kind.Impl.target_type)} {`);
-            output.push(...kind.Impl.methods.map(method => `    ${signature(method)} {}`));
+            output.push(...kind.Impl.methods.map(method => `    ${signature(method)} ${declarationBody}`));
             output.push('}');
         }
     }

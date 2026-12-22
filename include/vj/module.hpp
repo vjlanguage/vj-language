@@ -586,6 +586,10 @@ VJModule* module_loader_register_cli_module(VJModuleLoader* loader, const char* 
 /**
  * @brief Get a cached module by path
  */
+// Bind an editor-resolved import to a source snapshot already owned by this loader.
+bool module_loader_bind_cached_import(VJModuleLoader* loader, const char* spelling,
+                                      const char* importer, const char* snapshot_path);
+
 VJModule* module_loader_get_cached(VJModuleLoader* loader, const char* resolved_path);
 
 /** Get a finalized module that is safe for semantic import reuse. */

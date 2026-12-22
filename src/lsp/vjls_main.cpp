@@ -41,12 +41,14 @@ using enum TypeKind;
 #include <cstring>
 #include <condition_variable>
 #include <deque>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
 #include <map>
 #include <sstream>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -2643,6 +2645,7 @@ public:
 
 private:
     std::map<std::string, Document> documents_;
+    std::map<std::string, std::string> installed_stdlib_modules_;
     mutable std::mutex cancellation_mutex_;
     std::set<std::string> cancelled_requests_;
     std::string active_request_id_;
@@ -2834,6 +2837,28 @@ private:
         yyjson_doc_free(doc);
     }
 
+    void load_installed_stdlib(const char* root) {
+        if (!root || !std::filesystem::path(root).is_absolute()) return;
+        std::error_code error;
+        const auto directory = std::filesystem::path(root) / "std";
+        for (std::filesystem::directory_iterator entry(directory, error), end;
+             !error && entry != end; entry.increment(error)) {
+            const auto& file = entry->path();
+            if (file.extension() != ".vj" || !entry->is_regular_file(error)) continue;
+            const std::string name = file.stem().string();
+            const std::string uri = "file://" + file.generic_string();
+            installed_stdlib_modules_.emplace(name, uri);
+        }
+    }
+
+    std::string resolve_import_uri(std::string_view uri, std::string_view module) const {
+        if (module.starts_with("std.") || module.starts_with("std/")) {
+            const auto found = installed_stdlib_modules_.find(std::string(module.substr(4)));
+            if (found != installed_stdlib_modules_.end()) return found->second;
+        }
+        return resolve_relative_uri(uri, module);
+    }
+
     void dispatch(std::string_view method, yyjson_val* params, const RequestId& id) {
         if (!begin_request(id)) return;
         capture_request_snapshot(params, id);
@@ -2864,6 +2889,7 @@ private:
                 finish_request();
                 return;
             }
+            load_installed_stdlib(options ? string_value(options, "installedStdlibRoot") : nullptr);
             respond_request(id,
                            "{\"serverInfo\":{\"name\":\"vjls\",\"version\":\"" +
                                std::string(kServerVersion) + "\"," +
@@ -3535,6 +3561,7 @@ private:
             return symbols;
         }
         parser->set_suppress_diagnostics(true);
+        parser->set_editor_member_recovery(true);
         ASTProgram* program = parser->parse_program();
         // Index recovered declarations even when the snapshot still has syntax
         // errors (for example a trailing `receiver.` during completion).
@@ -3665,6 +3692,32 @@ private:
         return {};
     }
 
+    void load_analysis_documents(VJModuleLoader* loader, std::string_view uri,
+                                 const std::string& source_path, const ASTProgram* program) {
+        if (!loader || !program) return;
+        for (const auto& [candidate_uri, candidate] : documents_) {
+            if (candidate_uri == uri) continue;
+            const bool is_installed_declaration = std::ranges::any_of(
+                installed_stdlib_modules_, [&](const auto& entry) {
+                    return entry.second == candidate_uri;
+                });
+            if (!candidate.open && !is_installed_declaration) continue;
+            const std::string candidate_path = uri_to_source_path(candidate_uri);
+            (void)module_loader_load_source(loader, candidate.text.c_str(),
+                                            candidate.text.size(), candidate_path.c_str());
+        }
+        for (std::size_t i = 0; i < program->import_count; ++i) {
+            const VJImportDecl* import = program->imports[i];
+            if (!import || !import->module_path) continue;
+            const std::string spelling(import->module_path, import->module_path_length);
+            const std::string target = resolve_import_uri(uri, spelling);
+            if (target.empty() || !documents_.contains(target)) continue;
+            const std::string target_path = uri_to_source_path(target);
+            (void)module_loader_bind_cached_import(loader, spelling.c_str(), source_path.c_str(),
+                                                    target_path.c_str());
+        }
+    }
+
     void reindex_document(std::string_view uri, Document& document) {
         document.symbols.clear();
         document.bindings.clear();
@@ -3694,6 +3747,7 @@ private:
             return;
         }
         parser->set_suppress_diagnostics(true);
+        parser->set_editor_member_recovery(true);
         ASTProgram* program = parser->parse_program();
         // Keep indexing a recovered AST when syntax errors remain. Editors
         // commonly request completion/hover on incomplete member access
@@ -3707,8 +3761,12 @@ private:
                  ++import_index) {
                 const VJImportDecl* import = program->imports[import_index];
                 if (!import || !import->module_path) continue;
-                const std::string target_uri = resolve_relative_uri(
-                    uri, std::string_view(import->module_path, import->module_path_length));
+                const std::string_view module(import->module_path, import->module_path_length);
+                const std::string target_uri = resolve_import_uri(uri, module);
+                if (!target_uri.empty() && (module.starts_with("std.") || module.starts_with("std/"))) {
+                    // Index the installed declaration before resolving uses in the importing buffer.
+                    (void)ensure_disk_document(target_uri);
+                }
                 if (!target_uri.empty() && disk_source_exceeds_limit(target_uri)) {
                     inferred_safe = false;
                     break;
@@ -3731,15 +3789,7 @@ private:
                     inferred_analyzer->source_path = source_path.c_str();
                     VJModuleLoader* module_loader =
                         static_cast<VJModuleLoader*>(inferred_analyzer->module_loader);
-                    if (module_loader) {
-                        for (const auto& [candidate_uri, candidate] : documents_) {
-                            if (candidate_uri == uri) continue;
-                            const std::string candidate_path = uri_to_source_path(candidate_uri);
-                            (void)module_loader_load_source(module_loader, candidate.text.c_str(),
-                                                             candidate.text.size(),
-                                                             candidate_path.c_str());
-                        }
-                    }
+                    load_analysis_documents(module_loader, uri, source_path, program);
                     (void)semantic_analyze(inferred_analyzer, program);
                     semantic_analyzer_destroy(inferred_analyzer);
                 }
@@ -3753,7 +3803,7 @@ private:
             for (std::size_t i = 0; i < program->import_count; ++i) {
                 const VJImportDecl* import = program->imports[i];
                 if (!import || !import->module_path) continue;
-                const std::string target_uri = resolve_relative_uri(
+                const std::string target_uri = resolve_import_uri(
                     uri, std::string_view(import->module_path, import->module_path_length));
                 if (target_uri.empty()) {
                     if (import->module_path[0] == '.') {
@@ -3779,7 +3829,7 @@ private:
                         {}, target_uri, import->location});
                 } else if (import->kind == IMPORT_MODULE_ALIAS && import->specifier_count > 0) {
                     const VJImportSpecifier& specifier = import->specifiers[0];
-                    const std::string local = symbol_name(specifier.name, specifier.name_length);
+                    const std::string local = symbol_name(specifier.alias, specifier.alias_length);
                     if (!local.empty()) document.imports.push_back({local, {}, target_uri, import->location});
                 } else {
                     document.imports.push_back({{}, {}, target_uri, import->location});
@@ -3842,6 +3892,11 @@ private:
                 if (import.imported_name.empty()) continue;
                 const auto imported_document = documents_.find(import.target_uri);
                 if (imported_document == documents_.end()) continue;
+                const std::string imported_id = import.target_uri + "#scope=0:" + import.imported_name;
+                if (const IndexedBinding* binding = find_binding_by_id(imported_document->second, imported_id);
+                    binding && !binding->type_name.empty()) {
+                    identity.scopes.front().types[import.local_name] = binding->type_name;
+                }
                 std::map<std::string, std::vector<FunctionBinding>> exported_functions;
                 std::map<std::string, std::string> exported_members;
                 std::vector<std::string> exported_parameters;
@@ -4039,10 +4094,12 @@ private:
                 const std::string callee_name = separator == std::string::npos
                                                     ? call.callee_name
                                                     : call.callee_name.substr(separator + 1);
+                bool indexed = false;
                 for (SymbolOccurrence& occurrence : document.references) {
                     if (occurrence.name == callee_name &&
                         occurrence.location.line == call.location.line &&
                         occurrence.location.column == call.location.column) {
+                        indexed = true;
                         const std::string receiver_owner = type_owner_name(call.receiver_type);
                         if (call.receiver_is_call && !receiver_owner.empty() &&
                             document.type_functions.contains(receiver_owner) &&
@@ -4052,6 +4109,12 @@ private:
                         }
                         occurrence.symbol_id = call.callee_symbol_id;
                     }
+                }
+                // A qualified import may resolve without a receiver-type reference.
+                if (!indexed && !call.ambiguous && separator != std::string::npos &&
+                    !call.callee_symbol_id.starts_with(uri) &&
+                    call.callee_symbol_id.find("#scope=") != std::string::npos) {
+                    document.references.push_back({callee_name, call.location, call.callee_symbol_id});
                 }
             }
             for (SymbolOccurrence& occurrence : document.references) {
@@ -4172,6 +4235,37 @@ private:
         return detail;
     }
 
+    std::optional<std::string> complete_installed_stdlib_path(std::string_view line) {
+        const auto quote = line.find_last_of("\"'");
+        if (quote == std::string_view::npos) return std::nullopt;
+        const auto partial = line.substr(quote + 1);
+        if (partial != "std" && !partial.starts_with("std.") && !partial.starts_with("std/")) {
+            return std::nullopt;
+        }
+        auto before = line.substr(0, quote);
+        const auto token_end = before.find_last_not_of(" \t");
+        if (token_end == std::string_view::npos || token_end + 1 == before.size()) return std::nullopt;
+        before = before.substr(0, token_end + 1);
+        const auto token_start = before.find_last_not_of(
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_");
+        const auto keyword = before.substr(token_start == std::string_view::npos ? 0 : token_start + 1);
+        if (keyword != "import" && keyword != "from") return std::nullopt;
+
+        const auto prefix = partial.size() > 3 ? partial.substr(4) : std::string_view{};
+        const std::string separator = partial.starts_with("std/") ? "/" : ".";
+        std::string result = "{\"isIncomplete\":false,\"items\":[";
+        bool first = true;
+        for (const auto& [name, uri] : installed_stdlib_modules_) {
+            if (!name.starts_with(prefix)) continue;
+            const std::string label = "std" + separator + name;
+            if (!first) result += ',';
+            first = false;
+            result += completion_item(label, 17, "stdlib/std/" + name + ".vj",
+                                      label.substr(partial.size()));
+        }
+        return result + "]}";
+    }
+
     std::string completion(yyjson_val* params) {
         if (active_request_cancelled()) return "[]";
         yyjson_val* text_document = nested_object(params, "textDocument");
@@ -4193,6 +4287,10 @@ private:
             line_start = newline + 1;
         }
         const std::size_t cursor = std::min(line_start + character, it->second.text.size());
+        if (!installed_stdlib_modules_.empty()) {
+            const auto prefix = std::string_view(it->second.text).substr(line_start, cursor - line_start);
+            if (auto modules = complete_installed_stdlib_path(prefix)) return *modules;
+        }
         // Member completion must be resolved from the receiver owner before
         // global keywords/symbols are appended. The native identity index
         // already records both fields and methods as #type=Owner:name.
@@ -5333,7 +5431,7 @@ private:
                     if (closing != std::string::npos) {
                         const std::string_view path = source_line.substr(opening + 1,
                                                                           closing - opening - 1);
-                        const std::string target = resolve_relative_uri(uri, path);
+                        const std::string target = resolve_import_uri(uri, path);
                         bool target_exists = !target.empty() && documents_.contains(target);
                         if (!target_exists && !target.empty()) {
                             const std::string target_path = uri_to_source_path(target);
@@ -7607,14 +7705,7 @@ private:
                     analyzer->source_path = source_path.c_str();
                     VJModuleLoader* module_loader =
                         static_cast<VJModuleLoader*>(analyzer->module_loader);
-                    if (module_loader) {
-                        for (const auto& [candidate_uri, candidate] : documents_) {
-                            if (candidate_uri == uri) continue;
-                            const std::string candidate_path = uri_to_source_path(candidate_uri);
-                            (void)module_loader_load_source(module_loader, candidate.text.c_str(),
-                                                             candidate.text.size(), candidate_path.c_str());
-                        }
-                    }
+                    load_analysis_documents(module_loader, uri, source_path, program);
                     if (program) {
                         (void)semantic_analyze(analyzer, program);
                     }
