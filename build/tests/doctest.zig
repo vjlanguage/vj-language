@@ -2212,7 +2212,7 @@ pub fn addSteps(
     http_stack_leak_run.setEnvironmentVariable("VJ_DISABLE_INSTALLED_PACKAGES", "1");
     http_stack_leak_run.setEnvironmentVariable(
         "VJ_STDLIB_PATH",
-        b.pathFromRoot("engine/vj/rust/std"),
+        b.pathFromRoot("engine/vj/cpp/product/std"),
     );
     http_stack_leak_run.step.dependOn(b.getInstallStep());
     const http_stack_leak_focused = b.step(

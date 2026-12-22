@@ -50,11 +50,16 @@ class StdlibInventoryTests(unittest.TestCase):
             self.assertTrue((output / "stdlib/stdlib.vjp").is_file())
             self.assertTrue((output / "stdlib/stdlib.vjsi").is_file())
 
-    def test_current_public_modules_include_previously_missing_bytes(self):
-        modules = MODULE.public_modules(ROOT / "engine/vj/rust/std")
+    def test_cpp_product_tree_matches_release_module_inventory(self):
+        stdlib = ROOT / "engine/vj/cpp/product/std"
+        modules = MODULE.public_modules(stdlib)
         self.assertIn("bytes", modules)
         self.assertIn("datetime", modules)
         self.assertIn("url", modules)
+        self.assertEqual(
+            {file.name for file in stdlib.iterdir()},
+            {name + ".vj" for name in modules} | {"array.vj"},
+        )
 
     def test_manifest_change_is_consumed_without_a_second_list(self):
         with tempfile.TemporaryDirectory() as directory:

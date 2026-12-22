@@ -78,7 +78,7 @@ def make_environment(base: dict[str, str], stdlib: Path) -> dict[str, str]:
 
 
 def make_stdlib_snapshot(destination: Path) -> None:
-    shutil.copytree(ROOT / "engine/vj/rust/std", destination)
+    shutil.copytree(ROOT / "engine/vj/cpp/product/std", destination)
     http_types = destination / "httpTypes.vj"
     http_types.write_text(
         http_types.read_text() + "\n" + (FIXTURE / "library/index.vj").read_text())

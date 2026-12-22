@@ -20,7 +20,7 @@ def main() -> int:
     source = ROOT / "tests/integration/jsonObjectLookup.vj"
     inputs = [binary, source, Path(__file__).resolve(),
               ROOT / "scripts/checks/product/check_vj_service_correctness.py",
-              ROOT / "engine/vj/rust/std/json.vj", ROOT / "engine/vj/rust/std/jsonValue.vj",
+              ROOT / "engine/vj/cpp/product/std/json.vj", ROOT / "engine/vj/cpp/product/std/jsonValue.vj",
               binary.parent.parent / "stdlib/stdlib.vjp", binary.parent.parent / "stdlib/stdlib.vjsi"]
     identities = {str(path): digest(path) for path in inputs}
     write_json(evidence / "identities.json", identities)

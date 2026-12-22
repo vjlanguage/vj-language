@@ -51,7 +51,7 @@ The [Rust candidate workflow](../../.github/workflows/rust-release-candidate.yml
 
 ### RUST-03 and RUST-04 results
 
-- **RUST-03.** The macOS ARM64 Rust and C++ runs exercised pause and resume, timeout callbacks, HTTP and raw input on the same socket, wire byte counts, idle and queued `destroySoon`, and a local TCP reset. The Rust runtime also passed split-request and peer-reset checks. The C++ comparison used the current native executable with C++-compatible event-loop, task and JSON modules and their matching response helper. The default C++ build stages stdlib modules that import Rust-specific intrinsics.
+- **RUST-03.** The macOS ARM64 Rust and C++ runs exercised pause and resume, timeout callbacks, HTTP and raw input on the same socket, wire byte counts, idle and queued `destroySoon`, and a local TCP reset. The Rust runtime also passed split-request and peer-reset checks. The default C++ release build now takes its standard library from [the C++ product tree](../../engine/vj/cpp/product/std). The macOS ARM64 archive passed the socket checks against current backendBoot through both source execution and the paired checked-program runner in a fresh workspace with repository reads denied.
 - **RUST-04.** Live file completion is resolved after Hyper flushes the final output to the transport. A bounded transport test verified normal delivery, a file truncated after open, and a peer disconnect with the final frame backpressured.
 
 ## Agent distribution and website

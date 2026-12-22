@@ -1416,13 +1416,11 @@ class ProcessDiagnosticModeTests(unittest.TestCase):
             self.assertEqual(len({root[0] for root in roots}), 2)
             self.assertEqual(len({root[1] for root in roots}), 2)
 
-    def test_blog_process_environment_rejects_legacy_stdlib_root(self):
+    def test_blog_process_environment_rejects_non_product_stdlib_roots(self):
         with tempfile.TemporaryDirectory() as temporary:
             package_root = Path(temporary)
-            stdlib_root = package_root / "stdlib" / "std"
-            stdlib_root.mkdir(parents=True)
-            (stdlib_root / "string.vj").write_text("module string\n")
-            (stdlib_root / "io.vj").write_text("module io\n")
+            for tree in ("engine/vj/cpp/std", "engine/vj/rust/std"):
+                (package_root / tree).mkdir(parents=True)
             environment = {
                 "VJ_ARTIFACT_ROOT": "/artifacts/arm64",
                 "VJBLOG_PACKAGE_ROOT": "/snapshot/workspace/vjblog",
@@ -1430,14 +1428,14 @@ class ProcessDiagnosticModeTests(unittest.TestCase):
                 "VJBLOG_ADMIN_PASSWORD": "runtime-only-secret",
             }
 
-            with self.assertRaisesRegex(MODULE.CheckFailure, "legacy engine/vj/cpp/std tree is not a match"):
+            with self.assertRaisesRegex(MODULE.CheckFailure, "engine/vj/cpp/product/std"):
                 MODULE.blog_process_environment(environment, package_root)
 
     def test_blog_process_environment_prefers_producer_runtime_stdlib(self):
         with tempfile.TemporaryDirectory() as temporary:
             package_root = Path(temporary)
             artifact_stdlib = package_root / "artifacts" / "cpp-runtime" / "stdlib" / "std"
-            source_stdlib = package_root / "engine" / "stdlib" / "std"
+            source_stdlib = package_root / "engine/vj/cpp/product/std"
             artifact_stdlib.mkdir(parents=True)
             source_stdlib.mkdir(parents=True)
             environment = {
@@ -1452,7 +1450,7 @@ class ProcessDiagnosticModeTests(unittest.TestCase):
     def test_blog_process_environment_uses_frozen_engine_stdlib_when_artifact_omits_it(self):
         with tempfile.TemporaryDirectory() as temporary:
             package_root = Path(temporary)
-            stdlib_root = package_root / "engine" / "stdlib" / "std"
+            stdlib_root = package_root / "engine/vj/cpp/product/std"
             stdlib_root.mkdir(parents=True)
             environment = {
                 "VJ_ARTIFACT_ROOT": str(package_root / "binary-only-artifact"),

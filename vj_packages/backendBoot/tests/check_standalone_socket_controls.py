@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 REQUEST = b"GET /probe HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
 
 
-def invoke(binary, evidence, scenario, engine):
+def invoke(binary, evidence, scenario, engine, checked_program):
     with tempfile.TemporaryDirectory(prefix="backendboot-socket-controls-") as directory:
         app = Path(directory).resolve()
         fixture = HERE / "standaloneSocketControls.vj"
@@ -41,9 +41,17 @@ def invoke(binary, evidence, scenario, engine):
         (app / "vj.json").write_text(json.dumps(app_manifest))
         log = evidence / f"{scenario}.log"
         environment = dict(os.environ, HOME=directory, VJ_SOCKET_CONTROL_CASE=scenario)
+        command = [str(binary), "run", "--no-env", str(entry)]
+        if checked_program:
+            program = app / "socketControls.vjp"
+            with (evidence / f"{scenario}.build.log").open("w") as output:
+                subprocess.run(
+                    [str(binary), "build", str(entry), "--emit", "program", "-o", str(program)],
+                    cwd=app, env=environment, stdout=output, stderr=output, timeout=30, check=True,
+                )
+            command = [str(binary.with_name("vj-run")), str(program)]
         with log.open("w") as output, subprocess.Popen(
-            [str(binary), "run", "--no-env", str(entry)], cwd=app, env=environment,
-            stdout=output, stderr=output,
+            command, cwd=app, env=environment, stdout=output, stderr=output,
         ) as process:
             try:
                 with socket.create_connection(("127.0.0.1", listener_port(process, log)), timeout=3) as client:
@@ -90,9 +98,10 @@ def main():
     parser.add_argument("runtime", type=Path)
     parser.add_argument("evidence", type=Path)
     parser.add_argument("--engine", required=True, choices=("cpp", "rust"))
+    parser.add_argument("--checked-program", action="store_true")
     args = parser.parse_args()
     args.evidence.mkdir(parents=True, exist_ok=True)
-    results = {scenario: invoke(args.runtime.resolve(), args.evidence, scenario, args.engine)
+    results = {scenario: invoke(args.runtime.resolve(), args.evidence, scenario, args.engine, args.checked_program)
                for scenario in ("pause", "destroySoon", "destroySoonQueued", "reset")}
     (args.evidence / "result.json").write_text(json.dumps(results, indent=2) + "\n")
     print("backendBoot socket control contract passed")

@@ -76,7 +76,7 @@ def main():
     evidence = args.evidence.resolve()
     evidence.mkdir(parents=True, exist_ok=True)
     artifact = evidence / "deferredClosurePromotion.vjp"
-    environment = dict(os.environ, VJ_STDLIB_PATH=str(ROOT / "engine/vj/rust/std"),
+    environment = dict(os.environ, VJ_STDLIB_PATH=str(ROOT / "engine/vj/cpp/product/std"),
                        VJ_DISABLE_INSTALLED_PACKAGES="1", VJ_RUN_USE_ADJACENT_ARTIFACT="0",
                        VJ_HTTP_EXECUTION_WORKERS="1")
     subprocess.run([runtime, "build", SOURCE, "--emit", "program", "-o", artifact],
