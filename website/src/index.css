@@ -1020,7 +1020,7 @@
     .vj-home-hero-copy h1 { animation-delay: 80ms; }
     .vj-home-lede { animation-delay: 160ms; }
     .vj-home-actions { animation-delay: 230ms; }
-    @keyframes signal-in { from { opacity: 0; transform: translateY(18px); } }
+    @keyframes signal-in { from { transform: translateY(18px); } }
 }
 @media (prefers-reduced-motion:reduce) {
     .vj-priority-row, .vj-home-actions a { transition: none; }
