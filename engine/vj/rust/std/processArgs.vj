@@ -1,0 +1,6 @@
+import { arguments as processArguments } from "intrinsic.processArgs"
+
+/// Return the entry path followed by the guest arguments in their original order.
+export func args() -> [string] {
+    return processArguments()
+}

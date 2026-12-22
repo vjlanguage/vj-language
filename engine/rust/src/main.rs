@@ -51,17 +51,20 @@ fn run_cli(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u8
     }
     if command == "debug" {
         let entry = arguments.next().ok_or_else(usage)?;
-        let stdlib = match arguments.next() {
-            None => default_stdlib(),
-            Some(flag) if flag == "--stdlib" => {
-                PathBuf::from(arguments.next().ok_or_else(usage)?)
+        let mut stdlib = None;
+        while let Some(flag) = arguments.next() {
+            if flag == "--" {
+                break;
             }
-            _ => return Err(usage()),
-        };
-        if arguments.next().is_some() {
-            return Err(usage());
+            if flag == "--stdlib" && stdlib.is_none() {
+                stdlib = Some(PathBuf::from(arguments.next().ok_or_else(usage)?));
+            } else {
+                return Err(usage());
+            }
         }
-        return exit_status(vj_engine::driver::debug_executable_entry(Path::new(&entry), &stdlib));
+        return exit_status(vj_engine::driver::debug_executable_entry(
+            Path::new(&entry), &stdlib.unwrap_or_else(default_stdlib), arguments,
+        ));
     }
     if command != "run" && command != "build" {
         return Err(usage());
@@ -76,8 +79,12 @@ fn run_cli(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u8
     let mut output = None;
     let mut stdlib_root = None;
     let mut emit_program = false;
+    let mut guest_arguments = Vec::new();
     while let Some(argument) = arguments.next() {
-        if argument == "--stdlib" && stdlib_root.is_none() {
+        if command == "run" && argument == "--" {
+            guest_arguments.extend(arguments);
+            break;
+        } else if argument == "--stdlib" && stdlib_root.is_none() {
             stdlib_root = Some(PathBuf::from(arguments.next().ok_or_else(usage)?));
         } else if command == "build" && argument == "-o" && output.is_none() {
             output = Some(arguments.next().ok_or_else(usage)?);
@@ -98,7 +105,7 @@ fn run_cli(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u8
         if stdlib_root.is_some() {
             return Err(usage());
         }
-        let mut host = ProcessHost::default();
+        let mut host = ProcessHost::with_guest_arguments(entry.as_os_str(), guest_arguments)?;
         host.enable_standalone_shutdown();
         return exit_status(vj_engine::driver::run_executable_artifact(entry, &mut host));
     }
@@ -114,9 +121,9 @@ fn run_cli(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u8
             "1" | "2" | "3" | "4" => value.parse().ok(),
             _ => None,
         }).ok_or_else(|| "VJ_HTTP_EXECUTION_WORKERS requires a count from 1 to 4".to_owned())?;
-        vj_engine::driver::run_http_worker_entry(entry, &stdlib_root, count)
+        vj_engine::driver::run_http_worker_entry(entry, &stdlib_root, count, guest_arguments)
     } else {
-        let mut host = ProcessHost::default();
+        let mut host = ProcessHost::with_guest_arguments(entry.as_os_str(), guest_arguments)?;
         host.enable_standalone_shutdown();
         match default_artifact_cache_directory() {
             Some(cache_directory) => run_executable_entry_cached(
@@ -162,7 +169,7 @@ fn default_stdlib() -> PathBuf {
 }
 
 fn usage() -> String {
-    "usage: vj run [--no-env] <entry.vj|program.vjp> [--stdlib <directory>] | vj build [--no-env] <entry.vj> [--emit program] -o <program.vjp> [--stdlib <directory>] | vj debug <entry.vj> [--stdlib <directory>] | vj build-info".to_owned()
+    "usage: vj run [--no-env] <entry.vj|program.vjp> [--stdlib <directory>] [-- arguments] | vj build [--no-env] <entry.vj> [--emit program] -o <program.vjp> [--stdlib <directory>] | vj debug <entry.vj> [--stdlib <directory>] [-- <arguments...>] | vj build-info".to_owned()
 }
 
 fn format_run_failure(failure: RunFailure) -> String {

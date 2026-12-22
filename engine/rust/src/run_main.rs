@@ -8,18 +8,28 @@ use vj_engine::host::ProcessHost;
 fn main() -> ExitCode {
     let mut arguments = std::env::args_os().skip(1);
     let Some(path) = arguments.next() else {
-        eprintln!("usage: vj-run <program.vjp>");
+        eprintln!("usage: vj-run <program.vjp> [-- arguments]");
         return ExitCode::FAILURE;
     };
-    if arguments.next().is_some() {
-        eprintln!("usage: vj-run <program.vjp>");
-        return ExitCode::FAILURE;
-    }
+    let guest = match arguments.next() {
+        None => Vec::new(),
+        Some(separator) if separator == "--" => arguments.collect(),
+        Some(_) => {
+            eprintln!("usage: vj-run <program.vjp> [-- arguments]");
+            return ExitCode::FAILURE;
+        }
+    };
     if path == "--help" {
-        println!("usage: vj-run <program.vjp>");
+        println!("usage: vj-run <program.vjp> [-- arguments]");
         return ExitCode::SUCCESS;
     }
-    let mut host = ProcessHost::default();
+    let mut host = match ProcessHost::with_guest_arguments(&path, guest) {
+        Ok(host) => host,
+        Err(error) => {
+            eprintln!("vj-run: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
     host.enable_standalone_shutdown();
     match run_executable_artifact(Path::new(&path), &mut host) {
         Ok(RuntimeValue::Null) => ExitCode::SUCCESS,

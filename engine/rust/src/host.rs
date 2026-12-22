@@ -41,6 +41,7 @@ const HTTP_ROUTER_MODULE_NAME: &str = "intrinsic.httpRouter";
 const DATABASE_MODULE_NAME: &str = "intrinsic.db";
 const STRING_MODULE_NAME: &str = "intrinsic.string";
 const BYTES_MODULE_NAME: &str = "intrinsic.bytes";
+const PROCESS_ARGS_MODULE_NAME: &str = "intrinsic.processArgs";
 const ENVIRONMENT_MODULE_NAME: &str = "intrinsic.env";
 const CLOCK_MODULE_NAME: &str = "intrinsic.clock";
 const DATETIME_MODULE_NAME: &str = "intrinsic.datetime";
@@ -125,6 +126,7 @@ pub fn modules() -> Vec<HostModuleSpec> {
         string_module(),
         bytes_module(),
         environment_module(),
+        process_args_module(),
         clock_module(),
         datetime_module(),
         gc_module(),
@@ -185,6 +187,8 @@ pub struct ProcessHost {
     string_module: Option<HostModuleId>,
     bytes_module: Option<HostModuleId>,
     environment_module: Option<HostModuleId>,
+    process_args_module: Option<HostModuleId>,
+    guest_arguments: Arc<Vec<RuntimeValue>>,
     clock_module: Option<HostModuleId>,
     datetime_module: Option<HostModuleId>,
     gc_module: Option<HostModuleId>,
@@ -242,6 +246,8 @@ impl Default for ProcessHost {
             string_module: None,
             bytes_module: None,
             environment_module: None,
+            process_args_module: None,
+            guest_arguments: Arc::default(),
             clock_module: None,
             datetime_module: None,
             gc_module: None,
@@ -273,6 +279,25 @@ impl Default for ProcessHost {
 }
 
 impl ProcessHost {
+    /// Creates a standalone host with argv[0] and the explicit guest arguments.
+    pub fn with_guest_arguments(
+        program: &std::ffi::OsStr,
+        arguments: impl IntoIterator<Item = std::ffi::OsString>,
+    ) -> Result<Self, String> {
+        let guest_arguments = std::iter::once(program.to_os_string())
+            .chain(arguments)
+            .map(|argument| {
+                argument.into_string()
+                    .map(|value| RuntimeValue::String(Arc::from(value)))
+                    .map_err(|_| "guest arguments must be valid UTF-8".to_owned())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            guest_arguments: Arc::new(guest_arguments),
+            ..Self::default()
+        })
+    }
+
     /// Enables process-signal shutdown for the standalone CLI host.
     /// Embedded hosts keep signal ownership with their embedding process.
     pub(crate) fn configure_http_execution_worker(
@@ -319,6 +344,7 @@ impl HostFunctions for ProcessHost {
         self.string_module = None;
         self.bytes_module = None;
         self.environment_module = None;
+        self.process_args_module = None;
         self.clock_module = None;
         self.datetime_module = None;
         self.gc_module = None;
@@ -392,6 +418,9 @@ impl HostFunctions for ProcessHost {
                 BYTES_MODULE_NAME if module.spec == bytes_module() => {
                     self.bytes_module = Some(module.id);
                 }
+                PROCESS_ARGS_MODULE_NAME if module.spec == process_args_module() => {
+                    self.process_args_module = Some(module.id);
+                }
                 ENVIRONMENT_MODULE_NAME if module.spec == environment_module() => {
                     self.environment_module = Some(module.id);
                 }
@@ -448,6 +477,7 @@ impl HostFunctions for ProcessHost {
                 | DATABASE_MODULE_NAME
                 | STRING_MODULE_NAME
                 | BYTES_MODULE_NAME
+                | PROCESS_ARGS_MODULE_NAME
                 | ENVIRONMENT_MODULE_NAME
                 | CLOCK_MODULE_NAME
                 | DATETIME_MODULE_NAME
@@ -526,6 +556,12 @@ impl HostFunctions for ProcessHost {
         }
         if Some(function.module()) == self.bytes_module {
             return call_bytes(function, arguments);
+        }
+        if Some(function.module()) == self.process_args_module {
+            return match (function.ordinal(), arguments) {
+                (0, []) => Ok(RuntimeValue::Array(self.guest_arguments.clone())),
+                _ => Err("intrinsic.processArgs arguments are invalid".to_owned()),
+            };
         }
         if Some(function.module()) == self.environment_module {
             return self.call_environment(function, arguments);
@@ -3166,6 +3202,18 @@ fn bytes_module() -> HostModuleSpec {
                 boolean,
             ),
         ],
+    }
+}
+
+fn process_args_module() -> HostModuleSpec {
+    HostModuleSpec {
+        key: module_key(PROCESS_ARGS_MODULE_NAME),
+        nominal_types: Vec::new(),
+        functions: vec![function(
+            "arguments",
+            Vec::new(),
+            ExternalType::Array(Box::new(builtin(BuiltinType::String))),
+        )],
     }
 }
 

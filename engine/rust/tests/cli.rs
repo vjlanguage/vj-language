@@ -6799,3 +6799,43 @@ fn check_rust_debugger_stops_and_reads_checked_locals() {
     request(&mut output, "continue", json!({}));
     assert!(process.wait().unwrap().success());
 }
+
+#[test]
+fn rust_cli_preserves_guest_arguments() {
+    crate::isolate_test!(rust_cli_preserves_guest_arguments, check_guest_arguments);
+}
+
+fn check_guest_arguments() {
+    let package = TemporaryPackage::new(
+        r#"import { args } from "std.processArgs"
+func main() -> int {
+    let values = args()
+    if values.length != 4 { return 1 }
+    if values[0] == "" { return 2 }
+    if values[1] != "two words" || values[2] != "--stdlib" || values[3] != "" {
+        return 3
+    }
+    return 0
+}
+"#,
+    );
+    let artifact = package.entry().with_extension("vjp");
+    let build = Command::new(env!("CARGO_BIN_EXE_vj"))
+        .arg("build")
+        .arg(package.entry())
+        .arg("-o")
+        .arg(&artifact)
+        .output().unwrap();
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+
+    let mut source = Command::new(env!("CARGO_BIN_EXE_vj"));
+    source.arg("run").arg(package.entry());
+    let mut checked = Command::new(env!("CARGO_BIN_EXE_vj"));
+    checked.arg("run").arg(&artifact);
+    let mut runner = Command::new(env!("CARGO_BIN_EXE_vj-run"));
+    runner.arg(&artifact);
+    for command in [&mut source, &mut checked, &mut runner] {
+        let output = command.args(["--", "two words", "--stdlib", ""]).output().unwrap();
+        assert!(output.status.success(), "{command:?}: {:?} {}", output.status, String::from_utf8_lossy(&output.stderr));
+    }
+}

@@ -223,15 +223,17 @@ pub fn run_http_worker_entry(
     entry_source: &Path,
     stdlib_root: &Path,
     worker_count: usize,
+    guest_arguments: Vec<std::ffi::OsString>,
 ) -> Result<RuntimeValue, RunFailure> {
     if !(1..=4).contains(&worker_count) {
         return Err(RunFailure::Resolver("HTTP execution workers require a count from 1 to 4".to_owned()));
     }
-    let mut host = crate::host::ProcessHost::default();
+    let mut host = crate::host::ProcessHost::with_guest_arguments(entry_source.as_os_str(), guest_arguments.clone())
+        .map_err(RunFailure::Resolver)?;
     host.enable_standalone_shutdown();
     run_entry_with_policy(
         entry_source, stdlib_root, crate::host::modules(), &PreludeSymbols::default(),
-        &mut host, true, None, Some(worker_count),
+        &mut host, true, None, Some((worker_count, guest_arguments)),
     )
 }
 
@@ -239,11 +241,13 @@ pub fn run_http_worker_entry(
 pub fn debug_executable_entry(
     entry_source: &Path,
     stdlib_root: &Path,
+    guest_arguments: impl IntoIterator<Item = std::ffi::OsString>,
 ) -> Result<RuntimeValue, RunFailure> {
     let modules = crate::host::modules();
     let resolver = PackageResolver::load(entry_source, stdlib_root, modules)
         .map_err(RunFailure::Resolver)?;
-    let mut host = crate::host::ProcessHost::default();
+    let mut host = crate::host::ProcessHost::with_guest_arguments(entry_source.as_os_str(), guest_arguments)
+        .map_err(RunFailure::Resolver)?;
     host.debug_output = true;
     host.enable_standalone_shutdown();
     if let Some(source) = resolver.entry_source() {
@@ -272,7 +276,7 @@ fn run_entry_with_policy(
     host: &mut dyn HostFunctions,
     executable_entry: bool,
     cache_directory: Option<&Path>,
-    http_workers: Option<usize>,
+    http_workers: Option<(usize, Vec<std::ffi::OsString>)>,
 ) -> Result<RuntimeValue, RunFailure> {
     let mut startup_trace = StartupTrace::from_environment();
     let host_modules = host_modules.into_iter().collect::<Vec<_>>();
@@ -422,9 +426,11 @@ fn run_entry_with_policy(
     }
     trace_execution_path("source compilation");
     startup_trace.record("runtime.execute.enter", "");
-    if let Some(count) = http_workers.filter(|_| cfg_uses_http_serve(cfg)) {
+    if let Some((count, guest_arguments)) = http_workers.filter(|_| cfg_uses_http_serve(cfg)) {
         let source = resolver.entry_source().unwrap_or(entry_source.as_ref());
-        return execute_http_worker_group(cfg, entry, source, count).map_err(RunFailure::Resolver);
+        return execute_http_worker_group(
+            cfg, entry, source, count, entry_source.as_ref(), &guest_arguments,
+        ).map_err(RunFailure::Resolver);
     }
     execute_cfg_entry(cfg, entry, host, executable_entry)
 }
@@ -518,6 +524,8 @@ fn execute_http_worker_group(
     entry: crate::semantic::DeclarationId,
     source: &Path,
     count: usize,
+    argv0: &Path,
+    guest_arguments: &[std::ffi::OsString],
 ) -> Result<RuntimeValue, String> {
     use crate::http_runtime::{run_registered_http_workers, settle_registered_http_workers};
     use std::sync::{Arc, Mutex};
@@ -547,7 +555,9 @@ fn execute_http_worker_group(
             let native_compilation = native_compilation.as_ref();
             scope.spawn(move || {
                 let _exit = WorkerExit(finished);
-                let mut host = crate::host::ProcessHost::default();
+                let mut host = crate::host::ProcessHost::with_guest_arguments(
+                    argv0.as_os_str(), guest_arguments.iter().cloned(),
+                )?;
                 host.configure_entry_source(source)?;
                 host.configure_http_execution_worker(register, rate_limits);
                 #[cfg(feature = "solution-native-baseline")]
