@@ -1,0 +1,153 @@
+name: VJ Rust release candidates
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    name: Verify Rust archive (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+            platform: linux/arm64
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+            platform: linux/amd64
+    defaults:
+      run:
+        shell: bash
+    env:
+      VJ_RUST_RELEASE_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare candidate staging
+        run: |
+          directory="$RUNNER_TEMP/vj-rust-candidate"
+          mkdir -p "$directory"
+          echo "CANDIDATE_DIR=$directory" >> "$GITHUB_ENV"
+      - name: Build and verify macOS candidate
+        if: runner.os == 'macOS'
+        run: |
+          (cd engine/rust; rustc -vV; cargo -V) | tee "$CANDIDATE_DIR/toolchain.txt"
+          scripts/build/release/package_rust.sh "$CANDIDATE_DIR" 2>&1 | tee "$CANDIDATE_DIR/build.log"
+      - name: Build Linux candidate against Ubuntu 22.04
+        if: runner.os == 'Linux'
+        env:
+          DOCKER_PLATFORM: ${{ matrix.platform }}
+        run: |
+          docker run --rm --platform "$DOCKER_PLATFORM" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/checkout,readonly" \
+            --mount "type=bind,src=$CANDIDATE_DIR,dst=/candidate" \
+            --env VJ_RUST_RELEASE_TARGET --env CARGO_TARGET_DIR=/tmp/cargo-target \
+            --workdir /checkout ubuntu:22.04 bash -euo pipefail -c '
+              apt-get update
+              apt-get install -y --no-install-recommends build-essential ca-certificates cmake curl pkg-config python3
+              curl --fail --silent --show-error --location --proto "=https" \
+                -o /tmp/rustup-init.sh https://sh.rustup.rs
+              sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain none
+              export PATH="/root/.cargo/bin:$PATH"
+              (cd engine/rust; rustc -vV; cargo -V) | tee /candidate/toolchain.txt
+              scripts/build/release/package_rust.sh /candidate
+            ' 2>&1 | tee "$CANDIDATE_DIR/build.log"
+      - name: Verify the Linux archive without the checkout
+        if: runner.os == 'Linux'
+        env:
+          DOCKER_PLATFORM: ${{ matrix.platform }}
+        run: |
+          version="$(tr -d '\r\n' < VERSION)"
+          archive="vj-rust-$version-$VJ_RUST_RELEASE_TARGET.tar.gz"
+          docker run --rm --platform "$DOCKER_PLATFORM" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/scripts/checks/release/verify_rust_release.py,dst=/verify.py,readonly" \
+            --mount "type=bind,src=$CANDIDATE_DIR/$archive,dst=/candidate-input/$archive,readonly" \
+            ubuntu:22.04 bash -euo pipefail -c '
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends python3
+              python3 /verify.py "/candidate-input/$3" "$1" "$2"
+            ' verify "$VJ_RUST_RELEASE_TARGET" "$version" "$archive" 2>&1 | tee "$CANDIDATE_DIR/extracted-smoke.log"
+      - name: Record candidate identity
+        run: |
+          version="$(tr -d '\r\n' < VERSION)"
+          archive="vj-rust-$version-$VJ_RUST_RELEASE_TARGET.tar.gz"
+          test -f "$CANDIDATE_DIR/$archive"
+          {
+            printf 'source_commit=%s\n' "$(git rev-parse HEAD)"
+            printf 'source_tree=%s\n' "$(git rev-parse 'HEAD^{tree}')"
+            printf 'version=%s\n' "$version"
+            printf 'target=%s\n' "$VJ_RUST_RELEASE_TARGET"
+            printf 'archive=%s\n' "$archive"
+            printf 'archive_bytes=%s\n' "$(wc -c < "$CANDIDATE_DIR/$archive" | tr -d ' ')"
+            printf 'workflow_run=%s\n' "$GITHUB_RUN_ID"
+          } > "$CANDIDATE_DIR/candidate.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vj-rust-candidate-${{ matrix.target }}
+          path: ${{ env.CANDIDATE_DIR }}
+          if-no-files-found: error
+
+  stage:
+    name: Stage complete Rust candidate
+    needs: candidate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: vj-rust-candidate-*
+          path: candidate
+      - name: Verify complete candidate identity
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          root = Path("candidate")
+          targets = {
+              "aarch64-apple-darwin",
+              "aarch64-unknown-linux-gnu",
+              "x86_64-unknown-linux-gnu",
+          }
+          expected = {f"vj-rust-candidate-{target}" for target in targets}
+          if {path.name for path in root.iterdir() if path.is_dir()} != expected:
+              raise SystemExit("Incomplete or unexpected Rust candidate directories")
+
+          versions = set()
+          trees = set()
+          for target in sorted(targets):
+              candidate = root / f"vj-rust-candidate-{target}"
+              fields = dict(line.split("=", 1) for line in
+                            (candidate / "candidate.txt").read_text().splitlines())
+              version = fields["version"]
+              archive_name = f"vj-rust-{version}-{target}.tar.gz"
+              archives = list(candidate.glob("*.tar.gz"))
+              if (not version or "/" in version
+                  or fields["target"] != target
+                  or fields["source_commit"] != os.environ["GITHUB_SHA"]
+                  or fields["archive"] != archive_name
+                  or [archive.name for archive in archives] != [archive_name]
+                  or not archives[0].is_file()
+                  or archives[0].stat().st_size != int(fields["archive_bytes"])):
+                  raise SystemExit(f"Rust candidate identity mismatch: {target}")
+              if target.endswith("-linux-gnu"):
+                  log = candidate / "extracted-smoke.log"
+                  if not log.is_file() or not log.stat().st_size:
+                      raise SystemExit(f"Missing extracted smoke log: {target}")
+              versions.add(version)
+              trees.add(fields["source_tree"])
+          if len(versions) != 1 or len(trees) != 1:
+              raise SystemExit("Candidate version or source tree differs across targets")
+          print("Verified candidate identity for all three Rust release targets")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vj-rust-verified-candidate
+          path: candidate
+          if-no-files-found: error

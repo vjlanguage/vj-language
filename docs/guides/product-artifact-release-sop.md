@@ -123,3 +123,36 @@ any unavailable external service integration. Container correctness evidence
 does not establish production deployment, TLS configuration, performance, or
 live OSS access. Do not publish, push, restart, or install a live service unless
 the user separately requests that operation.
+
+
+## Rust language candidates
+
+The first Rust matrix follows the three targets shipped in the public VJ 1.0.0
+release. Each target produces its own binary-only archive.
+
+| Platform | Rust target | Baseline |
+| --- | --- | --- |
+| macOS ARM64 | `aarch64-apple-darwin` | Deployment target 13.3 |
+| Linux ARM64 | `aarch64-unknown-linux-gnu` | Ubuntu 22.04, glibc 2.35 |
+| Linux x86-64 | `x86_64-unknown-linux-gnu` | Ubuntu 22.04, glibc 2.35 |
+
+Build using the repository-pinned Rust toolchain on the selected target. Set
+`VJ_RUST_RELEASE_TARGET` to the target in the table and run
+`scripts/build/release/package_rust.sh <output-directory>`. The packager
+requires a matching host toolchain, builds both binaries, and runs the archive
+verifier before making the archive visible in the output directory.
+
+Run `scripts/checks/release/verify_rust_release.py <archive> <target> <version>`
+on the matching baseline. The version includes its leading `v` and exact
+prerelease suffix. For Linux, mount only the archive and verification script
+into an Ubuntu 22.04 container. The verifier checks the binary architecture,
+version and inventory, then runs source and builds a program with the bundled
+standard library. It deletes the test sources before running the program with
+both `vj` and `vj-run`. On macOS it blocks reads from a detected checkout
+during the smoke check.
+
+Dispatch [VJ Rust release candidates](../../.github/workflows/rust-release-candidate.yml)
+to stage the target archives, source commit and tree, toolchain identifiers,
+and verification logs. The aggregate candidate is available after every target
+passes and the receipts agree. Linux x86-64 emulation is suitable for release
+correctness smoke checks. Performance qualification uses native ARM64.
