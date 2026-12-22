@@ -9,7 +9,6 @@ reported as the complete editor contract.
 
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -63,6 +62,7 @@ def main() -> int:
         )
 
     vjls, vjfmt = sys.argv[1:]
+    ast_tool = Path(vjfmt).resolve().with_name("vj-ast")
     rich_source = (
         ROOT / "scripts" / "checks" / "editor" /
         "check_vjls_ts_native_rich_parity.py"
@@ -114,11 +114,27 @@ def main() -> int:
         ["python3", "scripts/checks/editor/check_vjls_ts_native_rich_parity.py", vjls],
     )
     run(
+        "equal-score overload ambiguity parity",
+        [
+            "python3",
+            "scripts/checks/editor/check_vjls_ts_native_equal_score_ambiguity_parity.py",
+            vjls,
+        ],
+    )
+    run(
+        "re-export collision parity",
+        [
+            "python3",
+            "scripts/checks/editor/check_vjls_ts_native_reexport_collision_parity.py",
+            vjls,
+        ],
+    )
+    run(
         "full tracked vjfmt source corpus",
         [
             "python3",
             "scripts/checks/language/check_vjfmt_source_corpus.py",
-            os.path.join(os.environ["VJ_ARTIFACT_ROOT"], "bin", "vj"),
+            str(ast_tool),
             vjfmt,
             "--all-tracked",
         ],
@@ -128,7 +144,7 @@ def main() -> int:
         [
             "python3",
             "scripts/checks/language/check_vjfmt_grammar_coverage.py",
-            os.path.join(os.environ["VJ_ARTIFACT_ROOT"], "bin", "vj"),
+            str(ast_tool),
             vjfmt,
         ],
     )
@@ -137,7 +153,7 @@ def main() -> int:
         [
             "python3",
             "scripts/checks/language/check_vjfmt_grammar_combinations.py",
-            os.path.join(os.environ["VJ_ARTIFACT_ROOT"], "bin", "vj"),
+            str(ast_tool),
             vjfmt,
         ],
     )

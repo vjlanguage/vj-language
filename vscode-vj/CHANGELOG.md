@@ -1,3 +1,8 @@
+## [0.2.157] - 2026-12-22
+
+- Preserve the receiver type while completing incomplete member access such as `leaf.` and `leaf?.` in native vjls.
+- Provide module and member completion and definition navigation for compiled Rust standard libraries outside the source checkout.
+- Align numeric literal diagnostics and operator highlighting with the compiler and add destructuring and record-match snippets.
 
 <!-- VJ-DOC-SCOPE: component-snapshot; reviewed 2026-10-02 -->
 > **Applicability:** Component snapshot. The retained body describes this component at its recorded scope; commands, examples, versions, and feature lists have not been requalified for the current language direction. It is not a current release or language-support promise.

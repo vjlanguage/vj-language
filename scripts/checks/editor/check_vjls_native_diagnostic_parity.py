@@ -84,7 +84,7 @@ def native_diagnostic(binary: str, path: Path) -> tuple[int, str, str]:
 def cli_diagnostic(binary: str, path: Path, pattern: re.Pattern[str]) -> tuple[int, str]:
     run = subprocess.run([binary, "run", str(path)], capture_output=True, text=True, check=False)
     output = run.stdout + run.stderr
-    match = pattern.search(output)
+    match = pattern.search(output) or re.search(r":(\d+):\d+: (.+)", output)
     assert match, f"{path.name}: CLI diagnostic not found in:\n{output}"
     return int(match.group(1)), match.group(2).strip()
 

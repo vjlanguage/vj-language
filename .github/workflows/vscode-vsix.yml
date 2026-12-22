@@ -92,6 +92,17 @@ jobs:
           npm --prefix vscode-vj run package -- --out "$stage/vj-language-$version-$TARGET.vsix"
           python3 scripts/checks/general/check_vscode_package_contract.py "$stage"/vj-language-*.vsix --target "$TARGET"
           scripts/build/release/package_rust.sh "$stage"
+      - name: Verify both language servers and the grammar contract
+        run: |
+          stage="$RUNNER_TEMP/vj-editor-artifacts"
+          scripts/maintenance/vj_build.sh -Doptimize=ReleaseFast -Dllvm=false install-vj-release vjls vjfmt vj-ast |
+            tee "$stage/native-editor-build.txt"
+          artifact_root="$(sed -n 's/^Artifact root: //p' "$stage/native-editor-build.txt" | tail -1)"
+          test -x "$artifact_root/bin/vjls"
+          printf 'VJ_EDITOR_ARTIFACT_ROOT=%s\n' "$artifact_root" >> "$GITHUB_ENV"
+          npm --prefix vscode-vj run test:typescript-server
+          npm --prefix vscode-vj run test:workflow-fanout
+          npm --prefix vscode-vj run test:native-contract -- "$artifact_root" 2>&1 | tee "$stage/editor-contract.log"
       - name: Verify installed VSIX outside the checkout
         run: |
           stage="$RUNNER_TEMP/vj-editor-artifacts"
@@ -105,19 +116,22 @@ jobs:
           "${desktop[@]}" node scripts/tests/editor/test_vscode_rust_release.js "$VJ_CODE" \
             "$stage"/vj-language-*.vsix "$editor_root"/vj-rust-*/bin/vj 2>&1 |
             tee "$stage/editor-smoke.log"
+          "${desktop[@]}" node scripts/tests/editor/test_vscode_rust_release.js "$VJ_CODE" \
+            "$stage"/vj-language-*.vsix "$editor_root"/vj-rust-*/bin/vj \
+            "$VJ_EDITOR_ARTIFACT_ROOT/bin/vjls" 2>&1 | tee "$stage/editor-native-smoke.log"
       - uses: actions/upload-artifact@v4
         with:
           name: vscode-vsix-${{ matrix.target }}
           path: |
             ${{ runner.temp }}/vj-editor-artifacts/*.vsix
             ${{ runner.temp }}/vj-editor-artifacts/*.txt
-            ${{ runner.temp }}/vj-editor-artifacts/editor-smoke.log
+            ${{ runner.temp }}/vj-editor-artifacts/editor*.log
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: vscode-smoke-failure-${{ matrix.target }}
-          path: ${{ runner.temp }}/vj-editor-artifacts/editor-smoke.log
+          path: ${{ runner.temp }}/vj-editor-artifacts/editor*.log
           if-no-files-found: ignore
 
   publish:

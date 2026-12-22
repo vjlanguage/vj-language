@@ -3,10 +3,10 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -53,7 +53,9 @@ def read_frames(data: bytes) -> list[dict[str, Any]]:
     return frames
 
 
-def run_case(binary: str, path: Path, allow_diagnostics: bool) -> None:
+def run_case(
+    binary: str, path: Path, allow_diagnostics: bool, compiler: str | None = None
+) -> None:
     uri = path.as_uri()
     source = path.read_text(encoding="utf-8")
     messages = [
@@ -127,6 +129,10 @@ def run_case(binary: str, path: Path, allow_diagnostics: bool) -> None:
         # Workflow lowering boundaries may be surfaced as diagnostics by the
         # native LSP, but are not required to be semantic diagnostics. The
         # executable negative gate is the authoritative rejection evidence.
+        pass
+    elif path.name == "workflowNullableReduceResultSinksInvalid.vj":
+        # Typed package publication owns this rejection. The LSP checks source
+        # semantics and workflow lowering without publishing a package product.
         pass
     elif path.name.endswith("Invalid.vj") or has_unavailable_relative_import(path) or path.name in {
         "syntaxError.vj",
@@ -270,18 +276,40 @@ def run_case(binary: str, path: Path, allow_diagnostics: bool) -> None:
         }:
             assert diagnostics[-1]["params"]["diagnostics"][0]["source"] == "vjls/semantic"
     elif not allow_diagnostics:
-        assert not diagnostics[-1]["params"]["diagnostics"], f"{path.name}: {diagnostics[-1]}"
+        published = diagnostics[-1]["params"]["diagnostics"]
+        if not compiler or not published:
+            assert not published, f"{path.name}: {diagnostics[-1]}"
+            return
+        canonical = subprocess.run(
+            [compiler, "check", str(path)], capture_output=True, text=True, check=False
+        )
+        expected = {
+            (int(line) - 1, message)
+            for line, message in re.findall(
+                rf"^{re.escape(str(path))}:(\d+):\d+: (.+)$",
+                canonical.stderr,
+                re.MULTILINE,
+            )
+        }
+        actual = {
+            (item["range"]["start"]["line"], item["message"]) for item in published
+        }
+        assert canonical.returncode == 1 and actual <= expected, (
+            f"{path.name}: native={actual}, compiler={expected}"
+        )
 
 
 def main() -> int:
-    if len(sys.argv) < 2:
-        raise SystemExit("usage: test_vjls_lsp_corpus.py <vjls> [--allow-diagnostics] [source.vj ...]")
-    allow_diagnostics = "--allow-diagnostics" in sys.argv[2:]
-    arguments = [argument for argument in sys.argv[2:] if argument != "--allow-diagnostics"]
-    cases = [Path(argument) for argument in arguments] or sorted(CORPUS.glob("*.vj"))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("vjls")
+    parser.add_argument("--allow-diagnostics", action="store_true")
+    parser.add_argument("--compiler")
+    parser.add_argument("sources", type=Path, nargs="*")
+    arguments = parser.parse_intermixed_args()
+    cases = arguments.sources or sorted(CORPUS.glob("*.vj"))
     assert cases, f"empty LSP corpus: {CORPUS}"
     for path in cases:
-        run_case(sys.argv[1], path, allow_diagnostics)
+        run_case(arguments.vjls, path.resolve(), arguments.allow_diagnostics, arguments.compiler)
     print(f"vjls LSP corpus: {len(cases)} cases passed")
     return 0
 

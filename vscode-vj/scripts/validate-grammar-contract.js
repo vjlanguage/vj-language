@@ -71,9 +71,15 @@ if (!limitationsText.includes('**Supported** product keywords') ||
     fail('extension documentation is missing the shipped keyword contract');
 }
 
-const formatter = process.env.VJFMT || path.join(repoRoot, 'zig-out', 'bin', 'vjfmt');
+const artifactBin = process.argv[2] ? path.resolve(process.argv[2], 'bin') : path.join(repoRoot, 'zig-out', 'bin');
+const { VJParser } = require('../server/dist/parser.js');
+for (const sourcePath of [fixturePath, path.join(repoRoot, matrix.fixture)]) {
+    const result = new VJParser().parse(fs.readFileSync(sourcePath, 'utf8'));
+    if (result.errors.length) fail(`TypeScript grammar rejected ${sourcePath}: ${JSON.stringify(result.errors)}`);
+}
+const formatter = process.env.VJFMT || path.join(artifactBin, 'vjfmt');
 if (!fs.existsSync(formatter)) fail(`vjfmt not found at ${formatter}`);
-const vjls = path.join(repoRoot, 'zig-out', 'bin', 'vjls');
+const vjls = path.join(artifactBin, 'vjls');
 if (!fs.existsSync(vjls)) fail(`vjls not found at ${vjls}`);
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vj-native-grammar-'));
@@ -97,7 +103,7 @@ cp.execFileSync('python3', [
 cp.execFileSync('python3', [
     'scripts/checks/editor/check_vjls_native_diagnostic_parity.py',
     vjls,
-    path.join(repoRoot, 'zig-out', 'bin', 'vj'),
+    path.join(artifactBin, 'vj'),
 ], { cwd: repoRoot, stdio: 'inherit' });
 
 const coveredTasks = matrix.auditTasks.filter(task => task.status === 'covered').length;

@@ -20,9 +20,9 @@ Sources [LSP GA plan](vj-language-native-lsp-ga-plan-2026-08-07.md) and [Rust de
 
 ### EDITOR-01 through EDITOR-03 results
 
-- **EDITOR-01 passed on Linux ARM64.** Ubuntu 22.04 in the ARM64 Linux VM ran VS Code 1.151.1 under Xvfb. A clean VS Code profile outside the checkout installed the platform VSIX and used the extracted Rust release. Standard-library module and member completion, definition, formatting, run exit status, entry stop, line breakpoint, locals, stepping and termination passed.
-- **EDITOR-02 decision: keep TypeScript as the default.** Both backends passed the clean editor corpus smoke on Linux ARM64 and macOS ARM64. Version closure and the 23-request rich protocol comparison passed. The core comparison diverged on incomplete member access, and native `vjls` failed to offer compiled Rust standard-library module completion in the outside-checkout release smoke. Native remains opt-in. Promotion requires the Rust release smoke and core parity to pass on the supported matrix.
-- **EDITOR-03 workflow added.** The [VSIX workflow](../../.github/workflows/vscode-vsix.yml) stages platform archives for macOS ARM64, Linux ARM64 and Linux x64 after package checks and clean-editor validation. Marketplace publication uses a separate, explicitly selected channel with a frozen commit and version tag. Hosted matrix and Marketplace dispatch remain release operations.
+- **EDITOR-01 passed on Linux ARM64 and Linux x86-64.** Clean VS Code profiles outside the checkout installed the 0.2.157 platform VSIX and used the extracted Rust release. Both language servers passed standard-library module and member completion, definition, formatting, run, and source debugging. Linux x86-64 used emulation for correctness.
+- **EDITOR-02 passed the local three-platform parity matrix.** Native `vjls` retains receiver type information for unfinished member access and reads the same installed Rust standard-library declarations as the TypeScript backend. TypeScript remains the default because the VSIX contains its server and formatter. Native `vjls` requires a separately installed executable and explicit selection.
+- **EDITOR-03 qualified the 0.2.157 VSIX candidates.** The [VSIX workflow](../../.github/workflows/vscode-vsix.yml) checks the grammar, both language servers, and clean-profile installation for macOS ARM64, Linux ARM64, and Linux x86-64. Marketplace dispatch uses a version tag and an expected source commit.
 
 
 ### EDITOR-04 through EDITOR-07 results

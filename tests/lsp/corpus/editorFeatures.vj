@@ -22,6 +22,10 @@ func useWidget() -> string {
 
 func repeated() {
     let local = answer;
-    println(local);
-    println(local);
+    consume(local);
+    consume(local);
+}
+
+func consume(value: int) -> int {
+    return value;
 }

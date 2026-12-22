@@ -288,6 +288,10 @@ async function run() {
     const advanced = process.env.VJ_RUST_EDITOR_ADVANCED_DEBUG === '1'
         ? await checkAdvancedDebug(folder, compiler, messages) : undefined;
     tracker.dispose();
+    const falseErrors = vscode.languages.getDiagnostics(uri).filter(
+        diagnostic => diagnostic.severity === vscode.DiagnosticSeverity.Error);
+    assert.deepEqual(falseErrors.map(diagnostic => diagnostic.message), [],
+        'valid code using the installed standard library must not produce errors');
     return {
         advanced,
         compiler: vscode.workspace.getConfiguration('vj').get('compiler.path'),
