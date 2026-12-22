@@ -2,7 +2,7 @@
   "name": "vj-language",
   "displayName": "VJ Language",
   "description": "VJ Language support for Visual Studio Code (syntax, diagnostics, and LSP editor features)",
-  "version": "0.2.157",
+  "version": "0.2.158",
   "publisher": "vj-lang",
   "license": "MIT",
   "icon": "images/icon.png",
@@ -38,8 +38,8 @@
         ],
         "configuration": "./language-configuration.json",
         "icon": {
-          "light": "./images/icon.svg",
-          "dark": "./images/icon.svg"
+          "light": "./icons/vj.svg",
+          "dark": "./icons/vj.svg"
         }
       }
     ],

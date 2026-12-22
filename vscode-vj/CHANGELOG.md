@@ -1,3 +1,7 @@
+## [0.2.158] - 2026-12-22
+
+- Use the VJ website mark for the extension and VJ source file icons.
+
 ## [0.2.157] - 2026-12-22
 
 - Preserve the receiver type while completing incomplete member access such as `leaf.` and `leaf?.` in native vjls.
