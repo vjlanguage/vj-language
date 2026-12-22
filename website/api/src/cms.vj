@@ -78,6 +78,25 @@ async func seedManagedContent(database: Database, initial: JsonValue) -> void {
     let _ = await db.execute(database, "INSERT INTO cms_seed_versions (version) VALUES (2) ON CONFLICT DO NOTHING", [])
 }
 
+async func removeLegacyEditorialContent(database: Database, initial: JsonValue) -> void {
+    let done = await db.query(database, "SELECT version FROM cms_seed_versions WHERE version = 3", [])
+    if done.length > 0 { return }
+    let transaction = await db.begin(database)
+    mut committed = false
+    defer { if !committed { await db.rollback(transaction) } }
+    for locale in ["en", "zh"] {
+        for id in ["blog", "vscode-vj"] {
+            let page = pageSchema(initial, id, locale)
+            let _ = await db.executeTransaction(transaction, "UPDATE cms_documents SET content = ? WHERE id = ? AND locale = ? AND json_array_length(content, '$.sections') > 1",
+                [SqlValue::String(json.stringifyValue(page)), SqlValue::String(id), SqlValue::String(locale)])
+        }
+    }
+    let _ = await db.executeTransaction(transaction, "DELETE FROM cms_destinations WHERE id IN ('vjblogApp','vjblogSchema','vjblogTheme','vjblogPostTest','vjblogRenderingTest','vjblogSource')", [])
+    let _ = await db.executeTransaction(transaction, "INSERT INTO cms_seed_versions (version) VALUES (3) ON CONFLICT DO NOTHING", [])
+    await db.commit(transaction)
+    committed = true
+}
+
 export async func initialize(database: Database) -> void {
     let _ = await db.execute(database, "CREATE TABLE IF NOT EXISTS cms_documents (id TEXT NOT NULL, locale TEXT NOT NULL CHECK (locale IN ('en','zh')), content TEXT NOT NULL, PRIMARY KEY (id, locale))", [])
     let _ = await db.execute(database, "CREATE TABLE IF NOT EXISTS cms_destinations (id TEXT PRIMARY KEY NOT NULL, url TEXT NOT NULL, enabled INTEGER NOT NULL CHECK (enabled IN (0,1)), new_tab INTEGER NOT NULL CHECK (new_tab IN (0,1)))", [])
@@ -89,6 +108,7 @@ export async func initialize(database: Database) -> void {
     let done = await db.query(database, "SELECT version FROM cms_seed_versions WHERE version = 1", [])
     if done.length > 0 {
         await seedManagedContent(database, initial)
+        await removeLegacyEditorialContent(database, initial)
         return
     }
     for page in values.array(json.objectGet(initial, "pages")) {
@@ -112,6 +132,7 @@ export async func initialize(database: Database) -> void {
     }
     let _ = await db.execute(database, "INSERT INTO cms_seed_versions (version) VALUES (1) ON CONFLICT DO NOTHING", [])
     await seedManagedContent(database, initial)
+    await removeLegacyEditorialContent(database, initial)
 }
 
 func destinationParameters(input: JsonValue) -> [SqlValue] {
