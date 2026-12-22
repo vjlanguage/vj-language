@@ -7,6 +7,7 @@ import os
 from pathlib import Path, PurePosixPath
 import platform
 import re
+import shutil
 import struct
 import subprocess
 import tarfile
@@ -37,7 +38,14 @@ def unpack(archive, destination, root):
                     and (member.isdir() or member.isfile()), f"Unexpected archive member {member.name}")
             require(path not in names, f"Duplicate archive member {member.name}")
             names.add(path)
-            bundle.extract(member, destination, filter="data")
+            output = destination.joinpath(*path.parts)
+            if member.isdir():
+                output.mkdir(parents=True, exist_ok=True)
+            else:
+                output.parent.mkdir(parents=True, exist_ok=True)
+                with bundle.extractfile(member) as source, output.open("xb") as file:
+                    shutil.copyfileobj(source, file)
+                output.chmod(member.mode & 0o755)
     return destination / root
 
 
