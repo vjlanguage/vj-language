@@ -5,10 +5,11 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 
-const [code, vsix, compiler] = process.argv.slice(2).map(value => path.resolve(value));
-if (!code || !vsix || !compiler) {
-    throw new Error('usage: test_vscode_rust_release.js <code> <vsix> <extracted-rust-vj>');
+const [codeArg, vsixArg, compilerArg, vjls, vjfmt] = process.argv.slice(2);
+if (!codeArg || !vsixArg || !compilerArg) {
+    throw new Error('usage: test_vscode_rust_release.js <code> <vsix> <extracted-rust-vj> [vjls [vjfmt]]');
 }
+const [code, vsix, compiler] = [codeArg, vsixArg, compilerArg].map(value => path.resolve(value));
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vscode-vj-rust-')));
 const userData = path.join(root, 'user');
@@ -26,7 +27,13 @@ for (const directory of [path.join(userData, 'User'), extensions, workspace, har
 function writeJson(file, value) {
     fs.writeFileSync(file, JSON.stringify(value, null, 2));
 }
-writeJson(path.join(userData, 'User', 'settings.json'), { 'vj.compiler.path': compiler });
+const settings = { 'vj.compiler.path': compiler };
+if (vjls) {
+    settings['vj.languageServer.backend'] = 'native';
+    settings['vj.vjlsPath'] = path.resolve(vjls);
+}
+if (vjfmt) settings['vj.format.vjfmtPath'] = path.resolve(vjfmt);
+writeJson(path.join(userData, 'User', 'settings.json'), settings);
 writeJson(path.join(workspace, 'vj.json'), {
     manifestVersion: 1, name: 'editor-smoke', version: '0.1.0', entry: 'main.vj', exports: { '.': 'main.vj' }
 });
@@ -175,6 +182,7 @@ exports.activate = async () => {
 `);
 
 const args = ['--skip-welcome', '--disable-workspace-trust', '--user-data-dir', userData, '--extensions-dir', extensions];
+if (process.platform === 'linux' && process.getuid() === 0) args.push('--no-sandbox');
 const install = spawnSync(code, [...args, '--install-extension', vsix], { cwd: root, stdio: 'inherit' });
 if (install.status !== 0) throw new Error('VSIX installation failed');
 const editor = spawn(code, [...args, '--new-window', '--extensionDevelopmentPath', harness, workspace], {
