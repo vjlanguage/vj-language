@@ -8,6 +8,23 @@ This guide documents the real publish flow for the shipped `vscode-vj` extension
 The platform VSIX includes the TypeScript language server and a standalone
 `vjfmt` built for the packaging host. Native `vjls` is a separately configured executable.
 
+## GitHub Actions release workflow
+
+Run **VS Code extension distribution** with the `candidate` channel to stage
+the macOS ARM64, Linux ARM64, and Linux x64 VSIXs. Each native runner builds
+its target archive, checks its package identity and platform, and installs the
+archive into a fresh VS Code profile outside the checkout. The smoke test uses
+a matching Rust release built from the same commit. Download the candidate
+archives with their source commit, editor version, extension version, and smoke
+report from the workflow run.
+
+For Marketplace release, dispatch the same workflow with `marketplace` on the
+tag `vscode-vj-v<extension-version>` and supply the full frozen source commit.
+The runner validates the tag and commit and runs all target checks. The
+`vscode-marketplace` GitHub environment owns the `VSCE_PAT` secret and can
+require reviewer approval before the publish job. The publish job uploads the
+verified archives from that run and does not rebuild them.
+
 ## Real extension structure
 
 The publish path is driven by the `vscode-vj/` root package plus bundled runtime artifacts:
@@ -49,7 +66,8 @@ Local project scripts are the source of truth. A global `vsce` install is option
 
 ```bash
 cd /path/to/vscode-vj
-npm install
+npm ci
+npm --prefix server ci
 ```
 
 ## Real publish checklist
@@ -153,23 +171,8 @@ The shipped debug adapter launches the real VJ runtime with `vj debug <program>`
 
 ### Step 7: Publish the already-verified package
 
-```bash
-npm run publish
-```
-
-Equivalent direct command:
-
-```bash
-npx vsce publish
-```
-
-If the version bump should be applied by `vsce` itself:
-
-```bash
-npx vsce publish patch
-npx vsce publish minor
-npx vsce publish major
-```
+Use the GitHub Actions release workflow above. For an authorized manual upload,
+pass the exact verified platform archives to `npx vsce publish --packagePath`.
 
 ## After publish
 
@@ -181,12 +184,12 @@ npx vsce publish major
 
 | Script | Purpose |
 |--------|---------|
-| `npm run package` | Build the TypeScript extension/debug artifacts and create the native-free VSIX |
-| `npm run publish` | Run the production bundle path and publish through `vsce` |
+| `npm run package` | Build the extension and standalone formatter and create a target VSIX |
+| `npm run publish` | Build and publish directly through `vsce` on the current host |
 | `npm run vs:local` | Rebuild, package, and force-install the VSIX into VS Code |
 | `npm run cursor:local` | Rebuild, package, and force-install the VSIX into Cursor |
 | `npm run compile` | TypeScript project build used for local development checks |
-| `npm run prepare:vjls` | Remove stale native payloads before packaging |
+| `npm run prepare:vjls` | Build and stage the standalone formatter before packaging |
 
 ## Troubleshooting
 

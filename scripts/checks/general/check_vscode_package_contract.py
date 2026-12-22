@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 import zipfile
@@ -20,6 +21,12 @@ def fail(message: str) -> None:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", nargs="?", type=Path)
+    parser.add_argument("--target", help="expected VSIX target platform")
+    args = parser.parse_args()
+    if args.target and not args.archive:
+        parser.error("--target requires an archive")
     package = json.loads((EXTENSION / "package.json").read_text(encoding="utf-8"))
     properties = package["contributes"]["configuration"]["properties"]
     if properties["vj.vjlsPath"]["default"] != "":
@@ -41,8 +48,8 @@ def main() -> int:
         if (EXTENSION / relative).exists():
             fail(f"native payload remains in extension tree: {relative}")
 
-    if len(sys.argv) == 2:
-        archive = Path(sys.argv[1])
+    if args.archive:
+        archive = args.archive
         if not archive.is_file():
             fail(f"VSIX does not exist: {archive}")
         with zipfile.ZipFile(archive) as package_zip:
@@ -51,6 +58,11 @@ def main() -> int:
             target = None if identity is None else identity.get("TargetPlatform")
             if target not in {"darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"}:
                 fail("VSIX with a native formatter must declare a supported platform")
+            if args.target and target != args.target:
+                fail(f"VSIX platform {target} does not match {args.target}")
+            bundled = json.loads(package_zip.read("extension/package.json"))
+            if any(bundled[key] != package[key] for key in ("publisher", "name", "version")):
+                fail("VSIX extension identity does not match source package metadata")
             if "extension/bin/vjfmt" not in names:
                 fail("VSIX is missing its standalone formatter")
             if not (package_zip.getinfo("extension/bin/vjfmt").external_attr >> 16) & 0o111:
@@ -69,6 +81,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 2:
-        raise SystemExit("usage: check_vscode_package_contract.py [package.vsix]")
     raise SystemExit(main())

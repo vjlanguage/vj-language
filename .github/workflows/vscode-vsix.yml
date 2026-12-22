@@ -1,0 +1,156 @@
+name: VS Code extension distribution
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Stage tested VSIXs or publish them to Visual Studio Marketplace
+        type: choice
+        required: true
+        default: candidate
+        options:
+          - candidate
+          - marketplace
+      expected_source_commit:
+        description: Full frozen commit SHA required for Marketplace publication
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Verify VSIX (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-arm64
+            runner: macos-15
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+            code_archive: linux-arm64
+          - target: linux-x64
+            runner: ubuntu-24.04
+            code_archive: linux-x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            vscode-vj/package-lock.json
+            vscode-vj/server/package-lock.json
+      - uses: goto-bus-stop/setup-zig@v2
+        with:
+          version: 0.16.0
+      - name: Install VS Code on macOS
+        if: runner.os == 'macOS'
+        run: |
+          brew install --cask visual-studio-code
+          echo "VJ_CODE=/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" >> "$GITHUB_ENV"
+      - name: Install VS Code and Xvfb on Linux
+        if: runner.os == 'Linux'
+        env:
+          CODE_ARCHIVE: ${{ matrix.code_archive }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgtk-3-0t64 libnss3 libasound2t64 libgbm1 xz-utils
+          mkdir "$RUNNER_TEMP/vscode"
+          curl -fsSL --retry 3 "https://update.code.visualstudio.com/latest/$CODE_ARCHIVE/stable" |
+            tar -xz --strip-components=1 -C "$RUNNER_TEMP/vscode"
+          echo "VJ_CODE=$RUNNER_TEMP/vscode/bin/code" >> "$GITHUB_ENV"
+      - name: Build release artifacts
+        env:
+          TARGET: ${{ matrix.target }}
+          CHANNEL: ${{ inputs.channel }}
+          EXPECTED_SOURCE_COMMIT: ${{ inputs.expected_source_commit }}
+        run: |
+          version="$(node -p "require('./vscode-vj/package.json').version")"
+          host="$(node -p 'process.platform + "-" + process.arch')"
+          test "$host" = "$TARGET"
+          if [[ "$CHANNEL" == marketplace ]]; then
+            test "$GITHUB_REF_TYPE" = tag
+            test "$GITHUB_REF_NAME" = "vscode-vj-v$version"
+            test "$GITHUB_SHA" = "$EXPECTED_SOURCE_COMMIT"
+          fi
+          stage="$RUNNER_TEMP/vj-editor-artifacts"
+          mkdir -p "$stage"
+          "$VJ_CODE" --version | tee "$stage/code-version.txt"
+          printf '%s\n' "$GITHUB_SHA" > "$stage/source-commit.txt"
+          printf '%s\n' "$version" > "$stage/extension-version.txt"
+          npm --prefix vscode-vj ci
+          npm --prefix vscode-vj/server ci
+          npm --prefix vscode-vj run package -- --out "$stage/vj-language-$version-$TARGET.vsix"
+          python3 scripts/checks/general/check_vscode_package_contract.py "$stage"/vj-language-*.vsix --target "$TARGET"
+          scripts/build/release/package_rust.sh "$stage"
+      - name: Verify installed VSIX outside the checkout
+        run: |
+          stage="$RUNNER_TEMP/vj-editor-artifacts"
+          editor_root="$RUNNER_TEMP/vj-editor-extracted"
+          mkdir "$editor_root"
+          tar -xzf "$stage"/vj-rust-*.tar.gz -C "$editor_root"
+          desktop=()
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            desktop=(xvfb-run -a)
+          fi
+          "${desktop[@]}" node scripts/tests/editor/test_vscode_rust_release.js "$VJ_CODE" \
+            "$stage"/vj-language-*.vsix "$editor_root"/vj-rust-*/bin/vj 2>&1 |
+            tee "$stage/editor-smoke.log"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vscode-vsix-${{ matrix.target }}
+          path: |
+            ${{ runner.temp }}/vj-editor-artifacts/*.vsix
+            ${{ runner.temp }}/vj-editor-artifacts/*.txt
+            ${{ runner.temp }}/vj-editor-artifacts/editor-smoke.log
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: vscode-smoke-failure-${{ matrix.target }}
+          path: ${{ runner.temp }}/vj-editor-artifacts/editor-smoke.log
+          if-no-files-found: ignore
+
+  publish:
+    name: Publish tested VSIXs
+    needs: build
+    if: inputs.channel == 'marketplace'
+    runs-on: ubuntu-24.04
+    environment: vscode-marketplace
+    concurrency: vscode-marketplace
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm --prefix vscode-vj ci --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: vscode-vsix-*
+          path: verified-vsix
+      - name: Publish the verified archives
+        shell: bash
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          test -n "$VSCE_PAT"
+          version="$(node -p "require('./vscode-vj/package.json').version")"
+          archives=()
+          for target in darwin-arm64 linux-arm64 linux-x64; do
+            directory="verified-vsix/vscode-vsix-$target"
+            test "$(cat "$directory/source-commit.txt")" = "$GITHUB_SHA"
+            test "$(cat "$directory/extension-version.txt")" = "$version"
+            archive="$directory/vj-language-$version-$target.vsix"
+            python3 scripts/checks/general/check_vscode_package_contract.py "$archive" --target "$target"
+            archives+=("$archive")
+          done
+          vscode-vj/node_modules/.bin/vsce publish --packagePath "${archives[@]}"
