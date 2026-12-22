@@ -20,7 +20,7 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 
@@ -139,14 +139,11 @@ impl HttpDispatcher {
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.parse().ok())
             .unwrap_or(0);
-        let completion = if !suppressed && length != 0 {
-            let (complete, completion) = oneshot::channel();
-            let body = std::mem::replace(response.body_mut(), full_body(Bytes::new()));
-            *response.body_mut() = track_file_body(body, length, complete);
-            Some(completion)
-        } else {
-            None
-        };
+        let (complete, completion) = oneshot::channel();
+        response.extensions_mut().insert(FileCompletion {
+            length: if suppressed { 0 } else { length },
+            sender: Arc::new(Mutex::new(Some(complete))),
+        });
         let published = self.live_response(token, owner, |live, _| {
             if !live.accepts_reply() {
                 return Ok(false);
@@ -161,13 +158,10 @@ impl HttpDispatcher {
             Ok(Err(error)) => return Ok(file_transfer_result(1, 500, &error.to_string(), false)),
             _ => return Ok(file_transfer_result(2, status, "", false)),
         }
-        match completion {
-            Some(completion) => match completion.await {
-                Ok(Ok(())) => Ok(file_transfer_result(0, status, "", true)),
-                Ok(Err(error)) => Ok(file_transfer_result(1, 500, &error, true)),
-                Err(_) => Ok(file_transfer_result(2, status, "", true)),
-            },
-            None => Ok(file_transfer_result(0, status, "", true)),
+        match completion.await {
+            Ok(Ok(())) => Ok(file_transfer_result(0, status, "", true)),
+            Ok(Err(error)) => Ok(file_transfer_result(1, 500, &error, true)),
+            Err(_) => Ok(file_transfer_result(2, status, "", true)),
         }
     }
 
@@ -1006,20 +1000,52 @@ fn file_transfer_result(status: i64, http_status: i64, error: &str, headers_sent
     }
 }
 
+type FileCompletionSender = oneshot::Sender<Result<(), String>>;
+
+#[derive(Clone)]
+struct FileCompletion {
+    length: u64,
+    sender: Arc<Mutex<Option<FileCompletionSender>>>,
+}
+
+// Hyper only flushes its underlying IO after it drains its encoded write
+// queue. The last body poll transfers ownership of the receipt to that IO;
+// failed writes or a dropped connection discard the receipt as an abort.
+#[derive(Clone, Default)]
+struct FileFlushQueue(Arc<Mutex<Vec<FileCompletionSender>>>);
+
+impl FileFlushQueue {
+    fn track(&self, response: &mut Response<HttpBody>) {
+        let Some(completion) = response.extensions_mut().remove::<FileCompletion>() else {
+            return;
+        };
+        let Some(sender) = lock_recover(&completion.sender).take() else {
+            return;
+        };
+        if completion.length == 0 {
+            lock_recover(&self.0).push(sender);
+            return;
+        }
+        let body = std::mem::replace(response.body_mut(), full_body(Bytes::new()));
+        *response.body_mut() = track_file_body(body, completion.length, sender, self.clone());
+    }
+}
+
 fn track_file_body(
     body: HttpBody,
     length: u64,
-    complete: oneshot::Sender<Result<(), String>>,
+    complete: FileCompletionSender,
+    flushes: FileFlushQueue,
 ) -> HttpBody {
     let frames = futures_util::stream::unfold(
-        (body, length, Some(complete)),
-        |(mut body, mut remaining, mut complete)| async move {
+        (body, length, Some(complete), flushes),
+        |(mut body, mut remaining, mut complete, flushes)| async move {
             let frame = body.frame().await?;
             match &frame {
                 Ok(frame) => {
                     remaining -= frame.data_ref().map_or(0, |data| data.len() as u64);
                     if remaining == 0 && let Some(complete) = complete.take() {
-                        let _ = complete.send(Ok(()));
+                        lock_recover(&flushes.0).push(complete);
                     }
                 }
                 Err(error) => {
@@ -1028,10 +1054,63 @@ fn track_file_body(
                     }
                 }
             }
-            Some((frame, (body, remaining, complete)))
+            Some((frame, (body, remaining, complete, flushes)))
         },
     );
     http_body_util::StreamBody::new(frames).boxed()
+}
+
+struct FileFlushIo<T> {
+    inner: T,
+    flushes: FileFlushQueue,
+}
+
+impl<T: AsyncRead + Unpin> AsyncRead for FileFlushIo<T> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl<T: AsyncWrite + Unpin> AsyncWrite for FileFlushIo<T> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.inner.is_write_vectored()
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let result = Pin::new(&mut self.inner).poll_flush(cx);
+        if matches!(result, Poll::Ready(Ok(()))) {
+            for receipt in lock_recover(&self.flushes.0).drain(..) {
+                let _ = receipt.send(Ok(()));
+            }
+        }
+        result
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+impl<T> Drop for FileFlushIo<T> {
+    fn drop(&mut self) {
+        lock_recover(&self.flushes.0).clear();
+    }
 }
 
 struct TrackedHttpBody {
@@ -1135,12 +1214,18 @@ pub(crate) async fn accept_tracked_connections(
                             }
                         }
                         let active = lease.as_ref().map(|lease| lease.active.clone());
-                        let io = TokioIo::new(&mut stream);
+                        let flushes = FileFlushQueue::default();
+                        let io = TokioIo::new(FileFlushIo {
+                            inner: &mut stream,
+                            flushes: flushes.clone(),
+                        });
                         let service = service_fn(move |request| {
                             let dispatcher = dispatcher.clone();
+                            let flushes = flushes.clone();
                             let active = active.clone().map(ActiveHttpRequest::new);
                             async move {
-                                let response = dispatcher.handle_request(request, callback, peer, max_request_body_bytes).await?;
+                                let mut response = dispatcher.handle_request(request, callback, peer, max_request_body_bytes).await?;
+                                flushes.track(&mut response);
                                 Ok::<_, io::Error>(match active {
                                     Some(request) => response.map(|body| TrackedHttpBody {
                                         body,
@@ -1291,6 +1376,79 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
     use tokio::sync::watch;
+
+    #[test]
+    fn live_file_completion_follows_http_flush_and_reports_read_failure() {
+        use super::{FileCompletion, FileFlushIo, FileFlushQueue, build_live_file_response, lock_recover};
+        use std::sync::Mutex;
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all().build().unwrap();
+        runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                let path = std::env::temp_dir().join(format!("vj-live-file-flush-{}", std::process::id()));
+                let payload = vec![b'v'; 8192];
+                for (abort, truncate) in [(false, false), (true, false), (false, true)] {
+                    tokio::fs::write(&path, &payload).await.unwrap();
+                    let mut response = build_live_file_response(HttpResponse {
+                        status: 200,
+                        headers: vec![],
+                        body: String::new(),
+                        file_path: path.to_string_lossy().into_owned(),
+                        remove_file_after_open: false,
+                    }, false).await.unwrap();
+                    if truncate {
+                        tokio::fs::write(&path, b"").await.unwrap();
+                    }
+                    let (sender, mut receipt) = tokio::sync::oneshot::channel();
+                    response.extensions_mut().insert(FileCompletion {
+                        length: payload.len() as u64,
+                        sender: Arc::new(Mutex::new(Some(sender))),
+                    });
+                    let (mut client, server) = tokio::io::duplex(128);
+                    let queue = FileFlushQueue::default();
+                    let response = Mutex::new(Some(response));
+                    let service_queue = queue.clone();
+                    let service = hyper::service::service_fn(move |_| {
+                        let mut response = lock_recover(&response).take().unwrap();
+                        service_queue.track(&mut response);
+                        std::future::ready(Ok::<_, std::io::Error>(response))
+                    });
+                    let server = tokio::spawn(hyper::server::conn::http1::Builder::new().serve_connection(
+                        hyper_util::rt::TokioIo::new(FileFlushIo {
+                            inner: server,
+                            flushes: queue.clone(),
+                        }),
+                        service,
+                    ));
+                    client.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").await.unwrap();
+                    if truncate {
+                        assert!(receipt.await.unwrap().unwrap_err().contains("opened length"));
+                        assert!(server.await.unwrap().is_err());
+                        continue;
+                    }
+                    // The whole file fits in one body frame, but the output
+                    // channel cannot accept that frame until the client reads.
+                    while lock_recover(&queue.0).is_empty() {
+                        tokio::task::yield_now().await;
+                    }
+                    assert!(matches!(receipt.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Empty)));
+                    if abort {
+                        drop(client);
+                        assert!(receipt.await.is_err());
+                        assert!(server.await.unwrap().is_err());
+                    } else {
+                        let mut bytes = Vec::new();
+                        client.read_to_end(&mut bytes).await.unwrap();
+                        assert!(bytes.ends_with(&payload));
+                        assert_eq!(receipt.await.unwrap(), Ok(()));
+                        server.await.unwrap().unwrap();
+                    }
+                }
+                tokio::fs::remove_file(path).await.unwrap();
+            }).await.unwrap();
+        });
+    }
 
     #[test]
     fn request_body_capability_delivers_tcp_body_and_trailers_once() {
