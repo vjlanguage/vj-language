@@ -206,7 +206,7 @@
         { "include": "#operators" }
       ]
     },
-    "numbers": {
+      "numbers": {
       "patterns": [
         {
           "name": "constant.numeric.hex.vj",
@@ -222,11 +222,11 @@
         },
         {
           "name": "constant.numeric.float.vj",
-          "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*([eE][+-]?[0-9_]+)?\\b"
+          "match": "\\b[0-9](?:_?[0-9])*(?:\\.[0-9](?:_?[0-9])*(?:[eE][+-]?[0-9](?:_?[0-9])*)?|[eE][+-]?[0-9](?:_?[0-9])*)\\b"
         },
         {
           "name": "constant.numeric.integer.vj",
-          "match": "\\b[0-9][0-9_]*\\b"
+          "match": "\\b[0-9](?:_?[0-9])*\\b"
         }
       ]
     },
@@ -321,11 +321,6 @@
           "comment": "Function call",
           "name": "entity.name.function.vj",
           "match": "\\b([a-z_][a-zA-Z0-9_]*)\\s*(?=\\()"
-        },
-        {
-          "comment": "Built-in I/O functions",
-          "name": "support.function.builtin.vj",
-          "match": "\\b(print|println|eprint|eprintln|flush|clear|readln|len|assert)\\b"
         }
       ]
     },
@@ -343,7 +338,7 @@
         }
       ]
     },
-    "operators": {
+      "operators": {
       "patterns": [
         {
           "comment": "Nullish / optional / elvis operators (grammar precedence table)",
@@ -356,19 +351,29 @@
           "match": "\\?(?!\\?|\\.|:)"
         },
         {
-          "comment": "Assignment operators from grammar.md section 1.6",
-          "name": "keyword.operator.assignment.vj",
-          "match": "(=|\\+=|-=|\\*=|/=|%=)"
+          "comment": "Range operators for for-in ranges",
+          "name": "keyword.operator.range.vj",
+          "match": "(\\.\\.\\.|\\.\\.(?:=)?)"
+        },
+        {
+          "comment": "Member and scope access from the canonical grammar",
+          "name": "keyword.operator.member.vj",
+          "match": "(->|=>|::|\\.)"
+        },
+        {
+          "comment": "Increment/Decrement from grammar.md section 1.6",
+          "name": "keyword.operator.increment.vj",
+          "match": "(\\+\\+|--)"
         },
         {
           "comment": "Comparison operators from grammar.md section 1.6",
           "name": "keyword.operator.comparison.vj",
-          "match": "(==|!=|<=|>=|<|>)"
+          "match": "(==|!=|<=|>=|(?<!<)<(?!<)|(?<!>)>(?!>))"
         },
         {
-          "comment": "Arithmetic operators from grammar.md section 1.6",
-          "name": "keyword.operator.arithmetic.vj",
-          "match": "(\\*\\*|\\+|-|\\*|/|%)"
+          "comment": "Assignment operators from grammar.md section 1.6",
+          "name": "keyword.operator.assignment.vj",
+          "match": "(=|\\+=|-=|\\*=|/=|%=)"
         },
         {
           "comment": "Logical operators from grammar.md section 1.6",
@@ -378,22 +383,12 @@
         {
           "comment": "Bitwise operators from grammar.md section 1.6",
           "name": "keyword.operator.bitwise.vj",
-          "match": "(&|\\||\\^|~|<<|>>)"
+          "match": "(<<|>>|&|\\||\\^|~)"
         },
         {
-          "comment": "Increment/Decrement from grammar.md section 1.6",
-          "name": "keyword.operator.increment.vj",
-          "match": "(\\+\\+|--)"
-        },
-        {
-          "comment": "Member and scope access from the canonical grammar",
-          "name": "keyword.operator.member.vj",
-          "match": "(->|=>|::|\\.)"
-        },
-        {
-          "comment": "Range operators for for-in ranges",
-          "name": "keyword.operator.range.vj",
-          "match": "(\\.\\.\\.|\\.\\.(?:=)?)"
+          "comment": "Arithmetic operators from grammar.md section 1.6",
+          "name": "keyword.operator.arithmetic.vj",
+          "match": "(\\*\\*|\\+|-|\\*|/|%)"
         }
       ]
     }

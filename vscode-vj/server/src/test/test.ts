@@ -158,6 +158,18 @@ function assertContains(str: string, substr: string): void {
 // Parser Tests
 console.log('\n=== Parser Tests ===\n');
 
+test('Numeric literals follow compiler radix and separator rules', () => {
+    const parser = new VJParser();
+    for (const literal of ['1e3', '1.25e-1_0', '0xff_ff', '0b10_01', '0o7_0', '42_000']) {
+        assertEqual(parser.parse(`let value = ${literal};`).errors.length, 0, literal);
+    }
+    for (const literal of ['0x', '0b102', '0o89', '0x_ff', '1__0', '1_', '1.2_', '1e+', '1e_3']) {
+        const result = parser.parse(`let value = ${literal};`);
+        assertEqual(result.errors.some(error => error.column === 13 &&
+            error.length === literal.length && error.message.startsWith('Malformed')), true, literal);
+    }
+});
+
 test('Template expression locations and malformed templates', () => {
     const source = 'func main() {\n let name = `hello ${missing}`;\n}';
     const parser = new VJParser();
@@ -486,6 +498,13 @@ test('Parse empty C-style for loop clauses', () => {
     const result = parser.parse('for (;;) { break; }');
     assertEqual(result.errors.length, 0);
     assertEqual(result.ast.children?.[0].type, 'ForStatement');
+});
+
+test('Keep empty control-flow blocks separate from struct literals', () => {
+    const parser = new VJParser();
+    const result = parser.parse('func main() { if ready {} while ready {} for (left, right) in pairs {} }');
+    assertEqual(result.errors.length, 0);
+    assertEqual(parser.parse('let empty = Unit {};').errors.length, 0);
 });
 
 test('Parse destructuring for-in patterns', () => {

@@ -3,7 +3,8 @@
 const fs = require('fs');
 const path = require('path');
 
-const serverRoot = path.resolve(__dirname, '..', 'vscode-vj', 'server', 'dist');
+const repoRoot = path.resolve(__dirname, '../../..');
+const serverRoot = path.join(repoRoot, 'vscode-vj', 'server', 'dist');
 const { VJParser } = require(path.join(serverRoot, 'parser.js'));
 const { VJDiagnostics } = require(path.join(serverRoot, 'diagnostics.js'));
 const { VJSymbolTable } = require(path.join(serverRoot, 'symbols.js'));
@@ -15,7 +16,7 @@ function collectWorkflowNodes(node, result = []) {
     return result;
 }
 
-const fixturePath = path.resolve(__dirname, '..', 'tests', 'workflow', 'workflowMapReduceInput.vj');
+const fixturePath = path.join(repoRoot, 'tests', 'workflow', 'workflowMapReduceInput.vj');
 const source = fs.readFileSync(fixturePath, 'utf8');
 const parsed = new VJParser().parse(source);
 if (parsed.errors.length !== 0) {

@@ -83,13 +83,10 @@ The separate Terminate action ends the debuggee.
   The extension does **not** treat language `Result<T,E>` or `{K:V}` map
   annotations as shipped VJ product syntax.
 
-### 🔧 Built-in Functions
-VJ provides global built-in functions for I/O operations (no import required):
+### Standard I/O
 
-- **I/O Functions**: `print()`, `println()`, `eprint()`, `eprintln()`, `flush()`, `clear()`, `readln()`
-- **Utility Functions**: `len()`, `assert()`
-
-All I/O functions have IntelliSense support with signature help and documentation.
+Import `std.io` for `print`, `write`, and `writeError`. The language server
+offers completions for the imported names and their signatures.
 
 ---
 
@@ -97,9 +94,11 @@ All I/O functions have IntelliSense support with signature help and documentatio
 
 ### Basic Program
 ```vj
+import { print } from "std.io"
+
 func main() {
     let name = "World"
-    println("Hello, " + name + "!")
+    print("Hello, " + name + "!")
 }
 ```
 
@@ -111,10 +110,10 @@ struct Point {
 }
 
 impl Point {
-    func distance(other: Point) -> float {
-        let dx = this.x - other.x
-        let dy = this.y - other.y
-        return sqrt(dx * dx + dy * dy)
+    func distanceSquared(self: Point, other: Point) -> float {
+        let dx = self.x - other.x
+        let dy = self.y - other.y
+        return dx * dx + dy * dy
     }
 }
 ```
@@ -127,17 +126,19 @@ enum Status {
     Stopped
 }
 
-match status {
-    Status::Active => println("Running"),
-    Status::Paused => println("Paused"),
-    Status::Stopped => println("Done"),
+func describe(status: Status) -> string {
+    return match status {
+        Status::Active => "Running",
+        Status::Paused => "Paused",
+        Status::Stopped => "Done",
+    }
 }
 ```
 
 ### Interfaces
 ```vj
 interface Drawable {
-    func draw() -> void;
+    func area() -> float;
 }
 
 struct Circle {
@@ -145,20 +146,21 @@ struct Circle {
 }
 
 impl Drawable for Circle {
-    func draw() {
-        println("Drawing circle")
+    func area() -> float {
+        return 3.141592653589793 * self.radius * self.radius
     }
 }
 ```
 
-### Generics with Constraints
+### Generics
+
 ```vj
-interface Comparable {
-    func compare(other: Self) -> int;
+struct Box<T> {
+    value: T;
 }
 
-func max<T: Comparable>(a: T, b: T) -> T {
-    return a.compare(b) > 0 ? a : b
+func unwrap<T>(box: Box<T>) -> T {
+    return box.value
 }
 ```
 
@@ -195,11 +197,13 @@ Configure formatter path if needed:
 <summary><b>Variables & Constants</b></summary>
 
 ```vj
-let x = 10
-const PI = 3.14159
-let mut counter = 0
+const initialCount = 10
 
-counter = counter + 1
+func nextCount() -> int {
+    mut counter = initialCount
+    counter = counter + 1
+    return counter
+}
 ```
 </details>
 
@@ -215,9 +219,8 @@ func multiply(x: int, y: int) -> int {
     return x * y
 }
 
-// Exported function
-export func greet(name: string) {
-    println("Hello, " + name)
+export func greeting(name: string) -> string {
+    return "Hello, " + name
 }
 ```
 </details>
@@ -229,12 +232,14 @@ export func greet(name: string) {
 // Module-local enums (not language Option/Result builtins)
 enum LoadState {
     Ready(int),
-    Failed { message: string }
+    Failed(string)
 }
 
-match state {
-    LoadState::Ready(value) => println("Success: " + str(value)),
-    LoadState::Failed { message } => println("Error: " + message),
+func describe(state: LoadState) -> string {
+    return match state {
+        LoadState::Ready(value) => `Success: ${value}`,
+        LoadState::Failed(message) => "Error: " + message,
+    }
 }
 ```
 </details>
@@ -243,16 +248,13 @@ match state {
 <summary><b>Async / Promise</b></summary>
 
 ```vj
-import promise from "std.promise"
-
 async func load() -> int {
-    return await promise.resolve(42)
+    return 42
 }
 
 async func main() -> int {
-    let n = await load()
-    println(str(n))
-    return 0
+    let result = await load()
+    return result - 42
 }
 ```
 </details>
@@ -261,26 +263,23 @@ async func main() -> int {
 <summary><b>Control Flow</b></summary>
 
 ```vj
-// Prefer elif
-if x > 0 {
-    println("positive")
-} elif x < 0 {
-    println("negative")
-} else {
-    println("zero")
+func sign(value: int) -> string {
+    if value > 0 {
+        return "positive"
+    }
+    if value < 0 {
+        return "negative"
+    }
+    return "zero"
 }
 
-// Loops
-for i in 0..10 {
-    println(str(i))
+func sum() -> int {
+    mut total = 0
+    for index in 0..10 {
+        total = total + index
+    }
+    return total
 }
-
-while running {
-    process()
-}
-
-// Defer for cleanup
-defer cleanup()
 ```
 </details>
 
@@ -288,15 +287,12 @@ defer cleanup()
 <summary><b>Module System</b></summary>
 
 ```vj
-// Import entire module
-import std.math
+import io from "std.io"
+import { byteLen } from "std.string"
 
-// Selective imports use the canonical source-backed form
-import { PI, sqrt } from "std.math"
-
-// Module declaration
-mod utils {
-    export func helper() { }
+func main() -> int {
+    io.print("VJ")
+    return byteLen("VJ") - 2
 }
 ```
 </details>

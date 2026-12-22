@@ -209,6 +209,33 @@
     "description": "Match expression with guard condition"
   },
 
+  "Destructure Array": {
+    "prefix": "letarray",
+    "body": [
+      "let [${1:head}, ...${2:tail}] = ${3:values};"
+    ],
+    "description": "Bind an array head and the remaining elements"
+  },
+  "Destructuring For In": {
+    "prefix": "forpair",
+    "body": [
+      "for (${1:left}, ${2:right}) in ${3:pairs} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Iterate over and destructure a collection of pairs"
+  },
+  "Match Record": {
+    "prefix": "matchrecord",
+    "body": [
+      "match ${1:value} {",
+      "\t{ ${2:field}: ${3:binding} } => ${4:binding},",
+      "\t_ => ${0:default}",
+      "}"
+    ],
+    "description": "Match an object or record and bind a field"
+  },
+
   "Match Enum Variant": {
     "prefix": "matche",
     "body": [
@@ -389,7 +416,7 @@
       "struct ${1:Name} {",
       "\t${2:field}: ${3:type};",
       "",
-      "\tfunc ${4:method}(${5}) -> ${6:void} {",
+      "\tfunc ${4:method}(self: ${1:Name}) -> ${5:void} {",
       "\t\t$0",
       "\t}",
       "}"
@@ -403,8 +430,8 @@
       "struct ${1:Name}<${2:T}> {",
       "\t${3:value}: ${2:T};",
       "",
-      "\tfunc get() -> ${2:T} {",
-      "\t\treturn this.${3:value}",
+      "\tfunc get(self: ${1:Name}<${2:T}>) -> ${2:T} {",
+      "\t\treturn self.${3:value}",
       "\t}",
       "}"
     ],
@@ -606,77 +633,28 @@
   },
 
   // ===== COMMON PATTERNS =====
-  "Print": {
-    "prefix": ["pr", "print"],
-    "body": [
-      "print(${1:message})"
-    ],
-    "description": "Print without newline"
+  "Import Standard I/O": {
+    "prefix": "stdio",
+    "body": ["import io from \"std.io\""],
+    "description": "Import standard output and error functions"
   },
 
   "Print Line": {
-    "prefix": ["prl", "println"],
-    "body": [
-      "println(${1:message})"
-    ],
-    "description": "Print with newline"
+    "prefix": ["prl", "print"],
+    "body": ["io.print(${1:message})"],
+    "description": "Write a line using the std.io module alias io"
   },
 
-  "Print Formatted": {
-    "prefix": "prf",
-    "body": [
-      "println(\"${1:message}: ${${2:value}}\")"
-    ],
-    "description": "Print with string interpolation"
+  "Write Output": {
+    "prefix": ["pr", "write"],
+    "body": ["io.write(${1:message})"],
+    "description": "Write to stdout using the std.io module alias io"
   },
 
-  "Error Print": {
-    "prefix": ["epr", "eprint"],
-    "body": [
-      "eprint(${1:message})"
-    ],
-    "description": "Print to stderr without newline"
-  },
-
-  "Error Print Line": {
-    "prefix": ["eprl", "eprintln"],
-    "body": [
-      "eprintln(${1:message})"
-    ],
-    "description": "Print to stderr with newline"
-  },
-
-  "Flush Output": {
-    "prefix": "flush",
-    "body": [
-      "flush()"
-    ],
-    "description": "Flush stdout buffer"
-  },
-
-  "Clear Screen": {
-    "prefix": "clear",
-    "body": [
-      "clear()"
-    ],
-    "description": "Clear screen (ANSI escape codes)"
-  },
-
-  "Read Line": {
-    "prefix": ["readln", "input"],
-    "body": [
-      "let ${1:input} = readln()"
-    ],
-    "description": "Read line from stdin"
-  },
-
-  "Read Line with Prompt": {
-    "prefix": "readp",
-    "body": [
-      "print(\"${1:prompt}: \")",
-      "let ${2:input} = readln()"
-    ],
-    "description": "Print prompt and read line from stdin"
+  "Write Error": {
+    "prefix": ["epr", "writeError"],
+    "body": ["io.writeError(${1:message})"],
+    "description": "Write to stderr using the std.io module alias io"
   },
 
   "Array Declaration": {

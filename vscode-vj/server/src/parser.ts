@@ -129,6 +129,7 @@ export class VJParser {
     private errors: ParseError[] = [];
     private atLineStart: boolean = true;
     private parsingMatchGuard: boolean = false;
+    private parsingBlockHeader = false;
     private suppressAsCastInWorkflowPublish: boolean = false;
 
     parse(text: string): ParseResult {
@@ -961,61 +962,49 @@ export class VJParser {
     }
 
     private tokenizeNumber(line: number, column: number, offset: number): void {
-        let value = '';
+        const consumeDigits = (pattern: RegExp): boolean => {
+            const start = this.pos;
+            while (this.pos < this.text.length && pattern.test(this.text[this.pos])) {
+                this.advance();
+            }
+            const digits = this.text.slice(start, this.pos);
+            return digits.length > 0 && !digits.startsWith('_') && !digits.endsWith('_') &&
+                !digits.includes('__');
+        };
 
-        // Check for hex, binary, octal
-        if (this.text[this.pos] === '0' && this.pos + 1 < this.text.length) {
-            const next = this.text[this.pos + 1].toLowerCase();
-            if (next === 'x') {
-                value += this.advance() + this.advance();
-                while (this.pos < this.text.length && /[0-9a-fA-F_]/.test(this.text[this.pos])) {
-                    value += this.advance();
-                }
-                this.tokens.push({ type: 'NUMBER', value, line, column, offset });
-                return;
-            } else if (next === 'b') {
-                value += this.advance() + this.advance();
-                while (this.pos < this.text.length && /[01_]/.test(this.text[this.pos])) {
-                    value += this.advance();
-                }
-                this.tokens.push({ type: 'NUMBER', value, line, column, offset });
-                return;
-            } else if (next === 'o') {
-                value += this.advance() + this.advance();
-                while (this.pos < this.text.length && /[0-7_]/.test(this.text[this.pos])) {
-                    value += this.advance();
-                }
-                this.tokens.push({ type: 'NUMBER', value, line, column, offset });
-                return;
+        const prefix = this.text.slice(this.pos, this.pos + 2).toLowerCase();
+        const radix = {
+            '0x': { digits: /[0-9a-fA-F_]/, name: 'hexadecimal' },
+            '0b': { digits: /[01_]/, name: 'binary' },
+            '0o': { digits: /[0-7_]/, name: 'octal' },
+        }[prefix];
+        const decimalDigits = /[0-9_]/;
+        const isWord = /[a-zA-Z0-9_]/;
+        let message: string | undefined;
+        if (radix) {
+            this.advance();
+            this.advance();
+            if (!consumeDigits(radix.digits) || isWord.test(this.text[this.pos] ?? '')) {
+                message = `Malformed ${radix.name} literal`;
+            }
+        } else {
+            if (!consumeDigits(decimalDigits)) message = 'Malformed numeric separator';
+            if (!message && this.text[this.pos] === '.' && /[0-9]/.test(this.text[this.pos + 1] ?? '')) {
+                this.advance();
+                if (!consumeDigits(decimalDigits)) message = 'Malformed numeric separator';
+            }
+            if (!message && /[eE]/.test(this.text[this.pos] ?? '')) {
+                this.advance();
+                if (/[+-]/.test(this.text[this.pos] ?? '')) this.advance();
+                if (!consumeDigits(decimalDigits)) message = 'Malformed numeric exponent';
             }
         }
 
-        // Integer part
-        while (this.pos < this.text.length && /[0-9_]/.test(this.text[this.pos])) {
-            value += this.advance();
+        if (message) {
+            while (isWord.test(this.text[this.pos] ?? '')) this.advance();
+            this.errors.push({ message, line, column, length: this.pos - offset, severity: 'error' });
         }
-
-        // Decimal part
-        if (this.pos < this.text.length && this.text[this.pos] === '.' &&
-            this.pos + 1 < this.text.length && /[0-9]/.test(this.text[this.pos + 1])) {
-            value += this.advance(); // .
-            while (this.pos < this.text.length && /[0-9_]/.test(this.text[this.pos])) {
-                value += this.advance();
-            }
-        }
-
-        // Exponent
-        if (this.pos < this.text.length && /[eE]/.test(this.text[this.pos])) {
-            value += this.advance();
-            if (this.pos < this.text.length && /[+-]/.test(this.text[this.pos])) {
-                value += this.advance();
-            }
-            while (this.pos < this.text.length && /[0-9_]/.test(this.text[this.pos])) {
-                value += this.advance();
-            }
-        }
-
-        this.tokens.push({ type: 'NUMBER', value, line, column, offset });
+        this.tokens.push({ type: 'NUMBER', value: this.text.slice(offset, this.pos), line, column, offset });
     }
 
     private tokenizeIdentifier(line: number, column: number, offset: number): void {
@@ -3754,10 +3743,20 @@ export class VJParser {
         };
     }
 
+    private parseBlockHeaderExpression(): ASTNode {
+        const previous = this.parsingBlockHeader;
+        this.parsingBlockHeader = true;
+        try {
+            return this.parseExpression();
+        } finally {
+            this.parsingBlockHeader = previous;
+        }
+    }
+
     private parseIfStatement(): ASTNode {
         const start = this.consume(); // if
         // Grammar: if_stmt = "if" , expression , block (no parentheses required)
-        const condition = this.parseExpression();
+        const condition = this.parseBlockHeaderExpression();
         const consequent = this.parseBlock();
 
         let alternate: ASTNode | undefined;
@@ -3790,7 +3789,7 @@ export class VJParser {
 
     private parseElifChain(): ASTNode {
         const start = this.consume(); // elif
-        const condition = this.parseExpression();
+        const condition = this.parseBlockHeaderExpression();
         const body = this.parseBlock();
 
         let alternate: ASTNode | undefined;
@@ -3837,18 +3836,18 @@ export class VJParser {
             const pattern = this.parseMatchPattern();
             this.expect('KEYWORD', 'in');
 
-            const iterable = this.parseExpression();
+            const iterable = this.parseBlockHeaderExpression();
 
             // Check for range syntax: 0..10, 0..=10 (inclusive), or 0..10..2
             if (this.match('OPERATOR', '..') || this.match('OPERATOR', '..=')) {
                 const isInclusive = this.match('OPERATOR', '..=');
                 this.consume(); // .. or ..=
-                const end = this.parseExpression();
+                const end = this.parseBlockHeaderExpression();
 
                 let step: ASTNode | undefined;
                 if (this.match('OPERATOR', '..')) {
                     this.consume();
-                    step = this.parseExpression();
+                    step = this.parseBlockHeaderExpression();
                 }
 
                 const body = this.parseBlock();
@@ -3890,7 +3889,7 @@ export class VJParser {
 
         let update: ASTNode | undefined;
         if (!this.match('PUNCTUATION', '{') && !this.match('PUNCTUATION', ')')) {
-            update = this.parseExpression();
+            update = this.parseBlockHeaderExpression();
         }
 
         // Close parentheses if they were opened
@@ -4026,7 +4025,7 @@ export class VJParser {
     private parseWhileStatement(): ASTNode {
         const start = this.consume(); // while
         // Grammar: while_stmt = "while" , expression , block (no parentheses)
-        const condition = this.parseExpression();
+        const condition = this.parseBlockHeaderExpression();
         const body = this.parseBlock();
 
         return {
@@ -4771,7 +4770,8 @@ export class VJParser {
                 // - Field with colon: Type { field: ...
                 // - Field shorthand: Type { field, ...
                 // - Field shorthand closing: Type { field }
-                const looksLikeStruct = nextToken.value === '}' ||
+                const looksLikeStruct = (nextToken.value === '}' &&
+                                           (!this.parsingBlockHeader || tokenAfterNext.value === '{')) ||
                                        (nextToken.type === 'IDENTIFIER' &&
                                         (tokenAfterNext.value === ':' ||
                                          tokenAfterNext.value === ',' ||
