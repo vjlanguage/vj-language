@@ -10,6 +10,8 @@ export function candidateAssociation(asset: AdminAsset, product: ReleaseValues['
   }
   if (asset.kind === 'checksum-manifest' && asset.filename === 'SHA256SUMS') return { assetId: asset.id, kind: asset.kind }
   if (asset.kind === 'bundle') {
+    if (asset.filename === `vjlanguage-docs-mcp-${version.replace(/^v/, '')}.tgz`) return { assetId: asset.id, kind: asset.kind, target: 'docs-mcp' }
+    if (asset.filename === `vj-skills-${version}.tar.gz`) return { assetId: asset.id, kind: asset.kind, target: 'agent-skills' }
     const target = targets.find((target) => asset.filename === `vj-${version}-${target}.tar.gz`)
     if (target) return { assetId: asset.id, kind: asset.kind, target }
   }

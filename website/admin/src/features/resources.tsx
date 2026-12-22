@@ -39,7 +39,7 @@ export function Resources() {
     <section className='grid gap-5'>
       <div>
         <h1 className='page-title'>Resource library</h1>
-        <p className='page-description'>Upload website media and release files. Verified resources are available to editors.</p>
+        <p className='page-description'>Upload website media and release files. Select Toolchain bundle for compiler archives, VJ Documentation MCP, and VJ Skills.</p>
       </div>
       {policy.data && <UploadForm maxUploadMiB={policy.data.maxUploadMiB} />}
       {policy.isPending && <Loading>Loading upload settings…</Loading>}

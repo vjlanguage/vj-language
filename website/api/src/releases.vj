@@ -74,7 +74,7 @@ func isProduct(product: string) -> bool {
 
 func isTarget(target: string) -> bool {
     return target == "linux-x86_64" || target == "linux-aarch64" || target == "linux-musl-x86_64" || target == "linux-musl-aarch64" ||
-        target == "macos-aarch64" || target == "macos-x86_64"
+        target == "macos-aarch64" || target == "macos-x86_64" || target == "docs-mcp" || target == "agent-skills"
 }
 
 func semverIdentifiers(value: string, prerelease: bool) -> bool {
@@ -154,7 +154,7 @@ func parse(input: JsonValue, legacy: bool, legacyVersion: string) -> DraftInput 
 
     let fileInput = json.objectGet(input, "assets")
     let files = values.array(fileInput)
-    if json.nodeType(fileInput) != "array" || files.length > 5 || (legacy && files.length > 0) {
+    if json.nodeType(fileInput) != "array" || files.length > 9 || (legacy && files.length > 0) {
         return DraftInput::Invalid("Supply the release asset list. Archived notes do not accept binaries.")
     }
     mut associations: [Association] = []
@@ -287,7 +287,13 @@ async func adminDetail(database: Database, id: string) -> Outcome {
 }
 
 func filename(version: string, association: Association) -> string {
-    if association.kind == "bundle" { return `vj-${version}-${association.target}.tar.gz` }
+    if association.kind == "bundle" {
+        if association.target == "docs-mcp" {
+            return `vjlanguage-docs-mcp-${strings.substring(version, 1, strings.len(version))}.tgz`
+        }
+        if association.target == "agent-skills" { return `vj-skills-${version}.tar.gz` }
+        return `vj-${version}-${association.target}.tar.gz`
+    }
     if association.kind == "vsix" { return `vj-language-${version}.vsix` }
     return "SHA256SUMS"
 }

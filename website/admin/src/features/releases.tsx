@@ -45,7 +45,7 @@ export function Releases() {
       <div className='flex flex-wrap items-end justify-between gap-3'>
         <div>
           <h1 className='page-title'>Releases</h1>
-          <p className='page-description'>Manage toolchain and VS Code extension versions, notes, and downloads.</p>
+          <p className='page-description'>Manage compiler, Agent tools, and VS Code extension downloads.</p>
         </div>
         <Button asChild><Link to='/releases/new'><PlusIcon aria-hidden='true' /> New release</Link></Button>
       </div>
@@ -291,7 +291,7 @@ function ReleaseFiles({ query, value, releaseId, locked, onChange }: {
             <li key={association.assetId} className='flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2'>
               <div className='min-w-0'>
                 <p className='font-mono text-sm wrap-anywhere'>{catalog.find((asset) => asset.id === association.assetId)?.filename ?? association.assetId}</p>
-                <p className='text-xs text-muted-foreground'>{association.target ?? (association.kind === 'vsix' ? 'VS Code extension' : 'Checksum manifest')}</p>
+                <p className='text-xs text-muted-foreground'>{association.target === 'docs-mcp' ? 'VJ Documentation MCP' : association.target === 'agent-skills' ? 'VJ Skills' : association.target ?? (association.kind === 'vsix' ? 'VS Code extension' : 'Checksum manifest')}</p>
               </div>
               <div className='flex items-center gap-1'>
                 <Button asChild variant='ghost' size='icon'>
@@ -321,7 +321,7 @@ function ReleaseFiles({ query, value, releaseId, locked, onChange }: {
             <p className='text-xs text-muted-foreground'>
               {value.product === 'vscode'
                 ? `Upload vj-language-${value.version.trim()}.vsix to attach it here.`
-                : `Upload vj-${value.version.trim()}-<target>.tar.gz and the publisher’s SHA256SUMS when available.`}
+                : `Upload vj-${value.version.trim()}-<target>.tar.gz for compilers, vjlanguage-docs-mcp-${value.version.trim().replace(/^v/, '')}.tgz or vj-skills-${value.version.trim()}.tar.gz for Agent tools, and the publisher’s SHA256SUMS when available.`}
             </p>
           )}
         </>
