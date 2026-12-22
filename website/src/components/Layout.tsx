@@ -1,11 +1,12 @@
 import { useLayoutEffect, type ReactNode } from 'react'
 import DOMPurify from 'dompurify'
-import { useLocation } from 'react-router-dom'
+import { useLocation, useNavigation } from 'react-router-dom'
 import type { PublicSite, BuiltinRouteId } from '../../content/contracts'
 import Navigation from './Navigation'
 import ManagedLink from './ManagedLink'
 import { ContentStatus } from './ManagedPage'
 import { SiteContext, useLocale } from '../lib/public-content'
+import { publicSitePath } from '../lib/public-resource'
 import { usePublicResource } from '../lib/use-public-resource'
 import { SITE_PATHS } from '../lib/site-map'
 
@@ -84,21 +85,22 @@ function SiteFooter({ site }: { site: PublicSite }) {
 
 export default function Layout({ children }: { children: ReactNode }) {
   const locale = useLocale()
-  const { pathname } = useLocation()
+  const { pathname, hash } = useLocation()
+  const navigation = useNavigation()
   useLayoutEffect(() => {
-    window.scrollTo({ top: 0, behavior: 'instant' })
-  }, [pathname])
+    if (!hash) window.scrollTo({ top: 0, behavior: 'instant' })
+  }, [pathname, hash])
   const path = pathname.replace(/\/+$/, '') || '/'
   const route = Object.keys(SITE_PATHS).find(id => SITE_PATHS[id as BuiltinRouteId] === path) as BuiltinRouteId | undefined
-  const { resource, retry } = usePublicResource<PublicSite>(`/api/public/site/${locale}`, validLayout)
+  const { resource, retry } = usePublicResource<PublicSite>(publicSitePath(locale), validLayout)
   const site = resource.status === 'ready' ? resource.value : null
   const notice = site && route ? site.notices[route] : undefined
 
   return (
     <SiteContext.Provider value={site}>
       <div className="flex min-h-screen flex-col bg-background antialiased">
-        {site ? <Navigation key={pathname} site={site} /> : <ContentStatus status={resource.status} retry={retry} />}
-        <main className="relative grow">
+        {site ? <Navigation site={site} /> : <ContentStatus status={resource.status} retry={retry} />}
+        <main className="relative grow" aria-busy={navigation.state === 'loading'}>
           {notice && <HistoricalPageNotice notice={notice} />}
           {children}
         </main>

@@ -40,7 +40,7 @@ const AnimatedSection: React.FC<AnimatedSectionProps> = ({
     switch (animation) {
       case 'slideUp':
         return {
-          hidden: { opacity: 0, y: 60 },
+          hidden: { opacity: 1, y: 60 },
           visible: { 
             opacity: 1, 
             y: 0,
@@ -49,7 +49,7 @@ const AnimatedSection: React.FC<AnimatedSectionProps> = ({
         }
       case 'slideLeft':
         return {
-          hidden: { opacity: 0, x: 60 },
+          hidden: { opacity: 1, x: 60 },
           visible: { 
             opacity: 1, 
             x: 0,
@@ -58,7 +58,7 @@ const AnimatedSection: React.FC<AnimatedSectionProps> = ({
         }
       case 'slideRight':
         return {
-          hidden: { opacity: 0, x: -60 },
+          hidden: { opacity: 1, x: -60 },
           visible: { 
             opacity: 1, 
             x: 0,
@@ -67,7 +67,7 @@ const AnimatedSection: React.FC<AnimatedSectionProps> = ({
         }
       case 'scale':
         return {
-          hidden: { opacity: 0, scale: 0.8 },
+          hidden: { opacity: 1, scale: 0.8 },
           visible: { 
             opacity: 1, 
             scale: 1,
@@ -76,7 +76,7 @@ const AnimatedSection: React.FC<AnimatedSectionProps> = ({
         }
       default: // fade
         return {
-          hidden: { opacity: 0 },
+          hidden: { opacity: 1 },
           visible: { 
             opacity: 1,
             transition: baseTransition

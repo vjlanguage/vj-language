@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { routePath, routePaths, type PublicPage, type RouteId } from '../../content/contracts'
 import { useLocale, useSite } from '../lib/public-content'
+import { publicPagePath } from '../lib/public-resource'
 import { usePublicResource } from '../lib/use-public-resource'
 import PageMetadata from './PageMetadata'
 import { Button } from './ui/button'
@@ -42,12 +43,12 @@ export default function ManagedPage({ id, children }: {
 }) {
   const locale = useLocale()
   const site = useSite()
-  const { resource, retry } = usePublicResource<PublicPage>(`/api/public/pages/${id}/${locale}`, validManagedPage)
+  const { resource, retry } = usePublicResource<PublicPage>(publicPagePath(id, locale), validManagedPage)
   const { hash } = useLocation()
   useLayoutEffect(() => {
     if (resource.status !== 'ready' || !hash || !site) return
     document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: 'instant' })
-  }, [hash, resource.status, site])
+  }, [id, hash, resource.status, site])
   if (resource.status === 'missing') return <MissingPage />
   if (resource.status !== 'ready') return <ContentStatus status={resource.status} retry={retry} />
 

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router-dom'
 import {
   editorialCollections,
+  editorialPath,
   type EditorialCollection,
   type EditorialEntry,
   type EditorialSummary,
@@ -54,8 +55,8 @@ export function EditorialFeed({ collection, emptyLabel }: EditorialProps & { emp
   const { t } = useTranslation()
   const site = useSite()
   const locale = useLocale()
-  const { apiPath, pagePath } = editorialCollections[collection]
-  const { resource, retry } = usePublicResource<{ items: EditorialSummary[] }>(`${apiPath}?locale=${locale}`, validFeed)
+  const { pagePath } = editorialCollections[collection]
+  const { resource, retry } = usePublicResource<{ items: EditorialSummary[] }>(editorialPath(collection, locale), validFeed)
   const framing = site?.editorial[collection]
 
   if (!framing) return null
@@ -111,8 +112,8 @@ export function EditorialDetail({ collection }: EditorialProps) {
   const framing = site?.editorial[collection]
   const { slug = '' } = useParams<'slug'>()
   const encodedSlug = encodeURIComponent(slug)
-  const { apiPath, pagePath } = editorialCollections[collection]
-  const { resource, retry } = usePublicResource<EditorialEntry>(`${apiPath}/${encodedSlug}?locale=${locale}`, validEntry)
+  const { pagePath } = editorialCollections[collection]
+  const { resource, retry } = usePublicResource<EditorialEntry>(editorialPath(collection, locale, slug), validEntry)
   const entry = resource.status === 'ready' ? resource.value : null
 
   if (!framing) return null

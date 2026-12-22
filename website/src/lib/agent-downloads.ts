@@ -1,4 +1,6 @@
-import type { PublicAsset, PublicRelease } from '../../content/contracts'
+import type { Locale, PublicAsset, PublicRelease } from '../../content/contracts'
+
+export const toolchainDownloadsPath = (locale: Locale) => `/api/public/downloads/toolchain?locale=${locale}`
 
 export function isAgentDownload(asset: PublicAsset) {
   return asset.target === 'docs-mcp' || asset.target === 'agent-skills'

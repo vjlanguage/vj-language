@@ -1,3 +1,8 @@
+import type { Locale, RouteId } from '../../content/contracts'
+
+export const publicSitePath = (locale: Locale) => `/api/public/site/${locale}`
+export const publicPagePath = (id: RouteId, locale: Locale) => `/api/public/pages/${id}/${locale}`
+
 export type Resource<T> =
   | { status: 'loading' | 'missing' | 'error' }
   | { status: 'ready'; value: T }

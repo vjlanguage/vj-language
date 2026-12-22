@@ -4,14 +4,14 @@ import { ContentStatus } from '../components/ManagedPage'
 import ActionButtons from '../components/ActionButtons'
 import { ContentIcon } from '../components/ContentIcon'
 import { Button } from '../components/ui/button'
-import { validReleaseDownloads } from '../lib/agent-downloads'
+import { toolchainDownloadsPath, validReleaseDownloads } from '../lib/agent-downloads'
 import { section } from '../lib/public-content'
 import { usePublicResource } from '../lib/use-public-resource'
 
 export default function AgentTools({ page }: { page: PublicPage }) {
   const tools = section(page, 'agentDownloads', 'cards')
   const { resource, retry } = usePublicResource<{ items: PublicRelease[] }>(
-    `/api/public/downloads/toolchain?locale=${page.locale}`, validReleaseDownloads,
+    toolchainDownloadsPath(page.locale), validReleaseDownloads,
   )
 
   return (

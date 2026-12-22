@@ -1,9 +1,9 @@
 import { useEffect, type ComponentType } from 'react'
 import { useTranslation } from 'react-i18next'
-import { BrowserRouter as Router, Routes, Route, useParams } from 'react-router-dom'
+import { createBrowserRouter, Outlet, RouterProvider, useParams, type LoaderFunctionArgs } from 'react-router-dom'
 import { EditorialDetail } from './components/Editorial'
 import Layout from './components/Layout'
-import ManagedPage, { MissingPage } from './components/ManagedPage'
+import ManagedPage, { ContentStatus, MissingPage } from './components/ManagedPage'
 import Homepage from './pages/Homepage'
 import Features from './pages/Features'
 import GettingStarted from './pages/GettingStarted'
@@ -16,11 +16,14 @@ import Roadmap from './pages/Roadmap'
 import Releases from './pages/Releases'
 import AgentTools from './pages/AgentTools'
 import VscodeVJ from './pages/VscodeVJ'
+import { editorialCollections, editorialPath } from './lib/public-editorial'
+import { toolchainDownloadsPath } from './lib/agent-downloads'
+import { publicPagePath, publicSitePath, readResource } from './lib/public-resource'
 import { ThemeProvider } from './lib/theme-provider'
 import { SITE_PATHS } from './lib/site-map'
-import { isCustomRouteId, type PublicPage, type BuiltinRouteId } from '../content/contracts'
+import { isCustomRouteId, type PublicPage, type BuiltinRouteId, type Locale } from '../content/contracts'
 import CustomPage from './pages/CustomPage'
-import './i18n'
+import i18n from './i18n'
 import './index.css'
 
 const routerBase = import.meta.env.BASE_URL.endsWith('/')
@@ -49,6 +52,52 @@ function CustomPageRoute() {
   return <ManagedPage id={id}>{page => <CustomPage page={page} />}</ManagedPage>
 }
 
+function loadPublicContent(paths: (args: LoaderFunctionArgs, locale: Locale) => string[]) {
+  return async (args: LoaderFunctionArgs) => {
+    const locale = i18n.resolvedLanguage === 'zh' ? 'zh' : 'en'
+    const entries = await Promise.all(paths(args, locale).map(async path =>
+      [path, await readResource(path, args.request.signal, () => true)] as const,
+    ))
+    return Object.fromEntries(entries)
+  }
+}
+
+const router = createBrowserRouter([{
+  element: <Layout><Outlet /></Layout>,
+  loader: loadPublicContent((_args, locale) => [publicSitePath(locale)]),
+  hydrateFallbackElement: <ContentStatus status="loading" retry={() => {}} />,
+  children: [
+    ...(Object.keys(pages) as BuiltinRouteId[]).map(id => {
+      const Page = pages[id]
+      return {
+        path: SITE_PATHS[id],
+        loader: loadPublicContent((_args, locale) => {
+          const content = [publicPagePath(id, locale)]
+          if (id === 'blog') content.push(editorialPath('posts', locale))
+          if (id === 'releases') content.push(editorialPath('releases', locale))
+          if (id === 'agent-tools') content.push(toolchainDownloadsPath(locale))
+          return content
+        }),
+        element: <ManagedPage id={id}>{page => <Page page={page} />}</ManagedPage>,
+      }
+    }),
+    ...(Object.keys(editorialCollections) as (keyof typeof editorialCollections)[]).map(collection => ({
+      path: `${editorialCollections[collection].pagePath}/:slug`,
+      loader: loadPublicContent(({ params }, locale) => [editorialPath(collection, locale, params.slug)]),
+      element: <EditorialDetail collection={collection} />,
+    })),
+    {
+      path: '/pages/:slug',
+      loader: loadPublicContent(({ params }, locale) => {
+        const id = `page-${params.slug ?? ''}`
+        return isCustomRouteId(id) ? [publicPagePath(id, locale)] : []
+      }),
+      element: <CustomPageRoute />,
+    },
+    { path: '*', element: <MissingPage /> },
+  ],
+}], { basename: routerBase })
+
 function App() {
   const { i18n } = useTranslation()
 
@@ -58,20 +107,7 @@ function App() {
 
   return (
     <ThemeProvider defaultTheme="dark">
-      <Router basename={routerBase}>
-        <Layout>
-          <Routes>
-            {(Object.keys(pages) as (keyof typeof pages)[]).map(id => {
-              const Page = pages[id]
-              return <Route key={id} path={SITE_PATHS[id]} element={<ManagedPage id={id}>{page => <Page page={page} />}</ManagedPage>} />
-            })}
-            <Route path={`${SITE_PATHS.blog}/:slug`} element={<EditorialDetail collection="posts" />} />
-            <Route path={`${SITE_PATHS.releases}/:slug`} element={<EditorialDetail collection="releases" />} />
-            <Route path="/pages/:slug" element={<CustomPageRoute />} />
-            <Route path="*" element={<MissingPage />} />
-          </Routes>
-        </Layout>
-      </Router>
+      <RouterProvider router={router} />
     </ThemeProvider>
   )
 }

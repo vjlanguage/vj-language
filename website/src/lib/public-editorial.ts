@@ -1,4 +1,4 @@
-import type { PublicAsset } from '../../content/contracts'
+import type { Locale, PublicAsset } from '../../content/contracts'
 import { SITE_PATHS } from './site-map'
 
 export const editorialCollections = {
@@ -7,6 +7,12 @@ export const editorialCollections = {
 }
 
 export type EditorialCollection = keyof typeof editorialCollections
+
+export function editorialPath(collection: EditorialCollection, locale: Locale, slug?: string) {
+  const { apiPath } = editorialCollections[collection]
+  const entry = slug === undefined ? apiPath : `${apiPath}/${encodeURIComponent(slug)}`
+  return `${entry}?locale=${locale}`
+}
 
 export interface EditorialSummary {
   slug: string
