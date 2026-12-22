@@ -1,0 +1,14 @@
+{
+  "name": "@vjlanguage/docs-mcp",
+  "version": "0.0.0",
+  "description": "Versioned VJ documentation over the Model Context Protocol",
+  "type": "module",
+  "license": "Apache-2.0",
+  "bin": { "vj-docs-mcp": "server.mjs" },
+  "files": ["server.mjs", "docs.json", "npm-shrinkwrap.json"],
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
+    "zod": "4.6.7"
+  }
+}
