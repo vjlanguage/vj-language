@@ -662,8 +662,11 @@ async fn accept_connections(
 pub(crate) struct HttpConnections {
     next_id: AtomicU64,
     header_timeout_ms: AtomicU64,
+    socket_timeout_ms: AtomicU64,
+    timeout_listener: std::sync::atomic::AtomicBool,
     sockets: Mutex<HashMap<u64, TrackedSocket>>,
     events: Mutex<ConnectionEvents>,
+    closed_sockets: Mutex<HashMap<u64, (ClosedSocket, VecDeque<Bytes>)>>,
 }
 
 struct TrackedSocket {
@@ -671,19 +674,84 @@ struct TrackedSocket {
     peer: SocketAddr,
     active: Arc<AtomicUsize>,
     disconnect: watch::Sender<bool>,
+    graceful_close: watch::Sender<bool>,
     io: Arc<Mutex<SocketIo>>,
+    socket: Option<socket2::Socket>,
 }
 
 struct SocketIo {
     opening: bool,
     parse_http: bool,
+    http_serving: bool,
     capture: bool,
-    input: Option<Bytes>,
+    input: VecDeque<Bytes>,
     output: mpsc::UnboundedSender<(Bytes, bool)>,
     queued: usize,
     ending: bool,
     finished: bool,
     changed: Arc<Notify>,
+    paused: bool,
+    read_waker: Option<std::task::Waker>,
+    timeout: Option<u64>,
+    activity: tokio::time::Instant,
+    timeout_notified: bool,
+    timeout_listener: bool,
+    activity_changed: Arc<Notify>,
+    received: i64,
+    written: i64,
+    reset: bool,
+    peer_ended: bool,
+    close_after_write: bool,
+}
+
+#[derive(Clone, Copy)]
+struct ClosedSocket {
+    timeout: i64,
+    received: i64,
+    written: i64,
+    reset: bool,
+    ending: bool,
+    finished: bool,
+}
+
+impl SocketIo {
+    fn snapshot(&self) -> ClosedSocket {
+        ClosedSocket {
+            timeout: self.timeout.map_or(-1, |milliseconds| milliseconds as i64),
+            received: self.received,
+            written: self.written,
+            reset: self.reset,
+            ending: self.ending || self.close_after_write,
+            finished: self.finished,
+        }
+    }
+
+    fn activity(&mut self) {
+        self.activity = tokio::time::Instant::now();
+        self.timeout_notified = false;
+        self.activity_changed.notify_one();
+    }
+
+    fn wake_reader(&mut self) {
+        if let Some(waker) = self.read_waker.take() {
+            waker.wake();
+        }
+        self.changed.notify_one();
+    }
+}
+
+impl ClosedSocket {
+    fn control(self, key: i64) -> Option<i64> {
+        Some(match key {
+            8 => self.timeout,
+            9 => self.received,
+            10 => self.written,
+            22 => i64::from(self.ending),
+            23 => i64::from(self.finished),
+            24 => i64::from(self.reset),
+            _ => return None,
+        })
+    }
 }
 
 const SOCKET_HIGH_WATER: usize = 64 * 1024;
@@ -739,7 +807,15 @@ impl HttpConnections {
                 self.header_timeout_ms.store(milliseconds, Ordering::Relaxed);
                 Ok(true)
             }
-            0 | 1 | 3..=6 => Ok(false),
+            0 => {
+                self.socket_timeout_ms.store(milliseconds, Ordering::Relaxed);
+                Ok(true)
+            }
+            5 => {
+                self.timeout_listener.store(milliseconds != 0, Ordering::Relaxed);
+                Ok(true)
+            }
+            1 | 3 | 4 | 6 => Ok(false),
             _ => Err("Unknown HTTP server timeout option".to_owned()),
         }
     }
@@ -751,27 +827,41 @@ impl HttpConnections {
             .then_some(duration)
     }
 
-    fn register(self: &Arc<Self>, local: SocketAddr, peer: SocketAddr) -> ConnectionLease {
+    fn register(self: &Arc<Self>, local: SocketAddr, peer: SocketAddr, socket: Option<socket2::Socket>) -> ConnectionLease {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let active = Arc::new(AtomicUsize::new(0));
         let (disconnect, disconnected) = watch::channel(false);
+        let (graceful_close, graceful_closing) = watch::channel(false);
         let mut sockets = self.sockets.lock().unwrap();
         let mut events = self.events.lock().unwrap();
         let (output, writes) = mpsc::unbounded_channel();
         let io = Arc::new(Mutex::new(SocketIo {
             opening: events.subscribed,
             parse_http: true,
+            http_serving: false,
             capture: false,
-            input: None,
+            input: VecDeque::new(),
             output,
             queued: 0,
             ending: false,
             finished: false,
             changed: Arc::new(Notify::new()),
+            paused: false,
+            read_waker: None,
+            timeout: Some(self.socket_timeout_ms.load(Ordering::Relaxed)).filter(|ms| *ms != 0),
+            activity: tokio::time::Instant::now(),
+            timeout_notified: false,
+            timeout_listener: false,
+            activity_changed: Arc::new(Notify::new()),
+            received: 0,
+            written: 0,
+            reset: false,
+            peer_ended: false,
+            close_after_write: false,
         }));
-        sockets.insert(id, TrackedSocket { local, peer, active: active.clone(), disconnect, io: io.clone() });
+        sockets.insert(id, TrackedSocket { local, peer, active: active.clone(), disconnect: disconnect.clone(), graceful_close: graceful_close.clone(), io: io.clone(), socket });
         events.publish(id, 1);
-        ConnectionLease { id, connections: self.clone(), active, disconnected, io, writes }
+        ConnectionLease { id, connections: self.clone(), active, disconnected, disconnect, graceful_close, graceful_closing, io, writes: Some(writes) }
     }
 
     pub(crate) fn next_event(&self) -> Result<oneshot::Receiver<i64>, String> {
@@ -796,8 +886,8 @@ impl HttpConnections {
     pub(crate) fn finish_events(&self) {
         // A shutdown deadline aborts the connection tasks before their leases drop.
         let mut sockets = self.sockets.lock().unwrap();
-        for (id, _) in sockets.drain() {
-            self.emit(id, 3);
+        for (id, socket) in sockets.drain() {
+            self.record_close(id, &socket.io);
         }
         let mut events = self.events.lock().unwrap();
         events.closed = true;
@@ -806,26 +896,91 @@ impl HttpConnections {
         }
     }
 
+    fn record_close(&self, id: u64, socket: &Mutex<SocketIo>) {
+        let mut socket = socket.lock().unwrap();
+        let mut events = self.events.lock().unwrap();
+        if events.subscribed && !events.closed {
+            let stats = socket.snapshot();
+            let input = std::mem::take(&mut socket.input);
+            self.closed_sockets.lock().unwrap().insert(id, (stats, input));
+            events.publish(id, 3);
+        }
+    }
+
     pub(crate) fn control(&self, id: i64, key: i64, value: i64) -> Result<i64, String> {
+        let Ok(id) = u64::try_from(id) else { return Ok(i64::from(key == 0)) };
         let sockets = self.sockets.lock().unwrap();
-        let Some(socket) = u64::try_from(id).ok().and_then(|id| sockets.get(&id)) else {
-            return Ok(i64::from(key == 0));
+        if key == 19 {
+            if let Some(socket) = sockets.get(&id) {
+                socket.io.lock().unwrap().input.clear();
+            }
+            return Ok(i64::from(self.closed_sockets.lock().unwrap().remove(&id).is_some()));
+        }
+        let Some(socket) = sockets.get(&id) else {
+            let closed = self.closed_sockets.lock().unwrap();
+            return Ok(closed.get(&id).and_then(|(stats, _)| stats.control(key)).unwrap_or(i64::from(key == 0)));
         };
         match key {
             0 => Ok(0),
+            1 => {
+                let timeout = u64::try_from(value).map_err(|_| "Socket timeout must be nonnegative")?;
+                let mut io = socket.io.lock().unwrap();
+                io.timeout = Some(timeout);
+                io.activity();
+                Ok(1)
+            }
+            2 => Ok(i64::from(socket.socket.as_ref().is_some_and(|socket| socket.set_tcp_nodelay(value != 0).is_ok()))),
+            3 => Ok(i64::from(socket.socket.as_ref().is_some_and(|socket| {
+                let enabled = value >= 0;
+                socket.set_keepalive(enabled).is_ok() && (value < 1000 || {
+                    let time = Duration::from_secs((value as u64 / 1000).min(i32::MAX as u64));
+                    let keepalive = socket2::TcpKeepalive::new().with_time(time);
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    let keepalive = keepalive.with_interval(Duration::from_secs(1)).with_retries(10);
+                    socket.set_tcp_keepalive(&keepalive).is_ok()
+                })
+            }))),
+            8..=10 | 22..=24 => Ok(socket.io.lock().unwrap().snapshot().control(key).unwrap()),
+            11 => {
+                socket.io.lock().unwrap().timeout_listener = value != 0;
+                Ok(1)
+            }
+            12 => {
+                let mut io = socket.io.lock().unwrap();
+                io.paused = value != 0;
+                io.wake_reader();
+                Ok(1)
+            }
+            13 => Ok(i64::from(socket.io.lock().unwrap().paused)),
+            17 => {
+                let handle = socket.socket.as_ref().ok_or("Socket is unavailable")?;
+                handle.set_linger(Some(Duration::ZERO)).map_err(|error| error.to_string())?;
+                socket.disconnect.send_replace(true);
+                Ok(1)
+            }
+            18 => {
+                let mut io = socket.io.lock().unwrap();
+                io.close_after_write = true;
+                if io.queued == 0 {
+                    if io.http_serving {
+                        socket.graceful_close.send_replace(true);
+                    } else {
+                        socket.disconnect.send_replace(true);
+                    }
+                }
+                Ok(1)
+            }
             4 => Ok(i64::from(socket.peer.port())),
             5 => Ok(i64::from(socket.local.port())),
             6 | 15 => Ok(socket_address_byte(socket.peer, key == 15, value)),
             7 | 16 => Ok(socket_address_byte(socket.local, key == 16, value)),
             14 => Ok(socket.io.lock().unwrap().queued as i64),
-            21 => Ok(i64::from(socket.io.lock().unwrap().queued >= SOCKET_HIGH_WATER)),
-            22 => Ok(i64::from(socket.io.lock().unwrap().ending)),
-            23 => Ok(i64::from(socket.io.lock().unwrap().finished)),
+            21 => {
+                let io = socket.io.lock().unwrap();
+                Ok(i64::from(!io.ending && !io.close_after_write && io.queued >= SOCKET_HIGH_WATER))
+            }
             20 | 25 => {
                 let mut io = socket.io.lock().unwrap();
-                if value != 0 && io.parse_http {
-                    return Err("HTTP sockets cannot capture raw input".to_owned());
-                }
                 io.capture = value != 0;
                 if key == 25 {
                     io.opening = false;
@@ -835,10 +990,8 @@ impl HttpConnections {
             }
             26 => {
                 let mut io = socket.io.lock().unwrap();
-                if !io.opening && io.parse_http != (value != 0) {
-                    return Err("cannot change the socket protocol after opening".to_owned());
-                }
                 io.parse_http = value != 0;
+                io.wake_reader();
                 Ok(1)
             }
             _ => Err(format!("socket control {key} is unavailable in the Rust HTTP transport")),
@@ -846,13 +999,17 @@ impl HttpConnections {
     }
 
     pub(crate) fn read(&self, id: i64) -> Result<Bytes, String> {
+        let id = u64::try_from(id).map_err(|_| "Socket data event has no pending input")?;
         let sockets = self.sockets.lock().unwrap();
-        let input = u64::try_from(id).ok().and_then(|id| sockets.get(&id)).and_then(|socket| {
+        let input = if let Some(socket) = sockets.get(&id) {
             let mut io = socket.io.lock().unwrap();
-            let input = io.input.take();
-            io.changed.notify_one();
+            let input = io.input.pop_front();
+            io.wake_reader();
             input
-        });
+        } else {
+            self.closed_sockets.lock().unwrap().get_mut(&id)
+                .and_then(|(_, input)| input.pop_front())
+        };
         input.ok_or_else(|| "Socket data event has no pending input".to_owned())
     }
 
@@ -862,11 +1019,11 @@ impl HttpConnections {
             return Ok(false);
         };
         let mut io = socket.io.lock().unwrap();
-        if io.parse_http {
-            return Err("raw writes require a raw socket".to_owned());
+        if io.ending || io.close_after_write {
+            return Ok(false);
         }
-        if io.ending || (bytes.is_empty() && !finish) {
-            return Ok(!io.ending && io.queued < SOCKET_HIGH_WATER);
+        if bytes.is_empty() && !finish {
+            return Ok(io.queued < SOCKET_HIGH_WATER);
         }
         if bytes.len() > i32::MAX as usize {
             return Err("Socket write exceeds transport capacity".to_owned());
@@ -897,18 +1054,28 @@ struct ConnectionLease {
     connections: Arc<HttpConnections>,
     active: Arc<AtomicUsize>,
     disconnected: watch::Receiver<bool>,
+    disconnect: watch::Sender<bool>,
+    graceful_close: watch::Sender<bool>,
+    graceful_closing: watch::Receiver<bool>,
     io: Arc<Mutex<SocketIo>>,
-    writes: mpsc::UnboundedReceiver<(Bytes, bool)>,
+    writes: Option<mpsc::UnboundedReceiver<(Bytes, bool)>>,
 }
 
 impl ConnectionLease {
+    fn record_reset(&self, error: &io::Error) {
+        if error.kind() == io::ErrorKind::ConnectionReset {
+            self.io.lock().unwrap().reset = true;
+        }
+    }
+
     async fn open(&mut self) -> bool {
         let changed = self.io.lock().unwrap().changed.clone();
         loop {
             {
-                let io = self.io.lock().unwrap();
+                let mut io = self.io.lock().unwrap();
                 if !io.opening {
-                    return io.parse_http;
+                    io.http_serving = io.parse_http;
+                    return io.http_serving;
                 }
             }
             changed.notified().await;
@@ -921,52 +1088,219 @@ impl ConnectionLease {
         let mut buffer = [0; 8192];
         let read = async {
             loop {
-                if self.io.lock().unwrap().input.is_some() {
+                if { let io = self.io.lock().unwrap(); io.paused || !io.input.is_empty() } {
                     changed.notified().await;
                     continue;
                 }
-                let count = reader.read(&mut buffer).await?;
+                let count = tokio::select! {
+                    biased;
+                    _ = changed.notified() => continue,
+                    result = reader.read(&mut buffer) => result?,
+                };
                 if count == 0 {
                     self.connections.emit(self.id, 4);
                     return Ok::<(), io::Error>(());
                 }
                 let mut io = self.io.lock().unwrap();
+                io.received += count as i64;
+                io.activity();
                 if io.capture {
-                    io.input = Some(Bytes::copy_from_slice(&buffer[..count]));
+                    io.input.push_back(Bytes::copy_from_slice(&buffer[..count]));
                     self.connections.emit(self.id, 5);
                 }
             }
         };
-        let write = async {
-            while let Some((bytes, finish)) = self.writes.recv().await {
-                writer.write_all(&bytes).await?;
-                if finish {
-                    writer.shutdown().await?;
-                }
-                let mut io = self.io.lock().unwrap();
-                let pressured = io.queued >= SOCKET_HIGH_WATER;
-                io.queued -= bytes.len();
-                if pressured && io.queued < SOCKET_HIGH_WATER && !io.ending {
-                    self.connections.emit(self.id, 6);
-                }
-                if finish {
-                    io.finished = true;
-                    self.connections.emit(self.id, 7);
-                    break;
-                }
-            }
-            Ok::<(), io::Error>(())
-        };
+        let mut writes = self.writes.take().expect("raw socket owns output queue");
+        let write = pump_socket_output(
+            &mut writer, &mut writes, &self.io, &self.disconnect, &self.connections, self.id,
+        );
         tokio::try_join!(read, write).map(|_| ())
     }
+}
+
+async fn pump_socket_output(
+    writer: &mut (impl AsyncWrite + Unpin),
+    writes: &mut mpsc::UnboundedReceiver<(Bytes, bool)>,
+    io: &Mutex<SocketIo>,
+    close: &watch::Sender<bool>,
+    connections: &HttpConnections,
+    id: u64,
+) -> io::Result<()> {
+    while let Some((bytes, finish)) = writes.recv().await {
+        writer.write_all(&bytes).await?;
+        if finish {
+            writer.shutdown().await?;
+        }
+        let mut io = io.lock().unwrap();
+        let pressured = io.queued >= SOCKET_HIGH_WATER;
+        io.queued -= bytes.len();
+        io.written += bytes.len() as i64;
+        io.activity();
+        if pressured && io.queued < SOCKET_HIGH_WATER && !io.ending {
+            connections.emit(id, 6);
+        }
+        if finish {
+            io.finished = true;
+            connections.emit(id, 7);
+        }
+        if io.close_after_write && io.queued == 0 {
+            close.send_replace(true);
+        }
+        if finish {
+            break;
+        }
+    }
+    Ok(())
 }
 
 impl Drop for ConnectionLease {
     fn drop(&mut self) {
         let mut sockets = self.connections.sockets.lock().unwrap();
         if sockets.remove(&self.id).is_some() {
-            self.connections.emit(self.id, 3);
+            self.connections.record_close(self.id, &self.io);
         }
+    }
+}
+
+async fn socket_timeout(tracked: Option<(u64, Arc<HttpConnections>, Arc<Mutex<SocketIo>>)>) {
+    let Some((id, connections, io)) = tracked else { return std::future::pending().await };
+    let changed = io.lock().unwrap().activity_changed.clone();
+    loop {
+        let notified = changed.notified();
+        let deadline = {
+            let io = io.lock().unwrap();
+            io.timeout.filter(|ms| *ms != 0 && !io.timeout_notified)
+                .and_then(|ms| io.activity.checked_add(Duration::from_millis(ms)))
+        };
+        let Some(deadline) = deadline else {
+            notified.await;
+            continue;
+        };
+        tokio::select! {
+            biased;
+            _ = notified => continue,
+            _ = tokio::time::sleep_until(deadline) => {}
+        }
+        let mut io = io.lock().unwrap();
+        if io.timeout.filter(|ms| *ms != 0)
+            .and_then(|ms| io.activity.checked_add(Duration::from_millis(ms))) != Some(deadline)
+        {
+            continue;
+        }
+        io.timeout_notified = true;
+        if io.timeout_listener || connections.timeout_listener.load(Ordering::Relaxed) {
+            connections.emit(id, 2);
+        } else {
+            return;
+        }
+    }
+}
+
+struct SocketStream<'a> {
+    stream: &'a mut TcpStream,
+    tracked: Option<(u64, Arc<HttpConnections>, Arc<Mutex<SocketIo>>)>,
+}
+
+impl<'a> SocketStream<'a> {
+    fn new(stream: &'a mut TcpStream, lease: Option<&ConnectionLease>) -> Self {
+        Self {
+            stream,
+            tracked: lease.map(|lease| (lease.id, lease.connections.clone(), lease.io.clone())),
+        }
+    }
+
+    fn wrote(&self, result: &Poll<io::Result<usize>>) {
+        if let Some((_, _, io)) = &self.tracked {
+            let mut io = io.lock().unwrap();
+            match result {
+                Poll::Ready(Ok(count)) if *count != 0 => {
+                    io.written += *count as i64;
+                    io.activity();
+                }
+                Poll::Ready(Err(error)) => {
+                    io.reset |= error.kind() == io::ErrorKind::ConnectionReset;
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl AsyncRead for SocketStream<'_> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buffer: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+        let parse_http = if let Some((_, _, io)) = &self.tracked {
+            let mut io = io.lock().unwrap();
+            if io.paused || !io.input.is_empty() {
+                io.read_waker = Some(cx.waker().clone());
+                return Poll::Pending;
+            }
+            io.parse_http
+        } else {
+            true
+        };
+        let mut scratch;
+        let mut raw_buffer;
+        let (result, bytes) = if parse_http {
+            let old_len = buffer.filled().len();
+            let result = Pin::new(&mut *self.stream).poll_read(cx, buffer);
+            (result, &buffer.filled()[old_len..])
+        } else {
+            scratch = [std::mem::MaybeUninit::uninit(); 8192];
+            raw_buffer = ReadBuf::uninit(&mut scratch);
+            let result = Pin::new(&mut *self.stream).poll_read(cx, &mut raw_buffer);
+            (result, raw_buffer.filled())
+        };
+        if let Some((id, connections, io)) = &self.tracked {
+            let mut io = io.lock().unwrap();
+            match &result {
+                Poll::Ready(Ok(())) => {
+                    if !bytes.is_empty() {
+                        io.received += bytes.len() as i64;
+                        io.activity();
+                        if io.capture {
+                            io.input.push_back(Bytes::copy_from_slice(bytes));
+                            connections.emit(*id, 5);
+                        }
+                        if !parse_http {
+                            cx.waker().wake_by_ref();
+                            return Poll::Pending;
+                        }
+                    } else if !io.peer_ended {
+                        io.peer_ended = true;
+                        connections.emit(*id, 4);
+                    }
+                }
+                Poll::Ready(Err(error)) => {
+                    io.reset |= error.kind() == io::ErrorKind::ConnectionReset;
+                }
+                Poll::Pending => {}
+            }
+        }
+        result
+    }
+}
+
+impl AsyncWrite for SocketStream<'_> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, data: &[u8]) -> Poll<io::Result<usize>> {
+        let result = Pin::new(&mut *self.stream).poll_write(cx, data);
+        self.wrote(&result);
+        result
+    }
+
+    fn poll_write_vectored(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buffers: &[io::IoSlice<'_>]) -> Poll<io::Result<usize>> {
+        let result = Pin::new(&mut *self.stream).poll_write_vectored(cx, buffers);
+        self.wrote(&result);
+        result
+    }
+
+    fn is_write_vectored(&self) -> bool { self.stream.is_write_vectored() }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut *self.stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut *self.stream).poll_shutdown(cx)
     }
 }
 
@@ -1186,17 +1520,20 @@ pub(crate) async fn accept_tracked_connections(
                     next_worker = (next_worker + 1) % workers.len();
                     let mut shutdown = connection_shutdown_receiver.clone();
                     let mut lease = tracked.and_then(|tracked| {
-                        stream.local_addr().ok().map(|local| tracked.register(local, peer))
+                        stream.local_addr().ok().map(|local| tracked.register(local, peer, socket2::SockRef::from(&stream).try_clone().ok()))
                     });
                     let header_timeout = tracked.and_then(|tracked| tracked.header_timeout());
                     connections.spawn(async move {
                         let mut stream = stream;
+                        let tracked_socket = lease.as_ref().map(|lease| (lease.id, lease.connections.clone(), lease.io.clone()));
+                        let mut idle_timeout = Box::pin(socket_timeout(tracked_socket));
                         if let Some(lease) = &mut lease {
                             let mut disconnected = lease.disconnected.clone();
                             let parse_http = tokio::select! {
                                 biased;
                                 _ = disconnected.wait_for(|stopped| *stopped) => return,
                                 _ = shutdown.wait_for(|stopped| *stopped) => return,
+                                _ = &mut idle_timeout => return,
                                 mode = lease.open() => mode,
                             };
                             if !parse_http {
@@ -1204,8 +1541,10 @@ pub(crate) async fn accept_tracked_connections(
                                     biased;
                                     _ = disconnected.wait_for(|stopped| *stopped) => {},
                                     _ = shutdown.wait_for(|stopped| *stopped) => {},
+                                    _ = &mut idle_timeout => {},
                                     result = lease.serve_raw(&mut stream) => {
                                         if let Err(error) = result {
+                                            lease.record_reset(&error);
                                             eprintln!("VJ raw socket error: {error}");
                                         }
                                     }
@@ -1213,10 +1552,22 @@ pub(crate) async fn accept_tracked_connections(
                                 return;
                             }
                         }
+                        let output = lease.as_mut().and_then(|lease| {
+                            let socket = socket2::SockRef::from(&stream).try_clone().ok()?;
+                            let writer = TcpStream::from_std(socket.into()).ok()?;
+                            Some((writer, lease.writes.take()?, lease.io.clone(), lease.graceful_close.clone(),
+                                lease.connections.clone(), lease.id))
+                        });
+                        let mut socket_output = Box::pin(async move {
+                            if let Some((mut writer, mut writes, io, disconnect, connections, id)) = output {
+                                pump_socket_output(&mut writer, &mut writes, &io, &disconnect, &connections, id).await?;
+                            }
+                            std::future::pending::<io::Result<()>>().await
+                        });
                         let active = lease.as_ref().map(|lease| lease.active.clone());
                         let flushes = FileFlushQueue::default();
                         let io = TokioIo::new(FileFlushIo {
-                            inner: &mut stream,
+                            inner: SocketStream::new(&mut stream, lease.as_ref()),
                             flushes: flushes.clone(),
                         });
                         let service = service_fn(move |request| {
@@ -1241,6 +1592,7 @@ pub(crate) async fn accept_tracked_connections(
                         }
                         let mut connection = Box::pin(builder.serve_connection(io, service));
                         let mut draining = false;
+                        let mut graceful_closing = lease.as_ref().map(|lease| lease.graceful_closing.clone());
                         let result = loop {
                             tokio::select! {
                                 biased;
@@ -1252,10 +1604,26 @@ pub(crate) async fn accept_tracked_connections(
                                     }
                                 } => break Ok(()),
                                 _ = async {
-                                    let _ = shutdown.wait_for(|requested| *requested).await;
+                                    tokio::select! {
+                                        _ = shutdown.wait_for(|requested| *requested) => {}
+                                        _ = async {
+                                            if let Some(closing) = &mut graceful_closing {
+                                                let _ = closing.wait_for(|requested| *requested).await;
+                                            } else {
+                                                std::future::pending::<()>().await;
+                                            }
+                                        } => {}
+                                    }
                                 }, if !draining => {
                                     connection.as_mut().graceful_shutdown();
                                     draining = true;
+                                }
+                                _ = &mut idle_timeout => break Ok(()),
+                                result = &mut socket_output => {
+                                    if let (Some(lease), Err(error)) = (&lease, result) {
+                                        lease.record_reset(&error);
+                                    }
+                                    break Ok(());
                                 }
                                 result = &mut connection => break result,
                             }
@@ -1376,6 +1744,27 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
     use tokio::sync::watch;
+
+    #[test]
+    fn socket_control_sets_options_on_the_accepted_tcp_socket() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let local = listener.local_addr().unwrap();
+        let _client = std::net::TcpStream::connect(local).unwrap();
+        let (accepted, peer) = listener.accept().unwrap();
+        let socket = socket2::SockRef::from(&accepted);
+        let connections = Arc::new(super::HttpConnections::default());
+        let lease = connections.register(local, peer, Some(socket.try_clone().unwrap()));
+
+        let id = lease.id as i64;
+        for enabled in [false, true] {
+            assert_eq!(connections.control(id, 2, i64::from(enabled)).unwrap(), 1);
+            assert_eq!(socket.tcp_nodelay().unwrap(), enabled);
+        }
+        for (delay, enabled) in [(1000, true), (-1, false)] {
+            assert_eq!(connections.control(id, 3, delay).unwrap(), 1);
+            assert_eq!(socket.keepalive().unwrap(), enabled);
+        }
+    }
 
     #[test]
     fn live_file_completion_follows_http_flush_and_reports_read_failure() {

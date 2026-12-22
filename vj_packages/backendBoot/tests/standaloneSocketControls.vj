@@ -1,0 +1,56 @@
+import { createApp, Context, Next, ServerAddress, ServerSocket } from "backendBoot"
+import { response } from "backendBoot/response"
+import bytes from "std.bytes"
+import clock from "std.clock"
+import env from "std.env"
+import io from "std.io"
+
+mut closed = false
+
+async func main() -> void {
+    let scenario = env.get("VJ_SOCKET_CONTROL_CASE")
+    let app = createApp().get("/probe", async (context: Context, _next: Next) => {
+        return response(context).send("ok")
+    })
+    let server = app.listen(0, "127.0.0.1")
+    server.on("timeout", (_socket: ServerSocket) => {})
+    server.on("connection", (socket: ServerSocket) => {
+        let _ = socket.setNoDelay(false).setNoDelay(true)
+        let _ = socket.setKeepAlive(true, 1000).setKeepAlive(false)
+        socket.on("close", (error: bool) => {
+            io.print(`OBS close ${error} ${socket.getPropertyBytesRead()} ${socket.getPropertyBytesWritten()} ${socket.getPropertyTimeout() ?? -1}`)
+            closed = true
+        })
+        if scenario == "reset" {
+            let _ = socket.resetAndDestroy()
+        } else {
+            let _ = socket.setTimeout(200)
+            let _ = socket.pause()
+            io.print(`OBS paused ${socket.isPaused()}`)
+            socket.on("resume", () => {
+                io.print(`OBS resumed ${socket.isPaused()}`)
+            })
+            socket.on("timeout", () => {
+                io.print(`OBS timeout ${socket.getPropertyTimeout() ?? -1}`)
+                let _ = socket.resume()
+                let _ = socket.setTimeout(0)
+                if scenario == "destroySoon" {
+                    socket.destroySoon()
+                } else if scenario == "destroySoonQueued" {
+                    let _ = socket.write("queued")
+                    socket.destroySoon()
+                }
+            })
+            if scenario == "pause" {
+                socket.on("data", (chunk: Bytes) => {
+                    io.print(`OBS data ${bytes.len(chunk)}`)
+                })
+            }
+        }
+    })
+    let _ = await server.ready()
+    let address = server.address() ?? ServerAddress { address: "", family: "", port: 0 }
+    io.print(`READY ${address.port}`)
+    while !closed { await clock.sleep(10); }
+    let _ = await server.closeWithin(1000)
+}
