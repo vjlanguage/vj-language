@@ -241,6 +241,7 @@ pub fn run_http_worker_entry(
 pub fn debug_executable_entry(
     entry_source: &Path,
     stdlib_root: &Path,
+    listen: Option<u16>,
     guest_arguments: impl IntoIterator<Item = std::ffi::OsString>,
 ) -> Result<RuntimeValue, RunFailure> {
     let modules = crate::host::modules();
@@ -248,7 +249,7 @@ pub fn debug_executable_entry(
         .map_err(RunFailure::Resolver)?;
     let mut host = crate::host::ProcessHost::with_guest_arguments(entry_source.as_os_str(), guest_arguments)
         .map_err(RunFailure::Resolver)?;
-    host.debug_output = true;
+    host.debug_output = listen.is_none();
     host.enable_standalone_shutdown();
     if let Some(source) = resolver.entry_source() {
         host.configure_entry_source(source).map_err(RunFailure::Resolver)?;
@@ -262,7 +263,9 @@ pub fn debug_executable_entry(
     let cfg = source_cfg.program();
     let mut interpreter = crate::execution::Interpreter::new(cfg, &mut host)
         .map_err(RunFailure::Runtime)?;
-    interpreter.enable_debugger(crate::debugger::Debugger::new(&checked, cfg, entry));
+    let transport = crate::debugger::DebugTransport::open(listen)
+        .map_err(|error| RunFailure::Resolver(format!("debug transport: {error}")))?;
+    interpreter.enable_debugger(crate::debugger::Debugger::new(&checked, cfg, entry, transport));
     let result = interpreter.run_entry_to_completion(entry, Vec::new())
         .map_err(RunFailure::Runtime)?;
     validate_cfg_result(result)

@@ -7662,7 +7662,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
             let locals = function.locals.iter().filter_map(|local| {
                 let name = debugger.name(local.binding)?;
                 let value = self.load_local(&frame.locals, local.slot, function.module, source).ok()?;
-                Some((name.to_owned(), display_value(&value)))
+                Some((name.to_owned(), value))
             }).collect();
             crate::debugger::DebugFrame { location, name: name.to_owned(), locals }
         };

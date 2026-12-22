@@ -6800,6 +6800,9 @@ fn check_rust_debugger_stops_and_reads_checked_locals() {
     assert!(process.wait().unwrap().success());
 }
 
+#[path = "support/debugger_transport.rs"]
+mod debugger_transport;
+
 #[test]
 fn rust_cli_preserves_guest_arguments() {
     crate::isolate_test!(rust_cli_preserves_guest_arguments, check_guest_arguments);

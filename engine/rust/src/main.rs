@@ -52,18 +52,24 @@ fn run_cli(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u8
     if command == "debug" {
         let entry = arguments.next().ok_or_else(usage)?;
         let mut stdlib = None;
+        let mut listen = None;
         while let Some(flag) = arguments.next() {
             if flag == "--" {
                 break;
             }
             if flag == "--stdlib" && stdlib.is_none() {
                 stdlib = Some(PathBuf::from(arguments.next().ok_or_else(usage)?));
+            } else if flag == "--listen" && listen.is_none() {
+                listen = arguments.next().and_then(|port| port.to_str()?.parse::<u16>().ok());
+                if listen.is_none() {
+                    return Err("debug --listen requires a TCP port".to_owned());
+                }
             } else {
                 return Err(usage());
             }
         }
         return exit_status(vj_engine::driver::debug_executable_entry(
-            Path::new(&entry), &stdlib.unwrap_or_else(default_stdlib), arguments,
+            Path::new(&entry), &stdlib.unwrap_or_else(default_stdlib), listen, arguments,
         ));
     }
     if command != "run" && command != "build" {
@@ -169,7 +175,7 @@ fn default_stdlib() -> PathBuf {
 }
 
 fn usage() -> String {
-    "usage: vj run [--no-env] <entry.vj|program.vjp> [--stdlib <directory>] [-- arguments] | vj build [--no-env] <entry.vj> [--emit program] -o <program.vjp> [--stdlib <directory>] | vj debug <entry.vj> [--stdlib <directory>] [-- <arguments...>] | vj build-info".to_owned()
+    "usage: vj run [--no-env] <entry.vj|program.vjp> [--stdlib <directory>] [-- arguments] | vj build [--no-env] <entry.vj> [--emit program] -o <program.vjp> [--stdlib <directory>] | vj debug <entry.vj> [--stdlib <directory>] [--listen <port>] [-- <arguments...>] | vj build-info".to_owned()
 }
 
 fn format_run_failure(failure: RunFailure) -> String {
