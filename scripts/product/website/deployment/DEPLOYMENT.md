@@ -97,6 +97,19 @@ Set `client_max_body_size 4097m;` and `proxy_read_timeout 1900s;` on the API loc
 
 Run `sudo nginx -t && sudo systemctl reload nginx` and `sudo systemctl restart vj-website.service` after editing the files. Confirm a representative upload and compare the downloaded bytes. Inspect the public redirect for the configured host and `x-oss-expires=1800`. Keep signed URLs out of logs.
 
+## Publish VJ Agent downloads
+
+In the website admin resource library, upload the documentation MCP and Skills
+archives using the Toolchain bundle category. Use the files from the matching VJ
+toolchain release, for example `vjlanguage-docs-mcp-1.0.0-rc.3.tgz` and
+`vj-skills-v1.0.0-rc.3.tar.gz`. In that toolchain release, attach the ready
+files and publish the release. When adding assets to a published release,
+withdraw it before editing its attachments, then publish it again.
+
+Verify the two links on the public Downloads page and release details. Each
+link should download the original archive. Upload the release's matching
+`SHA256SUMS` when available.
+
 ## Start and verify
 
 ```sh

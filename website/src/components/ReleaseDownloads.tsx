@@ -11,14 +11,23 @@ function validReleaseDownloads(data: { items: PublicRelease[] }) {
 }
 
 export function ReleaseAssetLinks({ assets }: { assets: PublicAsset[] }) {
+  const locale = useLocale()
+  const labels: Record<string, string> = {
+    'docs-mcp': locale === 'zh' ? 'VJ 文档 MCP' : 'VJ Documentation MCP',
+    'agent-skills': 'VJ Skills',
+  }
   return (
     <ul className="mt-3 divide-y rounded-lg border">
       {assets.map(asset => (
         <li key={asset.id}>
           <a href={asset.href} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-sm hover:bg-accent/60">
             <Download className="size-4 shrink-0" aria-hidden="true" />
-            <span className="wrap-anywhere font-medium">{asset.filename}</span>
-            {asset.target && <span className="font-mono text-xs text-muted-foreground">{asset.target}</span>}
+            <span className="wrap-anywhere font-medium">{labels[asset.target ?? ''] ?? asset.filename}</span>
+            {asset.target && (
+              <span className="wrap-anywhere font-mono text-xs text-muted-foreground">
+                {labels[asset.target] ? asset.filename : asset.target}
+              </span>
+            )}
           </a>
         </li>
       ))}
