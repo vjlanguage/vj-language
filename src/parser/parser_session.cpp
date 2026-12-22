@@ -63,6 +63,10 @@ ASTNode* ParserSession::parse_type() {
     return llstar_parse_rule_impl(parser_.get(), RULE_TYPE);
 }
 
+void ParserSession::set_editor_member_recovery(bool enabled) {
+    llstar_set_editor_member_recovery_impl(parser_.get(), enabled);
+}
+
 void ParserSession::set_suppress_diagnostics(bool suppress) {
     llstar_parser_set_suppress_diagnostics_impl(parser_.get(), suppress);
 }

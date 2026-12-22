@@ -21,6 +21,7 @@ using enum ASTStmtType;
 #include "vj/parser/parser_comments_impl.hpp"
 #include "vj/ast.hpp"
 #include "vj/module.hpp"
+#include "vj/lexer/lexer.hpp"
 
 
 #include <cctype>
@@ -138,7 +139,26 @@ static CommentList scan_all_comments(const char* source, Arena* arena) {
     size_t line = 1;
     bool at_line_start = true;
 
+    using lexer::TokenType;
+    lexer::Lexer tokens(source);
+    auto token = tokens.next_token();
+
     while (*p) {
+        while (token.type != TokenType::EOF_ && token.offset < static_cast<size_t>(p - source)) {
+            token = token.type == TokenType::INTERP_END ? tokens.continue_string()
+                                                        : tokens.next_token();
+        }
+        if (token.offset == static_cast<size_t>(p - source) &&
+            (token.type == TokenType::STRING || token.type == TokenType::STRING_PART ||
+             token.type == TokenType::CHAR)) {
+            for (char character : token.value) {
+                if (character == '\n') ++line;
+            }
+            p += token.value.size();
+            at_line_start = false;
+            continue;
+        }
+
         if (*p == '\n') {
             line++;
             at_line_start = true;
@@ -178,25 +198,6 @@ static CommentList scan_all_comments(const char* source, Arena* arena) {
             }
             comment_list_add(&list, start, static_cast<size_t>(p - start), start_line, false,
                              !at_line_start, arena);
-            continue;
-        }
-
-        // Skip strings
-        if (*p == '"' || *p == '\'') {
-            char const quote = *p++;
-            while (*p && *p != quote) {
-                if (*p == '\\' && *(p + 1)) {
-                    p++;
-                }
-                if (*p == '\n') {
-                    line++;
-                }
-                p++;
-            }
-            if (*p) {
-                p++;
-            }
-            at_line_start = false;
             continue;
         }
 

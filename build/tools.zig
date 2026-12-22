@@ -197,6 +197,12 @@ pub fn addAuxiliarySteps(context: *const Context) Auxiliary {
         .extra_sources = &.{"src/format/formatter.cpp"},
     });
     addToolStep(b, "vjfmt", "Build the VJ formatter", vjfmt);
+    const vj_ast = addCoreTool(context, .{
+        .name = "vj-ast",
+        .source_path = "src/tools/vj_ast.cpp",
+        .extra_sources = &.{"src/parser/ast_visualizer.cpp"},
+    });
+    addToolStep(b, "vj-ast", "Build the parser corpus AST tool", vj_ast);
     const vjls = addLanguageServer(context);
     const vjdoc = addDocumentationGenerator(context);
     addToolStep(b, "vjls", "Build the native VJ language server", vjls);

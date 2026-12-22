@@ -37,6 +37,7 @@ public:
     ASTNode* parse_type();
 
     void set_suppress_diagnostics(bool suppress);
+    void set_editor_member_recovery(bool enabled);
     bool has_errors() const;
     int error_count() const;
     const char* error_message() const;

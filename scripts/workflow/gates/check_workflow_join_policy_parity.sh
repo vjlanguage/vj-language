@@ -4,7 +4,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 prefix_root="${1:-}"
 if [[ -z "$prefix_root" ]]; then
-    echo "error: pass the --prefix root used for vj, vjfmt, and vjls" >&2
+    echo "error: pass the --prefix root used for vj, vjfmt, vjls, and vj-ast" >&2
     exit 2
 fi
 
@@ -17,7 +17,8 @@ artifact_prefix="${artifact_bin%/bin}"
 vj="$artifact_bin/vj"
 vjfmt="$artifact_bin/vjfmt"
 vjls="$artifact_bin/vjls"
-for required in "$vj" "$vjfmt" "$vjls"; do
+vj_ast="$artifact_bin/vj-ast"
+for required in "$vj" "$vjfmt" "$vjls" "$vj_ast"; do
     [[ -x "$required" ]] || { echo "error: missing executable $required" >&2; exit 2; }
 done
 
@@ -44,7 +45,7 @@ fi
 echo "negative join-any source: PASS"
 
 echo "[4/7] formatter combinations"
-python3 "$repo_root/scripts/checks/language/check_vjfmt_grammar_combinations.py" "$vj" "$vjfmt"
+python3 "$repo_root/scripts/checks/language/check_vjfmt_grammar_combinations.py" "$vj_ast" "$vjfmt"
 
 echo "[5/7] native vjls positive/negative corpus"
 python3 "$repo_root/scripts/tests/editor/test_vjls_lsp_corpus.py" "$vjls" \

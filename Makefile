@@ -37,6 +37,7 @@ VJ_BUILD = VJ_BUILD_TIMEOUT_SECONDS=$(VJ_BUILD_TIMEOUT_SECONDS) VJ_BUILD_MIN_FRE
 VJ_ARTIFACT_ROOT ?=
 VJ_BIN = $(if $(VJ_ARTIFACT_ROOT),$(VJ_ARTIFACT_ROOT)/bin/vj,$(error VJ_ARTIFACT_ROOT is required for product-consuming make targets))
 VJ_FMT = $(if $(VJ_ARTIFACT_ROOT),$(VJ_ARTIFACT_ROOT)/bin/vjfmt,$(error VJ_ARTIFACT_ROOT is required for product-consuming make targets))
+VJ_AST = $(if $(VJ_ARTIFACT_ROOT),$(VJ_ARTIFACT_ROOT)/bin/vj-ast,$(error VJ_ARTIFACT_ROOT is required for product-consuming make targets))
 VJ_LS = $(if $(VJ_ARTIFACT_ROOT),$(VJ_ARTIFACT_ROOT)/bin/vjls,$(error VJ_ARTIFACT_ROOT is required for product-consuming make targets))
 
 # Default target
@@ -1234,10 +1235,10 @@ check-release-aux-tools:
 check-release-aux-tools-stage9-disposition: check-release-aux-tools
 
 check-vjfmt-grammar-coverage:
-	@python3 scripts/checks/language/check_vjfmt_grammar_coverage.py $(VJ_BIN) $(VJ_FMT)
+	@python3 scripts/checks/language/check_vjfmt_grammar_coverage.py $(VJ_AST) $(VJ_FMT)
 
 check-vjfmt-grammar-combinations:
-	@python3 scripts/checks/language/check_vjfmt_grammar_combinations.py $(VJ_BIN) $(VJ_FMT)
+	@python3 scripts/checks/language/check_vjfmt_grammar_combinations.py $(VJ_AST) $(VJ_FMT)
 
 check-vjls-capability-closure:
 	@python3 scripts/checks/editor/check_vjls_capability_closure.py $(VJ_LS) $(VJ_FMT)

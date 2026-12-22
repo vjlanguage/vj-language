@@ -1,6 +1,4 @@
-// Reproduction for declaration ownership inside a function block.
-// The parser currently returns the struct declaration as a raw ASTDecl where
-// the block requires an ASTStmt. The macro traversal then rejects the node.
+// A local struct declaration is a statement in the enclosing function.
 func outer() -> int {
     struct Inner { value: int }
     let item: Inner = Inner { value: 7 }

@@ -1298,6 +1298,12 @@ static void vis_stmt_json(VisContext* ctx, const ASTStmt* stmt) {
                 vis_stmt_json(ctx, stmt->as.if_stmt.else_branch);
             }
             break;
+        case STMT_DECL:
+            fprintf(ctx->output, ",\n");
+            print_json_indent(ctx);
+            fprintf(ctx->output, "\"declaration\": ");
+            vis_decl_json(ctx, stmt->as.decl_stmt.decl);
+            break;
         case STMT_RETURN:
             if (stmt->as.return_stmt.value) {
                 fprintf(ctx->output, ",\n");

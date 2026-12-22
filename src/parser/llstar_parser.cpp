@@ -105,6 +105,7 @@ using enum Precedence;
 // Temporary error context until we have proper ErrorContext
 struct ErrorContext {
     int error_count;
+    bool editor_member_recovery;
     bool has_errors;
     bool first_error_valid;
     ParserTokenLocation first_error_location;
@@ -179,6 +180,7 @@ static ErrorContext* error_context_create(Arena* arena) {
     ctx->suppress_as_cast_in_workflow_publish = false;
     ctx->pending_generic_closers = 0;
     ctx->trace_enabled = false;
+    ctx->editor_member_recovery = false;
     ctx->recovery_enabled = true;
     ctx->speculating = false;
     ctx->rule_stack = nullptr;
@@ -3066,7 +3068,10 @@ static ASTNode* llstar_parse_postfix_direct(LLStarParser* parser) {
                 // Incomplete `receiver.` (common while typing member completion).
                 // Keep the receiver expression so the enclosing function/bindings
                 // remain in the recovered AST for LSP indexing.
-                llstar_error_impl(parser, "Expected member name after '.'");
+                const ErrorContext* errors = llstar_context(parser);
+                if (!errors || !errors->editor_member_recovery) {
+                    llstar_error_impl(parser, "Expected member name after '.'");
+                }
                 ParserTokenLocation const loc =
                     member_view.is_valid() ? member_view.location
                            : (expr ? ParserTokenLocation::from_legacy(expr->location)
@@ -3086,7 +3091,10 @@ static ASTNode* llstar_parse_postfix_direct(LLStarParser* parser) {
         if (llstar_match_impl(parser, vj::parser::parser_token_kind(TOKEN_QUESTION_DOT))) {
             ParserTokenView const member_view = llstar_current_token_view(parser);
             if (!member_view.is_valid() || !llstar_member_name_token(member_view.type)) {
-                llstar_error_impl(parser, "Expected member name after '?.'");
+                const ErrorContext* errors = llstar_context(parser);
+                if (!errors || !errors->editor_member_recovery) {
+                    llstar_error_impl(parser, "Expected member name after '?.'");
+                }
                 ParserTokenLocation const loc =
                     member_view.is_valid() ? member_view.location
                            : (expr ? ParserTokenLocation::from_legacy(expr->location)
@@ -5968,6 +5976,10 @@ LLStarParser* llstar_parser_create_from_lexer_with_preprocessor_impl(Lexer* lexe
     return parser;
 }
 
+void llstar_set_editor_member_recovery_impl(LLStarParser* parser, bool enabled) {
+    if (ErrorContext* context = llstar_context(parser)) context->editor_member_recovery = enabled;
+}
+
 void llstar_parser_set_suppress_diagnostics_impl(LLStarParser* parser, bool suppress) {
     if (ErrorContext* errors = llstar_context(parser)) errors->suppress_output = suppress;
 }
@@ -7446,12 +7458,23 @@ static ASTNode* llstar_parse_statement_rule_direct(LLStarParser* parser) {
     }
     if (current_view.is(TOKEN_KW_FUNC) || current_view.is(TOKEN_KW_FN) ||
         current_view.is(TOKEN_KW_ASYNC)) return llstar_parse_func_decl_direct(parser);
-    if (current_view.is(TOKEN_KW_ENUM)) return llstar_parse_enum_decl_direct(parser);
-    if (current_view.is(TOKEN_KW_STRUCT)) return llstar_parse_struct_decl_direct(parser);
-    if (current_view.is(TOKEN_KW_INTERFACE)) return llstar_parse_interface_decl_direct(parser);
-    if (current_view.is(TOKEN_KW_IMPL)) return llstar_parse_impl_decl_direct(parser);
+    ASTNode* (*parse_type_declaration)(LLStarParser*) = nullptr;
+    if (current_view.is(TOKEN_KW_ENUM)) parse_type_declaration = llstar_parse_enum_decl_direct;
+    if (current_view.is(TOKEN_KW_STRUCT)) parse_type_declaration = llstar_parse_struct_decl_direct;
+    if (current_view.is(TOKEN_KW_INTERFACE)) parse_type_declaration = llstar_parse_interface_decl_direct;
+    if (current_view.is(TOKEN_KW_IMPL)) parse_type_declaration = llstar_parse_impl_decl_direct;
     if (current_view.is(TOKEN_KW_TYPE)) {
-        return llstar_parse_rule_impl(parser, RULE_TYPE_ALIAS);
+        parse_type_declaration = [](LLStarParser* owner) {
+            return llstar_parse_rule_impl(owner, RULE_TYPE_ALIAS);
+        };
+    }
+    if (parse_type_declaration) {
+        ASTNode* declaration = parse_type_declaration(parser);
+        if (!declaration || declaration == (ASTNode*)1 || !llstar_is_nested_inside_block(parser)) {
+            return declaration;
+        }
+        return (ASTNode*)ast_decl_stmt_impl(
+            parser->arena, (ASTDecl*)declaration, current_view.location);
     }
 
     if (current_view.is_valid() && llstar_starts_expression_statement(current_view.type)) {
