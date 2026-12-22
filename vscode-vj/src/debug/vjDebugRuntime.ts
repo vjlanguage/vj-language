@@ -9,7 +9,7 @@ import { EventEmitter } from 'events';
 import { spawn, ChildProcess } from 'child_process';
 import * as net from 'net';
 import * as path from 'path';
-import * as vscode from 'vscode';
+import { resolveCompilerPath } from '../toolchain';
 import * as fs from 'fs';
 
 /**
@@ -128,7 +128,7 @@ export class VjDebugRuntime extends EventEmitter {
     private _functionBreakpoints: Map<string, VjFunctionBreakpoint> = new Map();
     private _breakpointId: number = 1;
     private _sourceFile: string = '';
-    private _outputChannel: vscode.OutputChannel;
+    private _trace = false;
     private _buffer: string = '';
 
     // Exception breakpoint settings
@@ -142,17 +142,19 @@ export class VjDebugRuntime extends EventEmitter {
 
     private _currentLine: number = 1;
     private _isRunning: boolean = false;
-    private _stopOnEntry: boolean = true;
 
-    constructor() {
-        super();
-        this._outputChannel = vscode.window.createOutputChannel('VJ Debugger');
+    private log(message: string): void {
+        if (this._trace) {
+            console.error(message);
+        }
     }
 
     /**
      * Start debugging a VJ program
      */
-    public async start(program: string, stopOnEntry: boolean, args: string[] = [], cwd?: string): Promise<void> {
+    public async start(program: string, args: string[] = [], cwd?: string,
+        compilerPath?: string, trace = false): Promise<string | undefined> {
+        this._trace = trace;
         const programPath = this.resolveProgramPath(program, cwd || path.dirname(program));
         if (!programPath) {
             throw new Error('Program path is required for debug launch');
@@ -163,29 +165,21 @@ export class VjDebugRuntime extends EventEmitter {
         }
 
         this._sourceFile = programPath;
-        this._stopOnEntry = stopOnEntry;
         this._currentLine = 1;
         this._isRunning = true;
 
-        this._outputChannel.appendLine(`Starting debug session for: ${programPath}`);
+        this.log(`Starting debug session for: ${programPath}`);
 
-        // Resolve the VJ compiler path from configuration or workspace defaults
-        const config = vscode.workspace.getConfiguration('vj');
-        let vjPath = config.get<string>('compiler.path', '');
-        vjPath = this.resolveCompilerPath(vjPath, cwd || path.dirname(program));
+        const vjPath = compilerPath || resolveCompilerPath('', [cwd || path.dirname(program)]);
 
-        if (!vjPath) {
-            vjPath = 'vj';
-        }
-
-        this._outputChannel.appendLine(`Using VJ compiler: ${vjPath}`);
+        this.log(`Using VJ compiler: ${vjPath}`);
 
         try {
             let spawnError: Error | null = null;
 
             // Spawn the VJ debug process
             const debugArgs = ['debug', programPath, ...args];
-            this._outputChannel.appendLine(`Command: ${vjPath} ${debugArgs.join(' ')}`);
+            this.log(`Command: ${vjPath} ${debugArgs.join(' ')}`);
 
             this._process = spawn(vjPath, debugArgs, {
                 cwd: cwd || path.dirname(program),
@@ -200,20 +194,20 @@ export class VjDebugRuntime extends EventEmitter {
             // Handle stderr (program output and errors)
             this._process.stderr?.on('data', (data: Buffer) => {
                 const text = data.toString();
-                this._outputChannel.appendLine(`[stderr] ${text}`);
+                this.log(`[stderr] ${text}`);
                 this.emit('output', text, 'stderr');
             });
 
             // Handle process exit
             this._process.on('exit', (code: number | null) => {
-                this._outputChannel.appendLine(`VJ process exited with code: ${code}`);
+                this.log(`VJ process exited with code: ${code}`);
                 this._isRunning = false;
                 this.emit('end');
             });
 
             this._process.on('error', (error: Error) => {
                 spawnError = error;
-                this._outputChannel.appendLine(`VJ process error: ${error.message}`);
+                this.log(`VJ process error: ${error.message}`);
                 this._isRunning = false;
                 this.emit('end');
             });
@@ -225,16 +219,10 @@ export class VjDebugRuntime extends EventEmitter {
                 throw spawnError || new Error(`Failed to start debug process for ${programPath}`);
             }
 
-            if (this._process && !this._process.killed) {
-                // Initialize the debug session
-                await this.sendRequest('initialize', {});
-
-                if (stopOnEntry) {
-                    this.emit('stopOnEntry');
-                }
-            }
+            const capabilities = await this.sendRequest('initialize', {});
+            return capabilities?.runtime;
         } catch (error) {
-            this._outputChannel.appendLine(`Failed to start VJ: ${error}`);
+            this.log(`Failed to start VJ: ${error}`);
             throw error;
         }
     }
@@ -259,41 +247,6 @@ export class VjDebugRuntime extends EventEmitter {
     /**
      * Resolve the compiler executable used for debug launch.
      */
-    private resolveCompilerPath(configuredPath: string, cwd: string): string {
-        const explicitPath = (configuredPath || '').trim();
-        if (explicitPath) {
-            const candidate = path.isAbsolute(explicitPath)
-                ? explicitPath
-                : path.resolve(cwd, explicitPath);
-            if (fs.existsSync(candidate)) {
-                return candidate;
-            }
-            return explicitPath;
-        }
-
-        const workspaceCandidateRoots = cwd ? [cwd] : [];
-        const workspaceFolders = vscode.workspace.workspaceFolders || [];
-        for (const folder of workspaceFolders) {
-            workspaceCandidateRoots.push(folder.uri.fsPath);
-        }
-
-        const binaryCandidates = [
-            ...new Set(workspaceCandidateRoots),
-        ].flatMap((root) => [
-            path.join(root, 'zig-out', 'bin', 'vj'),
-            path.join(root, 'zig-out', 'bin', 'vj.exe'),
-            path.join(root, 'build', 'vj'),
-            path.join(root, 'build', 'vj.exe'),
-            path.join(root, 'bin', 'vj'),
-            path.join(root, 'bin', 'vj.exe'),
-            path.join(root, 'v', 'bin', 'vj'),
-            path.join(root, 'v', 'bin', 'vj.exe')
-        ]);
-
-        const found = binaryCandidates.find((candidate) => fs.existsSync(candidate));
-        return found || (process.platform === 'win32' ? 'vj.exe' : 'vj');
-    }
-
     /**
      * Handle incoming data from the debug process
      */
@@ -371,8 +324,7 @@ export class VjDebugRuntime extends EventEmitter {
         const hasSocket = this._socket && !this._socket.destroyed;
 
         if (!hasProcess && !hasSocket) {
-            // Mock mode - return mock responses
-            return this.mockRequest(command, args);
+            throw new Error('VJ debugger is disconnected');
         }
 
         const seq = this._seq++;
@@ -403,129 +355,24 @@ export class VjDebugRuntime extends EventEmitter {
         });
     }
 
-    /**
-     * Mock request handler for when VJ is not available
-     */
-    private mockRequest(command: string, args?: any): any {
-        switch (command) {
-            case 'initialize':
-                return { supportsConfigurationDoneRequest: true };
-            case 'setBreakpoints':
-                return { breakpoints: args?.breakpoints?.map((bp: any, i: number) => ({
-                    id: this._breakpointId++,
-                    verified: true,
-                    line: bp.line
-                })) || [] };
-            case 'stackTrace':
-                return {
-                    stackFrames: [{
-                        id: 1,
-                        name: 'main',
-                        source: { path: this._sourceFile },
-                        line: this._currentLine,
-                        column: 1
-                    }],
-                    totalFrames: 1
-                };
-            case 'scopes':
-                return {
-                    scopes: [
-                        { name: 'Locals', variablesReference: this._localScopeRef, expensive: false },
-                        { name: 'Globals', variablesReference: this._globalScopeRef, expensive: true }
-                    ]
-                };
-            case 'variables':
-                if (args?.variablesReference === this._localScopeRef) {
-                    return {
-                        variables: [
-                            { name: 'x', value: '42', type: 'int', variablesReference: 0 },
-                            { name: 'message', value: '"Hello, VJ!"', type: 'string', variablesReference: 0 }
-                        ]
-                    };
-                } else if (args?.variablesReference === this._globalScopeRef) {
-                    return {
-                        variables: [
-                            { name: 'PI', value: '3.14159', type: 'float', variablesReference: 0 }
-                        ]
-                    };
-                }
-                return { variables: [] };
-            case 'evaluate':
-                return { result: '<evaluation not available in mock mode>', variablesReference: 0 };
-            case 'setVariable':
-                return {
-                    value: args?.value ?? '',
-                    type: 'unknown',
-                    variablesReference: 0
-                };
-            default:
-                return {};
-        }
-    }
-
-    /**
-     * Continue execution
-     */
     public async continue(): Promise<void> {
-        if (this._process && !this._process.killed) {
-            await this.sendRequest('continue');
-        } else {
-            // Mock mode - simulate running to end
-            this._isRunning = false;
-            setTimeout(() => this.emit('end'), 100);
-        }
+        await this.sendRequest('continue');
     }
 
-    /**
-     * Step to next line (step over)
-     */
     public async stepOver(): Promise<void> {
-        if (this._process && !this._process.killed) {
-            await this.sendRequest('next');
-        } else {
-            // Mock mode - increment line
-            this._currentLine++;
-            setTimeout(() => this.emit('stopOnStep'), 50);
-        }
+        await this.sendRequest('next');
     }
 
-    /**
-     * Step into function (optional DAP stepInTargets id).
-     */
     public async stepIn(targetId?: number): Promise<void> {
-        if (this._process && !this._process.killed) {
-            await this.sendRequest(
-                'stepIn',
-                targetId !== undefined ? { targetId } : undefined
-            );
-        } else {
-            // Mock mode - increment line
-            this._currentLine++;
-            setTimeout(() => this.emit('stopOnStep'), 50);
-        }
+        await this.sendRequest('stepIn', targetId !== undefined ? { targetId } : undefined);
     }
 
-    /**
-     * Step out of function
-     */
     public async stepOut(): Promise<void> {
-        if (this._process && !this._process.killed) {
-            await this.sendRequest('stepOut');
-        } else {
-            // Mock mode - increment line
-            this._currentLine++;
-            setTimeout(() => this.emit('stopOnStep'), 50);
-        }
+        await this.sendRequest('stepOut');
     }
 
-    /**
-     * Pause execution
-     */
     public async pause(): Promise<void> {
-        if (this._process && !this._process.killed) {
-            await this.sendRequest('pause');
-        }
-        this.emit('stopOnPause');
+        await this.sendRequest('pause');
     }
 
     /**
@@ -870,13 +717,13 @@ export class VjDebugRuntime extends EventEmitter {
      * Attach to a running VJ debug server
      */
     public async attach(host: string, port: number): Promise<void> {
-        this._outputChannel.appendLine(`Attaching to ${host}:${port}`);
+        this.log(`Attaching to ${host}:${port}`);
 
         return new Promise((resolve, reject) => {
             this._socket = new net.Socket();
 
             this._socket.on('connect', async () => {
-                this._outputChannel.appendLine('Connected to debug server');
+                this.log('Connected to debug server');
                 this._isRunning = true;
 
                 // Handle data from socket
@@ -895,12 +742,12 @@ export class VjDebugRuntime extends EventEmitter {
             });
 
             this._socket.on('error', (error: Error) => {
-                this._outputChannel.appendLine(`Socket error: ${error.message}`);
+                this.log(`Socket error: ${error.message}`);
                 reject(error);
             });
 
             this._socket.on('close', () => {
-                this._outputChannel.appendLine('Connection closed');
+                this.log('Connection closed');
                 this._isRunning = false;
                 this.emit('end');
             });
@@ -953,7 +800,7 @@ export class VjDebugRuntime extends EventEmitter {
             filterOptions: options
         });
 
-        this._outputChannel.appendLine(
+        this.log(
             `Exception breakpoints: all=${this._breakOnAllExceptions}, uncaught=${this._breakOnUncaughtExceptions}`
         );
     }
@@ -1044,7 +891,7 @@ export class VjDebugRuntime extends EventEmitter {
                 };
             }
         } catch (error) {
-            this._outputChannel.appendLine(`Failed to get source for reference ${sourceReference}: ${error}`);
+            this.log(`Failed to get source for reference ${sourceReference}: ${error}`);
         }
 
         return null;

@@ -31,7 +31,7 @@ games, tools, and native products (Node-aligned `async`/`await` via `std.promise
 - Type mismatch checking remains partial and is tracked in known limitations
 
 ### 🎯 Code Formatting
-Optional external `vjfmt` formatter - configure its path before using
+The platform VSIX includes the canonical `vjfmt` formatter. Use
 `Cmd+Shift+F` (Mac) or `Ctrl+Shift+F` (Windows/Linux).
 
 ### Language-server backends
@@ -42,12 +42,24 @@ and is not yet the default until capability parity is proven. Backend selection
 is explicit; the extension does not silently switch implementations.
 
 The normal `npm run package` and `npm run cursor:local` commands produce a
-TypeScript-only VSIX. They never carry `vjls`, `vjfmt`, or `libvj_core`.
+target-specific VSIX containing the TypeScript server and standalone formatter.
 To use the optional native backend, build a standalone executable with
 `npm run build:vjls:standalone`, then set `vj.vjlsPath` to the resulting
-`$VJ_ARTIFACT_ROOT/bin/vjls` path. Both `vj.vjlsPath` and
-`vj.format.vjfmtPath` are optional; without them the TypeScript backend remains
-active and formatting is simply unavailable.
+`$VJ_ARTIFACT_ROOT/bin/vjls` path. The TypeScript backend uses the bundled formatter by default. Set
+`vj.format.vjfmtPath` to select a different formatter.
+
+### Rust release
+
+Install the VSIX for your platform and set `vj.compiler.path` to the extracted
+Rust release's `bin/vj`. Open a `.vj` file in a project with a `vj.json` manifest.
+The language server reads the installed binary standard library for import and
+member completions. Go to Definition opens a declaration view.
+
+Use **VJ: Run VJ File** from the Command Palette to run the current file in an
+integrated terminal. The **VJ: Launch Program** debug configuration supports
+entry stops, source breakpoints, stack frames, local variables, stepping, and
+continuing with the Rust compiler. Rust debug sessions use local source files
+and manage breakpoints while stopped.
 
 ### 📌 Shipped Surface Scope
 - This extension intentionally documents only the currently shipped language feature set:

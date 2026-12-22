@@ -14,6 +14,7 @@
 import * as path from 'path';
 import * as fs from 'fs';
 import * as vscode from 'vscode';
+import { resolveCompilerPath } from './toolchain';
 import {
     LanguageClient,
     LanguageClientOptions,
@@ -113,6 +114,40 @@ class VjDebugConfigurationProvider implements vscode.DebugConfigurationProvider 
 
         return config;
     }
+
+    resolveDebugConfigurationWithSubstitutedVariables(
+        folder: vscode.WorkspaceFolder | undefined,
+        config: vscode.DebugConfiguration
+    ): vscode.DebugConfiguration {
+        if (config.request === 'launch') {
+            config.compilerPath = compilerFor(vscode.Uri.file(config.program), folder?.uri.fsPath);
+        }
+        return config;
+    }
+}
+
+function compilerFor(uri?: vscode.Uri, root?: string): string {
+    const setting = vscode.workspace.getConfiguration('vj', uri).get('compiler.path', '');
+    const roots = root ? [root] : (vscode.workspace.workspaceFolders || []).map(folder => folder.uri.fsPath);
+    return resolveCompilerPath(setting, roots);
+}
+
+async function runFile(uri?: vscode.Uri): Promise<vscode.TaskExecution | undefined> {
+    const document = uri ? await vscode.workspace.openTextDocument(uri) : vscode.window.activeTextEditor?.document;
+    if (!document || document.languageId !== 'vj' || document.uri.scheme !== 'file') {
+        void vscode.window.showInformationMessage('Open a saved VJ file to run it.');
+        return;
+    }
+    if (document.isDirty && !await document.save()) {
+        return;
+    }
+    const folder = vscode.workspace.getWorkspaceFolder(document.uri);
+    const cwd = folder?.uri.fsPath || path.dirname(document.uri.fsPath);
+    const execution = new vscode.ProcessExecution(compilerFor(document.uri, cwd),
+        ['run', document.uri.fsPath], { cwd });
+    const task = new vscode.Task({ type: 'vj', action: 'run' }, folder || vscode.TaskScope.Global,
+        `Run ${path.basename(document.uri.fsPath)}`, 'VJ', execution);
+    return vscode.tasks.executeTask(task);
 }
 
 export function activate(context: vscode.ExtensionContext) {
@@ -150,7 +185,7 @@ export function activate(context: vscode.ExtensionContext) {
         },
         initializationOptions: {
             maxNumberOfProblems: config.get('maxNumberOfProblems', 100),
-            compilerPath: config.get('compiler.path', ''),
+            compilerPath: compilerFor(),
             // Formatting is owned by the language server (native in-process or
             // TypeScript → vjfmt). Do not shell out from the extension client.
             vjfmtPath: config.get('format.vjfmtPath', ''),
@@ -178,6 +213,7 @@ export function activate(context: vscode.ExtensionContext) {
 
     // Register commands
     context.subscriptions.push(
+        vscode.commands.registerCommand('vj.runFile', runFile),
         vscode.commands.registerCommand('vj.restartServer', async () => {
             outputChannel.appendLine('Restarting server...');
             await client.stop();

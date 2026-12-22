@@ -129,6 +129,11 @@
     },
     "commands": [
       {
+        "command": "vj.runFile",
+        "title": "Run VJ File",
+        "category": "VJ"
+      },
+      {
         "command": "vj.restartServer",
         "title": "Restart VJ Language Server",
         "category": "VJ"

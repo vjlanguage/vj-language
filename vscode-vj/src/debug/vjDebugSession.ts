@@ -7,6 +7,7 @@
 
 import {
     LoggingDebugSession,
+    CapabilitiesEvent,
     InitializedEvent,
     TerminatedEvent,
     StoppedEvent,
@@ -37,6 +38,7 @@ interface LaunchRequestArguments extends DebugProtocol.LaunchRequestArguments {
     cwd?: string;
     /** Enable debug logging */
     trace?: boolean;
+    compilerPath?: string;
 }
 
 /**
@@ -65,7 +67,8 @@ export class VjDebugSession extends LoggingDebugSession {
     private _variableHandles = new Handles<string>();
 
     // Configuration done flag
-    private _configurationDone = false;
+    private _configure!: () => void;
+    private readonly _configured = new Promise<void>(resolve => { this._configure = resolve; });
 
     // Source file being debugged
     private _sourceFile: string = '';
@@ -126,52 +129,57 @@ export class VjDebugSession extends LoggingDebugSession {
      * Initialize request - first request sent by VS Code
      */
     protected initializeRequest(response: DebugProtocol.InitializeResponse, args: DebugProtocol.InitializeRequestArguments): void {
-        // Build and return the capabilities
-        response.body = response.body || {};
+        response.body = {
+            supportsConfigurationDoneRequest: true,
+            supportsEvaluateForHovers: true,
+            supportsTerminateRequest: true
+        };
+        this.sendResponse(response);
+    }
 
-        // Support configuration done request
-        response.body.supportsConfigurationDoneRequest = true;
+    private enableLegacyCapabilities(): void {
+        const capabilities: DebugProtocol.Capabilities = {};
 
         // Function-entry breakpoints (DAP setFunctionBreakpoints → VM VJ_BP_FUNCTION).
-        response.body.supportsFunctionBreakpoints = true;
+        capabilities.supportsFunctionBreakpoints = true;
 
         // Conditional / hit-count line breakpoints are wired through the VJ
         // debug server into the VM debugger.
-        response.body.supportsConditionalBreakpoints = true;
+        capabilities.supportsConditionalBreakpoints = true;
 
         // Hit conditions use the DAP hitCondition string as a 1-based hit count.
-        response.body.supportsHitConditionalBreakpoints = true;
+        capabilities.supportsHitConditionalBreakpoints = true;
 
         // Support evaluate for hovers
-        response.body.supportsEvaluateForHovers = true;
+        capabilities.supportsEvaluateForHovers = true;
 
         // Logpoints: breakpoint logMessage → DAP Output, no stop.
-        response.body.supportsLogPoints = true;
+        capabilities.supportsLogPoints = true;
 
         // Support step back (not implemented yet)
-        response.body.supportsStepBack = false;
+        capabilities.supportsStepBack = false;
 
         // Locals/globals edits go through DAP setVariable → VM debugger slots.
-        response.body.supportsSetVariable = true;
+        capabilities.supportsSetVariable = true;
 
         // Support restarting frame
-        response.body.supportsRestartFrame = false;
+        capabilities.supportsRestartFrame = false;
 
         // Goto / step-in target selection (current function / CALL sites).
-        response.body.supportsGotoTargetsRequest = true;
-        response.body.supportsStepInTargetsRequest = true;
+        capabilities.supportsGotoTargetsRequest = true;
+        capabilities.supportsStepInTargetsRequest = true;
 
         // Debug Console completions from paused locals/globals (and object fields).
-        response.body.supportsCompletionsRequest = true;
-        response.body.completionTriggerCharacters = ['.', '['];
+        capabilities.supportsCompletionsRequest = true;
+        capabilities.completionTriggerCharacters = ['.', '['];
 
         // Loaded BCModules → DAP Modules / Loaded Sources views.
-        response.body.supportsModulesRequest = true;
-        response.body.supportsLoadedSourcesRequest = true;
+        capabilities.supportsModulesRequest = true;
+        capabilities.supportsLoadedSourcesRequest = true;
 
         // Exception filters support optional DAP conditions via filterOptions.
-        response.body.supportsExceptionFilterOptions = true;
-        response.body.exceptionBreakpointFilters = [
+        capabilities.supportsExceptionFilterOptions = true;
+        capabilities.exceptionBreakpointFilters = [
             {
                 filter: 'all',
                 label: 'All Exceptions',
@@ -193,37 +201,34 @@ export class VjDebugSession extends LoggingDebugSession {
         ];
 
         // Support terminate request
-        response.body.supportsTerminateRequest = true;
+        capabilities.supportsTerminateRequest = true;
 
         // Exception details panel after an exception stop.
-        response.body.supportsExceptionInfoRequest = true;
+        capabilities.supportsExceptionInfoRequest = true;
 
         // Variable value-change watchpoints (DAP data breakpoints → VM watchpoints).
-        response.body.supportsDataBreakpoints = true;
+        capabilities.supportsDataBreakpoints = true;
 
         // Bytecode memory / disassembly via m{module}:{offset} refs.
-        response.body.supportsReadMemoryRequest = true;
-        response.body.supportsDisassembleRequest = true;
+        capabilities.supportsReadMemoryRequest = true;
+        capabilities.supportsDisassembleRequest = true;
 
         // Support cancel request (interrupts a running continue/step).
-        response.body.supportsCancelRequest = true;
+        capabilities.supportsCancelRequest = true;
 
         // Breakable lines from loaded module debug line tables.
-        response.body.supportsBreakpointLocationsRequest = true;
+        capabilities.supportsBreakpointLocationsRequest = true;
 
         // Support clipboard context
-        response.body.supportsClipboardContext = false;
+        capabilities.supportsClipboardContext = false;
 
         // Support stepping granularity
-        response.body.supportsSteppingGranularity = false;
+        capabilities.supportsSteppingGranularity = false;
 
         // Bytecode-offset instruction breakpoints (DAP setInstructionBreakpoints).
-        response.body.supportsInstructionBreakpoints = true;
+        capabilities.supportsInstructionBreakpoints = true;
 
-        this.sendResponse(response);
-
-        // Send initialized event
-        this.sendEvent(new InitializedEvent());
+        this.sendEvent(new CapabilitiesEvent(capabilities));
     }
 
     /**
@@ -231,7 +236,7 @@ export class VjDebugSession extends LoggingDebugSession {
      */
     protected configurationDoneRequest(response: DebugProtocol.ConfigurationDoneResponse, args: DebugProtocol.ConfigurationDoneArguments): void {
         super.configurationDoneRequest(response, args);
-        this._configurationDone = true;
+        this._configure();
     }
 
     /**
@@ -248,16 +253,34 @@ export class VjDebugSession extends LoggingDebugSession {
 
         // Start the debug session
         try {
-            await this._runtime.start(
+            const runtime = await this._runtime.start(
                 args.program,
-                args.stopOnEntry !== false,
                 args.args || [],
-                args.cwd
+                args.cwd,
+                args.compilerPath,
+                args.trace
             );
 
-            this.sendResponse(response);
+            if (runtime !== 'rust') {
+                this.enableLegacyCapabilities();
+            }
+            this.sendEvent(new InitializedEvent());
+            await this._configured;
         } catch (error) {
             this.sendErrorResponse(response, 1002, `Failed to launch: ${error}`);
+            return;
+        }
+
+        this.sendResponse(response);
+        if (args.stopOnEntry !== false) {
+            this.sendEvent(new StoppedEvent('entry', VjDebugSession.THREAD_ID));
+        } else {
+            try {
+                await this._runtime.continue();
+            } catch (error) {
+                this.sendEvent(new OutputEvent(String(error) + '\n', 'stderr'));
+                await this._runtime.terminate();
+            }
         }
     }
 
@@ -271,6 +294,7 @@ export class VjDebugSession extends LoggingDebugSession {
 
             // Connect to running debug server
             await this._runtime.attach(host, port);
+            this.enableLegacyCapabilities();
 
             this.sendResponse(response);
             this.sendEvent(new InitializedEvent());

@@ -30,6 +30,7 @@ async function main() {
     const ctx = await esbuild.context({
         entryPoints: [
             'src/extension.ts',
+            'src/debug/vjDebugAdapter.ts',
         ],
         bundle: true,
         format: 'cjs',
@@ -37,7 +38,8 @@ async function main() {
         sourcemap: !production,
         sourcesContent: false,
         platform: 'node',
-        outfile: 'dist/extension.js',
+        outdir: 'dist',
+        outbase: 'src',
         external: ['vscode'],
         logLevel: 'silent',
         plugins: [
