@@ -198,15 +198,23 @@ for target_spec in "${targets[@]}"; do
     echo "==> packaged $(basename "$archive_path")"
 done
 
-manifest="$output_dir/SHA256SUMS"
-: > "$manifest"
+# Publish Agent assets beside the compiler archives with the same release identity.
+python3 integrations/agent/mcp/package.py "$output_dir"
+python3 integrations/agent/skills/package.py "$output_dir"
+agent_archives=(
+    "vjlanguage-docs-mcp-${release_identity#v}.tgz"
+    "vj-skills-$release_identity.tar.gz"
+)
+archive_names=()
 for target_spec in "${targets[@]}"; do
     IFS=: read -r target archive_ext _ <<< "$target_spec"
-    archive_name="vj-$release_identity-$target.$archive_ext"
-    (
-        cd "$output_dir"
-        sha256_file "$archive_name"
-    ) >> "$manifest"
+    archive_names+=("vj-$release_identity-$target.$archive_ext")
 done
-
+manifest="$output_dir/SHA256SUMS"
+(
+    cd "$output_dir"
+    for archive_name in "${archive_names[@]}" "${agent_archives[@]}"; do
+        sha256_file "$archive_name" || exit 1
+    done
+) > "$manifest"
 echo "==> wrote $manifest"

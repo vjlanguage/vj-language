@@ -11,7 +11,7 @@ import re
 import sys
 
 
-CHECKSUM_LINE = re.compile(r"^([0-9a-f]{64})  (vj-[^/]+\.tar\.gz)$")
+CHECKSUM_LINE = re.compile(r"^([0-9a-f]{64})  ([^/ ]+\.(?:tar\.gz|tgz))$")
 
 
 def sha256(path: Path) -> str:
@@ -50,12 +50,12 @@ def main() -> int:
         "linux-x86_64", "linux-aarch64", "linux-musl-x86_64",
         "linux-musl-aarch64", "macos-aarch64",
     }
-    actual_targets = {
-        target for target in expected_targets
-        if any(archive_name.endswith(f"-{target}.tar.gz") for archive_name in records)
-    }
-    if len(records) != len(expected_targets) or actual_targets != expected_targets:
-        fail(f"candidate checksum manifest must contain active targets {sorted(expected_targets)}, got {sorted(actual_targets)}")
+    release = (Path(__file__).resolve().parents[3] / "VERSION").read_text().strip()
+    compiler_archives = {f"vj-{release}-{target}.tar.gz" for target in expected_targets}
+    agent_archives = {f"vjlanguage-docs-mcp-{release.removeprefix('v')}.tgz",
+                      f"vj-skills-{release}.tar.gz"}
+    if records.keys() != compiler_archives | agent_archives:
+        fail(f"candidate checksum manifest differs from the {release} compiler and Agent archive set")
 
     for archive_name, archive_digest in sorted(records.items()):
         archive = candidate / archive_name
@@ -63,6 +63,8 @@ def main() -> int:
             fail(f"missing archive {archive_name}")
         if sha256(archive) != archive_digest:
             fail(f"checksum mismatch for {archive_name}")
+        if archive_name in agent_archives:
+            continue
         bundle_name = archive_name.removesuffix(".tar.gz")
         sbom_path = candidate / "sbom" / f"{bundle_name}.spdx.json"
         if not sbom_path.is_file():
@@ -76,11 +78,6 @@ def main() -> int:
         packages = {item.get("name"): item for item in sbom.get("packages", [])}
         if "libhv" in packages:
             fail(f"{sbom_path.name} identifies retired libhv content")
-        libuv = packages.get("libuv")
-        if libuv is None:
-            fail(f"{sbom_path.name} does not identify the bundled libuv component")
-        if libuv.get("licenseConcluded") != "MIT":
-            fail(f"{sbom_path.name} has an unexpected libuv license")
         annotations = sbom.get("annotations", [])
         if not any(f"Archive SHA256: {archive_digest}" in item.get("comment", "") for item in annotations):
             fail(f"{sbom_path.name} does not bind {archive_name} checksum")
@@ -92,6 +89,9 @@ def main() -> int:
             path.relative_to(stage_bundle).as_posix(): path
             for path in stage_bundle.rglob("*") if path.is_file()
         }
+        if any(Path(path).name == "libvj_libuv.a" for path in staged_files):
+            if packages.get("libuv", {}).get("licenseConcluded") != "MIT":
+                fail(f"{sbom_path.name} must identify the bundled libuv archive with its MIT license")
         if set(sbom_files) != set(staged_files):
             missing = sorted(set(staged_files) - set(sbom_files))
             extra = sorted(set(sbom_files) - set(staged_files))

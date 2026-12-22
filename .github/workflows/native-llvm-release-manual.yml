@@ -44,7 +44,7 @@ jobs:
       - id: targets
         shell: bash
         run: |
-          echo 'matrix={"include":[{"target":"macos-aarch64","runner":"macos-14","arch":"arm64","zig_target":"aarch64-macos.11.0.0"},{"target":"linux-x86_64","runner":"ubuntu-22.04","arch":"x86_64","zig_target":"x86_64-linux-gnu.2.35"},{"target":"linux-aarch64","runner":"ubuntu-22.04-arm","arch":"aarch64","zig_target":"aarch64-linux-gnu.2.35"},{"target":"linux-musl-x86_64","runner":"ubuntu-24.04","arch":"x86_64","zig_target":"x86_64-linux-musl","container_platform":"linux/amd64"},{"target":"linux-musl-aarch64","runner":"ubuntu-24.04-arm","arch":"aarch64","zig_target":"aarch64-linux-musl","container_platform":"linux/arm64"}]}' >> "$GITHUB_OUTPUT"
+          echo 'matrix={"include":[{"target":"macos-aarch64","runner":"macos-15","arch":"arm64","zig_target":"aarch64-macos.11.0.0"},{"target":"linux-x86_64","runner":"ubuntu-22.04","arch":"x86_64","zig_target":"x86_64-linux-gnu.2.35"},{"target":"linux-aarch64","runner":"ubuntu-22.04-arm","arch":"aarch64","zig_target":"aarch64-linux-gnu.2.35"},{"target":"linux-musl-x86_64","runner":"ubuntu-24.04","arch":"x86_64","zig_target":"x86_64-linux-musl","container_platform":"linux/amd64"},{"target":"linux-musl-aarch64","runner":"ubuntu-24.04-arm","arch":"aarch64","zig_target":"aarch64-linux-musl","container_platform":"linux/arm64"}]}' >> "$GITHUB_OUTPUT"
   build:
     needs: prepare-release-matrix
     name: ${{ matrix.target }}
@@ -245,6 +245,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - id: release
         name: Read release identity
         shell: bash
@@ -281,6 +284,19 @@ jobs:
           done
           VJ_RELEASE_CHANNEL=${{ inputs.release_channel }} VJ_RELEASE_SKIP_BUILD=1 VJ_RELEASE_USE_STAGED=1 VJ_RELEASE_STAGE_DIR="$PWD/release-stages" VJ_RELEASE_OUTPUT_DIR=dist/$(cat VERSION) bash scripts/build/release/package_artifacts.sh
           printf '%s\n' "$source_commit" > "dist/${{ steps.release.outputs.version }}/SOURCE-COMMIT"
+      - name: Verify packaged Agent assets with clean Codex
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          RELEASE_CHANNEL: ${{ inputs.release_channel }}
+        run: |
+          agent_tools="$(mktemp -d)"
+          npm install --ignore-scripts --no-audit --no-fund --prefix "$agent_tools" @openai/codex@0.167.0
+          release_dir="$PWD/dist/$RELEASE_VERSION"
+          if [[ "$RELEASE_CHANNEL" == candidate ]]; then
+            release_dir="$release_dir/candidate"
+          fi
+          PATH="$agent_tools/node_modules/.bin:$PATH" bash scripts/checks/release/check_agent_release_install.sh "$release_dir" linux-x86_64
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.release.outputs.artifact_name }}

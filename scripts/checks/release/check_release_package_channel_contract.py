@@ -98,7 +98,7 @@ def main() -> int:
             "macos-aarch64": "aarch64-macos.11.0.0",
         }
         candidate_runners = {
-            "macos-aarch64": "macos-14",
+            "macos-aarch64": "macos-15",
             "linux-x86_64": "ubuntu-22.04",
             "linux-aarch64": "ubuntu-22.04-arm",
             "linux-musl-x86_64": "ubuntu-24.04",
@@ -120,6 +120,16 @@ def main() -> int:
         failures.append("GitHub Release must use ad-hoc signing without Apple credentials")
     if "NOTARIZATION.json" in package:
         failures.append("GitHub Release packaging must accept the ad-hoc signed bundle")
+    package_job = workflow.partition("\n  package:\n")[2]
+    package_steps = (
+        "bash scripts/build/release/package_artifacts.sh",
+        "bash scripts/checks/release/check_agent_release_install.sh",
+        "- uses: actions/upload-artifact@v4",
+    )
+    positions = [package_job.find(step) for step in package_steps]
+    if -1 in positions or positions != sorted(positions):
+        failures.append("the aggregate release must verify packaged Agent assets before upload")
+
     transport_steps = (
         "- name: Package verified target stage for transport",
         "- name: Verify extracted target release transport",
