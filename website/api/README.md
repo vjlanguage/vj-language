@@ -73,6 +73,7 @@ listener on loopback so remote clients cannot bypass that trusted boundary.
 | `GET /api/admin/session` | Current administrator identity |
 | `POST /api/admin/logout` | Revokes and expires the cookie, returning 204 |
 | `GET /api/admin/pages` | Page and locale index as `{items}` |
+| `DELETE /api/admin/pages/:page` | Unpublish a custom page in every locale and remove its navigation entries. |
 | `GET, PUT /api/admin/pages/:page/:locale` | Stored page document. Save publishes the locale's document immediately. |
 | `GET, PUT /api/admin/site/:locale` | Stored site shell. Save publishes the locale's shell immediately. |
 | `GET, POST /api/admin/destinations` | List as `{items}` or create a destination |

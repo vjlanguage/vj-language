@@ -117,6 +117,10 @@ export function pageQuery(id: RouteId, locale: Locale) {
   })
 }
 
+export function unpublishPage(id: CustomRouteId) {
+  return adminRequest(`/pages/${id}`, z.undefined(), { method: 'DELETE' })
+}
+
 export function savePage(document: PageDocument) {
   return adminRequest(`/pages/${document.id}/${document.locale}`, pageSchema, { method: 'PUT', body: document })
 }

@@ -31,6 +31,10 @@ sudo install -m 0644 vj-website/deploy/nginx.conf /etc/nginx/sites-available/vj-
 sudo ln -sfn /etc/nginx/sites-available/vj-website /etc/nginx/sites-enabled/vj-website
 ```
 
+On upgrades, merge the packaged `location ^~ /pages/` into any customized
+website origin configuration and reload Nginx. Public custom-page requests must
+reach the website service so withdrawn URLs return HTTP 404.
+
 Create the administrator password hash and `/etc/vj-website/api.env` as root.
 Set the public HTTPS origin exactly, with no path or trailing slash. Store the
 environment file with mode `0600` and ownership `root:root`.

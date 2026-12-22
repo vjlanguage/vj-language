@@ -303,6 +303,28 @@ async func saveDocument(database: Database, seed: JsonValue, site: bool, context
     return response(200, input, [])
 }
 
+export async func customPageExists(database: Database, id: string, locale: string) -> bool {
+    if !validation.customPage(id) { return false }
+    let rows = await db.query(database, "SELECT 1 FROM cms_documents WHERE id = ?1 AND (?2 = '' OR locale = ?2) LIMIT 1",
+        [SqlValue::String(id), SqlValue::String(locale)])
+    return rows.length > 0
+}
+
+async func unpublishPage(database: Database, context: Context) -> Outcome {
+    let id = boot.parameter(context.parameters, "page")
+    if !validation.customPage(id) { return notFound() }
+    let parameters = [SqlValue::String(id)]
+    let transaction = await db.begin(database)
+    mut committed = false
+    defer { if !committed { await db.rollback(transaction) } }
+    let removed = await db.executeTransaction(transaction, "DELETE FROM cms_documents WHERE id = ?", parameters)
+    if removed == 0 { return notFound() }
+    let _ = await db.executeTransaction(transaction, "UPDATE cms_documents SET content = json_set(content, '$.navigation', (SELECT json_group_array(json(entry.value)) FROM (SELECT value FROM json_each(content, '$.navigation') WHERE COALESCE(json_extract(value, '$.target.routeId'), '') <> ?1 ORDER BY key) AS entry)) WHERE id = 'site' AND EXISTS (SELECT 1 FROM json_each(content, '$.navigation') WHERE json_extract(value, '$.target.routeId') = ?1)", parameters)
+    await db.commit(transaction)
+    committed = true
+    return empty([])
+}
+
 async func pages(database: Database) -> Outcome {
     let rows = await db.query(database, "SELECT id, locale, json_extract(content, '$.hero.title') FROM cms_documents WHERE id <> 'site' ORDER BY id, locale", [])
     mut result: [JsonValue] = []
@@ -324,6 +346,7 @@ export func adminRoutes(database: Database) -> Router {
         .put("/site/:locale", (context: Context, _next: Next) => saveDocument(database, initial, true, context))
         .get("/destinations", (_context: Context, _next: Next) => destinations(database))
         .post("/destinations", (context: Context, _next: Next) => saveDestination(database, context, true))
+    let _ = routes.route("/pages/:page").on("DELETE", (context: Context, _next: Next) => unpublishPage(database, context))
     let _ = routes.route("/destinations/:id")
         .get((context: Context, _next: Next) => destination(database, context))
         .put((context: Context, _next: Next) => saveDestination(database, context, false))

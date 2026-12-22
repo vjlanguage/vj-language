@@ -2,11 +2,12 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ArrowLeftIcon, ExternalLinkIcon, FileTextIcon } from 'lucide-react'
-import { isCustomRouteId, locales, routePath, type Locale, type PageDocument, type RouteId } from '../../../../content/contracts'
+import { isCustomRouteId, locales, routePath, type CustomRouteId, type Locale, type PageDocument, type RouteId } from '../../../../content/contracts'
+import { useAdminMutation } from '@/hooks/use-admin-mutation'
 import { Failure, Loading } from '@/components/status'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { pageQuery, pagesQuery, savePage } from '@/lib/cms-api'
+import { pageQuery, pagesQuery, savePage, unpublishPage } from '@/lib/cms-api'
 import { CustomSections, IntroFields, Sections } from './document-fields'
 import { TextField } from './editor-fields'
 import { contentPanel, localeLabels } from './field-labels'
@@ -17,6 +18,22 @@ import { useContentDraft } from './use-content-draft'
 export function Pages() {
   const pages = useQuery(pagesQuery)
   const navigate = useNavigate()
+  const client = useQueryClient()
+  const unpublish = useAdminMutation({
+    mutationFn: unpublishPage,
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: pagesQuery.queryKey })
+      await client.invalidateQueries({ queryKey: ['admin', 'site'] })
+    },
+    successMessage: () => 'Page unpublished.',
+  })
+
+  function remove(id: CustomRouteId) {
+    if (window.confirm(`Unpublish ${routePath(id)}? This permanently removes all published languages and their navigation entries.`)) {
+      unpublish.mutate(id)
+    }
+  }
+
   const [slug, setSlug] = useState('')
   const id = `page-${slug.trim()}`
   const ids = [...new Set(pages.data?.items.map(page => page.id) ?? [])]
@@ -34,6 +51,7 @@ export function Pages() {
         <p className='text-sm text-muted-foreground'>Use lowercase letters, numbers and hyphens. The page will be available at /pages/{slug.trim() || 'your-slug'} after publishing.</p>
         <Button type='submit' className='w-fit' disabled={!pages.data || !isCustomRouteId(id) || ids.includes(id)}>Create page</Button>
       </form>
+      {unpublish.error && <Failure error={unpublish.error} />}
       {pages.isPending && <Loading>Loading pages…</Loading>}
       {pages.isError && <Failure error={pages.error} retry={() => void pages.refetch()} />}
       {pages.data && (
@@ -56,6 +74,8 @@ export function Pages() {
                         <Link to='/pages/$page/$locale' params={{ page: id, locale }} aria-label={`Edit ${routePath(id)} in ${localeLabels[locale]}`}>{localeLabels[locale]}</Link>
                       </Button>
                     ) : isCustomRouteId(id) ? <Button key={locale} variant='ghost' size='sm' asChild><Link to='/pages/$page/$locale' params={{ page: id, locale }}>Add {localeLabels[locale]}</Link></Button> : <Badge key={locale} variant='outline'>{localeLabels[locale]} unavailable</Badge>)}
+                  {isCustomRouteId(id) && <Button type='button' variant='outline' size='sm' disabled={unpublish.isPending}
+                    aria-label={`Unpublish ${routePath(id)}`} onClick={() => remove(id)}>Unpublish</Button>}
                 </div>
               </li>
             )

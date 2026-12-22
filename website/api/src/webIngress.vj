@@ -1,4 +1,7 @@
 import boot from "backendBoot"
+import { customPageExists } from "./cms"
+import { notFound } from "./http"
+import { Database } from "std.db"
 import env from "std.env"
 import strings from "std.string"
 import url from "std.url"
@@ -6,7 +9,7 @@ import { Action, Context, Next, Outcome, Router } from "backendBoot"
 import { response } from "backendBoot/response"
 import { sendFile, fileOptions } from "backendBoot/files"
 
-async func page(root: string, context: Context, next: Next) -> Outcome {
+async func page(root: string, database: Database, context: Context, next: Next) -> Outcome {
     let request = context.request
     if request.method != "GET" && request.method != "HEAD" {
         return await next(Action::Continue(context))
@@ -14,6 +17,13 @@ async func page(root: string, context: Context, next: Next) -> Outcome {
     let path = url.decodePathSegment(request.path) ?? ""
     if path == "" || strings.startsWith(path, "/assets/") || strings.startsWith(path, "/admin/assets/") {
         return await next(Action::Continue(context))
+    }
+    if strings.startsWith(path, "/pages/") {
+        mut end = strings.len(path)
+        if end > 7 && strings.endsWith(path, "/") { end = end - 1 }
+        let slug = strings.substring(path, 7, end)
+        let locale = url.first(url.parseQuery(request.query), "locale")
+        if !await customPageExists(database, "page-" + slug, locale) { return notFound() }
     }
     let draft = response(context).set("Cache-Control", "no-cache")
     if path == "/admin" {
@@ -27,14 +37,14 @@ async func page(root: string, context: Context, next: Next) -> Outcome {
     return sendFile(draft, `${root}/${index}`, fileOptions())
 }
 
-export func website(api: Router) -> Router {
+export func website(api: Router, database: Database) -> Router {
     let app = boot.createApp()
     let resources = env.get("VJ_BUNDLE_RESOURCES")
     if resources == "" { return app.mount("/api", api) }
     let root = `${resources}/web`
     let publicFiles = boot.staticFiles(`${root}/frontend`)
     let adminFiles = boot.staticFiles(`${root}/admin`)
-    let pages = (context: Context, next: Next) => page(root, context, next)
+    let pages = (context: Context, next: Next) => page(root, database, context, next)
     return app.get("/api", pages)
         .mount("/api", api)
         .get("/admin", pages)

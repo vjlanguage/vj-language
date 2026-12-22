@@ -51,5 +51,5 @@ export func application(database: Database, config: AdminConfig, objectStorage: 
         .mount("/admin", admin)
         .mount("/public", publicRoutes)
         .useMiddleware(notFoundRoute)
-    return website(api).useError(routeError)
+    return website(api, database).useError(routeError)
 }
