@@ -103,6 +103,7 @@ tools/vj_wasm_runner/target/
 
 # But keep vscode-vj bin source files
 !vscode-vj/bin/
+/vscode-vj/bin/vjfmt
 
 # Testing
 *.gcov

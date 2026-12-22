@@ -259,13 +259,13 @@
     "watch": "tsc -b -w",
     "lint": "eslint src --ext ts",
     "test": "npm run compile && npm run test:typescript-server && npm run prepare:native-contract && npm run test:native-contract && npm run test:grammar-contract",
-    "package": "npm run prepare:vjls && npm run esbuild-base -- --production && vsce package",
+    "package": "node scripts/package-platform.js package",
     "build:vjls:standalone": "bash ../scripts/build/tooling/build_vjls_standalone.sh",
-    "publish": "npm run esbuild-base -- --production && vsce publish",
+    "publish": "node scripts/package-platform.js publish",
     "dev": "code --extensionDevelopmentPath=\"$(pwd)\"",
     "cursor:dev": "cursor --extensionDevelopmentPath=\"$(pwd)\"",
-    "vs:local": "npm run package && code --install-extension vj-language-$(node -p \"require('./package.json').version\").vsix --force",
-    "cursor:local": "npm run package && cursor --install-extension vj-language-$(node -p \"require('./package.json').version\").vsix --force"
+    "vs:local": "npm run package -- --out vj-language-$(node -p \"require('./package.json').version\").vsix && code --install-extension vj-language-$(node -p \"require('./package.json').version\").vsix --force",
+    "cursor:local": "npm run package -- --out vj-language-$(node -p \"require('./package.json').version\").vsix && cursor --install-extension vj-language-$(node -p \"require('./package.json').version\").vsix --force"
   },
   "dependencies": {
     "@vscode/debugadapter": "^1.65.0",

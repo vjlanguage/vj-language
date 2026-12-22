@@ -21,7 +21,7 @@ function candidateExists(candidate: string): boolean {
 
 /**
  * Resolve the native vjfmt executable path.
- * Order: explicit config, env, walk from cwd / module, bare `vjfmt` on PATH.
+ * Order: explicit config, env, bundled executable, workspace build, bare `vjfmt` on PATH.
  */
 export function resolveVjfmtPath(configured?: string): string | undefined {
     const explicit = (configured || '').trim();
@@ -33,6 +33,11 @@ export function resolveVjfmtPath(configured?: string): string | undefined {
     const fromEnv = (process.env.VJ_VJFMT_PATH || process.env.VJFMT_PATH || '').trim();
     if (fromEnv && candidateExists(fromEnv)) {
         return fromEnv;
+    }
+
+    const bundled = path.resolve(__dirname, '..', '..', 'bin', 'vjfmt');
+    if (candidateExists(bundled)) {
+        return bundled;
     }
 
     const roots = [process.cwd(), __dirname];

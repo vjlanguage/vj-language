@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import sys
 import zipfile
+from xml.etree import ElementTree
 from pathlib import Path
 
 
@@ -27,16 +28,16 @@ def main() -> int:
         fail("vj.format.vjfmtPath must default to an empty optional path")
 
     prepare = (ROOT / "scripts/build/tooling/prepare_vscode_vjls_bundle.sh").read_text(encoding="utf-8")
-    if "native runtime omitted" not in prepare:
-        fail("prepare script does not declare the TypeScript-only VSIX boundary")
+    if "with standalone vjfmt" not in prepare:
+        fail("prepare script does not stage the standalone formatter")
 
     vscodeignore = (EXTENSION / ".vscodeignore").read_text(encoding="utf-8")
     if "bin/**" not in vscodeignore or "lib/**" not in vscodeignore:
         fail(".vscodeignore must exclude native executable and library directories")
-    if "!bin/vjls" in vscodeignore or "!bin/vjfmt" in vscodeignore:
-        fail(".vscodeignore must not re-include native tooling")
+    if "!bin/vjls" in vscodeignore or "!bin/vjfmt" not in vscodeignore:
+        fail(".vscodeignore must include vjfmt and exclude vjls")
 
-    for relative in ("bin/vjls", "bin/vjfmt", "lib/libvj_core.dylib", "lib/libvj_core.so"):
+    for relative in ("bin/vjls", "bin/vjls.exe", "lib/libvj_core.dylib", "lib/libvj_core.so"):
         if (EXTENSION / relative).exists():
             fail(f"native payload remains in extension tree: {relative}")
 
@@ -46,10 +47,18 @@ def main() -> int:
             fail(f"VSIX does not exist: {archive}")
         with zipfile.ZipFile(archive) as package_zip:
             names = package_zip.namelist()
+            identity = ElementTree.fromstring(package_zip.read("extension.vsixmanifest")).find(".//{*}Identity")
+            target = None if identity is None else identity.get("TargetPlatform")
+            if target not in {"darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"}:
+                fail("VSIX with a native formatter must declare a supported platform")
+            if "extension/bin/vjfmt" not in names:
+                fail("VSIX is missing its standalone formatter")
+            if not (package_zip.getinfo("extension/bin/vjfmt").external_attr >> 16) & 0o111:
+                fail("VSIX formatter is not executable")
         forbidden = tuple(
             name
             for name in names
-            if name.endswith(("/vjls", "/vjls.exe", "/vjfmt", "/vjfmt.exe"))
+            if (name.startswith("extension/bin/") and name != "extension/bin/vjfmt")
             or "/libvj_core." in name
         )
         if forbidden:

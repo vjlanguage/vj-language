@@ -44,8 +44,9 @@ vj_packages/**
 .DS_Store
 Thumbs.db
 *.log
-*.map
+**/*.map
 bin/**
+!bin/vjfmt
 lib/**
 .vj-run-cache/**
 .codegraph/**

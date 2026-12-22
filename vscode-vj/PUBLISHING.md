@@ -5,9 +5,8 @@
 
 This guide documents the real publish flow for the shipped `vscode-vj` extension. It is intentionally tied to the current package structure in this repository, not a generic VS Code extension template.
 
-The VSIX is TypeScript-only. Native `vjls` and `vjfmt` are optional external
-executables selected through user configuration; `libvj_core` is never shipped
-inside the VSIX.
+The platform VSIX includes the TypeScript language server and a standalone
+`vjfmt` built for the packaging host. Native `vjls` is a separately configured executable.
 
 ## Real extension structure
 
@@ -85,13 +84,12 @@ npm run package
 
 This is the canonical packaging path. It runs the same structure the publish flow depends on:
 
-1. `npm run prepare:vjls` (removes stale native payloads)
-2. `node esbuild.js --production`
-3. `vsce package`
+1. Select the VSIX target for the current macOS or Linux host.
+2. Run the prepublish script to compile the TypeScript server, build and stage
+   standalone `vjfmt`, and bundle the extension.
+3. Package the host-specific VSIX with `vsce`.
 
-Expected output:
-
-- `vj-language-<version>.vsix`
+Use `npm run package -- --out vj-language-<version>.vsix` to specify the output path.
 
 ### Step 4: Verify the VSIX matches the real runtime structure
 
@@ -111,8 +109,8 @@ Confirm it includes at least these shipped paths:
 - `extension/dist/debug/vjDebugRuntime.js`
 - the TypeScript server runtime under `extension/server/dist/`
 
-The archive must not contain `extension/bin/vjls`, `extension/bin/vjfmt`,
-`extension/lib/libvj_core.dylib`, or `extension/lib/libvj_core.so`.
+The archive must contain executable `extension/bin/vjfmt` and exclude native
+`vjls` and shared `libvj_core` libraries.
 
 Confirm it does not rely on unpacked development-only inputs such as:
 
@@ -203,7 +201,7 @@ npx vsce publish major
 - rerun `npm run package`
 - inspect `.vscodeignore`
 - confirm `dist/**`, `dist/debug/**`, and `server/dist/**` are present
-- confirm `bin/**` and `lib/**` are absent; native `vjls`/`vjfmt` are configured separately
+- confirm `bin/vjfmt` is executable and native `vjls` is configured separately
 
 ### Local install does not replace the prior build
 
