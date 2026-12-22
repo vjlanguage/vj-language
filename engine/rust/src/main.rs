@@ -30,14 +30,21 @@ fn run_cli(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u8
         .ok_or_else(usage)?
         .into_string()
         .map_err(|_| "command must be valid UTF-8".to_owned())?;
-    if command == "build-info" {
+    if matches!(command.as_str(), "version" | "--version" | "-V" | "build-info") {
         if arguments.next().is_some() {
             return Err(usage());
         }
-        println!(
-            "{{\"schema\":\"vj-build-info/v1\",\"executionSolution\":\"{}\"}}",
-            env!("VJ_EXECUTION_SOLUTION")
-        );
+        if command == "build-info" {
+            println!("{}", serde_json::json!({
+                "schema": "vj-build-info/v1",
+                "executionSolution": env!("VJ_EXECUTION_SOLUTION"),
+                "engine": "rust",
+                "target": env!("VJ_RUST_TARGET"),
+                "version": env!("VJ_RELEASE_VERSION"),
+            }));
+        } else {
+            println!("vjlanguage {}", env!("VJ_RELEASE_VERSION"));
+        }
         return Ok(0);
     }
     if command == "build-stdlib" {
@@ -175,7 +182,7 @@ fn default_stdlib() -> PathBuf {
 }
 
 fn usage() -> String {
-    "usage: vj run [--no-env] <entry.vj|program.vjp> [--stdlib <directory>] [-- arguments] | vj build [--no-env] <entry.vj> [--emit program] -o <program.vjp> [--stdlib <directory>] | vj debug <entry.vj> [--stdlib <directory>] [--listen <port>] [-- <arguments...>] | vj build-info".to_owned()
+    "usage: vj run [--no-env] <entry.vj|program.vjp> [--stdlib <directory>] [-- arguments] | vj build [--no-env] <entry.vj> [--emit program] -o <program.vjp> [--stdlib <directory>] | vj debug <entry.vj> [--stdlib <directory>] [--listen <port>] [-- <arguments...>] | vj build-info | vj --version".to_owned()
 }
 
 fn format_run_failure(failure: RunFailure) -> String {

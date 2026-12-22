@@ -3,9 +3,26 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/../../.." && pwd)"
 output="${1:-$repo_root/dist/rust}"
+case "$output" in
+    /*) ;;
+    *) output="$PWD/$output" ;;
+esac
+version="$(tr -d '\r\n' < "$repo_root/VERSION")"
+cd "$repo_root/engine/rust"
+target="$(rustc -vV | sed -n 's/^host: //p')"
+case "$target" in
+    aarch64-apple-darwin) export MACOSX_DEPLOYMENT_TARGET=13.3 ;;
+    aarch64-unknown-linux-gnu|x86_64-unknown-linux-gnu) ;;
+    *) printf 'Unsupported Rust release target: %s\n' "$target" >&2; exit 1 ;;
+esac
+if [[ "$target" != "${VJ_RUST_RELEASE_TARGET:-$target}" ]]; then
+    printf 'Rust toolchain host %s differs from the requested release target %s\n' \
+        "$target" "$VJ_RUST_RELEASE_TARGET" >&2
+    exit 1
+fi
 mkdir -p "$output"
 output="$(cd "$output" && pwd)"
-work="$(mktemp -d /tmp/vj-rust-release.XXXXXXXX)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/rust-vj-release.XXXXXXXX")"
 archive_tmp=""
 cleanup() {
     rm -rf "$work"
@@ -14,16 +31,13 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
-version="$(tr -d '\r\n' < "$repo_root/VERSION")"
-cd "$repo_root/engine/rust"
-target="$(rustc -vV | sed -n 's/^host: //p')"
 name="vj-rust-$version-$target"
 bundle="$work/stage/$name"
 mkdir -p "$bundle/"{bin,stdlib,licenses}
 
 export VJ_RUST_DISTRIBUTION=1
 # Use Cargo's artifact paths so wrappers and CARGO_TARGET_DIR are supported.
-cargo build --locked --release --bin vj --bin vj-run --message-format=json-render-diagnostics |
+cargo build --locked --release --target "$target" --bin vj --bin vj-run --message-format=json-render-diagnostics |
     python3 -c '
 import json, pathlib, shutil, sys
 destination = pathlib.Path(sys.argv[1])
@@ -45,42 +59,8 @@ cargo metadata --locked --format-version 1 --filter-platform "$target" |
     python3 "$repo_root/scripts/build/release/rust_release_inventory.py" "$bundle" "$target"
 
 COPYFILE_DISABLE=1 tar -czf "$work/$name.tar.gz" -C "$work/stage" "$name"
-mkdir "$work/extracted" "$work/app"
-tar -xzf "$work/$name.tar.gz" -C "$work/extracted"
-bin="$work/extracted/$name/bin"
-cd "$work/app"
-export HOME="$work/app"
-cat > vj.json <<'MANIFEST'
-{"manifestVersion":1,"name":"release-smoke","version":"0.1.0","entry":"main.vj","exports":{".":"main.vj"}}
-MANIFEST
-cat > main.vj <<'SOURCE'
-import { byteLen, callableName } from "std.string"
-
-func releaseProbe() -> int {
-    return 2
-}
-
-func main() -> int {
-    let probe: any = releaseProbe
-    if callableName(probe) != "releaseProbe" || callableName(42) != "<fn>" {
-        return 1
-    }
-    return byteLen("vj") - releaseProbe()
-}
-SOURCE
-run_extracted() {
-    if [[ "$target" == *-apple-darwin ]]; then
-        sandbox-exec -D "CHECKOUT=$repo_root" -p             '(version 1)(allow default)(deny file-read* (subpath (param "CHECKOUT")))' "$@"
-    else
-        "$@"
-    fi
-}
-run_extracted "$bin/vj" build-info
-run_extracted "$bin/vj" run --no-env main.vj
-run_extracted "$bin/vj" build --no-env main.vj --emit program -o smoke.vjp
-rm main.vj vj.json
-run_extracted "$bin/vj-run" smoke.vjp
-run_extracted "$bin/vj" run --no-env smoke.vjp
+python3 "$repo_root/scripts/checks/release/verify_rust_release.py" \
+    "$work/$name.tar.gz" "$target" "$version"
 
 archive_tmp="$(mktemp "$output/.$name.XXXXXXXX")"
 cat "$work/$name.tar.gz" > "$archive_tmp"

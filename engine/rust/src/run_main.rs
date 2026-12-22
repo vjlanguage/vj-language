@@ -19,6 +19,10 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if path == "--version" && guest.is_empty() {
+        println!("vjlanguage {}", env!("VJ_RELEASE_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     if path == "--help" {
         println!("usage: vj-run <program.vjp> [-- arguments]");
         return ExitCode::SUCCESS;

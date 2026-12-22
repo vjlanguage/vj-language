@@ -1,4 +1,13 @@
 fn main() {
+    let version_file = "../../VERSION";
+    println!("cargo:rerun-if-changed={version_file}");
+    let version = std::fs::read_to_string(version_file).expect("read VJ release version");
+    println!("cargo:rustc-env=VJ_RELEASE_VERSION={}", version.trim());
+    println!(
+        "cargo:rustc-env=VJ_RUST_TARGET={}",
+        std::env::var("TARGET").expect("Cargo target")
+    );
+
     println!("cargo:rerun-if-env-changed=VJ_RUST_DISTRIBUTION");
     if std::env::var_os("VJ_RUST_DISTRIBUTION").is_some() {
         println!("cargo:rustc-env=VJ_RUST_DISTRIBUTION=1");
