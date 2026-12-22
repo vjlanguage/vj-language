@@ -1,6 +1,6 @@
 # VJ follow-up task list
 
-Use this list to select the next execution goal. All rows are open at the stated acceptance boundary. A prerequisite is listed only when it affects acceptance. Existing passes apply to the recorded artifact, target, and workload.
+Use this list to select the next execution goal. See the editor gate results below for completed qualification and promotion decisions. A prerequisite is listed only when it affects acceptance. Existing passes apply to the recorded artifact, target, and workload.
 
 The Rust and VS Code P0 workflow passed on macOS ARM64 in a clean VS Code profile outside the checkout. The cumulative GA module ledger closed at 341/341 and the runtime backend ledger at 29/29, including the R432 ARM64 comparison. The tasks below cover remaining work and qualification of future artifacts. See the [GA ledger](vj-ga-remaining-modular-acceptance-2026-11-12.md) and [runtime backend ledger](vj-runtime-backend-validation-reset-2026-11-23.md).
 
@@ -17,6 +17,13 @@ The Rust and VS Code P0 workflow passed on macOS ARM64 in a clean VS Code profil
 | EDITOR-07 | Pass debuggee arguments | Rust CLI argument contract | The debuggee observes its arguments as supplied by the VS Code launch configuration. |
 
 Sources [LSP GA plan](vj-language-native-lsp-ga-plan-2026-08-07.md) and [Rust debugger](../../engine/rust/src/debugger.rs).
+
+### EDITOR-01 through EDITOR-03 results
+
+- **EDITOR-01 passed on Linux ARM64.** Ubuntu 22.04 in the ARM64 Linux VM ran VS Code 1.151.1 under Xvfb. A clean VS Code profile outside the checkout installed the platform VSIX and used the extracted Rust release. Standard-library module and member completion, definition, formatting, run exit status, entry stop, line breakpoint, locals, stepping and termination passed.
+- **EDITOR-02 decision: keep TypeScript as the default.** Both backends passed the clean editor corpus smoke on Linux ARM64 and macOS ARM64. Version closure and the 23-request rich protocol comparison passed. The core comparison diverged on incomplete member access, and native `vjls` failed to offer compiled Rust standard-library module completion in the outside-checkout release smoke. Native remains opt-in. Promotion requires the Rust release smoke and core parity to pass on the supported matrix.
+- **EDITOR-03 workflow added.** The [VSIX workflow](../../.github/workflows/vscode-vsix.yml) stages platform archives for macOS ARM64, Linux ARM64 and Linux x64 after package checks and clean-editor validation. Marketplace publication uses a separate, explicitly selected channel with a frozen commit and version tag. Hosted matrix and Marketplace dispatch remain release operations.
+
 
 ## Rust release and runtime
 
