@@ -544,4 +544,4 @@ If you encounter issues not listed here, please report them with:
 3. Minimal reproduction case
 4. Expected vs actual behavior
 
-File issues at: https://github.com/vj-language/vscode-vj/issues
+File issues at: https://github.com/vjlanguage/vj-language/issues

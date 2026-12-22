@@ -1,3 +1,7 @@
+## [0.2.159] - 2026-12-22
+
+- Update Marketplace links to the official VJ website, documentation, and public release repository.
+
 ## [0.2.158] - 2026-12-22
 
 - Use the VJ website mark for the extension and VJ source file icons.

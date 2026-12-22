@@ -2,13 +2,17 @@
   "name": "vj-language",
   "displayName": "VJ Language",
   "description": "VJ Language support for Visual Studio Code (syntax, diagnostics, and LSP editor features)",
-  "version": "0.2.158",
+  "version": "0.2.159",
   "publisher": "vj-lang",
   "license": "MIT",
   "icon": "images/icon.png",
+  "homepage": "https://vjlang.com/vscode-vj",
+  "bugs": {
+    "url": "https://github.com/vjlanguage/vj-language/issues"
+  },
   "repository": {
     "type": "git",
-    "url": "https://github.com/vjlanguage/vj"
+    "url": "https://github.com/vjlanguage/vj-language"
   },
   "engines": {
     "vscode": "^1.75.0"

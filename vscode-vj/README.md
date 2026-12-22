@@ -6,7 +6,9 @@
 Rich language support for VJ — a gradual, general-purpose language for servers,
 games, tools, and native products (Node-aligned `async`/`await` via `std.promise`).
 
-![VJ Logo](images/icon.png)
+[Official website](https://vjlang.com/) · [VS Code setup](https://vjlang.com/vscode-vj) · [VJ documentation](https://vjlanguage.github.io/vj-docs/) · [简体中文文档](https://vjlanguage.github.io/vj-docs/zh/)
+
+[Language and API reference](https://vjlang.com/api) · [Compiler releases](https://github.com/vjlanguage/vj-language/releases) · [Report an issue](https://github.com/vjlanguage/vj-language/issues)
 
 ## ✨ Features
 
@@ -173,8 +175,8 @@ Install from VS Code Marketplace: Search for **"VJ Language"** in Extensions (Ct
 
 ### Quick Setup
 1. Install the extension
-2. Open or create a `.vj` file
-3. Start coding with IntelliSense support!
+2. [Install the VJ toolchain](https://vjlanguage.github.io/vj-docs/start/install/).
+3. Open or create a `.vj` file.
 
 ### Optional: vjfmt Formatter
 ```bash
@@ -428,4 +430,4 @@ corpus.
 
 ## 📄 License
 
-MIT License - see [LICENSE](LICENSE)
+MIT. The extension package includes the license text.
