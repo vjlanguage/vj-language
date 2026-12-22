@@ -9991,7 +9991,7 @@ pub(crate) fn parse_integer(text: &str) -> Option<i64> {
     }
 }
 
-fn unary(operator: &str, value: &RuntimeValue) -> Result<RuntimeValue, RuntimeErrorKind> {
+pub(crate) fn unary(operator: &str, value: &RuntimeValue) -> Result<RuntimeValue, RuntimeErrorKind> {
     match (operator, value) {
         ("!", RuntimeValue::Boolean(value)) => Ok(RuntimeValue::Boolean(!value)),
         ("+", RuntimeValue::Integer(value)) => Ok(RuntimeValue::Integer(*value)),
@@ -10003,7 +10003,7 @@ fn unary(operator: &str, value: &RuntimeValue) -> Result<RuntimeValue, RuntimeEr
     }
 }
 
-fn binary(
+pub(crate) fn binary(
     operator: &str,
     left: &RuntimeValue,
     right: &RuntimeValue,

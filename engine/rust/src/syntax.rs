@@ -416,6 +416,22 @@ pub enum LambdaBody {
     Expression(Box<Expr>),
 }
 
+pub(crate) fn parse_expression(source: &str) -> Result<Expr, Vec<ParseError>> {
+    let tokens = lexer::tokenize(source).map_err(|error| vec![error])?;
+    let mut parser = Parser {
+        source,
+        tokens,
+        index: 0,
+        limit: source.len(),
+        spellings: None,
+    };
+    let expression = parser.expression(0)?;
+    if !parser.eof() {
+        return parser.fail("expected end of expression");
+    }
+    Ok(expression)
+}
+
 pub fn parse_module(source: &str) -> Result<Module, Vec<ParseError>> {
     parse_shared_module(Arc::from(source))
 }

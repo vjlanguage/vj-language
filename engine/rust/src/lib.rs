@@ -12,6 +12,7 @@ mod compression_runtime;
 pub mod constant_analysis;
 pub mod database_runtime;
 pub mod diagnostics;
+mod debug_condition;
 mod debugger;
 pub mod driver;
 pub mod execution;
