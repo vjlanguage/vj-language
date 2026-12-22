@@ -117,6 +117,14 @@ the archive's API and Nginx in a disposable Ubuntu 24.04 container, verifies
 the public/admin routes and health endpoint, logs in, and round-trips the
 configurable HTML footer through the packaged API.
 
+After upgrading an existing website deployment, record the active service executable and compare its SHA-256 with the accepted archive. Preserve the deployment's database, environment, and TLS ingress configuration. From outside the host, check the live HTML, public API, and Markdown discovery chain against the accepted package:
+
+```sh
+python3 scripts/checks/product/check_vj_website_ingress.py --package /absolute/path/to/package.tar.gz
+```
+
+The ingress check compares the homepage and mirror with the archive, verifies the public API in both languages, and fetches each Markdown URL listed by the canonical index directly.
+
 Report build success separately from package inspection and Ubuntu runtime
 acceptance. State the tested OS, architecture, compiler/runtime identity, and
 any unavailable external service integration. Container correctness evidence
