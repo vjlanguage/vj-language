@@ -21,8 +21,8 @@ REQUIRED_RELEASE_LINES = (
     "Do not treat a standalone checksum-policy block, guessed upload lists, per-target bundle roots, or local unpacked-bundle spot checks as substitute proof for this child. The same candidate lane must keep the checksum companion and the published asset manifest aligned to the exact shipped archives and nothing else.",
     "1. `make check-release-candidate-checksum-manifest`",
     "2. `release/SHA256SUMS` remains the single checksum companion uploaded with the candidate release assets.",
-    "3. The GitHub release upload manifest under `gh release create <release-identity>` lists exactly `release/SHA256SUMS` plus the five canonical `release/vj-<release-identity>-<target>.<ext>` archives and nothing else.",
-    "4. The packaging example under `Release Procedure -> Step 7: Publish Release` still creates those same five `release/vj-<release-identity>-<target>.<ext>` archives, so the staged archive set named by `Checksums` and the uploaded-asset manifest stays identical on the same candidate commit.",
+    "3. The GitHub release upload manifest under `gh release create <release-identity>` lists `release/SHA256SUMS`, the five compiler archives, and the VJ documentation MCP and Skills archives.",
+    "4. The formal release assembler produces the compiler and Agent archives together. The archive names in `Checksums` must match the release upload set.",
     "The focused proof for this checklist child is `make check-release-candidate-checksum-manifest`; keep that checker aligned to this owner block, the contributor guidance, `Checksums`, `Release Archive And Bundle Naming`, the GitHub release upload example, and the packaging example whenever the published candidate asset set changes.",
     "Treat `Checksums`, `Release Archive And Bundle Naming`, `Release Artifact Layout`, and `Release Procedure -> Step 7: Publish Release` as downstream consumers of this owner. This section fixes the candidate proof that the checksum companion and published asset manifest still match the exact shipped archive set; it does not replace the broader archive-naming owner, the checksum-policy owner, or the native-host unpack-and-run smoke lane.",
     "Run `make check-release-candidate-checksum-manifest` after editing this section, checksum upload examples, release packaging examples, contributor-facing wording about candidate release-asset manifests, or the published archive set for the current release line.",
@@ -32,13 +32,15 @@ REQUIRED_RELEASE_LINES = (
     "release/vj-<release-identity>-linux-musl-x86_64.tar.gz \\",
     "release/vj-<release-identity>-linux-musl-aarch64.tar.gz \\",
     "release/vj-<release-identity>-macos-aarch64.tar.gz",
+    "release/vjlanguage-docs-mcp-<release-version-without-v>.tgz",
+    "release/vj-skills-<release-identity>.tar.gz",
     'release_id="vj-${{ github.ref_name }}-${{ matrix.target }}"',
     'tar -czvf "release/${release_id}.tar.gz" -C release "${release_id}"',
 )
 
 REQUIRED_CONTRIBUTING_LINES = (
     "- Run `make check-release-candidate-checksum-manifest` after editing Stage 9 release-governance docs, checksum upload examples, release packaging examples, contributor-facing wording about candidate release-asset manifests, or the published archive set for the current release line.",
-    "- Treat `docs/project/RELEASE.md#stage-9-candidate-checksum-and-release-asset-manifest-alignment` as the canonical owner for the Stage 9 child `verify checksums and artifact manifest match the shipped files exactly`: rerun `make check-release-candidate-checksum-manifest` on the same candidate commit, keep `release/SHA256SUMS` as the single checksum companion, and keep the GitHub release upload manifest aligned to the exact five staged `release/vj-<release-identity>-<target>.<ext>` archives named by the checksum and archive-naming owners.",
+    "- Treat `docs/project/RELEASE.md#stage-9-candidate-checksum-and-release-asset-manifest-alignment` as the canonical owner for the Stage 9 child `verify checksums and artifact manifest match the shipped files exactly`: rerun `make check-release-candidate-checksum-manifest` on the same candidate commit, keep `release/SHA256SUMS` as the single checksum companion, and keep the GitHub release upload manifest aligned to the staged compiler and Agent archives named in `Checksums`.",
 )
 
 REQUIRED_MAKE_LINES = (

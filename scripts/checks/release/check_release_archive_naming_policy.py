@@ -16,10 +16,10 @@ import sys
 
 REQUIRED_RELEASE_LINES: tuple[str, ...] = (
     "## Release Archive And Bundle Naming",
-    "Each published release asset must package exactly one target-specific bundle for one shipped `release-*` artifact.",
+    "Each published compiler archive must package exactly one target-specific bundle for one shipped `release-*` artifact.",
     "The canonical published release identity is `vj-<version>-<target>`, where `<version>` is the exact release tag string such as `v0.2.0` or `v0.2.0-rc.1`, and `<target>` is one of `linux-x86_64`, `linux-aarch64`, `linux-musl-x86_64`, `linux-musl-aarch64`, `macos-x86_64`, or `macos-aarch64`.",
-    "Published release assets use `<release-identity>.tar.gz`.",
-    "The archive root directory inside each published release asset must be the same `<release-identity>/` directory.",
+    "Published compiler archives use `<release-identity>.tar.gz`.",
+    "The archive root directory inside each published compiler archive must be the same `<release-identity>/` directory.",
     "When staging local release assets before upload, place them at `release/<release-identity>.<ext>` so the staged filename matches the published GitHub release asset name exactly.",
     "Run `make check-release-archive-naming` after editing this section, release-upload examples, checksum examples, or bundle-publication assumptions so shipped archive naming stays locked to one contract.",
     'release_id="vj-${{ github.ref_name }}-${{ matrix.target }}"',
@@ -60,7 +60,6 @@ def main() -> int:
     makefile = repo_root / "Makefile"
     release_doc = repo_root / "docs/project/RELEASE.md"
     contributing_doc = repo_root / "docs/CONTRIBUTING.md"
-    version = (repo_root / "VERSION").read_text(encoding="utf-8", errors="ignore").strip()
 
     makefile_text = makefile.read_text(encoding="utf-8", errors="ignore")
     release_text = release_doc.read_text(encoding="utf-8", errors="ignore")
@@ -78,23 +77,12 @@ def main() -> int:
         if line not in release_text:
             failures.append(f"missing release archive-naming line: {line}")
 
-    dynamic_release_lines = (
-        f"release/vj-{version}-linux-x86_64.tar.gz",
-        f"release/vj-{version}-linux-aarch64.tar.gz",
-        f"release/vj-{version}-linux-musl-x86_64.tar.gz",
-        f"release/vj-{version}-linux-musl-aarch64.tar.gz",
-        f"release/vj-{version}-macos-aarch64.tar.gz",
-        f"abc123... vj-{version}-linux-x86_64.tar.gz",
-        f"def456... vj-{version}-linux-aarch64.tar.gz",
-        f"ghi789... vj-{version}-linux-musl-x86_64.tar.gz",
-        f"jkl012... vj-{version}-linux-musl-aarch64.tar.gz",
-        f"mno345... vj-{version}-macos-aarch64.tar.gz",
-    )
-
-    for line in dynamic_release_lines:
-        print(f"required_release_dynamic={line}")
-        if line not in release_text:
-            failures.append(f"missing release archive-naming line: {line}")
+    for target in ("linux-x86_64", "linux-aarch64", "linux-musl-x86_64",
+                   "linux-musl-aarch64", "macos-aarch64"):
+        for name in (f"release/vj-<release-identity>-{target}.tar.gz",
+                     f'"vj-${{RELEASE_VERSION}}-{target}.tar.gz"'):
+            if name not in release_text:
+                failures.append(f"missing release archive-naming example: {name}")
 
     for line in REQUIRED_CONTRIBUTING_LINES:
         print(f"required_contributing={line}")

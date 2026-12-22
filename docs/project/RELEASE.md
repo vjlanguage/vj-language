@@ -2212,8 +2212,8 @@ On the current release line, this child requires exactly:
 
 1. `make check-release-candidate-checksum-manifest`
 2. `release/SHA256SUMS` remains the single checksum companion uploaded with the candidate release assets.
-3. The GitHub release upload manifest under `gh release create <release-identity>` lists exactly `release/SHA256SUMS` plus the five canonical `release/vj-<release-identity>-<target>.<ext>` archives and nothing else.
-4. The packaging example under `Release Procedure -> Step 7: Publish Release` still creates those same five `release/vj-<release-identity>-<target>.<ext>` archives, so the staged archive set named by `Checksums` and the uploaded-asset manifest stays identical on the same candidate commit.
+3. The GitHub release upload manifest under `gh release create <release-identity>` lists `release/SHA256SUMS`, the five compiler archives, and the VJ documentation MCP and Skills archives.
+4. The formal release assembler produces the compiler and Agent archives together. The archive names in `Checksums` must match the release upload set.
 
 The focused proof for this checklist child is `make check-release-candidate-checksum-manifest`; keep that checker aligned to this owner block, the contributor guidance, `Checksums`, `Release Archive And Bundle Naming`, the GitHub release upload example, and the packaging example whenever the published candidate asset set changes.
 
@@ -4111,13 +4111,13 @@ Run `make check-release-aux-tools-stage9-disposition` after editing this section
 
 ## Release Archive And Bundle Naming
 
-Each published release asset must package exactly one target-specific bundle for one shipped `release-*` artifact.
+Each published compiler archive must package exactly one target-specific bundle for one shipped `release-*` artifact.
 
 The canonical published release identity is `vj-<version>-<target>`, where `<version>` is the exact release tag string such as `v0.2.0` or `v0.2.0-rc.1`, and `<target>` is one of `linux-x86_64`, `linux-aarch64`, `linux-musl-x86_64`, `linux-musl-aarch64`, `macos-x86_64`, or `macos-aarch64`.
 
-Published release assets use `<release-identity>.tar.gz`.
+Published compiler archives use `<release-identity>.tar.gz`.
 
-The archive root directory inside each published release asset must be the same `<release-identity>/` directory.
+The archive root directory inside each published compiler archive must be the same `<release-identity>/` directory.
 Do not publish a flat archive, a root named only by platform, or a root that drops the exact release version.
 
 When staging local release assets before upload, place them at `release/<release-identity>.<ext>` so the staged filename matches the published GitHub release asset name exactly.
@@ -4992,14 +4992,15 @@ git push origin <release-identity>
 3. Select tag `<release-identity>`
 4. Title: `VJ Language <release-identity>`
 5. Paste changelog content and attach `VERSION-NOTES.md` as the current release-notes body/source
-6. Upload binaries
+6. Upload the five compiler archives, both Agent archives, and `SHA256SUMS` from the verified production artifact.
 7. If `<release-identity>` is `-alpha.*`, `-beta.*`, or `-rc.*`, mark the GitHub release as a prerelease
 8. Publish release
 
-Or use GitHub CLI:
+Or use GitHub CLI. Use the [Native LLVM Release workflow](../../.github/workflows/native-llvm-release-manual.yml) production artifact as the upload set. The npm archive uses the release identity without its leading `v`. Add `--prerelease` for an alpha, beta, or RC tag, then review the draft before publishing it.
 
 ```bash
 gh release create <release-identity> \
+  --repo vjlanguage/vj-language --verify-tag --draft \
   --title "VJ Language <release-identity>" \
   --notes-file VERSION-NOTES.md \
   release/SHA256SUMS \
@@ -5007,7 +5008,9 @@ gh release create <release-identity> \
   release/vj-<release-identity>-linux-aarch64.tar.gz \
   release/vj-<release-identity>-linux-musl-x86_64.tar.gz \
   release/vj-<release-identity>-linux-musl-aarch64.tar.gz \
-  release/vj-<release-identity>-macos-aarch64.tar.gz
+  release/vj-<release-identity>-macos-aarch64.tar.gz \
+  release/vjlanguage-docs-mcp-<release-version-without-v>.tgz \
+  release/vj-skills-<release-identity>.tar.gz
 ```
 
 ### Step 8: Merge Back to Main
@@ -5250,10 +5253,10 @@ Each release includes SHA256 checksums:
 
 The canonical published checksum manifest filename is `SHA256SUMS`.
 Publish exactly one `SHA256SUMS` file beside the staged or uploaded `vj-<version>-<target>.<ext>` release assets for that release version; do not rename it per target, per platform, or per archive extension.
-`SHA256SUMS` covers only the five published target-specific `.tar.gz` archives in the current release publication set: glibc Linux x86_64 and ARM64, musl Linux x86_64 and ARM64, and macOS ARM64.
+`SHA256SUMS` covers the five compiler archives and the two version-matched Agent archives.
 Do not add unpacked `<release-identity>/` bundle contents, standalone `CHANGELOG.md` / `VERSION` / `VERSION-NOTES.md` files, unpublished staging helpers, or auxiliary-tool binaries to the published `SHA256SUMS` contract for this item.
 Run `make check-release-checksum-manifest` after editing this section, release-upload checksum examples, or published-asset-scope assumptions so the `SHA256SUMS` owner contract stays locked to the real shipped archive set.
-Before upload, run the checksum generation and verification commands only against the five canonical `.tar.gz` archives that will be published for that release.
+Before upload, verify the assembler's `SHA256SUMS` against all seven archives.
 For this Stage 9 checksum contract, verification covers only those published archives named in `SHA256SUMS`.
 Do not treat unpacked `<release-identity>/` bundle payload verification as part of `shasum -a 256 -c SHA256SUMS`; if maintainers inspect extracted bundle contents locally, that is a separate spot check outside the published checksum-manifest contract for this item.
 
@@ -5266,19 +5269,12 @@ shasum -a 256 \
   "vj-${RELEASE_VERSION}-linux-aarch64.tar.gz" \
   "vj-${RELEASE_VERSION}-linux-musl-x86_64.tar.gz" \
   "vj-${RELEASE_VERSION}-linux-musl-aarch64.tar.gz" \
-  "vj-${RELEASE_VERSION}-macos-aarch64.tar.gz" > SHA256SUMS
+  "vj-${RELEASE_VERSION}-macos-aarch64.tar.gz" \
+  "vjlanguage-docs-mcp-${RELEASE_VERSION#v}.tgz" \
+  "vj-skills-${RELEASE_VERSION}.tar.gz" > SHA256SUMS
 
 # Verify the same staged upload set before publish
 shasum -a 256 -c SHA256SUMS
-```
-
-Contents of `SHA256SUMS`:
-```
-abc123... vj-v1.0.0-rc.1-linux-x86_64.tar.gz
-def456... vj-v1.0.0-rc.1-linux-aarch64.tar.gz
-ghi789... vj-v1.0.0-rc.1-linux-musl-x86_64.tar.gz
-jkl012... vj-v1.0.0-rc.1-linux-musl-aarch64.tar.gz
-mno345... vj-v1.0.0-rc.1-macos-aarch64.tar.gz
 ```
 
 ## Reproducibility Expectations

@@ -19,10 +19,10 @@ REQUIRED_RELEASE_LINES: tuple[str, ...] = (
     "## Checksums",
     "The canonical published checksum manifest filename is `SHA256SUMS`.",
     "Publish exactly one `SHA256SUMS` file beside the staged or uploaded `vj-<version>-<target>.<ext>` release assets for that release version; do not rename it per target, per platform, or per archive extension.",
-    "`SHA256SUMS` covers only the five published target-specific `.tar.gz` archives in the current release publication set: glibc Linux x86_64 and ARM64, musl Linux x86_64 and ARM64, and macOS ARM64.",
+    "`SHA256SUMS` covers the five compiler archives and the two version-matched Agent archives.",
     "Do not add unpacked `<release-identity>/` bundle contents, standalone `CHANGELOG.md` / `VERSION` / `VERSION-NOTES.md` files, unpublished staging helpers, or auxiliary-tool binaries to the published `SHA256SUMS` contract for this item.",
     "Run `make check-release-checksum-manifest` after editing this section, release-upload checksum examples, or published-asset-scope assumptions so the `SHA256SUMS` owner contract stays locked to the real shipped archive set.",
-    "Before upload, run the checksum generation and verification commands only against the five canonical `.tar.gz` archives that will be published for that release.",
+    "Before upload, verify the assembler's `SHA256SUMS` against all seven archives.",
     "For this Stage 9 checksum contract, verification covers only those published archives named in `SHA256SUMS`.",
     "Do not treat unpacked `<release-identity>/` bundle payload verification as part of `shasum -a 256 -c SHA256SUMS`; if maintainers inspect extracted bundle contents locally, that is a separate spot check outside the published checksum-manifest contract for this item.",
     "RELEASE_VERSION=<release-identity>",
@@ -30,7 +30,9 @@ REQUIRED_RELEASE_LINES: tuple[str, ...] = (
     '  "vj-${RELEASE_VERSION}-linux-aarch64.tar.gz" \\',
     '  "vj-${RELEASE_VERSION}-linux-musl-x86_64.tar.gz" \\',
     '  "vj-${RELEASE_VERSION}-linux-musl-aarch64.tar.gz" \\',
-    '  "vj-${RELEASE_VERSION}-macos-aarch64.tar.gz" > SHA256SUMS',
+    '  "vj-${RELEASE_VERSION}-macos-aarch64.tar.gz" \\',
+    '  "vjlanguage-docs-mcp-${RELEASE_VERSION#v}.tgz" \\',
+    '  "vj-skills-${RELEASE_VERSION}.tar.gz" > SHA256SUMS',
     "shasum -a 256 -c SHA256SUMS",
     "release/SHA256SUMS \\",
 )
@@ -67,7 +69,6 @@ def main() -> int:
     release_text = (repo_root / "docs/project/RELEASE.md").read_text(encoding="utf-8", errors="ignore")
     contributing_text = (repo_root / "docs/CONTRIBUTING.md").read_text(encoding="utf-8", errors="ignore")
     stage9_product_text = (repo_root / "docs/stages/stage9-product-release-todo.md").read_text(encoding="utf-8", errors="ignore")
-    version = (repo_root / "VERSION").read_text(encoding="utf-8", errors="ignore").strip()
 
     failures: list[str] = []
 
@@ -78,19 +79,6 @@ def main() -> int:
 
     for line in REQUIRED_RELEASE_LINES:
         print(f"required_release={line}")
-        if line not in release_text:
-            failures.append(f"missing release checksum-manifest line: {line}")
-
-    dynamic_release_lines = (
-        f"abc123... vj-{version}-linux-x86_64.tar.gz",
-        f"def456... vj-{version}-linux-aarch64.tar.gz",
-        f"ghi789... vj-{version}-linux-musl-x86_64.tar.gz",
-        f"jkl012... vj-{version}-linux-musl-aarch64.tar.gz",
-        f"mno345... vj-{version}-macos-aarch64.tar.gz",
-    )
-
-    for line in dynamic_release_lines:
-        print(f"required_release_dynamic={line}")
         if line not in release_text:
             failures.append(f"missing release checksum-manifest line: {line}")
 

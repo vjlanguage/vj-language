@@ -73,6 +73,12 @@ Sources [Agent distribution roadmap](vj-agent-documentation-distribution-2026-12
 
 [Build and installation instructions](../../integrations/agent/README.md).
 
+### AGENT-03 results
+
+The [Native LLVM Release workflow](../../.github/workflows/native-llvm-release-manual.yml) assembles the VJ documentation MCP and Skills as separate, version-matched GitHub Release assets alongside the five compiler archives. The release checksum manifest covers all seven archives. The aggregate job verifies a clean Codex install and runs a checked program with the matching Linux x86-64 archive before uploading.
+
+Local acceptance assembled the formal output with the five verified published `v1.0.0-rc.3` compiler inputs. Clean Codex CLI 0.167.0 passed discovery, official Markdown retrieval, and source and checked-program smoke checks on native macOS ARM64 and in a Linux x86-64 container. A clean macOS Codex model session used the installed development skill and MCP to implement and run the two-module VJ task through the assembled compiler archive. The [publication checklist](../project/RELEASE.md#checksums) lists the upload set.
+
 ## VJBlog production acceptance
 
 | ID | Task | Prerequisite | Acceptance |
