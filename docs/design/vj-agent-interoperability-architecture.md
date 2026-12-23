@@ -1,6 +1,6 @@
 # VJ agent interoperability architecture
 
-Status: proposed product contract. The API sketches below require compiling fixtures before they become public signatures.
+Status: product contract with an implemented one-shot ACP v1 package slice. Retained sessions and public distribution remain qualification work.
 
 ## Decision
 
@@ -13,9 +13,9 @@ ACP connects a client to a coding agent. It does not define a uniform raw model-
 ## Evidence and current boundary
 
 - The selected product is the Zig-built C++ component runtime. Rust/Cargo is an independent implementation scope: [current architecture](vj-current-architecture-2026-11-09.md).
-- The selected product's [`std.process`](../../engine/vj/cpp/product/std/process.vj) currently exposes no child-process stream API. Another [`std.process`](../../engine/vj/cpp/std/process.vj) declares a framed channel, whose [implementation](../../src/runtime/vj_process_channel.cpp) uses a four-byte length prefix. ACP stdio requires newline-delimited UTF-8 JSON-RPC, so that channel cannot directly carry ACP messages: [ACP transport](https://agentclientprotocol.com/protocol/v1/transports).
+- The selected product's [`std.process`](../../engine/vj/cpp/product/std/process.vj) exposes an argv-only child and asynchronous stdin, stdout, stderr, wait, and close operations. The first [`vjAgent/acp`](../../vj_packages/vjAgent/src/acp.vj) implementation frames newline-delimited UTF-8 JSON-RPC over these byte streams: [ACP transport](https://agentclientprotocol.com/protocol/v1/transports).
 - The product has typed JSON values, `Result`, and task declarations in [`std.jsonValue`](../../engine/vj/cpp/product/std/jsonValue.vj), [`std.result`](../../engine/vj/cpp/product/std/result.vj), and [`std.task`](../../engine/vj/cpp/product/std/task.vj). Their presence does not establish a child-process lifecycle or ACP interoperability contract.
-- [`backendBoot`](../../vj_packages/backendBoot/vj.json) demonstrates an optional first-party package with explicit exports in the checkout. Public package acquisition currently uses staged local content or focused `file://` flows, not a certified VJ registry: [package policy](../features/package-manager.md). The earlier [compiled-package proposal](vj-compiled-package-boundary-2026-10-12.md) is not an implemented general distribution contract.
+- [`backendBoot`](../../vj_packages/backendBoot/vj.json) and [`vjAgent`](../../vj_packages/vjAgent/vj.json) are optional first-party packages with explicit exports in the checkout. `vjAgent` has a compiled one-shot ACP v1 source and checked-program test against a deterministic fake agent on native macOS ARM64 Debug. Neither package has a qualified public source-free artifact yet: [package policy](../features/package-manager.md).
 - [Standard-library rules](../standards/vj-standard-library-design-rules.md) require one recoverable error contract, explicit resource ownership, cancellation and shutdown semantics, demand-driven imports, and provider integrations above portable core capabilities. Compiler archives remain binary-only; learning material belongs on the documentation site and separate agent artifacts: [repository rules](../../AGENTS.md).
 
 ## Shapes considered
@@ -114,4 +114,4 @@ Each gate qualifies only its exercised runtime, target, and workload. A public r
 
 ## Current limitations
 
-This document is a design, not an implementation claim. The selected product lacks the child-process stream and typed handle contract required by the proposed package. The API sketches have not been compiled. The source-free compiled package import path is not yet qualified for this product. No VJ ACP client interoperability, platform parity, or long-term compatibility has yet been established.
+The generic process API and the first one-shot ACP v1 client slice are implemented and tested against a deterministic fake agent on native macOS ARM64 Debug. The broader API sketch above, including retained sessions, interactive permissions, timeout, and live agent interoperability, is not yet implemented. Source-free public package installation, ReleaseFast acceptance, platform parity, and long-term compatibility have not been qualified.
