@@ -3462,6 +3462,23 @@ static void module_ownership_survives_transport_and_rejects_mixed_generations() 
 static void storage_module_graph_selects_initializers_with_real_unit_authority() {
     std::string error;
     auto local_tables=counter_program()->source()->owned_tables();
+    std::vector<CheckedTypeNode> type_nodes(local_tables.checked_types_.nodes().begin(),
+        local_tables.checked_types_.nodes().end());
+    std::vector<std::uint32_t> type_roots(local_tables.checked_types_.roots().begin(),
+        local_tables.checked_types_.roots().end());
+    CheckedTypeNode path_integer;path_integer.kind=IR_TYPE_I64;
+    const auto integer_index=static_cast<std::uint32_t>(type_nodes.size());
+    type_nodes.push_back(path_integer);
+    CheckedTypeNode path_nominal;path_nominal.kind=IR_TYPE_STRUCT;
+    path_nominal.name="CatalogOwner";path_nominal.defining_module="/test/catalogOwner.vj";
+    path_nominal.has_declaration_offset=true;path_nominal.declaration_offset=12;
+    path_nominal.nominal_declaration_id=static_cast<std::uint32_t>(type_nodes.size()+1);
+    path_nominal.field_names={"value"};path_nominal.children={integer_index};
+    type_roots.push_back(static_cast<std::uint32_t>(type_nodes.size()));
+    type_nodes.push_back(path_nominal);
+    auto path_graph=CheckedTypeGraph::admit_owned(std::move(type_nodes),std::move(type_roots),error);
+    REQUIRE_MESSAGE(path_graph,error);
+    local_tables.checked_types_=std::move(*path_graph);
     auto dormant_tables=counter_program(false,CounterInitializerFailure::Terminal)->source()->owned_tables();
     CheckedPackageId package;package.digest[0]=239;
     const auto module=[&](unsigned tag) {
@@ -3765,6 +3782,60 @@ static void storage_module_graph_selects_initializers_with_real_unit_authority()
         std::copy(digest.begin(),digest.end(),bytes.begin()+56);
     };
     const auto graph_at=112+40*consumer.initializers.size()+96*graph->modules().size();
+    CheckedSourceProgram::StorageTypePathRelocations path_rows;
+    for (const auto& unit : *captured) {
+        if (!unit->module_owner()) continue;
+        for (const auto& node : unit->tables().checked_types_.nodes()) {
+            if (node.defining_module.empty() || node.defining_module.front()!='/') continue;
+            path_rows.push_back({unit->identity(),*unit->module_owner(),
+                std::string(node.defining_module),std::string(node.defining_module)});
+            break;
+        }
+        if (!path_rows.empty()) break;
+    }
+    REQUIRE_UNARY(!path_rows.empty());
+    auto mapped_wire=CheckedStorageUnitCatalogCodec::encode(*captured,false,{},error,
+        package,&consumer,binding.get(),&path_rows);
+    REQUIRE_UNARY(mapped_wire);
+    auto mapped_catalog=CheckedStorageUnitCatalogCodec::decode(*mapped_wire,{},error);
+    REQUIRE_UNARY(mapped_catalog && mapped_catalog->type_path_relocations.size()==1);
+    REQUIRE_UNARY(CheckedStorageUnitCatalogCodec::encode(mapped_catalog->units,false,{},error,
+        package,&consumer,binding.get(),&mapped_catalog->type_path_relocations)==mapped_wire);
+    auto relocated_rows=path_rows;
+    relocated_rows[0].installed_path="/test/installedCatalogOwner.vj";
+    auto relocated_program=CheckedStorageUnit::link(*captured,error,package,&consumer,
+        &binding->graph(),&binding->root(),nullptr,nullptr,{},&relocated_rows);
+    if (!relocated_program) std::cerr<<"relocated unit link: "<<error<<'\n';
+    REQUIRE_UNARY(relocated_program && relocated_program->storage_type_path_relocations() &&
+        *relocated_program->storage_type_path_relocations()==relocated_rows);
+    auto relocated_component=CheckedComponentProgram::freeze(relocated_program,16384,error);
+    REQUIRE_UNARY(relocated_component);
+    CheckedProgramArtifact::Digest relocated_producer{};
+    for (const bool aot:{false,true}) {
+        auto relocated_image=aot?ComponentBaselineCode::emit_image(relocated_component,error):
+            std::optional<ComponentNativeImage>{};
+        if (aot) REQUIRE_UNARY(relocated_image);
+        auto encoded=CheckedProgramArtifact::encode(*relocated_component,"storageGraph.vj",
+            relocated_producer,{},error,aot,aot?&*relocated_image:nullptr);
+        if (!encoded) std::cerr<<"relocated artifact encode: "<<error<<'\n';
+        REQUIRE_UNARY(encoded);
+        auto decoded=CheckedProgramArtifact::decode(*encoded,relocated_producer,{},error);
+        if (!decoded) std::cerr<<"relocated artifact decode: "<<error<<'\n';
+        REQUIRE_UNARY(decoded && decoded->program->storage_type_path_relocations() &&
+            *decoded->program->storage_type_path_relocations()==relocated_rows);
+        auto repeated=CheckedProgramArtifact::encode(*decoded->component,"storageGraph.vj",
+            relocated_producer,{},error,aot,decoded->native_image.get());
+        REQUIRE_UNARY(repeated==encoded);
+    }
+    const auto relocation_at=graph_at+read_word(*mapped_wire,88,8);
+    for (unsigned mutation=0;mutation<4;++mutation) {
+        auto bad=*mapped_wire;
+        if (mutation==0) write_word(bad,relocation_at,1024,4);
+        if (mutation==1) bad[relocation_at+4]^=1;
+        if (mutation==2) bad[relocation_at+100]^=1;
+        if (mutation==3) bad[relocation_at+140]='X';
+        REQUIRE_UNARY(!CheckedStorageUnitCatalogCodec::decode(bad,{},error));
+    }
     unsigned malformed=0;
     for (const auto [offset,value,width]:std::array<std::array<std::uint64_t,3>,12>{{
             {0,0x33554356,4},{4,8,4},{88,UINT64_MAX,8},{96,0,4},{96,1025,4},
@@ -3839,7 +3910,7 @@ static void storage_module_graph_selects_initializers_with_real_unit_authority()
     session=ComponentProductSession::create(restored_factory->component,32,16384,error);REQUIRE_UNARY(session);
     REQUIRE_UNARY(!session->execute(error) && error.find("INITIALIZER_FAILURE:")!=std::string::npos);
     REQUIRE_UNARY(session->close(error));
-    std::cout<<"module graph complete artifacts: VCU4/VJLK10/artifact23, baseline/optimized program/AOT consumer101/102, "
+    std::cout<<"module graph complete artifacts: VCU5/VJLK10/artifact24, baseline/optimized program/AOT consumer101/102, "
         "factory host fault, dormant bodies, body-free package, root/catalog forgery, "<<truncated
         <<" truncated catalogs and "<<malformed<<" malformed catalogs passed\n";
     auto artifact_wire=CheckedProgramArtifact::encode(*code,"storageGraph.vj",producer,{},error);
@@ -5009,7 +5080,7 @@ static void artifact_requires_complete_owner_section_prefix() {
         const auto catalog_size = read_word(*artifact, payload + 64, 8);
         REQUIRE_UNARY(catalog_size >= 112);
         const auto catalog_at = artifact->size() - catalog_size;
-        REQUIRE_UNARY(read_word(*artifact, catalog_at, 4) == 0x34554356);
+        REQUIRE_UNARY(read_word(*artifact, catalog_at, 4) == 0x35554356);
         const auto catalog_prefix=112+40*read_word(*artifact,catalog_at+12,4);
         REQUIRE_UNARY(catalog_prefix<catalog_size);
         auto loaded = CheckedProgramArtifact::decode(*artifact, producer, {}, error);

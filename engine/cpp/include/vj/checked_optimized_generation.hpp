@@ -778,7 +778,8 @@ private:
             return CheckedStorageUnit::link(*units, error, primary, order ? &*order : nullptr,
                 initialization ? &initialization->graph() : nullptr,
                 initialization ? &initialization->root() : nullptr,
-                phases ? &DerivationPhases::record_canonical_link_phase : nullptr,phases,retained_memory);
+                phases ? &DerivationPhases::record_canonical_link_phase : nullptr,phases,retained_memory,
+                source->storage_type_path_relocations().get());
         };
         std::shared_ptr<const CheckedSourceProgram> canonical;
         const auto& source_metadata = source->linked_metadata();

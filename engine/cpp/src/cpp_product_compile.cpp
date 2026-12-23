@@ -11,9 +11,11 @@
 #include <algorithm>
 #include <sodium.h>
 #include <string_view>
+#include <map>
 #include <unordered_map>
 #include <unordered_set>
 #include <filesystem>
+#include <cstdlib>
 #include "vj/runtime/startup_trace_impl.hpp"
 
 using vj::engine::cpp::product_detail::set_error;
@@ -151,6 +153,8 @@ std::optional<PublishedDependency> load_graph_dependencies(
     if (!checked_artifact_producer_identity(executable_path, producer, error)) return {};
     producer_phase.finish();
     std::vector<CheckedStorageUnit::Owner> units;
+    std::map<std::pair<std::array<std::uint8_t,32>,std::string>,
+        CheckedSourceProgram::StorageTypePathRelocation> retained_type_paths;
     std::optional<CheckedPackageId> primary;
     std::optional<CheckedSourceProgram::ExecutionOrder> execution_order;
     std::vector<CheckedModuleInitialization> graph_rows;
@@ -191,6 +195,17 @@ std::optional<PublishedDependency> load_graph_dependencies(
         if (!binding) {error="ordinary checked provider has no admitted module graph";return {};}
         if (!initialization_root) initialization_root=binding->root();
         const auto& catalog = *loaded->program->storage_unit_catalog();
+        if (const auto& rows = loaded->program->storage_type_path_relocations()) {
+            for (const auto& row : *rows) {
+                const auto key = std::make_pair(row.unit.digest, row.source_path);
+                const auto [existing, inserted] = retained_type_paths.emplace(key, row);
+                if (!inserted && (existing->second.installed_path != row.installed_path ||
+                    existing->second.target_owner != row.target_owner)) {
+                    error = "checked provider units have conflicting path relocations";
+                    return {};
+                }
+            }
+        }
         const auto& modules = binding->graph().modules();
         graph_rows.insert(graph_rows.end(), modules.begin(), modules.end());
         units.insert(units.end(), catalog.begin(), catalog.end());
@@ -231,8 +246,11 @@ std::optional<PublishedDependency> load_graph_dependencies(
     compose_phase.finish();
     StartupPhaseTimer link_phase(trace, trace_context,
         "cpp.lowering.dependencies.link-storage");
+    CheckedSourceProgram::StorageTypePathRelocations path_rows;
+    path_rows.reserve(retained_type_paths.size());
+    for (auto& [key, row] : retained_type_paths) path_rows.push_back(std::move(row));
     auto program = CheckedStorageUnit::link(units,error,primary,&*execution_order,&*admitted_graph,
-        &*initialization_root,trace,trace_context);
+        &*initialization_root,trace,trace_context,{},path_rows.empty()?nullptr:&path_rows);
     if (!program) return {};
     link_phase.finish();
     StartupPhaseTimer freeze_phase(trace, trace_context,
@@ -743,21 +761,158 @@ std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> compile_checked_gra
                 std::filesystem::is_regular_file(semantic_pack, path_error) && !path_error &&
                 std::filesystem::is_regular_file(program_pack, path_error) && !path_error) {
                 constexpr std::string_view source_marker = "/cpp-runtime/stdlib/std/";
-                for (const auto& node : dependency->program->checked_types().nodes()) {
-                    const std::string_view path(node.defining_module);
-                    const auto at = path.rfind(source_marker);
-                    if (at == std::string_view::npos) continue;
-                    const auto relative = path.substr(at + source_marker.size());
-                    if (relative.empty() || !relative.ends_with(".vj")) continue;
-                    const auto installed = (installed_root / std::string(relative)).lexically_normal().string();
+                std::map<std::string, std::string> candidates;
+                if (const auto& catalog = dependency->program->storage_unit_catalog())
+                    for (const auto& unit : *catalog)
+                        for (const auto& node : unit->tables().checked_types_.nodes()) {
+                            const std::string_view path(node.defining_module);
+                            const auto at = path.rfind(source_marker);
+                            if (at == std::string_view::npos) continue;
+                            const auto relative = path.substr(at + source_marker.size());
+                            if (relative.empty() || !relative.ends_with(".vj")) continue;
+                            const std::filesystem::path relative_path(relative);
+                            if (relative_path.is_absolute() || std::any_of(relative_path.begin(),
+                                    relative_path.end(), [](const auto& part) {
+                                        return part == "." || part == "..";
+                                    })) continue;
+                            candidates.emplace(path, (installed_root / relative_path).lexically_normal().string());
+                        }
+                std::vector<std::string> missing_imports;
+                for (const auto& [source, installed] : candidates) {
+                    if (module_cache_get(loader->cache, installed.c_str())) continue;
+                    auto relative = std::filesystem::path(installed).lexically_relative(installed_root);
+                    relative.replace_extension();
+                    std::string import = "std.";
+                    for (const auto& part : relative) {
+                        if (import.size() > 4) import.push_back('.');
+                        import += part.string();
+                    }
+                    missing_imports.push_back(std::move(import));
+                }
+                if (!missing_imports.empty()) {
+                    std::sort(missing_imports.begin(), missing_imports.end());
+                    missing_imports.erase(std::unique(missing_imports.begin(), missing_imports.end()),
+                        missing_imports.end());
+                    ASTProgram empty_entry{};
+                    const auto expected_kind = VJSemanticPackKind::INSTALLED_DEPENDENCIES;
+                    VJSemanticPackLoadOutcome outcome = VJSemanticPackLoadOutcome::REJECTED;
+                    if (!module_semantic_pack_load_for_entry(const_cast<VJModuleLoader*>(loader),
+                            graph.nodes().front().analyzer->type_ctx, semantic_pack.c_str(),
+                            VJ_SEMANTIC_INPUT_FINGERPRINT, source_path, &empty_entry,
+                            nullptr, nullptr, &outcome, &expected_kind, &missing_imports)) {
+                        set_error(error_buffer, error_buffer_size,
+                            "checked standard library type owner could not be authenticated");
+                        return {};
+                    }
+                }
+                for (const auto& [source, installed] : candidates) {
                     const auto* owner = module_cache_get(loader->cache, installed.c_str());
                     if (!owner) continue;
                     if (!module_is_authenticated_executable_owner(owner)) continue;
                     if (!owner->resolved_path || installed != owner->resolved_path) continue;
                     if (!owner->semantic_pack_owner_path ||
                         std::filesystem::path(owner->semantic_pack_owner_path) != program_pack) continue;
-                    dependency_type_paths.emplace(path, installed);
+                    dependency_type_paths.emplace(source, installed);
                 }
+            }
+        }
+        if (const auto& catalog = dependency->program->storage_unit_catalog(); catalog) {
+            std::map<std::array<std::uint8_t, 32>, std::string> admitted_modules;
+            struct ProducerRoot {
+                std::filesystem::path path;
+                const VJModule* anchor;
+            };
+            std::map<std::size_t, ProducerRoot> producer_roots;
+            const auto package_relative = [](const auto& module, const auto& package)
+                -> std::optional<std::filesystem::path> {
+                auto relative = std::filesystem::path(module.canonical_path).lexically_relative(
+                    std::filesystem::path(package.canonical_location));
+                if (relative.empty() || relative == "." || relative.is_absolute()) return std::nullopt;
+                for (const auto& part : relative)
+                    if (part == ".." || part == ".") return std::nullopt;
+                return relative;
+            };
+            const auto same_manifest = [](const VJModule* left, const VJModule* right) {
+                return left->checked_manifest_identity && right->checked_manifest_identity &&
+                    left->checked_manifest_digest && right->checked_manifest_digest &&
+                    std::string_view(left->checked_manifest_identity) == right->checked_manifest_identity &&
+                    std::string_view(left->checked_manifest_digest) == right->checked_manifest_digest;
+            };
+            const auto same_program = [&](const VJModule* left, const VJModule* right) {
+                return left->semantic_pack_owner_path && right->semantic_pack_owner_path &&
+                    std::filesystem::path(left->semantic_pack_owner_path) == right->semantic_pack_owner_path &&
+                    left->semantic_pack_owner_fingerprint == right->semantic_pack_owner_fingerprint &&
+                    same_manifest(left, right);
+            };
+            const auto add_provider_path = [&](const std::string& producer,
+                                               const std::string& installed) {
+                const auto [found, added] = dependency_type_paths.emplace(producer, installed);
+                if (!added && found->second != installed) {
+                    set_error(error_buffer, error_buffer_size,
+                        "checked provider type path has conflicting admitted owners");
+                    return false;
+                }
+                return true;
+            };
+            for (const auto& module : typed_product->modules()) {
+                if (!module.external || module.package_index >= typed_product->packages().size() ||
+                    !module.owner || !module.owner->resolved_path ||
+                    module.canonical_path != module.owner->resolved_path ||
+                    !module_is_authenticated_executable_owner(module.owner) ||
+                    !module.owner->checked_context_identity ||
+                    module.checked_context_identity != module.owner->checked_context_identity) continue;
+                const auto& package = typed_product->packages()[module.package_index];
+                if (!package.manifest) continue;
+                CheckedPackageId package_id{};
+                package_id.digest = package.identity;
+                const auto witness = checked_construction_module_owner(module, package_id, lowering_error);
+                if (!witness) { set_error(error_buffer, error_buffer_size, lowering_error); return {}; }
+                const auto [admitted, inserted] = admitted_modules.emplace(witness->identity,
+                    module.canonical_path);
+                if (!inserted && admitted->second != module.canonical_path) {
+                    set_error(error_buffer, error_buffer_size,
+                        "checked provider module identity has conflicting installed paths");
+                    return {};
+                }
+                const auto relative = package_relative(module, package);
+                if (!relative) continue;
+                for (const auto& unit : *catalog) {
+                    if (!unit || unit->module_owner() != witness) continue;
+                    for (const auto& source : unit->tables().function_source_paths_) {
+                        const auto source_path = std::filesystem::path(
+                            std::string(source.data(), source.size())).lexically_normal();
+                        if (!source_path.is_absolute()) continue;
+                        auto root = source_path;
+                        for (const auto& part : *relative) root = root.parent_path();
+                        if (root.empty() || (root / *relative).lexically_normal() != source_path) continue;
+                        const auto [prior, added] = producer_roots.try_emplace(
+                            module.package_index, ProducerRoot{root, module.owner});
+                        if (!added && (prior->second.path != root ||
+                                       !same_program(prior->second.anchor, module.owner))) {
+                            set_error(error_buffer, error_buffer_size,
+                                "checked provider package has conflicting authenticated producer roots");
+                            return {};
+                        }
+                        if (!add_provider_path(source_path.string(), module.canonical_path)) return {};
+                    }
+                }
+            }
+            for (const auto& module : typed_product->modules()) {
+                const auto root = producer_roots.find(module.package_index);
+                if (root == producer_roots.end() || !module.external ||
+                    module.package_index >= typed_product->packages().size() || !module.owner ||
+                    !module.owner->resolved_path ||
+                    module.canonical_path != module.owner->resolved_path ||
+                    !module_is_authenticated_executable_owner(module.owner) ||
+                    !module.owner->checked_context_identity ||
+                    module.checked_context_identity != module.owner->checked_context_identity ||
+                    !same_program(root->second.anchor, module.owner)) continue;
+                const auto& package = typed_product->packages()[module.package_index];
+                if (!package.manifest) continue;
+                const auto relative = package_relative(module, package);
+                if (!relative) continue;
+                const auto producer_path = (root->second.path / *relative).lexically_normal().string();
+                if (!add_provider_path(producer_path, module.canonical_path)) return {};
             }
         }
         inputs.push_back({&dependency->program->owned_tables(),dependency->metadata->body_order(),
@@ -766,8 +921,66 @@ std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> compile_checked_gra
         owners.push_back({dependency->storage_generation,dependency->program,dependency->metadata});
 
     }
+    std::shared_ptr<const CheckedSourceProgram::StorageTypePathRelocations> retained_paths;
+    if (!dependency_type_paths.empty()) {
+        const auto& catalog = dependency->program->storage_unit_catalog();
+        if (!catalog || catalog->empty()) {
+            set_error(error_buffer, error_buffer_size,
+                "checked dependency path relocation has no retained storage units");
+            return {};
+        }
+        auto authority = std::make_shared<CheckedSourceProgram::StorageTypePathRelocations>();
+        std::map<std::string, CheckedModuleOwner> installed_owners;
+        for (const auto& module : typed_product->modules()) {
+            if (!module.external || module.package_index >= typed_product->packages().size() ||
+                !module.owner || !module.owner->resolved_path ||
+                module.canonical_path != module.owner->resolved_path ||
+                !module_is_authenticated_executable_owner(module.owner) ||
+                !module.owner->checked_context_identity ||
+                module.checked_context_identity != module.owner->checked_context_identity) continue;
+            CheckedPackageId package_id{};
+            package_id.digest = typed_product->packages()[module.package_index].identity;
+            auto owner = checked_construction_module_owner(module, package_id, lowering_error);
+            if (!owner) { set_error(error_buffer, error_buffer_size, lowering_error); return {}; }
+            installed_owners.emplace(module.canonical_path, *owner);
+        }
+        std::unordered_set<std::string> linked_sources;
+        for (const auto& node : dependency->program->checked_types().nodes())
+            if (dependency_type_paths.contains(std::string(node.defining_module)))
+                linked_sources.emplace(std::string(node.defining_module));
+        std::unordered_set<std::string> retained_sources;
+        for (const auto& unit : *catalog) {
+            if (!unit || !unit->identity().valid()) {
+                set_error(error_buffer, error_buffer_size,
+                    "checked dependency path relocation has an invalid storage unit");
+                return {};
+            }
+            std::unordered_set<std::string> unit_sources;
+            for (const auto& node : unit->tables().checked_types_.nodes()) {
+                const std::string source(node.defining_module);
+                const auto path = dependency_type_paths.find(source);
+                if (path == dependency_type_paths.end() || !unit_sources.insert(source).second) continue;
+                CheckedSourceProgram::StorageTypePathRelocation row;
+                row.unit = unit->identity();
+                row.source_path = source;
+                row.installed_path = path->second;
+                if (const auto owner = installed_owners.find(path->second);
+                    owner != installed_owners.end()) row.target_owner = owner->second;
+                authority->push_back(std::move(row));
+                retained_sources.insert(source);
+            }
+        }
+        for (const auto& source : linked_sources)
+            if (!retained_sources.contains(source)) {
+                set_error(error_buffer, error_buffer_size,
+                    "checked dependency path relocation has no exact storage source");
+                return {};
+            }
+        if (!authority->empty()) retained_paths = std::move(authority);
+    }
     auto published=CheckedSourceProgram::publish_construction(*plan,sources,inputs,*metadata,lowering_error,
-        std::make_shared<const std::vector<CheckedSourceProgram::StorageSource>>(std::move(owners)),&lowering_profile);
+        std::make_shared<const std::vector<CheckedSourceProgram::StorageSource>>(std::move(owners)),
+        &lowering_profile,std::move(retained_paths));
     if (!published) {set_error(error_buffer,error_buffer_size,lowering_error);return {};}
     if (!published->product_entry_admitted()) {
         set_error(error_buffer,error_buffer_size,"C++ product entry requires closure state or parameters");return {};

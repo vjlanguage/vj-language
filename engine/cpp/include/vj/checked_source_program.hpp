@@ -301,10 +301,22 @@ private:
 public:
     using StorageUnitCatalog = std::vector<std::shared_ptr<const CheckedStorageUnit>,
         ComponentCandidateAllocator<std::shared_ptr<const CheckedStorageUnit>>>;
+    struct StorageTypePathRelocation final {
+        CheckedStorageUnitId unit;
+        CheckedModuleOwner target_owner;
+        std::string source_path;
+        std::string installed_path;
+        friend bool operator==(const StorageTypePathRelocation&, const StorageTypePathRelocation&) = default;
+    };
+    using StorageTypePathRelocations = std::vector<StorageTypePathRelocation>;
     // Canonical construction units survive optimized executable publication.
     // The catalog is assigned privately before its generation is exposed.
     [[nodiscard]] const std::shared_ptr<const StorageUnitCatalog>& storage_unit_catalog() const noexcept {
         return storage_unit_catalog_;
+    }
+    [[nodiscard]] const std::shared_ptr<const StorageTypePathRelocations>&
+    storage_type_path_relocations() const noexcept {
+        return storage_type_path_relocations_;
     }
     struct SourceUnitBase final {
         std::vector<std::uint8_t> deferred;
@@ -1110,6 +1122,7 @@ public:
             if (published) {
                 published->construction_references_ = construction_references_;
                 published->storage_unit_catalog_ = storage_unit_catalog_;
+                published->storage_type_path_relocations_ = storage_type_path_relocations_;
                 published->construction_identity_ = construction_identity_;
                 published->module_owner_ = module_owner_;
             }
@@ -2442,7 +2455,8 @@ public:
         std::span<const CheckedProgramTablesLinker::StorageInput> packages,
         const CheckedLinkedProgramMetadata& metadata, std::string& error,
         std::shared_ptr<const std::vector<StorageSource>> storage_sources,
-        const LoweringProfile* profile = nullptr);
+        const LoweringProfile* profile = nullptr,
+        std::shared_ptr<const StorageTypePathRelocations> type_path_relocations = {});
     static std::shared_ptr<const CheckedSourceProgram> publish_linked_storage(
         std::span<const CheckedProgramTablesLinker::StorageInput> packages,
         const CheckedLinkedProgramMetadata& metadata, std::string& error,
@@ -2451,7 +2465,8 @@ public:
         std::shared_ptr<const std::vector<StorageSource>> storage_sources = {},
         const ExecutionOrder* execution_order = nullptr,
         std::shared_ptr<const CheckedModuleInitializationBinding> initialization = {},
-        std::shared_ptr<ComponentCandidateMemory> candidate_memory = {}) {
+        std::shared_ptr<ComponentCandidateMemory> candidate_memory = {},
+        std::shared_ptr<const StorageTypePathRelocations> type_path_relocations = {}) {
         auto* scratch = candidate_memory
             ? static_cast<std::pmr::memory_resource*>(candidate_memory.get())
             : std::pmr::get_default_resource();
@@ -2784,6 +2799,7 @@ public:
             std::span<const CheckedProgramTablesLinker::FunctionRelocationBases>{
                 staged_bases.data(), staged_bases.size()},
             std::move(type_remaps), {}, scratch, candidate_memory);
+        if (published) published->storage_type_path_relocations_ = std::move(type_path_relocations);
         timing.finish("cpp.admission.linked-publication");
         return published;
     }
@@ -3605,6 +3621,7 @@ private:
     mutable std::optional<CheckedStorageUnitId> construction_identity_;
     mutable std::optional<CheckedModuleOwner> module_owner_;
     mutable std::shared_ptr<const StorageUnitCatalog> storage_unit_catalog_;
+    std::shared_ptr<const StorageTypePathRelocations> storage_type_path_relocations_;
     mutable std::shared_ptr<const SourceUnitBase> source_unit_base_;
     mutable CheckedProgramTables owned_;
     std::shared_ptr<ComponentCandidateMemory> candidate_memory_owner_;

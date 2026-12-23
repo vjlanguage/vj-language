@@ -50,6 +50,9 @@ class CheckedStorageUnitCatalogCodec final {
         return true;
     }
     static constexpr std::size_t header_bytes=112;
+    static constexpr std::size_t relocation_header_bytes=140;
+    static constexpr std::size_t max_relocations=65536;
+    static constexpr std::size_t max_relocation_path_bytes=4096;
     using ExecutionOrder = CheckedSourceProgram::ExecutionOrder;
     static void append_id(std::vector<std::uint8_t>& bytes, const CheckedFunctionId& id) {
         bytes.insert(bytes.end(),id.package.digest.begin(),id.package.digest.end());append(bytes,id.symbol,8);
@@ -110,6 +113,7 @@ class CheckedStorageUnitCatalogCodec final {
 public:
     struct Decoded final {
         std::vector<CheckedStorageUnit::Owner> units;
+        CheckedSourceProgram::StorageTypePathRelocations type_path_relocations;
         bool optimized = false;
         CheckedPackageId primary;
         std::optional<ExecutionOrder> order;
@@ -119,7 +123,8 @@ public:
         std::span<const CheckedStorageUnit::Owner> units, bool optimized,
         const CheckedProgramTablesCodec::Limits& limits, std::string& error,
         std::optional<CheckedPackageId> primary_owner = {}, const ExecutionOrder* execution_order = nullptr,
-        const CheckedModuleInitializationBinding* initialization=nullptr) {
+        const CheckedModuleInitializationBinding* initialization=nullptr,
+        const CheckedSourceProgram::StorageTypePathRelocations* type_path_relocations=nullptr) {
         error.clear();
         if (units.empty() || units.size() > 1024 || !units.front() || limits.bytes < header_bytes) {
             error = "complete unit catalog has an invalid count or byte limit"; return {};
@@ -161,13 +166,51 @@ public:
                 order->initializers.push_back(unit->identities()[row]);
             }
         }
+        using Relocation = CheckedSourceProgram::StorageTypePathRelocation;
+        std::vector<std::pair<std::size_t,const Relocation*>> relocation_rows;
+        std::size_t relocation_bytes = 0;
+        if (type_path_relocations && !type_path_relocations->empty()) {
+            auto checked = CheckedStorageUnit::type_path_maps(units, *type_path_relocations,
+                initialization ? &initialization->graph() : nullptr, error);
+            if (!checked || type_path_relocations->size() > max_relocations) return {};
+            relocation_rows.reserve(type_path_relocations->size());
+            for (const auto& row : *type_path_relocations) {
+                const auto unit = std::find_if(units.begin(), units.end(), [&](const auto& candidate) {
+                    return candidate->identity() == row.unit;
+                });
+                if (unit == units.end() || row.source_path.size() > max_relocation_path_bytes ||
+                    row.installed_path.size() > max_relocation_path_bytes ||
+                    row.source_path.find('\0') != std::string::npos ||
+                    row.installed_path.find('\0') != std::string::npos ||
+                    relocation_bytes > limits.bytes ||
+                    relocation_header_bytes > limits.bytes - relocation_bytes ||
+                    row.source_path.size() + row.installed_path.size() >
+                        limits.bytes - relocation_bytes - relocation_header_bytes) {
+                    error = "complete unit path relocation exceeds catalog limits";
+                    return {};
+                }
+                relocation_bytes += relocation_header_bytes + row.source_path.size() + row.installed_path.size();
+                relocation_rows.emplace_back(static_cast<std::size_t>(unit - units.begin()), &row);
+            }
+            std::sort(relocation_rows.begin(), relocation_rows.end(), [](const auto& left, const auto& right) {
+                if (left.first != right.first) return left.first < right.first;
+                return left.second->source_path < right.second->source_path;
+            });
+            for (std::size_t index = 1; index < relocation_rows.size(); ++index)
+                if (relocation_rows[index - 1].first == relocation_rows[index].first &&
+                    relocation_rows[index - 1].second->source_path == relocation_rows[index].second->source_path) {
+                    error = "complete unit path relocation repeats a storage source";
+                    return {};
+                }
+        }
         std::vector<std::uint8_t> graph_wire;
         if (initialization) {
             if (!order || order->entry!=initialization->entry()) {
                 error="complete unit catalog lacks its graph-bound entry";return {};
             }
             auto canonical=CheckedStorageUnit::link(units,error,primary,&*order,
-                &initialization->graph(),&initialization->root());
+                &initialization->graph(),&initialization->root(),nullptr,nullptr,{},
+                type_path_relocations);
             if (!canonical) return {};
             auto encoded=CheckedModuleInitializationCodec::encode(initialization->graph(),initialization->root(),error,limits.bytes);
             if (!encoded) return {};
@@ -180,12 +223,12 @@ public:
             if (error.empty()) error="complete unit catalog schedule exceeds limits";return {};
         }
         std::vector<std::uint8_t> bytes;
-        append(bytes,0x34554356,4);append(bytes,(optimized?1:0)|(order?2:0)|(initialization?4:0),4); // VCU4.
+        append(bytes,0x35554356,4);append(bytes,(optimized?1:0)|(order?2:0)|(initialization?4:0),4); // VCU5.
         append(bytes,units.size(),4);append(bytes,initializer_count,4);
         bytes.insert(bytes.end(),primary.digest.begin(),primary.digest.end());
         append_id(bytes,order?order->entry:CheckedFunctionId{});append(bytes,graph_wire.size(),8);
         append(bytes,initialization?initialization->graph().modules().size():0,4);
-        append(bytes,0,4);append(bytes,0,8);
+        append(bytes,relocation_rows.size(),4);append(bytes,relocation_bytes,8);
         if (order) for (const auto& id:order->initializers) append_id(bytes,id);
         if (initialization) for (const auto& row:initialization->graph().modules()) {
             if (bytes.size()>limits.bytes || limits.bytes-bytes.size()<96) {
@@ -194,10 +237,21 @@ public:
             for (const auto* value:{&row.owner.package.digest,&row.owner.identity,&row.owner.generation})
                 bytes.insert(bytes.end(),value->begin(),value->end());
         }
-        if (bytes.size()>limits.bytes || graph_wire.size()>limits.bytes-bytes.size()) {
+        if (bytes.size()>limits.bytes || graph_wire.size()>limits.bytes-bytes.size() ||
+            relocation_bytes>limits.bytes-bytes.size()-graph_wire.size()) {
             error="complete unit graph section exceeds byte limits";return {};
         }
         bytes.insert(bytes.end(),graph_wire.begin(),graph_wire.end());
+        for (const auto& [index, row] : relocation_rows) {
+            append(bytes,index,4);
+            bytes.insert(bytes.end(),row->unit.digest.begin(),row->unit.digest.end());
+            for (const auto* value:{&row->target_owner.package.digest,
+                                    &row->target_owner.identity,&row->target_owner.generation})
+                bytes.insert(bytes.end(),value->begin(),value->end());
+            append(bytes,row->source_path.size(),4);append(bytes,row->installed_path.size(),4);
+            bytes.insert(bytes.end(),row->source_path.begin(),row->source_path.end());
+            bytes.insert(bytes.end(),row->installed_path.begin(),row->installed_path.end());
+        }
         for (const auto& unit:units) {
             auto wire=CheckedStorageUnitCodec::encode(*unit,limits,error);if (!wire) return {};
             if (bytes.size()>limits.bytes || limits.bytes-bytes.size()<8 || wire->size()>limits.bytes-bytes.size()-8) {
@@ -213,11 +267,16 @@ public:
         const auto reject=[&]() -> std::optional<Decoded> {
             error="complete unit catalog framing is invalid or oversized";return {};
         };
-        if (bytes.size()<header_bytes || bytes.size()>limits.bytes || read(bytes,0,4)!=0x34554356 ||
-            read(bytes,4,4)>7 || read(bytes,100,4)!=0 || read(bytes,104,8)!=0) return reject();
+        if (bytes.size()<header_bytes || bytes.size()>limits.bytes || read(bytes,0,4)!=0x35554356 ||
+            read(bytes,4,4)>7) return reject();
         const auto count=read(bytes,8,4),initializers=read(bytes,12,4);
         const auto flags=read(bytes,4,4);
+        const auto relocation_count=read(bytes,100,4),relocation_size=read(bytes,104,8);
         if (!count || count>1024 || initializers>limits.functions || initializers>(bytes.size()-header_bytes)/40) return reject();
+        if (relocation_count>max_relocations ||
+            (relocation_count==0)!=(relocation_size==0) ||
+            relocation_count>relocation_size/relocation_header_bytes ||
+            (relocation_count && !(flags&4))) return reject();
         if (!(flags&2) && (initializers || read_id(bytes,48)!=CheckedFunctionId{})) return reject();
         const auto graph_size=read(bytes,88,8),module_count=read(bytes,96,4);
         if ((flags&4) ? (!(flags&2) || !graph_size || !module_count || module_count>1024)
@@ -235,6 +294,43 @@ public:
         }
         if (graph_size>bytes.size()-at) return reject();
         const auto graph_wire=bytes.subspan(at,static_cast<std::size_t>(graph_size));at+=static_cast<std::size_t>(graph_size);
+        if (relocation_size>bytes.size()-at) return reject();
+        const auto relocation_wire=bytes.subspan(at,static_cast<std::size_t>(relocation_size));
+        at+=static_cast<std::size_t>(relocation_size);
+        using Relocation=CheckedSourceProgram::StorageTypePathRelocation;
+        std::vector<std::pair<std::uint32_t,Relocation>> wire_relocations;
+        wire_relocations.reserve(static_cast<std::size_t>(relocation_count));
+        std::size_t relocation_at=0;
+        for (std::uint64_t index=0;index<relocation_count;++index) {
+            if (relocation_wire.size()-relocation_at<relocation_header_bytes) return reject();
+            const auto unit_index=static_cast<std::uint32_t>(read(relocation_wire,relocation_at,4));
+            Relocation row;
+            std::copy_n(relocation_wire.begin()+relocation_at+4,32,row.unit.digest.begin());
+            std::size_t field_at=relocation_at+36;
+            for (auto* value:{&row.target_owner.package.digest,&row.target_owner.identity,
+                              &row.target_owner.generation}) {
+                std::copy_n(relocation_wire.begin()+field_at,32,value->begin());field_at+=32;
+            }
+            const auto source_size=read(relocation_wire,field_at,4);
+            const auto target_size=read(relocation_wire,field_at+4,4);
+            field_at+=8;
+            if (!source_size || !target_size || source_size>max_relocation_path_bytes ||
+                target_size>max_relocation_path_bytes ||
+                source_size+target_size>relocation_wire.size()-field_at) return reject();
+            row.source_path.assign(reinterpret_cast<const char*>(relocation_wire.data()+field_at),
+                static_cast<std::size_t>(source_size));field_at+=static_cast<std::size_t>(source_size);
+            row.installed_path.assign(reinterpret_cast<const char*>(relocation_wire.data()+field_at),
+                static_cast<std::size_t>(target_size));field_at+=static_cast<std::size_t>(target_size);
+            if (unit_index>=count || row.source_path.find('\0')!=std::string::npos ||
+                row.installed_path.find('\0')!=std::string::npos ||
+                (!wire_relocations.empty() &&
+                 (wire_relocations.back().first>unit_index ||
+                  (wire_relocations.back().first==unit_index &&
+                   wire_relocations.back().second.source_path>=row.source_path)))) return reject();
+            wire_relocations.emplace_back(unit_index,std::move(row));
+            relocation_at=field_at;
+        }
+        if (relocation_at!=relocation_wire.size()) return reject();
         if (count>(bytes.size()-at)/8) return reject();
         std::vector<std::span<const std::uint8_t>> records;records.reserve(static_cast<std::size_t>(count));
         for (std::uint64_t i=0;i<count;++i) {
@@ -303,6 +399,13 @@ public:
             result.initialization=CheckedModuleInitializationCodec::decode(graph_wire,authority,metadata,error,limits.bytes);
             if (!result.initialization) return {};
         }
+        result.type_path_relocations.reserve(wire_relocations.size());
+        for (auto& [index,row] : wire_relocations) {
+            if (index>=result.units.size() || result.units[index]->identity()!=row.unit) return reject();
+            result.type_path_relocations.push_back(std::move(row));
+        }
+        if (!CheckedStorageUnit::type_path_maps(result.units,result.type_path_relocations,
+                result.initialization?&result.initialization->graph:nullptr,error)) return {};
         if (result.order && !validate_order(result.units,result.primary,*result.order,error,
             result.initialization?&result.initialization->graph:nullptr,
             result.initialization?&result.initialization->root:nullptr)) return {};

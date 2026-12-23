@@ -5,6 +5,7 @@
 #include "vj/component_candidate_memory.hpp"
 #include "vj/startup_trace_event.h"
 #include <chrono>
+#include <filesystem>
 #include <tuple>
 #include <map>
 #include <memory_resource>
@@ -506,13 +507,63 @@ public:
 
     // Complete equal units are selected once, including all data/initializer
     // tables. No function is removed independently from its storage owner.
+    static std::optional<std::vector<CheckedTypePathRelocations>> type_path_maps(
+        std::span<const Owner> units,
+        std::span<const CheckedSourceProgram::StorageTypePathRelocation> rows,
+        const CheckedModuleInitializationGraph* graph, std::string& error) {
+        std::vector<CheckedTypePathRelocations> maps(units.size());
+        if (rows.size() > 65536 || (!rows.empty() && !graph)) {
+            error = "complete unit path relocation lacks bounded graph authority";
+            return std::nullopt;
+        }
+        for (const auto& row : rows) {
+            if (!row.unit.valid() || row.source_path.empty() || row.installed_path.empty() ||
+                !std::filesystem::path(row.source_path).is_absolute() ||
+                !std::filesystem::path(row.installed_path).is_absolute()) {
+                error = "complete unit path relocation has an invalid path or unit identity";
+                return std::nullopt;
+            }
+            const auto unit = std::find_if(units.begin(), units.end(), [&](const auto& candidate) {
+                return candidate && candidate->identity() == row.unit;
+            });
+            if (unit == units.end()) {
+                error = "complete unit path relocation names an unknown storage unit";
+                return std::nullopt;
+            }
+            const auto& nodes = (*unit)->tables().checked_types_.nodes();
+            if (std::none_of(nodes.begin(), nodes.end(), [&](const auto& node) {
+                    return std::string_view(node.defining_module.data(), node.defining_module.size()) ==
+                        std::string_view(row.source_path);
+                })) {
+                error = "complete unit path relocation source is absent from its storage type graph";
+                return std::nullopt;
+            }
+            if (row.target_owner != CheckedModuleOwner{}) {
+                if (!row.target_owner.valid() || std::none_of(graph->modules().begin(),
+                        graph->modules().end(), [&](const auto& module) {
+                            return module.owner == row.target_owner;
+                        })) {
+                    error = "complete unit path relocation has no matching module owner";
+                    return std::nullopt;
+                }
+            }
+            auto& mapping = maps[static_cast<std::size_t>(unit - units.begin())];
+            const auto [found, added] = mapping.emplace(row.source_path, row.installed_path);
+            if (!added && found->second != row.installed_path) {
+                error = "complete unit path relocation conflicts within its storage unit";
+                return std::nullopt;
+            }
+        }
+        return maps;
+    }
     static std::shared_ptr<const CheckedSourceProgram> link(
         std::span<const Owner> candidates, std::string& error, std::optional<CheckedPackageId> primary_owner = {},
         const CheckedSourceProgram::ExecutionOrder* execution_order = nullptr,
         const CheckedModuleInitializationGraph* initialization_graph = nullptr,
         const CheckedModuleOwner* initialization_root = nullptr,
         VjCppStartupTraceEventFn trace = nullptr, void* trace_context = nullptr,
-        std::shared_ptr<ComponentCandidateMemory> memory = {}) {
+        std::shared_ptr<ComponentCandidateMemory> memory = {},
+        const CheckedSourceProgram::StorageTypePathRelocations* type_path_relocations = nullptr) {
         error.clear();
         if (bool(initialization_graph)!=bool(initialization_root)) {
             error="complete storage initialization requires both graph and launch root";return {};
@@ -642,9 +693,16 @@ public:
         }
         LinkTraceTimer relocation_timer(trace, trace_context,
             "artifact.complete-unit.storage-link.relocations");
+        auto path_maps = type_path_maps(units,
+            type_path_relocations ? std::span<const CheckedSourceProgram::StorageTypePathRelocation>{
+                *type_path_relocations} :
+                std::span<const CheckedSourceProgram::StorageTypePathRelocation>{},
+            initialization_graph, error);
+        if (!path_maps) return {};
         std::pmr::vector<CheckedProgramTablesLinker::StorageInput> inputs{candidate_resource};
         inputs.reserve(units.size());
-        for (const auto& unit : units) {
+        for (std::size_t unit_index = 0; unit_index < units.size(); ++unit_index) {
+            const auto& unit = units[unit_index];
             for (auto reference : unit->references()) {
                 const auto target = signatures.find(reference.target);
                 if (target == signatures.end()) {
@@ -653,7 +711,8 @@ public:
                 reference.signature_word = target->second;
                 if (!metadata->add_relocation(reference, error)) return {};
             }
-            inputs.push_back({&unit->tables_, unit->identities()});
+            inputs.push_back({&unit->tables_, unit->identities(), nullptr, nullptr,
+                (*path_maps)[unit_index].empty() ? nullptr : &(*path_maps)[unit_index]});
         }
         // Prepare retention before publication; the final pointer assignment
         // cannot allocate. There is no back-reference from a unit to a program.
@@ -665,9 +724,14 @@ public:
         LinkTraceTimer publication_timer(trace, trace_context,
             "artifact.complete-unit.storage-link.publication");
         const CheckedSourceProgram::LoweringProfile publication_profile{trace,trace_context};
+        std::shared_ptr<const CheckedSourceProgram::StorageTypePathRelocations> retained_paths;
+        if (type_path_relocations && !type_path_relocations->empty())
+            retained_paths = std::make_shared<const CheckedSourceProgram::StorageTypePathRelocations>(
+                *type_path_relocations);
         auto program = CheckedSourceProgram::publish_linked_storage(inputs, *metadata, error,&publication_profile,
             CheckedSourceProgram::PublicationTier::Baseline,{},
-            selected_order?&*selected_order:execution_order,std::move(initialization),std::move(memory));
+            selected_order?&*selected_order:execution_order,std::move(initialization),std::move(memory),
+            std::move(retained_paths));
         if (program) program->storage_unit_catalog_ = std::move(catalog);
         return program;
     }

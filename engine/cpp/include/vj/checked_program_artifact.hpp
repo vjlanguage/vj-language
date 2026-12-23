@@ -725,7 +725,8 @@ public:
         auto canonical = CheckedStorageUnit::link(*units, error, primary,
             execution_order ? &*execution_order : nullptr,
             program.module_initialization()?&program.module_initialization()->graph():nullptr,
-            program.module_initialization()?&program.module_initialization()->root():nullptr);
+            program.module_initialization()?&program.module_initialization()->root():nullptr,
+            nullptr,nullptr,{},program.storage_type_path_relocations().get());
         if (!canonical) return {};
         auto canonical_wire = CheckedProgramTablesCodec::encode(canonical->owned_tables(), limits.tables, error);
         auto execution_wire = CheckedProgramTablesCodec::encode(program.owned_tables(), limits.tables, error);
@@ -792,7 +793,8 @@ public:
         }
         auto storage_sources_payload = CheckedStorageUnitCatalogCodec::encode(
             *units, optimized_generation, limits.tables, error, derived_layout->primary_package(),
-            execution_order ? &*execution_order : nullptr,program.module_initialization().get());
+            execution_order ? &*execution_order : nullptr,program.module_initialization().get(),
+            program.storage_type_path_relocations().get());
         if (!storage_sources_payload) return std::nullopt;
         std::optional<std::vector<std::uint8_t>> native_payload;
         if (native_image) {
@@ -916,7 +918,7 @@ public:
             catalog->primary,catalog->order ? &*catalog->order : nullptr,
             catalog->initialization?&catalog->initialization->graph:nullptr,
             catalog->initialization?&catalog->initialization->root:nullptr,
-            trace, trace_context);
+            trace, trace_context, {}, &catalog->type_path_relocations);
         if (!canonical) return {};
         storage_link_timer.finish();
         CheckedSourceProgram::LoweringProfile profile{trace, trace_context};

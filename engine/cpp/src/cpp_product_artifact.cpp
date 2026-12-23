@@ -183,7 +183,8 @@ std::shared_ptr<const vj::engine::cpp::CheckedComponentProgram> canonical_compon
     const auto& initialization = program.module_initialization();
     auto linked = CheckedStorageUnit::link(*units, error, primary, order ? &*order : nullptr,
         initialization ? &initialization->graph() : nullptr,
-        initialization ? &initialization->root() : nullptr);
+        initialization ? &initialization->root() : nullptr,
+        nullptr,nullptr,{},program.storage_type_path_relocations().get());
     if (!linked) return {};
     return CheckedComponentProgram::freeze(std::move(linked), 16 * 1024 * 1024, error);
 }

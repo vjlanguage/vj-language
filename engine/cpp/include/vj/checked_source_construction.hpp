@@ -626,7 +626,8 @@ inline std::shared_ptr<const CheckedSourceProgram> CheckedSourceProgram::publish
     std::span<const CheckedProgramTablesLinker::StorageInput> packages,
     const CheckedLinkedProgramMetadata& metadata, std::string& error,
     std::shared_ptr<const std::vector<StorageSource>> storage_sources,
-    const LoweringProfile* profile) {
+    const LoweringProfile* profile,
+    std::shared_ptr<const StorageTypePathRelocations> type_path_relocations) {
     error.clear();
     const auto& catalog=plan.catalog;
     if (!catalog || !catalog->initialization_ || sources.size()!=plan.units.size() ||
@@ -759,7 +760,8 @@ inline std::shared_ptr<const CheckedSourceProgram> CheckedSourceProgram::publish
     if (!binding->matches_metadata(*complete,error)) return {};
     complete->module_initialization_=binding;
     return publish_linked_storage(packages,*complete,error,profile,PublicationTier::Baseline,
-        std::move(storage_sources),&plan.order,std::move(binding));
+        std::move(storage_sources),&plan.order,std::move(binding),{},
+        std::move(type_path_relocations));
 }
 
 } // namespace vj::engine::cpp
