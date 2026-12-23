@@ -177,6 +177,28 @@ int main(int argc, char** argv) {
     VJ_TEST_REQUIRE(cancelled_delivery && cancelled_delivery->handle == *pending_cancel &&
         cancelled_delivery->outcome == decltype(operations)::Inbox::Outcome::Cancelled);
 
+    auto ready_scope = operations.create_scope(error);
+    auto ready_token = operations.launch(ready_scope, executable, exit_args, "", error);
+    VJ_TEST_REQUIRE(ready_token);
+    auto ready_wait = operations.submit(ready_scope, *ready_token,
+        decltype(operations)::Kind::Wait, 0, {}, error);
+    VJ_TEST_REQUIRE(ready_wait && operations.wait_for(std::chrono::seconds(1), error));
+    VJ_TEST_REQUIRE(operations.close_child(ready_scope, *ready_token, error));
+    auto ready_cancelled = operations.pop(error);
+    VJ_TEST_REQUIRE(ready_cancelled && ready_cancelled->handle == *ready_wait &&
+        ready_cancelled->outcome == decltype(operations)::Inbox::Outcome::Cancelled);
+
+    auto running_scope = operations.create_scope(error);
+    auto running_token = operations.launch(running_scope, executable, idle_args, "", error);
+    VJ_TEST_REQUIRE(running_token);
+    auto running_read = operations.submit(running_scope, *running_token,
+        decltype(operations)::Kind::ReadStdout, 64, {}, error);
+    VJ_TEST_REQUIRE(running_read && operations.close_child(running_scope, *running_token, error));
+    VJ_TEST_REQUIRE(operations.wait_for(std::chrono::seconds(1), error));
+    auto running_cancelled = operations.pop(error);
+    VJ_TEST_REQUIRE(running_cancelled && running_cancelled->handle == *running_read &&
+        running_cancelled->outcome == decltype(operations)::Inbox::Outcome::Cancelled);
+
     auto eof_scope = operations.create_scope(error);
     const std::string eof_args[]{"--eof-child"};
     auto eof_token = operations.launch(eof_scope, executable, eof_args, "", error);

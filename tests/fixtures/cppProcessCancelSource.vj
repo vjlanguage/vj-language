@@ -1,0 +1,9 @@
+import process from "std.process"
+
+async func main() -> int {
+    let child = process.spawn("/bin/sh", ["-c", "sleep 5"], "")
+    let pending = process.readStdout(child, 64)
+    if !process.close(child) { return -1 }
+    await pending
+    return -2
+}

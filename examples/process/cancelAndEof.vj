@@ -1,0 +1,23 @@
+import process from "std.process"
+import { ReadResult } from "std.process"
+
+func isEnd(result: ReadResult) -> bool {
+    match result {
+        ReadResult::End => { return true }
+        _ => { return false }
+    }
+    return false
+}
+
+async func main() -> int {
+    let finished = process.spawn("/bin/sh", ["-c", "exit 0"], "")
+    if !isEnd(await process.readStdout(finished, 64)) { return 1 }
+    if await process.wait(finished) != 0 { return 2 }
+    if !process.close(finished) { return 3 }
+
+    let running = process.spawn("/bin/sh", ["-c", "sleep 5"], "")
+    let pending = process.readStdout(running, 64)
+    if !process.close(running) { return 4 }
+    // The pending read is cancelled with its child. Awaiting it would raise.
+    return 0
+}

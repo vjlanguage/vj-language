@@ -1,4 +1,15 @@
-import { registerUncaughtException } from "intrinsic.process"
+import {
+    registerUncaughtException,
+    spawn as runtimeSpawn,
+    readStdout as runtimeReadStdout,
+    readStderr as runtimeReadStderr,
+    writeStdin as runtimeWriteStdin,
+    closeStdin as runtimeCloseStdin,
+    wait as runtimeWait,
+    close as runtimeClose,
+} from "intrinsic.process"
+import { ChildProcess, ReadResult } from "std.processTypes"
+export { ChildProcess, ReadResult } from "std.processTypes"
 
 export type UncaughtExceptionHandler = func(any, string) -> void
 
@@ -7,4 +18,40 @@ export type UncaughtExceptionHandler = func(any, string) -> void
 /// and the Node event origin.
 export func onUncaughtException(handler: UncaughtExceptionHandler) -> bool {
     return registerUncaughtException(handler)
+}
+
+/// Start an executable with explicit arguments. An empty workingDirectory
+/// inherits the current directory. The execution scope owns the child.
+export func spawn(executable: string, arguments: [string], workingDirectory: string) -> ChildProcess {
+    return runtimeSpawn(executable, arguments, workingDirectory)
+}
+
+/// Read up to maxBytes from stdout. End is distinct from an empty byte chunk.
+export func readStdout(child: ChildProcess, maxBytes: int) -> Task<ReadResult> {
+    return runtimeReadStdout(child, maxBytes)
+}
+
+/// Read up to maxBytes from stderr.
+export func readStderr(child: ChildProcess, maxBytes: int) -> Task<ReadResult> {
+    return runtimeReadStderr(child, maxBytes)
+}
+
+/// Write all bytes to stdin.
+export func writeStdin(child: ChildProcess, data: Bytes) -> Task<void> {
+    return runtimeWriteStdin(child, data)
+}
+
+/// Signal end of stdin after awaited writes.
+export func closeStdin(child: ChildProcess) -> Task<void> {
+    return runtimeCloseStdin(child)
+}
+
+/// Wait for exit. Signal termination yields 128 plus the signal number.
+export func wait(child: ChildProcess) -> Task<int> {
+    return runtimeWait(child)
+}
+
+/// Close the process handle and cancel outstanding operations.
+export func close(child: ChildProcess) -> bool {
+    return runtimeClose(child)
 }

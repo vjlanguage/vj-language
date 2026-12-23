@@ -27,6 +27,7 @@ std/nodeTypesTypes.vj
 std/nodeTypes.vj
 std/object.vj
 std/process.vj
+std/processTypes.vj
 std/regexp.vj
 std/regexpTypes.vj
 std/result.vj

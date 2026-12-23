@@ -47,6 +47,7 @@ private:
         Scope scope;
         std::uint64_t child = 0;
         std::atomic<bool> finished{false};
+        bool delivered = false;
         std::thread worker;
         ~Job() { if (worker.joinable()) worker.join(); }
     };
@@ -72,7 +73,7 @@ private:
     }
     void retire_finished() {
         for (auto found = jobs_.begin(); found != jobs_.end();) {
-            if ((*found)->finished.load(std::memory_order_acquire)) found = jobs_.erase(found);
+            if ((*found)->delivered && (*found)->finished.load(std::memory_order_acquire)) found = jobs_.erase(found);
             else ++found;
         }
         for (auto found = cleanup_.begin(); found != cleanup_.end();) {
@@ -224,11 +225,19 @@ public:
     std::optional<Delivery> pop(std::string& error) {
         if (!enter(error)) return {};
         auto result = inbox_.pop(error);
+        if (result) {
+            for (auto& job : jobs_) {
+                if (job->handle == result->handle) { job->delivered = true; break; }
+            }
+        }
         retire_finished();
         return result;
     }
     bool wait_for(std::chrono::milliseconds duration, std::string& error) {
         return enter(error) && inbox_.wait_for(duration, error);
+    }
+    bool set_wakeup(std::shared_ptr<NativeCompletionWake> wake, std::string& error) {
+        return enter(error) && inbox_.set_wakeup(std::move(wake), error);
     }
     bool close(std::string& error) {
         if (!enter(error)) return false;

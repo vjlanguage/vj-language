@@ -42,6 +42,9 @@ assignment to a mutable binding. The generic helpers are declared in
 
 ## Standard Library Modules
 
+The selected C++ product's typed child-process API is documented in
+[`std.process`](vj-process-api.md).
+
 The `std.*` import path resolves files under `stdlib/std`. Each module's exported
 declarations are its API authority. These links point to the maintained source:
 

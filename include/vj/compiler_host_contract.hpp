@@ -70,7 +70,8 @@ enum class VJCompilerHostType : std::uint32_t { String = 1, Bool = 2, Void = 3, 
     HttpResponseHandle = 55, HttpLiveHandler = 56, HttpHeaderArray = 57,
     HttpTransferResult = 58, TaskHttpTransferResult = 59, JsonObject = 60, AnyArray = 61, Object = 62,
     ProcessUncaughtExceptionHandler = 63, HttpRequestBodyStream = 64, TaskBytes = 65,
-    NodeValue = 66, NullableNodeValue = 67, TaskNullableNodeValue = 68 };
+    NodeValue = 66, NullableNodeValue = 67, TaskNullableNodeValue = 68,
+    ProcessChild = 69, ProcessReadResult = 70, ProcessReadResultTask = 71 };
 // IDs are stable host ABI identities; compound shapes are edges rather than
 // independent rules in the semantic checker and execution binder.
 enum class VJCompilerHostTypeKind { String, Bool, Void, Int, Bytes, Array, Nullable, Nominal, Task, Function, Enum, Any, Float, Object };
@@ -170,6 +171,9 @@ inline constexpr VJCompilerHostTypeNode vj_compiler_host_type_nodes[]{
     {VJCompilerHostTypeKind::Nominal, {}, {}, "std.nodeTypesTypes", "Value", true},
     {VJCompilerHostTypeKind::Nullable, VJCompilerHostType::NodeValue},
     {VJCompilerHostTypeKind::Task, VJCompilerHostType::NullableNodeValue},
+    {VJCompilerHostTypeKind::Nominal, {}, {}, "std.processTypes", "ChildProcess"},
+    {VJCompilerHostTypeKind::Enum, {}, {}, "std.processTypes", "ReadResult"},
+    {VJCompilerHostTypeKind::Task, VJCompilerHostType::ProcessReadResult},
 };
 inline constexpr const VJCompilerHostTypeNode* vj_compiler_host_type_node(
     VJCompilerHostType identity) {
@@ -308,6 +312,20 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
         {I::TaskClose, "vj_native_task_close", vj_task_host_module, T::Bool, {T::Any}, P::SourceIntrinsic},
         {I::ProcessOnUncaughtException, "_vjProcessOnUncaughtException", vj_process_host_module,
             T::Bool, {T::ProcessUncaughtExceptionHandler}, P::SourceIntrinsic},
+        {I::ProcessSpawn, "_vjProcessSpawn", vj_process_host_module,
+            T::ProcessChild, {T::String, T::StringArray, T::String}, P::SourceIntrinsic},
+        {I::ProcessReadStdout, "_vjProcessReadStdout", vj_process_host_module,
+            T::ProcessReadResultTask, {T::ProcessChild, T::Int}, P::SourceIntrinsic},
+        {I::ProcessReadStderr, "_vjProcessReadStderr", vj_process_host_module,
+            T::ProcessReadResultTask, {T::ProcessChild, T::Int}, P::SourceIntrinsic},
+        {I::ProcessWriteStdin, "_vjProcessWriteStdin", vj_process_host_module,
+            T::VoidTask, {T::ProcessChild, T::Bytes}, P::SourceIntrinsic},
+        {I::ProcessCloseStdin, "_vjProcessCloseStdin", vj_process_host_module,
+            T::VoidTask, {T::ProcessChild}, P::SourceIntrinsic},
+        {I::ProcessWait, "_vjProcessWait", vj_process_host_module,
+            T::IntTask, {T::ProcessChild}, P::SourceIntrinsic},
+        {I::ProcessClose, "_vjProcessClose", vj_process_host_module,
+            T::Bool, {T::ProcessChild}, P::SourceIntrinsic},
         {I::NodeValueGetProperty, "_vjNodeValueGetProperty", vj_node_types_host_module,
             T::NodeValue, {T::NodeValue, T::NodeValue}, P::SourceIntrinsic},
         {I::NodeValueCallMethod, "_vjNodeValueCallMethod", vj_node_types_host_module,

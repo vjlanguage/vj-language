@@ -99,7 +99,15 @@ template<class NominalMap>
         case T::HttpTransferResult: valid = record(node, {{"status", T::Int}, {"httpStatus", T::Int}, {"error", T::String}, {"headersSent", T::Bool}}); break;
         case T::HttpResponseHandle: case T::HttpRequestBodyStream: case T::HttpServerHandle: case T::DbDatabase: case T::DbTransaction: case T::CryptoSigningKey: case T::CryptoVerificationKey: case T::JsonObject:
             valid = record(node, {{"token", T::Int}}); break;
-        case T::NodeValue: valid = record(node, {{"token", T::Int}}); break;
+        case T::NodeValue: case T::ProcessChild:
+            valid = record(node, {{"token", T::Int}}); break;
+        case T::ProcessReadResult:
+            valid = node.is_variant && node.children.size() == 2 &&
+                node.field_names.size() == 2 && node.variant_tags.size() == 2 &&
+                node.field_names[0] == "Data" && node.field_names[1] == "End" &&
+                matches(node.children[0], {"Data", T::Bytes}) &&
+                nodes[node.children[1]].kind == IR_TYPE_VOID;
+            break;
         case T::HttpRouteIndex: valid = record(node, {{"routeCount", T::Int}}); break;
         case T::RegExp: valid = record(node, {{"token", T::Int}}); break;
         case T::RegExpMatch: valid = record(node, {{"text", T::String}, {"start", T::Int},

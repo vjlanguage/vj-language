@@ -1,0 +1,21 @@
+import process from "std.process"
+import * as bytes from "std.bytes"
+import { ReadResult } from "std.process"
+
+func isReply(result: ReadResult) -> bool {
+    match result {
+        ReadResult::Data(data) => { return bytes.len(data) == 4 && bytes.contains(data, bytes.fromString("pong")) }
+        ReadResult::End => { return false }
+    }
+    return false
+}
+
+async func main() -> int {
+    let child = process.spawn("/bin/sh", ["-c", "cat; exit 0"], "")
+    await process.writeStdin(child, bytes.fromString("pong"))
+    await process.closeStdin(child)
+    if !isReply(await process.readStdout(child, 64)) { return 1 }
+    let status = await process.wait(child)
+    if !process.close(child) { return 2 }
+    return status
+}

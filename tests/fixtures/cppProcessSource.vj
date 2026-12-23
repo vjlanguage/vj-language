@@ -1,0 +1,34 @@
+import process from "std.process"
+import * as bytes from "std.bytes"
+import { ReadResult } from "std.process"
+
+func chunkEquals(result: ReadResult, expected: Bytes) -> bool {
+    match result {
+        ReadResult::Data(data) => {
+            return bytes.len(data) == bytes.len(expected) && bytes.contains(data, expected)
+        }
+        ReadResult::End => { return false }
+    }
+    return false
+}
+
+func ended(result: ReadResult) -> bool {
+    match result {
+        ReadResult::End => { return true }
+        _ => { return false }
+    }
+    return false
+}
+
+async func main() -> int {
+    let child = process.spawn("/bin/sh", ["-c", "cat; printf diagnostic >&2; exit 17"], "")
+    await process.writeStdin(child, bytes.fromString("a\0b"))
+    await process.closeStdin(child)
+    if !chunkEquals(await process.readStdout(child, 64), bytes.fromString("a\0b")) { return -1 }
+    if !ended(await process.readStdout(child, 64)) { return -2 }
+    if !chunkEquals(await process.readStderr(child, 64), bytes.fromString("diagnostic")) { return -3 }
+    if !ended(await process.readStderr(child, 64)) { return -4 }
+    let status = await process.wait(child)
+    if !process.close(child) { return -5 }
+    return status
+}

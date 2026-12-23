@@ -38,7 +38,15 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func closeTask(value: any) -> bool { return vj_native_task_close(value); }\n";
 #ifdef VJ_CPP_PRODUCT_EXECUTION
     static constexpr char process_source[] =
-        "export func registerUncaughtException(handler: func(any, string) -> void) -> bool { return _vjProcessOnUncaughtException(handler); }\n";
+        "import { ChildProcess, ReadResult } from \"std.processTypes\";\n"
+        "export func registerUncaughtException(handler: func(any, string) -> void) -> bool { return _vjProcessOnUncaughtException(handler); }\n"
+        "export func spawn(executable: string, arguments: [string], workingDirectory: string) -> ChildProcess { return _vjProcessSpawn(executable, arguments, workingDirectory); }\n"
+        "export func readStdout(child: ChildProcess, maxBytes: int) -> Task<ReadResult> { return _vjProcessReadStdout(child, maxBytes); }\n"
+        "export func readStderr(child: ChildProcess, maxBytes: int) -> Task<ReadResult> { return _vjProcessReadStderr(child, maxBytes); }\n"
+        "export func writeStdin(child: ChildProcess, data: Bytes) -> Task<void> { return _vjProcessWriteStdin(child, data); }\n"
+        "export func closeStdin(child: ChildProcess) -> Task<void> { return _vjProcessCloseStdin(child); }\n"
+        "export func wait(child: ChildProcess) -> Task<int> { return _vjProcessWait(child); }\n"
+        "export func close(child: ChildProcess) -> bool { return _vjProcessClose(child); }\n";
     static constexpr char node_types_source[] =
         "import { Value } from \"std.nodeTypesTypes\";\n"
         "export func getProperty(value: Value, key: Value) -> Value { return _vjNodeValueGetProperty(value, key); }\n"
@@ -280,6 +288,13 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
     };
     static constexpr VJIntrinsicFunction process_functions[] = {
         {"registerUncaughtException", VJCompilerHostIdentity::ProcessOnUncaughtException},
+        {"spawn", VJCompilerHostIdentity::ProcessSpawn},
+        {"readStdout", VJCompilerHostIdentity::ProcessReadStdout},
+        {"readStderr", VJCompilerHostIdentity::ProcessReadStderr},
+        {"writeStdin", VJCompilerHostIdentity::ProcessWriteStdin},
+        {"closeStdin", VJCompilerHostIdentity::ProcessCloseStdin},
+        {"wait", VJCompilerHostIdentity::ProcessWait},
+        {"close", VJCompilerHostIdentity::ProcessClose},
     };
     static constexpr VJIntrinsicFunction node_types_functions[] = {
         {"getProperty", VJCompilerHostIdentity::NodeValueGetProperty},

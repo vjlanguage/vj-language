@@ -17,6 +17,7 @@
 #include "vj/component_regexp.hpp"
 #include "vj/component_value_access.hpp"
 #include "vj/component_filesystem_service.hpp"
+#include "vj/component_child_process_task_bridge.hpp"
 #include "vj/native_filesystem.hpp"
 #include "vj/crypto_primitives.hpp"
 #include "vj/crypto_sodium_init.hpp"
@@ -87,6 +88,7 @@ class ComponentHostExecutor final : public ComponentInlineHost {
         std::make_shared<ComponentFilesystemOwnership>();
     std::unique_ptr<ComponentFilesystemService> filesystem_;
     std::unique_ptr<ComponentFilesystemService> https_;
+    std::unique_ptr<ComponentChildProcessTaskBridge> child_process_;
     std::shared_ptr<NativeHostWake> wake_=std::make_shared<NativeHostWake>();
     std::unique_ptr<ComponentDatabaseService> database_;
     std::unique_ptr<ComponentBcryptService> bcrypt_;
@@ -182,11 +184,13 @@ public:
         error.clear();
         if (!idle(error)) return false;
         return (!filesystem_ || filesystem_->cancel_scope(scope, error)) &&
-            (!https_ || https_->cancel_scope(scope, error));
+            (!https_ || https_->cancel_scope(scope, error)) &&
+            (!child_process_ || child_process_->cancel_scope(scope, error));
     }
     void retire_scope(const ComponentTaskStore::Scope& scope) noexcept override {
         if (filesystem_) filesystem_->retire_scope(scope);
         if (https_) https_->retire_scope(scope);
+        if (child_process_) child_process_->retire_scope(scope);
     }
     ComponentInlineHostResult try_execute_inline(
         std::uint32_t function, const VjCppScalarCfgInstruction& instruction,
@@ -1271,6 +1275,35 @@ public:
             for (std::size_t i = 1; i < type.children.size(); ++i) parameters.push_back(*graph.identity(type.children[i]));
             owner->bindings_.emplace(binding_key(module, ordinal), Binding{std::move(parameters), result, module, false});
         }
+        bool process_child_binding = false;
+        for (auto identity : {VJCompilerHostIdentity::ProcessSpawn,
+                VJCompilerHostIdentity::ProcessReadStdout, VJCompilerHostIdentity::ProcessReadStderr,
+                VJCompilerHostIdentity::ProcessWriteStdin, VJCompilerHostIdentity::ProcessCloseStdin,
+                VJCompilerHostIdentity::ProcessWait, VJCompilerHostIdentity::ProcessClose}) {
+            const auto ordinal = static_cast<std::uint32_t>(identity);
+            const auto signature = source.host_signature({vj_process_host_module, ordinal});
+            if (!signature) continue;
+            const auto* contract = vj_compiler_host_contract(identity);
+            const auto& type = graph.nodes()[*signature];
+            if (!owner->tasks_ || !contract || type.kind != IR_TYPE_FUNCTION ||
+                type.children.size() != contract->arity + 1) {
+                error = "child process binding requires its admitted signature and Task owner";
+                return {};
+            }
+            std::vector<std::uint32_t> parameters;
+            for (std::size_t i = 1; i < type.children.size(); ++i)
+                parameters.push_back(*graph.identity(type.children[i]));
+            owner->bindings_.emplace(binding_key(vj_process_host_module, ordinal),
+                Binding{std::move(parameters), *graph.identity(type.children[0]),
+                    vj_process_host_module, false});
+            process_child_binding = true;
+        }
+        if (process_child_binding) {
+            owner->child_process_ = ComponentChildProcessTaskBridge::create(
+                owner->program_->shapes(), owner->heap_, owner->references_,
+                owner->roots_, owner->tasks_, error);
+            if (!owner->child_process_ || !owner->child_process_->set_wakeup(owner->wake_, error)) return {};
+        }
         for(auto identity:{VJCompilerHostIdentity::ClockUnixSeconds,VJCompilerHostIdentity::ClockUnixMilliseconds,VJCompilerHostIdentity::ClockMonotonicMilliseconds,VJCompilerHostIdentity::ClockSleep}){
             const auto ordinal=static_cast<unsigned>(identity);auto signature=source.host_signature({vj_clock_host_module,ordinal});if(!signature)continue;
             const bool sleep=identity==VJCompilerHostIdentity::ClockSleep;const auto& type=graph.nodes()[*signature];
@@ -1439,6 +1472,7 @@ public:
     bool may_create_task(VjHostFunctionId function) const noexcept {
         const auto found=bindings_.find(binding_key(function.module_index, function.function_ordinal));
         return (function.module_index==vj_fs_async_host_module || function.module_index==vj_https_host_module || function.module_index==vj_db_host_module ||
+            (function.module_index==vj_process_host_module && function.function_ordinal>=static_cast<unsigned>(VJCompilerHostIdentity::ProcessReadStdout) && function.function_ordinal<=static_cast<unsigned>(VJCompilerHostIdentity::ProcessWait)) ||
             (function.module_index==vj_crypto_host_module && function.function_ordinal==static_cast<unsigned>(VJCompilerHostIdentity::CryptoBcryptVerify)) ||
             function.function_ordinal==static_cast<unsigned>(VJCompilerHostIdentity::ClockSleep)) && found!=bindings_.end();
     }
@@ -1463,13 +1497,14 @@ public:
             NativeDatabaseOperations::Clock::time_point coordinator_drain_started={},
             const HostLoop::DrainContext& drain_context={}) {
         if(!idle(error))return false;wake_->begin_drain();
-        return (!timers_ || timers_->drain(error)) && (!filesystem_ || filesystem_->drain(error)) && (!https_ || https_->drain(error)) && (!database_ || database_->drain(error,coordinator_drain_started,drain_context)) && (!bcrypt_ || bcrypt_->drain(error));
+        return (!timers_ || timers_->drain(error)) && (!filesystem_ || filesystem_->drain(error)) && (!https_ || https_->drain(error)) && (!child_process_ || child_process_->drain(error)) && (!database_ || database_->drain(error,coordinator_drain_started,drain_context)) && (!bcrypt_ || bcrypt_->drain(error));
     }
     std::optional<bool> native_pending(std::string& error) const {
         if(!idle(error))return {};auto pending=filesystem_?filesystem_->pending(error):std::optional(false);if(!pending)return {};
         auto https_pending=https_?https_->pending(error):std::optional(false);if(!https_pending)return {};
         auto bcrypt_pending=bcrypt_?bcrypt_->pending(error):std::optional(false);if(!bcrypt_pending)return {};
-        return *pending || *https_pending || *bcrypt_pending || (timers_ && timers_->pending()) || (database_ && database_->pending());
+        auto child_pending=child_process_?child_process_->pending(error):std::optional(false);if(!child_pending)return {};
+        return *pending || *https_pending || *bcrypt_pending || *child_pending || (timers_ && timers_->pending()) || (database_ && database_->pending());
     }
     std::optional<ComponentTimerService::Clock::time_point> deadline(std::string& error) const {
         if(!idle(error))return {};auto next=timers_?timers_->deadline():std::nullopt;
@@ -1481,7 +1516,7 @@ public:
         auto next=deadline(error);if(!error.empty())return false;wake_->wait(next);return true;
     }
     bool close_native(std::string& error) {
-        if(!idle(error) || (timers_ && !timers_->close(error)) || (filesystem_ && !filesystem_->close(error)) || (https_ && !https_->close(error)) || (bcrypt_ && !bcrypt_->close(error)))return false;
+        if(!idle(error) || (timers_ && !timers_->close(error)) || (filesystem_ && !filesystem_->close(error)) || (https_ && !https_->close(error)) || (child_process_ && !child_process_->close(error)) || (bcrypt_ && !bcrypt_->close(error)))return false;
         if(database_)database_->close();wake_->close();return true;
     }
     bool execute_string(const ComponentOperationPlan& plan,ComponentValueAccess& frame,std::string& error){
@@ -2652,6 +2687,80 @@ public:
             const auto value=native_clock_read(identity);if(!value){error="unimplemented clock read";return false;}
             const std::uint64_t words[]{std::bit_cast<std::uint64_t>(*value)};
             return publish(op.result,std::span<const std::uint64_t>(words),error);
+        }
+        if (host.module_index == vj_process_host_module &&
+            identity >= VJCompilerHostIdentity::ProcessSpawn &&
+            identity <= VJCompilerHostIdentity::ProcessClose) {
+            if (!child_process_) { error = "child process host has no Task bridge"; return false; }
+            const auto scalar = [&](std::size_t index) -> std::optional<std::uint64_t> {
+                const auto slot = expected_body->call_arguments[op.first_call_argument + index].value;
+                const auto words = frame.read(slot, error);
+                if (!error.empty() || words.size() != 1) return {};
+                return words[0];
+            };
+            if (identity == VJCompilerHostIdentity::ProcessSpawn) {
+                const auto executable_word = scalar(0), arguments_word = scalar(1), cwd_word = scalar(2);
+                if (!executable_word || !arguments_word || !cwd_word) return false;
+                const auto executable = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), *executable_word}, error);
+                if (!executable) return false;
+                const auto cwd = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), *cwd_word}, error);
+                if (!cwd) return false;
+                const auto array = heap_->array_view(binding.parameters[1] - 1,
+                    {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), *arguments_word}, error);
+                if (!array) return false;
+                std::vector<std::string> arguments;
+                arguments.reserve(array->size());
+                for (std::size_t i = 0; i < array->size(); ++i) {
+                    const auto element = array->get(i);
+                    if (!element || element->size() != 1) {
+                        error = "child process arguments require strings";
+                        return false;
+                    }
+                    const auto text = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), (*element)[0]}, error);
+                    if (!text) return false;
+                    arguments.emplace_back(*text);
+                }
+                const auto child = child_process_->spawn(*executable, arguments, *cwd, error);
+                return child && publish(op.result, std::array<std::uint64_t, 1>{*child}, error);
+            }
+            const auto child = scalar(0);
+            if (!child) return false;
+            if (identity == VJCompilerHostIdentity::ProcessClose) {
+                const bool closed = child_process_->close_child(*child, error);
+                if (!error.empty()) return false;
+                return publish(op.result, std::array<std::uint64_t, 1>{closed}, error);
+            }
+            ComponentChildProcessTaskBridge::Kind kind;
+            std::size_t max_bytes = 0;
+            std::span<const std::uint8_t> input;
+            if (identity == VJCompilerHostIdentity::ProcessReadStdout ||
+                identity == VJCompilerHostIdentity::ProcessReadStderr) {
+                const auto count = scalar(1);
+                if (!count) return false;
+                const auto signed_count = std::bit_cast<std::int64_t>(*count);
+                if (signed_count <= 0 || signed_count > 65536) {
+                    error = "child read maxBytes must be in 1..65536";
+                    return false;
+                }
+                max_bytes = static_cast<std::size_t>(signed_count);
+                kind = identity == VJCompilerHostIdentity::ProcessReadStdout
+                    ? ComponentChildProcessTaskBridge::Kind::ReadStdout
+                    : ComponentChildProcessTaskBridge::Kind::ReadStderr;
+            } else if (identity == VJCompilerHostIdentity::ProcessWriteStdin) {
+                const auto data = scalar(1);
+                if (!data) return false;
+                const auto bytes = heap_->bytes({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), *data}, error);
+                if (!bytes) return false;
+                input = *bytes;
+                kind = ComponentChildProcessTaskBridge::Kind::WriteStdin;
+            } else if (identity == VJCompilerHostIdentity::ProcessCloseStdin) {
+                kind = ComponentChildProcessTaskBridge::Kind::CloseStdin;
+            } else {
+                kind = ComponentChildProcessTaskBridge::Kind::Wait;
+            }
+            const auto task = child_process_->submit(*child, kind, max_bytes, input,
+                binding.result_word, error);
+            return task && publish(op.result, std::array<std::uint64_t, 1>{task->payload}, error);
         }
         if(host.module_index==vj_gc_host_module){
             if(identity==VJCompilerHostIdentity::GcMetric){

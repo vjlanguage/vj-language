@@ -1,0 +1,10 @@
+/// A child process owned by the current execution scope.
+export struct ChildProcess {
+    token: int,
+}
+
+/// A byte chunk or the end of one child output stream.
+export enum ReadResult {
+    Data(Bytes),
+    End,
+}
