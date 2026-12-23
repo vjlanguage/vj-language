@@ -1,0 +1,308 @@
+import { AgentCommand, TaskRequest, TaskOutcome, AgentError, AgentErrorKind } from "./agentTypes"
+export { AgentCommand, TaskRequest, TaskOutcome, AgentError, AgentErrorKind, errorKindName } from "./agentTypes"
+import { JsonValue, JsonField } from "std.jsonValue"
+import { Result } from "std.result"
+import { ChildProcess, ReadResult } from "std.processTypes"
+import process from "std.process"
+import bytes from "std.bytes"
+import encoding from "std.encoding"
+import json from "std.json"
+
+struct Frame {
+    value: JsonValue,
+    pending: Bytes
+}
+
+struct Reply {
+    result: JsonValue,
+    pending: Bytes,
+    text: string,
+    permissionRequired: bool
+}
+
+func failure(operation: string, kind: AgentErrorKind, detail: string) -> AgentError {
+    return AgentError { operation: operation, kind: kind, detail: detail }
+}
+
+func object(fields: [JsonField]) -> JsonValue {
+    return JsonValue::Object(fields)
+}
+
+func field(key: string, value: JsonValue) -> JsonField {
+    return JsonField { key: key, value: value }
+}
+
+func stringField(key: string, value: string) -> JsonField {
+    return field(key, JsonValue::String(value))
+}
+
+func request(id: int, method: string, params: JsonValue) -> JsonValue {
+    return object([
+        stringField("jsonrpc", "2.0"),
+        field("id", JsonValue::Integer(id)),
+        stringField("method", method),
+        field("params", params)
+    ])
+}
+
+async func send(child: ChildProcess, value: JsonValue) -> void {
+    await process.writeStdin(child, bytes.fromString(json.stringifyValue(value) + "\n"))
+}
+
+func validUtf8(raw: Bytes, text: string) -> bool {
+    let roundtrip = bytes.fromString(text)
+    if bytes.len(raw) != bytes.len(roundtrip) { return false }
+    mut index = 0
+    while index < bytes.len(raw) {
+        if bytes.at(raw, index) != bytes.at(roundtrip, index) { return false }
+        index = index + 1
+    }
+    return true
+}
+
+/// Preserve raw bytes across reads because a JSON line may split a UTF-8 scalar.
+async func receive(child: ChildProcess, initial: Bytes) -> Frame {
+    mut pending = initial
+    while true {
+        mut index = 0
+        while index < bytes.len(pending) {
+            if bytes.at(pending, index) == 10 {
+                if index > 1048576 {
+                    throw failure("receive", AgentErrorKind::MalformedMessage, "ACP line exceeds 1048576 bytes")
+                }
+                let raw = bytes.slice(pending, 0, index)
+                let rest = bytes.slice(pending, index + 1, bytes.len(pending))
+                let text = encoding.decode(raw, "utf-8") ?? ""
+                if !validUtf8(raw, text) || !json.isValid(text) {
+                    throw failure("receive", AgentErrorKind::MalformedMessage, "ACP line is not UTF-8 JSON")
+                }
+                let value = json.parseValue(text)
+                match value {
+                    JsonValue::Object(_) => { return Frame { value: value, pending: rest } },
+                    _ => { throw failure("receive", AgentErrorKind::MalformedMessage, "ACP message must be a JSON object") }
+                }
+            }
+            index = index + 1
+        }
+        if bytes.len(pending) > 1048576 {
+            throw failure("receive", AgentErrorKind::MalformedMessage, "ACP line exceeds 1048576 bytes")
+        }
+        match await process.readStdout(child, 65536) {
+            ReadResult::Data(chunk) => {
+                pending = bytes.concat(pending, chunk)
+            },
+            ReadResult::End => {
+                throw failure("receive", AgentErrorKind::TransportExit, "agent stdout ended before a response")
+            }
+        }
+    }
+    throw failure("receive", AgentErrorKind::TransportExit, "agent stdout ended")
+}
+
+async func drainStderr(child: ChildProcess) -> void {
+    try {
+        while true {
+            match await process.readStderr(child, 65536) {
+                ReadResult::Data(_) => {},
+                ReadResult::End => { return }
+            }
+        }
+    } catch (_error) {
+        return
+    }
+}
+
+func permissionReply(id: JsonValue, outcome: JsonValue) -> JsonValue {
+    return object([
+        stringField("jsonrpc", "2.0"),
+        field("id", id),
+        field("result", object([field("outcome", outcome)]))
+    ])
+}
+
+func rejectOption(params: JsonValue) -> string {
+    mut persistentReject = ""
+    match json.objectGet(params, "options") {
+        JsonValue::Array(options) => {
+            for option in options {
+                if json.objectGetString(option, "kind") == "reject_once" {
+                    return json.objectGetString(option, "optionId")
+                }
+                if json.objectGetString(option, "kind") == "reject_always" {
+                    persistentReject = json.objectGetString(option, "optionId")
+                }
+            }
+        },
+        _ => {}
+    }
+    return persistentReject
+}
+
+async func denyPermission(child: ChildProcess, message: JsonValue, sessionId: string) -> void {
+    let params = json.objectGet(message, "params")
+    if json.objectGetString(params, "sessionId") != sessionId {
+        throw failure("session/request_permission", AgentErrorKind::MalformedMessage, "permission session does not match")
+    }
+    let optionId = rejectOption(params)
+    mut outcome = object([stringField("outcome", "cancelled")])
+    if optionId != "" {
+        outcome = object([stringField("outcome", "selected"), stringField("optionId", optionId)])
+    } else {
+        await send(child, object([
+            stringField("jsonrpc", "2.0"),
+            stringField("method", "session/cancel"),
+            field("params", object([stringField("sessionId", sessionId)]))
+        ]))
+    }
+    await send(child, permissionReply(json.objectGet(message, "id"), outcome))
+}
+
+func methodNotFound(id: JsonValue) -> JsonValue {
+    return object([
+        stringField("jsonrpc", "2.0"),
+        field("id", id),
+        field("error", object([
+            field("code", JsonValue::Integer(-32601)),
+            stringField("message", "Method not found")
+        ]))
+    ])
+}
+
+/// Route notifications and agent requests while an outgoing request is pending.
+async func exchange(child: ChildProcess, pendingBytes: Bytes, id: int, method: string,
+                    params: JsonValue, sessionId: string) -> Reply {
+    await send(child, request(id, method, params))
+    mut pending = pendingBytes
+    mut text = ""
+    mut permissionRequired = false
+    while true {
+        let frame = await receive(child, pending)
+        pending = frame.pending
+        let message = frame.value
+        if json.objectGetString(message, "jsonrpc") != "2.0" {
+            throw failure(method, AgentErrorKind::MalformedMessage, "JSON-RPC version must be 2.0")
+        }
+        if json.objectHas(message, "method") {
+            let incoming = json.objectGetString(message, "method")
+            if json.objectHas(message, "id") {
+                if incoming == "session/request_permission" && sessionId != "" {
+                    await denyPermission(child, message, sessionId)
+                    permissionRequired = true
+                } else {
+                    await send(child, methodNotFound(json.objectGet(message, "id")))
+                }
+                continue
+            }
+            if incoming == "session/update" && sessionId != "" {
+                let updateParams = json.objectGet(message, "params")
+                if json.objectGetString(updateParams, "sessionId") != sessionId {
+                    throw failure(method, AgentErrorKind::MalformedMessage, "update session does not match")
+                }
+                let update = json.objectGet(updateParams, "update")
+                if json.objectGetString(update, "sessionUpdate") == "agent_message_chunk" {
+                    let content = json.objectGet(update, "content")
+                    if json.objectGetString(content, "type") == "text" {
+                        text = text + json.objectGetString(content, "text")
+                    }
+                }
+            }
+            continue
+        }
+        if !json.objectHas(message, "id") {
+            throw failure(method, AgentErrorKind::MalformedMessage, "JSON-RPC response has no ID")
+        }
+        match json.objectGet(message, "id") {
+            JsonValue::Integer(responseId) => {
+                if responseId != id {
+                    throw failure(method, AgentErrorKind::MalformedMessage, "JSON-RPC response ID does not match")
+                }
+            },
+            _ => { throw failure(method, AgentErrorKind::MalformedMessage, "JSON-RPC response ID must be an integer") }
+        }
+        if json.objectHas(message, "error") {
+            let remote = json.objectGet(message, "error")
+            let detail = json.objectGetString(remote, "message")
+            mut kind = AgentErrorKind::RemoteError
+            if json.objectGetInteger(remote, "code") == -32000 { kind = AgentErrorKind::AuthenticationRequired }
+            throw failure(method, kind, detail)
+        }
+        if !json.objectHas(message, "result") {
+            throw failure(method, AgentErrorKind::MalformedMessage, "JSON-RPC response has no result")
+        }
+        return Reply {
+            result: json.objectGet(message, "result"),
+            pending: pending,
+            text: text,
+            permissionRequired: permissionRequired
+        }
+    }
+    throw failure(method, AgentErrorKind::TransportExit, "agent response ended")
+}
+
+async func runConnected(child: ChildProcess, task: TaskRequest) -> TaskOutcome {
+    mut pending = bytes.fromString("")
+    let initialize = object([
+        field("protocolVersion", JsonValue::Integer(1)),
+        field("clientCapabilities", object([])),
+        field("clientInfo", object([
+            stringField("name", "vjAgent"),
+            stringField("version", "0.1.0")
+        ]))
+    ])
+    let hello = await exchange(child, pending, 1, "initialize", initialize, "")
+    pending = hello.pending
+    if json.objectGetInteger(hello.result, "protocolVersion") != 1 {
+        throw failure("initialize", AgentErrorKind::UnsupportedProtocol, "agent did not select ACP v1")
+    }
+    let setup = object([
+        stringField("cwd", task.cwd),
+        field("mcpServers", JsonValue::Array([]))
+    ])
+    let started = await exchange(child, pending, 2, "session/new", setup, "")
+    pending = started.pending
+    let sessionId = json.objectGetString(started.result, "sessionId")
+    if sessionId == "" {
+        throw failure("session/new", AgentErrorKind::MalformedMessage, "agent returned no session ID")
+    }
+    let prompt = object([
+        stringField("sessionId", sessionId),
+        field("prompt", JsonValue::Array([
+            object([stringField("type", "text"), stringField("text", task.prompt)])
+        ]))
+    ])
+    let completed = await exchange(child, pending, 3, "session/prompt", prompt, sessionId)
+    if completed.permissionRequired {
+        throw failure("session/prompt", AgentErrorKind::PermissionRequired, "agent requested permission")
+    }
+    let stopReason = json.objectGetString(completed.result, "stopReason")
+    if stopReason == "" {
+        throw failure("session/prompt", AgentErrorKind::MalformedMessage, "agent returned no stop reason")
+    }
+    return TaskOutcome { text: completed.text, stopReason: stopReason, sessionId: sessionId }
+}
+
+/// Run one ACP v1 text prompt against an explicitly selected local agent.
+/// Client filesystem, terminal, and authentication capabilities are not advertised.
+export async func run(command: AgentCommand, task: TaskRequest) -> Result<TaskOutcome, AgentError> {
+    try {
+        let child = process.spawn(command.executable, command.arguments, task.cwd)
+        let diagnostics = drainStderr(child)
+        try {
+            let outcome = await runConnected(child, task)
+            let _ = process.close(child)
+            try { await diagnostics } catch (_error) {}
+            return Result::Ok(outcome)
+        } catch (error: AgentError) {
+            let _ = process.close(child)
+            try { await diagnostics } catch (_error) {}
+            return Result::Err(error)
+        } catch (_error) {
+            let _ = process.close(child)
+            try { await diagnostics } catch (_error) {}
+            return Result::Err(failure("run", AgentErrorKind::TransportError, "agent process failed"))
+        }
+    } catch (_error) {
+        return Result::Err(failure("spawn", AgentErrorKind::LaunchFailed, "agent process could not start"))
+    }
+    return Result::Err(failure("run", AgentErrorKind::TransportError, "agent process failed"))
+}

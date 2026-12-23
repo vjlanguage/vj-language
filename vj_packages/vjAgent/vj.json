@@ -1,0 +1,10 @@
+{
+  "manifestVersion": 1,
+  "name": "vjAgent",
+  "version": "0.1.0",
+  "entry": "src/agent.vj",
+  "exports": {
+    ".": "src/agent.vj",
+    "./acp": "src/acp.vj"
+  }
+}

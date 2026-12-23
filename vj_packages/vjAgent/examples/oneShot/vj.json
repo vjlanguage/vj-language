@@ -1,0 +1,10 @@
+{
+  "manifestVersion": 1,
+  "name": "vjAgentOneShotExample",
+  "version": "0.1.0",
+  "entry": "main.vj",
+  "exports": { ".": "main.vj" },
+  "dependencies": {
+    "vjAgent": { "path": "../.." }
+  }
+}

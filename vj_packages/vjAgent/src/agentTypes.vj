@@ -1,0 +1,50 @@
+/// Explicit executable and arguments for an ACP-capable agent.
+export struct AgentCommand {
+    executable: string,
+    arguments: [string]
+}
+
+/// Working directory and text prompt for one conversation turn.
+export struct TaskRequest {
+    cwd: string,
+    prompt: string
+}
+
+/// The final text and stop reason reported by the agent.
+export struct TaskOutcome {
+    text: string,
+    stopReason: string,
+    sessionId: string
+}
+
+/// A recoverable agent transport or protocol failure.
+export enum AgentErrorKind {
+    LaunchFailed,
+    UnsupportedProtocol,
+    AuthenticationRequired,
+    PermissionRequired,
+    MalformedMessage,
+    TransportExit,
+    TransportError,
+    RemoteError
+}
+
+export struct AgentError {
+    operation: string,
+    kind: AgentErrorKind,
+    detail: string
+}
+
+export func errorKindName(kind: AgentErrorKind) -> string {
+    match kind {
+        AgentErrorKind::LaunchFailed => { return "LaunchFailed" },
+        AgentErrorKind::UnsupportedProtocol => { return "UnsupportedProtocol" },
+        AgentErrorKind::AuthenticationRequired => { return "AuthenticationRequired" },
+        AgentErrorKind::PermissionRequired => { return "PermissionRequired" },
+        AgentErrorKind::MalformedMessage => { return "MalformedMessage" },
+        AgentErrorKind::TransportExit => { return "TransportExit" },
+        AgentErrorKind::TransportError => { return "TransportError" },
+        AgentErrorKind::RemoteError => { return "RemoteError" }
+    }
+    return "RemoteError"
+}

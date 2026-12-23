@@ -1,0 +1,26 @@
+import { AgentCommand, TaskRequest, run, errorKindName } from "vjAgent"
+import { Result } from "std.result"
+import env from "std.env"
+import io from "std.io"
+
+async func main() -> int {
+    let command = AgentCommand {
+        executable: env.get("VJ_AGENT_EXECUTABLE"),
+        arguments: []
+    }
+    let request = TaskRequest {
+        cwd: env.get("VJ_AGENT_CWD"),
+        prompt: "Summarize the project in one sentence"
+    }
+    match await run(command, request) {
+        Result::Ok(outcome) => {
+            io.print(outcome.text)
+            return 0
+        },
+        Result::Err(error) => {
+            io.print(errorKindName(error.kind) + ": " + error.detail)
+            return 1
+        }
+    }
+    return 1
+}

@@ -1,0 +1,10 @@
+import { AgentCommand, TaskRequest, TaskOutcome, AgentError } from "./agentTypes"
+import acp from "./acp"
+import { Result } from "std.result"
+
+export { AgentCommand, TaskRequest, TaskOutcome, AgentError, AgentErrorKind, errorKindName } from "./agentTypes"
+
+/// Run one ACP v1 text prompt. Permission requests are denied.
+export async func run(command: AgentCommand, request: TaskRequest) -> Result<TaskOutcome, AgentError> {
+    return await acp.run(command, request)
+}

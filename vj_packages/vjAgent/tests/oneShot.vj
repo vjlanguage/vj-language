@@ -1,0 +1,120 @@
+import { AgentCommand, TaskRequest, TaskOutcome, AgentError, AgentErrorKind, run } from "vjAgent"
+import { run as runAcp } from "vjAgent/acp"
+import { Result } from "std.result"
+import env from "std.env"
+
+async func runMode(mode: string) -> Result<TaskOutcome, AgentError> {
+    let command = AgentCommand {
+        executable: env.get("VJ_FAKE_ACP_PYTHON"),
+        arguments: [env.get("VJ_FAKE_ACP_AGENT"), mode]
+    }
+    let request = TaskRequest { cwd: env.get("VJ_FAKE_ACP_CWD"), prompt: "Say hello" }
+    return await run(command, request)
+}
+
+async func main() -> int {
+    let selectedMode = env.get("VJ_FAKE_ACP_MODE")
+    if selectedMode != "" {
+        match await runMode(selectedMode) {
+            Result::Ok(outcome) => {
+                if selectedMode == "normal" || selectedMode == "split-utf8" || selectedMode == "stderr-flood" {
+                    if outcome.text == "Hello, 世界" && outcome.stopReason == "end_turn" { return 0 }
+                }
+                return 13
+            },
+            Result::Err(error) => {
+                if selectedMode == "permission" || selectedMode == "permission-reject-always" || selectedMode == "permission-no-reject" {
+                    match error.kind { AgentErrorKind::PermissionRequired => { return 0 }, _ => {} }
+                }
+                if selectedMode == "wrong-version" {
+                    match error.kind { AgentErrorKind::UnsupportedProtocol => { return 0 }, _ => {} }
+                }
+                if selectedMode == "malformed" {
+                    match error.kind { AgentErrorKind::MalformedMessage => { return 0 }, _ => {} }
+                }
+                if selectedMode == "wrong-id" {
+                    match error.kind { AgentErrorKind::MalformedMessage => { return 0 }, _ => {} }
+                }
+                if selectedMode == "early-exit" {
+                    match error.kind { AgentErrorKind::TransportExit => { return 0 }, _ => {} }
+                }
+                return 14
+            }
+        }
+        return 15
+    }
+    match await runMode("normal") {
+        Result::Ok(outcome) => {
+            if outcome.text != "Hello, 世界" || outcome.stopReason != "end_turn" || outcome.sessionId != "fake-session-1" {
+                return 1
+            }
+        },
+        Result::Err(_) => { return 2 }
+    }
+    match await runMode("split-utf8") {
+        Result::Ok(outcome) => {
+            if outcome.text != "Hello, 世界" { return 9 }
+        },
+        Result::Err(_) => { return 10 }
+    }
+    match await runMode("stderr-flood") {
+        Result::Ok(outcome) => {
+            if outcome.text != "Hello, 世界" { return 11 }
+        },
+        Result::Err(_) => { return 12 }
+    }
+    match await runMode("permission") {
+        Result::Err(error) => {
+            match error.kind { AgentErrorKind::PermissionRequired => {}, _ => { return 3 } }
+        },
+        Result::Ok(_) => { return 4 }
+    }
+    match await runMode("permission-reject-always") {
+        Result::Err(error) => {
+            match error.kind { AgentErrorKind::PermissionRequired => {}, _ => { return 24 } }
+        },
+        Result::Ok(_) => { return 25 }
+    }
+    match await runMode("permission-no-reject") {
+        Result::Err(error) => {
+            match error.kind { AgentErrorKind::PermissionRequired => {}, _ => { return 26 } }
+        },
+        Result::Ok(_) => { return 27 }
+    }
+    match await runMode("wrong-version") {
+        Result::Err(error) => {
+            match error.kind { AgentErrorKind::UnsupportedProtocol => {}, _ => { return 5 } }
+        },
+        Result::Ok(_) => { return 6 }
+    }
+    match await runMode("malformed") {
+        Result::Err(error) => {
+            match error.kind { AgentErrorKind::MalformedMessage => {}, _ => { return 7 } }
+        },
+        Result::Ok(_) => { return 8 }
+    }
+    match await runMode("wrong-id") {
+        Result::Err(error) => {
+            match error.kind { AgentErrorKind::MalformedMessage => {}, _ => { return 18 } }
+        },
+        Result::Ok(_) => { return 19 }
+    }
+    match await runMode("early-exit") {
+        Result::Err(error) => {
+            match error.kind { AgentErrorKind::TransportExit => {}, _ => { return 20 } }
+        },
+        Result::Ok(_) => { return 21 }
+    }
+    let acpCommand = AgentCommand {
+        executable: env.get("VJ_FAKE_ACP_PYTHON"),
+        arguments: [env.get("VJ_FAKE_ACP_AGENT"), "normal"]
+    }
+    let acpRequest = TaskRequest { cwd: env.get("VJ_FAKE_ACP_CWD"), prompt: "Say hello" }
+    match await runAcp(acpCommand, acpRequest) {
+        Result::Ok(outcome) => {
+            if outcome.text != "Hello, 世界" { return 22 }
+        },
+        Result::Err(_) => { return 23 }
+    }
+    return 0
+}
