@@ -74,10 +74,25 @@ enum class VJCompilerHostType : std::uint32_t { String = 1, Bool = 2, Void = 3, 
 // IDs are stable host ABI identities; compound shapes are edges rather than
 // independent rules in the semantic checker and execution binder.
 enum class VJCompilerHostTypeKind { String, Bool, Void, Int, Bytes, Array, Nullable, Nominal, Task, Function, Enum, Any, Float, Object };
+struct VJCompilerHostTypeList {
+    std::array<VJCompilerHostType, 8> values{};
+    std::uint8_t count = 0;
+
+    constexpr VJCompilerHostTypeList() = default;
+    constexpr VJCompilerHostTypeList(std::initializer_list<VJCompilerHostType> input)
+        : count(static_cast<std::uint8_t>(input.size())) {
+        if (input.size() > values.size()) __builtin_trap();
+        std::size_t index = 0;
+        for (const auto value : input) values[index++] = value;
+    }
+    [[nodiscard]] constexpr std::size_t size() const { return count; }
+    [[nodiscard]] constexpr const VJCompilerHostType* begin() const { return values.data(); }
+    [[nodiscard]] constexpr const VJCompilerHostType* end() const { return values.data() + count; }
+};
 struct VJCompilerHostTypeNode {
     VJCompilerHostTypeKind kind;
     VJCompilerHostType child{}; // Constructor inner type or Function result.
-    std::initializer_list<VJCompilerHostType> parameters{};
+    VJCompilerHostTypeList parameters{};
     const char* owner_module = nullptr;
     const char* nominal_name = nullptr;
     // Storage policy only. A native capability still requires trusted construction.
@@ -266,10 +281,10 @@ struct VJCompilerHostContract {
     const char* name;
     std::uint32_t module;
     VJCompilerHostType result;
-    std::initializer_list<VJCompilerHostType> parameters;
+    VJCompilerHostTypeList parameters;
     VJCompilerHostPublication publication;
     std::uint32_t arity = static_cast<std::uint32_t>(parameters.size());
-    std::initializer_list<VJCompilerHostType> required_nominals{};
+    VJCompilerHostTypeList required_nominals{};
     const char* source_alias = nullptr;
 };
 inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {

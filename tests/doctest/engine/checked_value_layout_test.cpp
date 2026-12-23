@@ -2,10 +2,31 @@
 #include "vj/checked_host_nominal_shapes.hpp"
 #include "vj/checked_value_layout.hpp"
 #include "vj/component_frame_layout.hpp"
+#include "vj/compiler_host_contract.hpp"
 #include <iostream>
 #include <map>
 
 using namespace vj::engine::cpp;
+
+TEST_CASE("compiler host contracts retain owned parameter identities") {
+    const auto* assertion = vj_compiler_host_contract(VJCompilerHostIdentity::Assert);
+    REQUIRE(assertion);
+    REQUIRE(assertion->parameters.size() == 2);
+    CHECK(assertion->parameters.begin()[0] == VJCompilerHostType::Bool);
+    CHECK(assertion->parameters.begin()[1] == VJCompilerHostType::String);
+
+    const auto* query = vj_compiler_host_contract(VJCompilerHostIdentity::DbQueryTransactionOrNull);
+    REQUIRE(query);
+    REQUIRE(query->parameters.size() == 3);
+    CHECK(query->parameters.begin()[0] == VJCompilerHostType::DbTransaction);
+    CHECK(query->parameters.begin()[1] == VJCompilerHostType::String);
+    CHECK(query->parameters.begin()[2] == VJCompilerHostType::DbSqlValues);
+
+    const auto* handler = vj_compiler_host_type_node(VJCompilerHostType::HttpHandler);
+    REQUIRE(handler);
+    REQUIRE(handler->parameters.size() == 1);
+    CHECK(handler->parameters.begin()[0] == VJCompilerHostType::HttpRequest);
+}
 
 static CheckedTypeNode node(IRTypeKind kind, std::vector<std::uint32_t> children = {}) {
     CheckedTypeNode value;
@@ -140,13 +161,13 @@ TEST_CASE("checked value layouts preserve canonical shapes") {
         const auto* node_value_contract = vj_compiler_host_type_node(VJCompilerHostType::NodeValue);
         REQUIRE((node_value_contract && node_value_contract->native_resource &&
             node_value_contract->kind == VJCompilerHostTypeKind::Nominal &&
-            std::string_view(node_value_contract->owner_module) == "std.nodeTypes" &&
+            std::string_view(node_value_contract->owner_module) == "std.nodeTypesTypes" &&
             std::string_view(node_value_contract->nominal_name) == "Value"));
         REQUIRE((vj_compiler_host_source_owner(vj_node_types_host_module) ==
             std::string_view("std.nodeTypes")));
         auto node_value = node(IR_TYPE_STRUCT, {1});
         node_value.name = "Value";
-        node_value.defining_module = "std.nodeTypes";
+        node_value.defining_module = "std.nodeTypesTypes";
         node_value.field_names[0] = "token";
         node_value.has_declaration_offset = true;
         auto node_graph = graph({node_value, node(IR_TYPE_I64)});
