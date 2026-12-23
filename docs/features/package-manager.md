@@ -95,6 +95,12 @@ dependency syntax are not a shipped `vjpm` contract yet.
 When install succeeds, `vj.lock` records the installed project-relative source path
 `source = "vj_packages/<name>"` instead of preserving a host-local staging path.
 
+### Local dependency graph
+
+For staged `vj_packages/<name>` and `file://` sources, `vjpm install` resolves the complete dependency graph before copying selected packages. Runtime dependencies of development packages are included in a normal install. One package name selects one version across the graph. Compatible candidates can be reconsidered when a later dependency adds a tighter version constraint. A cycle, missing package, or incompatible range fails the install and reports the requesting package chain.
+
+`vjpm install --frozen` checks selected versions and each package's recorded dependency names before copying packages. A normal frozen install also rejects entries in `vj.lock` that are no longer reachable from `vj.json`. `--production` can leave locked development packages unused because the v1 lockfile has no separate root lists. These checks preserve installed packages when graph validation fails; a later file-copy failure or lifecycle script can still have effects.
+
 
 ### Additional Stage 9 package-manager contract notes
 ## Stage 9 `publish` Classification

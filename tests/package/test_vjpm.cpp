@@ -5,10 +5,12 @@
 
 #include "vj/package.hpp"
 #include "vj/arena.hpp"
+#include "vj/version.hpp"
 
 #include "../process_utils.h"
 
 #include <cstdio>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <sys/stat.h>
@@ -253,8 +255,8 @@ static bool lockfile_records_demo_leaf_graph(const char* lock_path, Arena* arena
            strcmp(leaf_entry->resolved_url, "vj_packages/leaf-pkg") == 0;
 }
 
-static bool package_manifest_has_version(Arena* arena, const char* path, int major, int minor,
-                                         int patch) {
+static bool package_manifest_has_version(Arena* arena, const char* path, uint32_t major,
+                                         uint32_t minor, uint32_t patch) {
     if (arena == nullptr || path == nullptr) {
         return false;
     }
@@ -268,7 +270,8 @@ static bool run_vjpm_cli_in_dir_with_registry(const char* project_dir, const cha
                                               size_t stdout_path_size);
 
 static int verify_add_dependency_install(const char* temp_dir, const char* package_name,
-                                         bool dev_dependency, int major, int minor, int patch) {
+                                         bool dev_dependency, uint32_t major, uint32_t minor,
+                                         uint32_t patch) {
     char manifest_path[512];
     snprintf(manifest_path, sizeof(manifest_path), "%s/vj.json", temp_dir);
     Arena arena;
@@ -297,7 +300,8 @@ static int verify_add_dependency_install(const char* temp_dir, const char* packa
 
 static int run_add_dependency_cli_case(const char* package_name, const char* version,
                                        const char* command, const char* expected_message,
-                                       bool dev_dependency, int major, int minor, int patch) {
+                                       bool dev_dependency, uint32_t major, uint32_t minor,
+                                       uint32_t patch) {
     char const* temp_dir = create_temp_dir();
     char registry_dir[512];
     snprintf(registry_dir, sizeof(registry_dir), "%s/registry", temp_dir);
@@ -421,7 +425,9 @@ static bool run_vjpm_cli_in_dir(const char* project_dir, const char* args, char*
 static int run_vjpm_cli_status_in_dir_with_registry(const char* project_dir, const char* args,
                                                     const char* registry_url,
                                                     char* stdout_path,
-                                                    size_t stdout_path_size) {
+                                                    size_t stdout_path_size,
+                                                    bool capture_errors = false,
+                                                    unsigned cpu_seconds = 0) {
     const char* artifact_root = std::getenv("VJ_ARTIFACT_ROOT");
     if (artifact_root == nullptr) {
         return -1;
@@ -435,14 +441,26 @@ static int run_vjpm_cli_status_in_dir_with_registry(const char* project_dir, con
     snprintf(vjpm_path, sizeof(vjpm_path), "%s/bin/vjpm", artifact_root);
     snprintf(stdout_path, stdout_path_size, "%s/vjpm-registry.stdout", project_dir);
 #endif
-    std::vector<std::string> storage{vjpm_path};
+    std::vector<std::string> storage;
+#ifndef _WIN32
+    if (cpu_seconds != 0) {
+        storage = {"/bin/sh", "-c", "ulimit -t \"$1\" || exit; shift; exec \"$@\" 2>&1",
+                   "sh", std::to_string(cpu_seconds)};
+    } else if (capture_errors) {
+        storage = {"/bin/sh", "-c", "exec \"$@\" 2>&1", "sh"};
+    }
+#else
+    (void)capture_errors;
+    (void)cpu_seconds;
+#endif
+    storage.emplace_back(vjpm_path);
     std::istringstream input(args ? args : "");
     for (std::string argument; input >> argument;) storage.push_back(argument);
     std::vector<char*> argv;
     argv.reserve(storage.size() + 1);
     for (std::string& argument : storage) argv.push_back(argument.data());
     argv.push_back(nullptr);
-    return vj_test_run_process_in_directory(vjpm_path, argv.data(), project_dir, stdout_path,
+    return vj_test_run_process_in_directory(argv.front(), argv.data(), project_dir, stdout_path,
                                             registry_url, false)
                ? 0
                : -1;
@@ -1148,6 +1166,272 @@ TEST(vjpm_install_cli_first_install_records_expected_lockfile_state) {
 
     remove_temp_dir(temp_dir);
     arena_destroy_contents(&arena);
+    return 0;
+}
+
+TEST(vjpm_install_cli_records_and_restores_transitive_chain) {
+    DependencyRegistryFixture fixture{};
+    ASSERT(create_dependency_registry_fixture(&fixture, "1.2.3"));
+    create_registry_package_with_dependency(fixture.registry_dir, "leaf-pkg", "1.0.1",
+                                            "core-pkg", "2.0.0");
+    create_registry_package(fixture.registry_dir, "core-pkg", "2.0.0");
+
+    char stdout_path[512];
+    ASSERT(run_vjpm_cli_in_dir_with_registry(fixture.temp_dir, "install", fixture.registry_url,
+                                             stdout_path, sizeof(stdout_path)));
+    auto const root = std::filesystem::path(fixture.temp_dir);
+    auto const lock_path = root / "vj.lock";
+    Arena arena;
+    arena_init(&arena, 8192);
+    VJLockFile* lockfile = lockfile_load(&arena, lock_path.string().c_str()).value;
+    ASSERT_NOT_NULL(lockfile);
+    ASSERT_EQ(lockfile->entry_count, 3U);
+    VJLockEntry const* demo = lockfile_get_entry(lockfile, "demo-pkg", 8).value;
+    VJLockEntry const* leaf = lockfile_get_entry(lockfile, "leaf-pkg", 8).value;
+    VJLockEntry const* core = lockfile_get_entry(lockfile, "core-pkg", 8).value;
+    ASSERT_NOT_NULL(demo);
+    ASSERT_NOT_NULL(leaf);
+    ASSERT_NOT_NULL(core);
+    ASSERT_EQ(demo->dependency_count, 1U);
+    ASSERT_STR_EQ(demo->dependencies[0], "leaf-pkg");
+    ASSERT_EQ(leaf->dependency_count, 1U);
+    ASSERT_STR_EQ(leaf->dependencies[0], "core-pkg");
+    ASSERT_EQ(core->dependency_count, 0U);
+    ASSERT_EQ(core->version.major, 2U);
+
+    auto const packages_dir = root / "vj_packages";
+    ASSERT(file_exists((packages_dir / "core-pkg/vj.json").string().c_str()));
+    char lock_before[2048];
+    ASSERT(read_text_file(lock_path.string().c_str(), lock_before, sizeof(lock_before)));
+    remove_temp_dir(packages_dir.string().c_str());
+    ASSERT(run_vjpm_cli_in_dir_with_registry(fixture.temp_dir, "install --frozen",
+                                             fixture.registry_url, stdout_path, sizeof(stdout_path)));
+    ASSERT(package_manifest_has_version(&arena, (packages_dir / "core-pkg/vj.json").string().c_str(),
+                                        2, 0, 0));
+    char lock_after[2048];
+    ASSERT(read_text_file(lock_path.string().c_str(), lock_after, sizeof(lock_after)));
+    ASSERT_STR_EQ(lock_before, lock_after);
+
+    remove_temp_dir(fixture.temp_dir);
+    arena_destroy_contents(&arena);
+    return 0;
+}
+
+TEST(vjpm_install_cli_locks_shared_dependency_once) {
+    DependencyRegistryFixture fixture{};
+    ASSERT(create_dependency_registry_fixture(&fixture, "1.2.3"));
+    create_registry_package_with_dependency(fixture.registry_dir, "other-pkg", "2.0.0",
+                                            "leaf-pkg", "^1.0.0");
+    create_vj_json(fixture.temp_dir,
+                   R"({"name":"test","version":"1.0.0","dependencies":{"demo-pkg":"1.2.3","other-pkg":"2.0.0"}})");
+
+    char stdout_path[512];
+    ASSERT(run_vjpm_cli_in_dir_with_registry(fixture.temp_dir, "install", fixture.registry_url,
+                                             stdout_path, sizeof(stdout_path)));
+    auto const root = std::filesystem::path(fixture.temp_dir);
+    Arena arena;
+    arena_init(&arena, 8192);
+    VJLockFile* lockfile = lockfile_load(&arena, (root / "vj.lock").string().c_str()).value;
+    ASSERT_NOT_NULL(lockfile);
+    ASSERT_EQ(lockfile->entry_count, 3U);
+    for (const char* name : {"demo-pkg", "other-pkg"}) {
+        VJLockEntry const* parent = lockfile_get_entry(lockfile, name, strlen(name)).value;
+        ASSERT_NOT_NULL(parent);
+        ASSERT_EQ(parent->dependency_count, 1U);
+        ASSERT_STR_EQ(parent->dependencies[0], "leaf-pkg");
+    }
+    ASSERT(package_manifest_has_version(&arena, (root / "vj_packages/leaf-pkg/vj.json").string().c_str(),
+                                        1, 0, 1));
+
+    remove_temp_dir(fixture.temp_dir);
+    arena_destroy_contents(&arena);
+    return 0;
+}
+
+TEST(vjpm_install_cli_rejects_incompatible_shared_dependency) {
+    DependencyRegistryFixture fixture{};
+    ASSERT(create_dependency_registry_fixture(&fixture, "1.2.3"));
+    create_staged_local_package(fixture.temp_dir, "leaf-pkg", "1.0.1");
+    create_registry_package(fixture.registry_dir, "leaf-pkg", "2.0.0");
+    create_registry_package_with_dependency(fixture.registry_dir, "other-pkg", "2.0.0",
+                                            "leaf-pkg", "2.0.0");
+    create_vj_json(fixture.temp_dir,
+                   R"({"name":"test","version":"1.0.0","dependencies":{"demo-pkg":"1.2.3","other-pkg":"2.0.0"}})");
+
+    char stdout_path[512];
+    ASSERT(run_vjpm_cli_status_in_dir_with_registry(fixture.temp_dir, "install", fixture.registry_url,
+                                                    stdout_path, sizeof(stdout_path), true) != 0);
+    char output[2048];
+    ASSERT(read_text_file(stdout_path, output, sizeof(output)));
+    ASSERT(strstr(output, "Dependency version conflict: other-pkg -> leaf-pkg") != nullptr);
+    auto const root = std::filesystem::path(fixture.temp_dir);
+    ASSERT(!file_exists((root / "vj.lock").string().c_str()));
+    Arena arena;
+    arena_init(&arena, 8192);
+    ASSERT(package_manifest_has_version(&arena, (root / "vj_packages/leaf-pkg/vj.json").string().c_str(),
+                                        1, 0, 1));
+
+    remove_temp_dir(fixture.temp_dir);
+    arena_destroy_contents(&arena);
+    return 0;
+}
+
+TEST(vjpm_install_cli_reports_missing_root_with_many_candidates) {
+    char const* temp_dir = create_temp_dir();
+    auto const root = std::filesystem::path(temp_dir);
+    auto const registry_dir = (root / "registry").string();
+    ASSERT(MKDIR(registry_dir.c_str()) == 0);
+    auto const registry_url = "file://" + registry_dir;
+
+    std::string manifest = R"({"name":"test","version":"1.0.0","dependencies":{)";
+    for (unsigned i = 0; i < 30; ++i) {
+        auto const name = "candidate-" + std::to_string(i);
+        create_staged_local_package(temp_dir, name.c_str(), "1.1.0");
+        create_registry_package(registry_dir.c_str(), name.c_str(), "1.2.0");
+        manifest += '"' + name + "\":\"^1.0.0\",";
+    }
+    manifest += R"("zz-missing":"^1.0.0"}})";
+    create_vj_json(temp_dir, manifest.c_str());
+
+    char stdout_path[512];
+    ASSERT(run_vjpm_cli_status_in_dir_with_registry(temp_dir, "install", registry_url.c_str(),
+                                                    stdout_path, sizeof(stdout_path), true, 5) != 0);
+    char output[1024];
+    ASSERT(read_text_file(stdout_path, output, sizeof(output)));
+    ASSERT(strstr(output, "Package not found in staged local packages or configured registries: "
+                          "zz-missing") != nullptr);
+    ASSERT(!file_exists((root / "vj.lock").string().c_str()));
+    remove_temp_dir(temp_dir);
+    return 0;
+}
+
+TEST(vjpm_install_cli_selects_version_satisfying_both_branches) {
+    const char* manifests[] = {
+        R"({"name":"test","version":"1.0.0","dependencies":{"demo-pkg":"1.2.3","other-pkg":"2.0.0"}})",
+        R"({"name":"test","version":"1.0.0","dependencies":{"other-pkg":"2.0.0","demo-pkg":"1.2.3"}})",
+    };
+    for (const char* manifest : manifests) {
+        DependencyRegistryFixture fixture{};
+        ASSERT(create_dependency_registry_fixture(&fixture, "1.2.3"));
+        create_staged_local_package(fixture.temp_dir, "leaf-pkg", "1.0.0");
+        create_registry_package(fixture.registry_dir, "leaf-pkg", "1.1.0");
+        create_registry_package_with_dependency(fixture.registry_dir, "demo-pkg", "1.2.3",
+                                                "leaf-pkg", "^1.0.0");
+        create_registry_package_with_dependency(fixture.registry_dir, "other-pkg", "2.0.0",
+                                                "leaf-pkg", "1.1.0");
+        create_vj_json(fixture.temp_dir, manifest);
+
+        char stdout_path[512];
+        ASSERT(run_vjpm_cli_in_dir_with_registry(fixture.temp_dir, "install", fixture.registry_url,
+                                                stdout_path, sizeof(stdout_path)));
+        auto const root = std::filesystem::path(fixture.temp_dir);
+        Arena arena;
+        arena_init(&arena, 8192);
+        ASSERT(package_manifest_has_version(&arena, (root / "vj_packages/leaf-pkg/vj.json").string().c_str(),
+                                            1, 1, 0));
+        VJLockFile* const lockfile = lockfile_load(&arena, (root / "vj.lock").string().c_str()).value;
+        ASSERT_NOT_NULL(lockfile);
+        VJLockEntry const* leaf = lockfile_get_entry(lockfile, "leaf-pkg", 8).value;
+        ASSERT_NOT_NULL(leaf);
+        ASSERT_EQ(leaf->version.minor, 1U);
+
+        arena_destroy_contents(&arena);
+        remove_temp_dir(fixture.temp_dir);
+    }
+    return 0;
+}
+
+TEST(vjpm_install_cli_resolves_runtime_children_of_dev_dependencies) {
+    DependencyRegistryFixture fixture{};
+    ASSERT(create_dependency_registry_fixture(&fixture, "1.2.3"));
+    create_vj_json(fixture.temp_dir,
+                   R"({"name":"test","version":"1.0.0","devDependencies":{"demo-pkg":"1.2.3"}})");
+
+    char stdout_path[512];
+    ASSERT(run_vjpm_cli_in_dir_with_registry(fixture.temp_dir, "install", fixture.registry_url,
+                                             stdout_path, sizeof(stdout_path)));
+    auto const root = std::filesystem::path(fixture.temp_dir);
+    Arena arena;
+    arena_init(&arena, 8192);
+    ASSERT(package_manifest_has_version(&arena, (root / "vj_packages/leaf-pkg/vj.json").string().c_str(),
+                                        1, 0, 1));
+    ASSERT(lockfile_records_demo_leaf_graph((root / "vj.lock").string().c_str(), &arena));
+
+    remove_temp_dir(fixture.temp_dir);
+    arena_destroy_contents(&arena);
+    return 0;
+}
+
+TEST(vjpm_install_cli_rejects_unavailable_frozen_transitive_dependency) {
+    DependencyRegistryFixture fixture{};
+    ASSERT(create_dependency_registry_fixture(&fixture, "1.2.3"));
+    create_registry_package_with_dependency(fixture.registry_dir, "leaf-pkg", "1.0.1",
+                                            "core-pkg", "2.0.0");
+    create_registry_package(fixture.registry_dir, "core-pkg", "2.0.0");
+    char stdout_path[512];
+    ASSERT(run_vjpm_cli_in_dir_with_registry(fixture.temp_dir, "install", fixture.registry_url,
+                                             stdout_path, sizeof(stdout_path)));
+    auto const root = std::filesystem::path(fixture.temp_dir);
+    auto const packages_dir = root / "vj_packages";
+    create_staged_local_package(fixture.temp_dir, "leaf-pkg", "1.0.0");
+    remove_temp_dir((packages_dir / "core-pkg").string().c_str());
+    remove_temp_dir((packages_dir / ".cache/core-pkg").string().c_str());
+    remove_temp_dir((std::filesystem::path(fixture.registry_dir) / "core-pkg").string().c_str());
+    auto const lock_path = root / "vj.lock";
+    char lock_before[2048];
+    ASSERT(read_text_file(lock_path.string().c_str(), lock_before, sizeof(lock_before)));
+    ASSERT(run_vjpm_cli_status_in_dir_with_registry(fixture.temp_dir, "install --frozen",
+                                                    fixture.registry_url, stdout_path,
+                                                    sizeof(stdout_path)) != 0);
+    char lock_after[2048];
+    ASSERT(read_text_file(lock_path.string().c_str(), lock_after, sizeof(lock_after)));
+    ASSERT_STR_EQ(lock_before, lock_after);
+    Arena arena;
+    arena_init(&arena, 8192);
+    ASSERT(package_manifest_has_version(&arena, (packages_dir / "leaf-pkg/vj.json").string().c_str(),
+                                        1, 0, 0));
+    arena_destroy_contents(&arena);
+
+    remove_temp_dir(fixture.temp_dir);
+    return 0;
+}
+
+TEST(vjpm_install_cli_rejects_same_version_with_changed_locked_edges) {
+    DependencyRegistryFixture fixture{};
+    ASSERT(create_dependency_registry_fixture(&fixture, "1.2.3"));
+    char stdout_path[512];
+    ASSERT(run_vjpm_cli_in_dir_with_registry(fixture.temp_dir, "install", fixture.registry_url,
+                                            stdout_path, sizeof(stdout_path)));
+    auto const root = std::filesystem::path(fixture.temp_dir);
+    auto const lock_path = root / "vj.lock";
+    char lock_before[2048];
+    ASSERT(read_text_file(lock_path.string().c_str(), lock_before, sizeof(lock_before)));
+    create_staged_local_package(fixture.temp_dir, "demo-pkg", "1.2.3");
+    ASSERT(run_vjpm_cli_status_in_dir_with_registry(fixture.temp_dir, "install --frozen",
+                                                    fixture.registry_url, stdout_path,
+                                                    sizeof(stdout_path)) != 0);
+    char lock_after[2048];
+    ASSERT(read_text_file(lock_path.string().c_str(), lock_after, sizeof(lock_after)));
+    ASSERT_STR_EQ(lock_before, lock_after);
+
+    remove_temp_dir(fixture.temp_dir);
+    return 0;
+}
+
+TEST(vjpm_install_cli_reports_dependency_cycle) {
+    DependencyRegistryFixture fixture{};
+    ASSERT(create_dependency_registry_fixture(&fixture, "1.2.3"));
+    create_registry_package_with_dependency(fixture.registry_dir, "leaf-pkg", "1.0.1",
+                                            "demo-pkg", "1.2.3");
+    char stdout_path[512];
+    ASSERT(run_vjpm_cli_status_in_dir_with_registry(fixture.temp_dir, "install", fixture.registry_url,
+                                                    stdout_path, sizeof(stdout_path), true) != 0);
+    char output[2048];
+    ASSERT(read_text_file(stdout_path, output, sizeof(output)));
+    ASSERT(strstr(output, "Dependency cycle: demo-pkg -> leaf-pkg -> demo-pkg") != nullptr);
+    ASSERT(!file_exists((std::filesystem::path(fixture.temp_dir) / "vj.lock").string().c_str()));
+
+    remove_temp_dir(fixture.temp_dir);
     return 0;
 }
 
@@ -1899,7 +2183,7 @@ static int verify_cli_semver_version(const char* temp_dir, char* stdout_path, si
     ASSERT(run_vjpm_cli_status_in_dir(temp_dir, "--version", stdout_path, stdout_path_size) == 0);
     char version_text[256];
     ASSERT(read_text_file(stdout_path, version_text, sizeof(version_text)));
-    ASSERT(strstr(version_text, "vjpm v1.0.0-rc.1") != nullptr);
+    ASSERT_STR_EQ(version_text, "vjpm " VJ_RELEASE_TAG "\n");
     ASSERT(run_vjpm_cli_status_in_dir(temp_dir, "-v", stdout_path, stdout_path_size) == 0);
     char short_version_text[256];
     ASSERT(read_text_file(stdout_path, short_version_text, sizeof(short_version_text)));
@@ -2168,6 +2452,55 @@ TEST(vjpm_install_frozen_cli_rejects_manifest_drift_outside_vj_lock) {
     ASSERT(!file_exists(extra_manifest_path));
 
     remove_temp_dir(temp_dir);
+    return 0;
+}
+
+TEST(vjpm_install_frozen_cli_rejects_removed_dependency) {
+    DependencyRegistryFixture fixture{};
+    ASSERT(create_dependency_registry_fixture(&fixture, "1.2.3"));
+    char stdout_path[512];
+    ASSERT(run_vjpm_cli_in_dir_with_registry(fixture.temp_dir, "install", fixture.registry_url,
+                                             stdout_path, sizeof(stdout_path)));
+    auto const root = std::filesystem::path(fixture.temp_dir);
+    auto const lock_path = (root / "vj.lock").string();
+    char lock_before[2048];
+    ASSERT(read_text_file(lock_path.c_str(), lock_before, sizeof(lock_before)));
+
+    create_vj_json(fixture.temp_dir, R"({"name":"test","version":"1.0.0"})");
+    ASSERT(run_vjpm_cli_status_in_dir_with_registry(fixture.temp_dir, "install --frozen",
+                                                    fixture.registry_url, stdout_path,
+                                                    sizeof(stdout_path), true) != 0);
+    char output[1024];
+    ASSERT(read_text_file(stdout_path, output, sizeof(output)));
+    ASSERT(strstr(output, "Frozen install found an unused vj.lock entry: demo-pkg") != nullptr);
+    char lock_after[2048];
+    ASSERT(read_text_file(lock_path.c_str(), lock_after, sizeof(lock_after)));
+    ASSERT_STR_EQ(lock_before, lock_after);
+
+    remove_temp_dir(fixture.temp_dir);
+    return 0;
+}
+
+TEST(vjpm_install_frozen_production_cli_accepts_dev_entries_in_lock) {
+    DependencyRegistryFixture fixture{};
+    ASSERT(create_dependency_registry_fixture(&fixture, "1.2.3"));
+    create_registry_package(fixture.registry_dir, "dev-pkg", "2.0.0");
+    create_vj_json(fixture.temp_dir,
+                   R"({"name":"test","version":"1.0.0","dependencies":{"demo-pkg":"1.2.3"},"devDependencies":{"dev-pkg":"2.0.0"}})");
+
+    char stdout_path[512];
+    ASSERT(run_vjpm_cli_in_dir_with_registry(fixture.temp_dir, "install", fixture.registry_url,
+                                             stdout_path, sizeof(stdout_path)));
+    auto const root = std::filesystem::path(fixture.temp_dir);
+    auto const packages = root / "vj_packages";
+    ASSERT(file_exists((packages / "dev-pkg/vj.json").string().c_str()));
+    remove_temp_dir(packages.string().c_str());
+
+    ASSERT(run_vjpm_cli_in_dir_with_registry(fixture.temp_dir, "install --frozen --production",
+                                             fixture.registry_url, stdout_path, sizeof(stdout_path)));
+    ASSERT(file_exists((packages / "demo-pkg/vj.json").string().c_str()));
+    ASSERT(!file_exists((packages / "dev-pkg/vj.json").string().c_str()));
+    remove_temp_dir(fixture.temp_dir);
     return 0;
 }
 
@@ -2627,6 +2960,15 @@ static void run_pm_install_core_tests() {
 }
 
 static void run_pm_install_registry_tests() {
+    RUN_TEST(vjpm_install_cli_records_and_restores_transitive_chain);
+    RUN_TEST(vjpm_install_cli_locks_shared_dependency_once);
+    RUN_TEST(vjpm_install_cli_rejects_incompatible_shared_dependency);
+    RUN_TEST(vjpm_install_cli_reports_missing_root_with_many_candidates);
+    RUN_TEST(vjpm_install_cli_selects_version_satisfying_both_branches);
+    RUN_TEST(vjpm_install_cli_resolves_runtime_children_of_dev_dependencies);
+    RUN_TEST(vjpm_install_cli_rejects_unavailable_frozen_transitive_dependency);
+    RUN_TEST(vjpm_install_cli_rejects_same_version_with_changed_locked_edges);
+    RUN_TEST(vjpm_install_cli_reports_dependency_cycle);
     RUN_TEST(vjpm_install_cli_plain_reinstall_reuses_existing_lockfile_state);
     RUN_TEST(vjpm_install_cli_honors_registry_env_for_focused_validation);
     RUN_TEST(vjpm_install_and_update_cli_refresh_from_registry_env_on_clean_project);
@@ -2655,6 +2997,8 @@ static void run_pm_install_lock_tests() {
     RUN_TEST(vjpm_install_cli_rejects_non_file_registry_env);
     RUN_TEST(vjpm_install_frozen_cli_requires_existing_lockfile);
     RUN_TEST(vjpm_install_frozen_cli_rejects_manifest_drift_outside_vj_lock);
+    RUN_TEST(vjpm_install_frozen_cli_rejects_removed_dependency);
+    RUN_TEST(vjpm_install_frozen_production_cli_accepts_dev_entries_in_lock);
     RUN_TEST(vjpm_install_frozen_cli_succeeds_in_ci_like_clean_environment);
 }
 
