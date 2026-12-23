@@ -2194,11 +2194,11 @@ TEST(vjpm_help_examples_match_manual_stage9_source_contract) {
     const char* required[] = {
         "Add and install a dependency from staged vj_packages/ or VJPM_REGISTRY",
         "demo-pkg@1.2.3", "demo-dev-tool@0.4.0", "VJPM_REGISTRY=file:///tmp/vj-registry",
-        "Only file:// local registry paths are accepted today; authenticated",
-        "remote/private registries are not a shipped Stage 9 CLI contract.",
+        "HTTPS installs require exact versions and a matching VJ release and target.",
         "Install legacy staged packages or resolve a v1 workspace",
-        "Non-file VJPM_REGISTRY values fail closed instead of pretending a remote/auth registry",
-        "workflow exists.", "Registry/public-package surfaces still not shipped at Stage 9:",
+        "Unsupported VJPM_REGISTRY schemes fail closed. HTTPS redirects stay within",
+        "VJPM_ARTIFACT_ORIGIN and frozen installs replay each locked registry artifact URL.",
+        "Public publication and discovery surfaces still not shipped at Stage 9:",
         "publish remains limited to the focused VJPM_REGISTRY=file://... validation lane,",
         "not a shipped default-onboarding or public package-distribution command.",
         "Shipped VJ-owned public registry endpoint: UNASSIGNED",
@@ -2216,7 +2216,8 @@ TEST(vjpm_help_examples_match_manual_stage9_source_contract) {
         "MINOR: backward-compatible exported API additions.",
         "PATCH: compatible behavior, fix, or documentation updates that preserve the exported API shape.",
         "vjpm is bundled with the VJ release for local package and workspace installation.",
-        "Online registry installation and third-party publishing are not supported yet.",
+        "Exact-version HTTPS registry installation requires an explicit registry and trusted artifact origin.",
+        "Third-party publishing is not supported yet.",
         "Without a shipped public package-distribution lane, this package-manager lane remains a Beta/manual source contract,",
         "and it does not by itself close the GA distribution gate.",
         "Automatic lifecycle hooks are limited to the install path only: vjpm install, and",
@@ -2331,7 +2332,8 @@ static int verify_local_path_help_contract(const char* temp_dir) {
         "Workspace install writes one root vj.lock and does not copy member packages.",
         "Workspace dependencies must point to listed members and match their package names.",
         "add, update, remove, list, and package scripts are not workspace commands.",
-        "Standalone path dependencies, workspace registry dependencies, and remote registry",
+        "Standalone path dependencies and workspace registry dependencies are not supported.",
+        "Standalone exact-version HTTPS dependencies install as source-free checked packages.",
         "Older development vjpm versions wrote v1 lock versions without prerelease/build",
         "the package sources available, review the regenerated lock, then run install --frozen.",
     };
@@ -2372,11 +2374,10 @@ TEST(vjpm_help_and_package_docs_define_remote_source_behavior) {
 
     char help_text[8192];
     ASSERT(read_vjpm_help(temp_dir, help_text, sizeof(help_text)));
-    ASSERT(strstr(help_text, "Focused Stage 9 file-backed validation registry source (for example file:///tmp/vj-registry)") != nullptr);
-    ASSERT(strstr(help_text, "Only file:// local registry paths are accepted today; authenticated") != nullptr);
-    ASSERT(strstr(help_text, "remote/private registries are not a shipped Stage 9 CLI contract.") != nullptr);
-    ASSERT(strstr(help_text, "Non-file VJPM_REGISTRY values fail closed instead of pretending a remote/auth registry") != nullptr);
-    ASSERT(strstr(help_text, "workflow exists.") != nullptr);
+    ASSERT(strstr(help_text, "file:// local source or an explicit HTTPS registry origin") != nullptr);
+    ASSERT(strstr(help_text, "Trusted HTTPS origin for registry artifact redirects") != nullptr);
+    ASSERT(strstr(help_text, "HTTPS installs require exact versions and a matching VJ release and target.") != nullptr);
+    ASSERT(strstr(help_text, "Unsupported VJPM_REGISTRY schemes fail closed") != nullptr);
 
     char doc_text[65536];
     ASSERT(read_package_manager_doc(doc_text, sizeof(doc_text)));

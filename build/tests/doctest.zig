@@ -3034,10 +3034,15 @@ pub fn addSteps(
     });
     addIsolatedRunner(b, package_api, base.cpp_flags);
     package_api.root_module.addIncludePath(b.path("include"));
+    package_api.root_module.addIncludePath(b.path("engine/cpp/include"));
+    package_api.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
+    package_api.root_module.addIncludePath(b.path("third_party/vendor/zlib"));
     package_api.root_module.addCSourceFiles(.{
         .files = &.{
             "tests/doctest/package/package_api_test.cpp",
             "src/package/package.cpp",
+            "src/package/registry_https.cpp",
+            "engine/cpp/src/native_https.cpp",
             "src/module/package_manifest.cpp",
             "src/module/package_resolver.cpp",
         },
@@ -3045,6 +3050,12 @@ pub fn addSteps(
     });
     package_api.root_module.addCSourceFile(.{
         .file = b.path("src/vendor/yyjson/src/yyjson.c"),
+        .flags = base.c_flags,
+    });
+    package_api.root_module.addCSourceFiles(.{
+        .files = &.{ "third_party/vendor/zlib/adler32.c", "third_party/vendor/zlib/crc32.c",
+            "third_party/vendor/zlib/inffast.c", "third_party/vendor/zlib/inflate.c",
+            "third_party/vendor/zlib/inftrees.c", "third_party/vendor/zlib/zutil.c" },
         .flags = base.c_flags,
     });
     compiler_core.addCompilerCoreUtils(b, package_api, base.c_flags, base.cpp_flags, false, false, false);

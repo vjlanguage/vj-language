@@ -39,8 +39,10 @@
 #include "vj/platform.hpp"
 #include <cstring>
 #include "vj/version.hpp"
+#include "registry_https.hpp"
 
 #define VJPM_REGISTRY_ENV "VJPM_REGISTRY"
+#define VJPM_ARTIFACT_ORIGIN_ENV "VJPM_ARTIFACT_ORIGIN"
 
 static constexpr const char* K_SHIPPED_VJ_OWNED_PUBLIC_REGISTRY_ENDPOINT = "UNASSIGNED";
 static constexpr const char* K_SHIPPED_VJ_OWNED_PUBLIC_REGISTRY_ENVIRONMENT = "UNASSIGNED";
@@ -63,7 +65,8 @@ static void print_usage(void) { // NOLINT(readability-function-size): CLI help t
     printf("\nStage 9 support-tier note:\n");
     printf("  No current vjpm command is GA; the shipped command surface remains Beta/experimental only.\n");
     printf("  vjpm is bundled with the VJ release for local package and workspace installation.\n");
-    printf("  Online registry installation and third-party publishing are not supported yet.\n");
+    printf("  Exact-version HTTPS registry installation requires an explicit registry and trusted artifact origin.\n");
+    printf("  Third-party publishing is not supported yet.\n");
     printf("  Final Stage 9 GA decision: public onboarding stays on the release bundle path, and the first\n");
     printf("  shipped public package-distribution lane may be an explicit npm-style transition path.\n");
     printf("  A VJ-owned public registry remains later ecosystem work, not a first-GA requirement.\n");
@@ -72,7 +75,7 @@ static void print_usage(void) { // NOLINT(readability-function-size): CLI help t
     printf("  and it does not by itself close the GA distribution gate.\n");
     printf("  Without a shipped public package-distribution lane, GA package-distribution onboarding remains blocked;\n");
     printf("  Local package and workspace commands remain Beta or experimental.\n");
-    printf("\nRegistry/public-package surfaces still not shipped at Stage 9:\n");
+    printf("\nPublic publication and discovery surfaces still not shipped at Stage 9:\n");
     printf("  publish remains limited to the focused VJPM_REGISTRY=file://... validation lane,\n");
     printf("  not a shipped default-onboarding or public package-distribution command.\n");
     printf("  Shipped VJ-owned public registry endpoint: %s\n",
@@ -97,10 +100,11 @@ static void print_usage(void) { // NOLINT(readability-function-size): CLI help t
     printf("  -y, --yes         Skip prompts (use defaults)\n");
     printf("  -v, --version     Show version\n");
     printf("\nEnvironment:\n");
-    printf("  %s  Focused Stage 9 file-backed validation registry source (for example file:///tmp/vj-registry)\n",
+    printf("  %s  file:// local source or an explicit HTTPS registry origin\n",
            VJPM_REGISTRY_ENV);
-    printf("                  Only file:// local registry paths are accepted today; authenticated\n");
-    printf("                  remote/private registries are not a shipped Stage 9 CLI contract.\n");
+    printf("  %s  Trusted HTTPS origin for registry artifact redirects\n",
+           VJPM_ARTIFACT_ORIGIN_ENV);
+    printf("                  HTTPS installs require exact versions and a matching VJ release and target.\n");
     printf("\nStage 9 install source contract:\n");
     printf("  Legacy unversioned manifests install from vj_packages/<name> or a configured\n");
     printf("  %s=file://... source. Their locks record vj_packages/<name>.\n", VJPM_REGISTRY_ENV);
@@ -109,8 +113,8 @@ static void print_usage(void) { // NOLINT(readability-function-size): CLI help t
     printf("  Workspace install writes one root vj.lock and does not copy member packages.\n");
     printf("  Workspace dependencies must point to listed members and match their package names.\n");
     printf("  add, update, remove, list, and package scripts are not workspace commands.\n");
-    printf("  Standalone path dependencies, workspace registry dependencies, and remote registry\n");
-    printf("  installation are not supported.\n");
+    printf("  Standalone path dependencies and workspace registry dependencies are not supported.\n");
+    printf("  Standalone exact-version HTTPS dependencies install as source-free checked packages.\n");
     printf("  No authenticated remote/private package-source CLI path is shipped.\n");
     printf("  Older development vjpm versions wrote v1 lock versions without prerelease/build\n");
     printf("  suffixes. For those locks, back up or remove vj.lock, run ordinary install with\n");
@@ -118,8 +122,8 @@ static void print_usage(void) { // NOLINT(readability-function-size): CLI help t
     printf("  No shipped auth input is wired into vjpm yet: login/token/credential workflows stay\n");
     printf("  future work until the real CLI dispatches and verifies private registry auth.\n");
     printf("  Missing dependencies fail closed; vjpm does not synthesize placeholder packages.\n");
-    printf("  Non-file VJPM_REGISTRY values fail closed instead of pretending a remote/auth registry\n");
-    printf("  workflow exists.\n");
+    printf("  Unsupported VJPM_REGISTRY schemes fail closed. HTTPS redirects stay within\n");
+    printf("  VJPM_ARTIFACT_ORIGIN and frozen installs replay each locked registry artifact URL.\n");
     printf("\nStage 9 stdlib package API SemVer contract:\n");
     printf("  Compatibility is measured at the exported package API boundary: public package names,\n");
     printf("  exported functions/types, required package entrypoints, and documented observable behavior.\n");
@@ -178,12 +182,19 @@ static const char* apply_registry_env(VJPackageManagerConfig* config,
         return nullptr;
     }
 
-    if (strncmp(registry_url, "file://", 7) != 0) {
-        return "Stage 9 only ships file-backed VJPM_REGISTRY=file://... sources; authenticated or remote registries are not supported yet";
+    if (strncmp(registry_url, "file://", 7) != 0 && !vj_registry_https_origin(registry_url)) {
+        return "VJPM_REGISTRY must be file://... or an HTTPS origin";
     }
 
     memset(registry_config, 0, sizeof(*registry_config));
     registry_config->url = registry_url;
+    if (strncmp(registry_url, "https://", 8) == 0) {
+        const char* artifact_origin = vj_platform_getenv(VJPM_ARTIFACT_ORIGIN_ENV);
+        if (!artifact_origin || !vj_registry_https_origin(artifact_origin)) {
+            return "VJPM_ARTIFACT_ORIGIN must name the trusted HTTPS OSS origin";
+        }
+        registry_config->artifact_origin = artifact_origin;
+    }
     registry_config->use_cache = true;
     config->registries = registry_config;
     config->registry_count = 1;

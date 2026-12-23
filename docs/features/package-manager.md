@@ -1,6 +1,10 @@
 # Package Management: Policy and Existing Implementations
 
-Date: 2026-10-02. Status: Source-inspected distinction; remote distribution not certified.
+Date: 2026-10-02. Status: Historical Stage 9 policy.
+
+The current C++ `vjpm` also accepts an explicit HTTPS registry for exact-version, source-free checked packages. It requires `VJPM_ARTIFACT_ORIGIN` for signed artifact redirects and records the selected target URLs and transitive edges in `vj.lock`. See [Exact HTTPS registry installation](vjpm-https-registry.md) for the current Beta contract and examples. No default public registry or published package is established by this local implementation.
+
+## Stage 9 policy record
 
 The [selected package identity policy](../design/vj-package-resolution-decision-2026-09-27.md)
 defines manifest-v1 identities, declared local dependencies, exports, private

@@ -590,6 +590,7 @@ struct VJLockFile {
  */
 struct VJRegistryConfig {
     const char* url;                // Registry URL
+    const char* artifact_origin;    // Trusted HTTPS origin for signed artifact redirects
     const char* auth_token;         // Future auth token hook; Stage 9 vjpm CLI does not wire auth yet
     bool use_cache;                 // Use local cache
     const char* cache_dir;          // Cache directory

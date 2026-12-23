@@ -169,16 +169,41 @@ fn addPackageTool(base: *const build_context.BuildContext, name: []const u8, sou
         .root_module = b.createModule(.{ .target = base.target, .optimize = base.optimize }),
     });
     executable.root_module.addCSourceFiles(.{
-        .files = &.{ source, "src/package/package.cpp", "src/module/package_manifest.cpp", "src/module/package_resolver.cpp" },
+        .files = &.{ source, "src/package/package.cpp", "src/package/registry_https.cpp", "src/module/package_manifest.cpp", "src/module/package_resolver.cpp", "engine/cpp/src/native_https.cpp" },
         .flags = base.cpp_flags,
     });
     executable.root_module.addCSourceFile(.{
         .file = b.path("src/vendor/yyjson/src/yyjson.c"),
         .flags = base.c_flags,
     });
+    executable.root_module.addCSourceFiles(.{
+        .files = &.{ "third_party/vendor/zlib/adler32.c", "third_party/vendor/zlib/crc32.c",
+            "third_party/vendor/zlib/inffast.c", "third_party/vendor/zlib/inflate.c",
+            "third_party/vendor/zlib/inftrees.c", "third_party/vendor/zlib/zutil.c" },
+        .flags = base.c_flags,
+    });
     executable.root_module.linkSystemLibrary("c++", .{});
     executable.root_module.link_libc = true;
     executable.root_module.addIncludePath(b.path("include"));
+    executable.root_module.addIncludePath(b.path("engine/cpp/include"));
+    executable.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
+    executable.root_module.addIncludePath(b.path("third_party/vendor/zlib"));
+    const release_target = switch (base.target.result.os.tag) {
+        .macos => switch (base.target.result.cpu.arch) {
+            .aarch64 => "macos-aarch64",
+            .x86_64 => "macos-x86_64",
+            else => "",
+        },
+        .linux => switch (base.target.result.cpu.arch) {
+            .aarch64 => if (base.target.result.abi == .musl) "linux-musl-aarch64" else "linux-aarch64",
+            .x86_64 => if (base.target.result.abi == .musl) "linux-musl-x86_64" else "linux-x86_64",
+            else => "",
+        },
+        else => "",
+    };
+    if (release_target.len != 0) {
+        executable.root_module.addCMacro("VJPM_REGISTRY_TARGET", b.fmt("\"{s}\"", .{release_target}));
+    }
     compiler_core.addCompilerCoreUtils(b, executable, base.c_flags, base.cpp_flags, false, false, false);
     compiler_core.addCompilerCorePlatform(b, executable, base.cpp_flags);
     return .{ .executable = executable, .install = b.addInstallArtifact(executable, .{}) };

@@ -6,6 +6,7 @@
 
 #include "../utils/vj_alloc.hpp"
 #include "../module/package_resolver.hpp"
+#include "registry_https.hpp"
 #include "vj/package.hpp"
 #include "vj/arena.hpp"
 #include "vj/hashtable.hpp"
@@ -2207,7 +2208,8 @@ static bool lockfile_format_local_source_path(VJPackageManager* pm, const char* 
 
 static bool lockfile_collect_installed_package(VJPackageManager* pm, VJLockFile* lockfile,
                                                const char* packages_dir, const char* package_name,
-                                               size_t package_name_len) {
+                                               size_t package_name_len,
+                                               const std::unordered_map<std::string, std::string>& sources = {}) {
     if (!pm || !lockfile || !packages_dir || !package_name) {
         return false;
     }
@@ -2240,11 +2242,17 @@ static bool lockfile_collect_installed_package(VJPackageManager* pm, VJLockFile*
     char installed_pkg_path[512];
     snprintf(installed_pkg_path, sizeof(installed_pkg_path), "%s/%.*s", packages_dir,
              (int)package_name_len, package_name);
-    if (!lockfile_format_local_source_path(pm, installed_pkg_path, source_url, sizeof(source_url))) {
-        return false;
+    const auto remote = sources.find(std::string(package_name, package_name_len));
+    if (remote == sources.end()) {
+        if (!lockfile_format_local_source_path(pm, installed_pkg_path, source_url, sizeof(source_url))) {
+            return false;
+        }
+        entry.resolved_url = string_dup(pm->arena, source_url, strlen(source_url));
+        entry.resolved_url_length = entry.resolved_url ? strlen(source_url) : 0;
+    } else {
+        entry.resolved_url = string_dup(pm->arena, remote->second.c_str(), remote->second.size());
+        entry.resolved_url_length = entry.resolved_url ? remote->second.size() : 0;
     }
-    entry.resolved_url = string_dup(pm->arena, source_url, strlen(source_url));
-    entry.resolved_url_length = entry.resolved_url ? strlen(source_url) : 0;
     entry.integrity = nullptr;
     entry.integrity_length = 0;
     entry.dependencies = lockfile_copy_dependency_names(pm->arena, installed_pkg,
@@ -2262,7 +2270,7 @@ static bool lockfile_collect_installed_package(VJPackageManager* pm, VJLockFile*
     for (size_t i = 0; i < installed_pkg->dependency_count; i++) {
         const VJDependency* dep = &installed_pkg->dependencies[i];
         if (!lockfile_collect_installed_package(pm, lockfile, packages_dir, dep->name,
-                                                dep->name_length)) {
+                                                dep->name_length, sources)) {
             return false;
         }
     }
@@ -2419,13 +2427,15 @@ static VJRegistryInstallResult registry_install_success(const VJVersion& version
             .message = nullptr};
 }
 
-enum class PackageInstallSource { Installed, Cache, Registry };
+enum class PackageInstallSource { Installed, Cache, Registry, Remote };
 
 struct PackageInstallCandidate {
     VJPackage* manifest;
     std::string root;
     PackageInstallSource source;
     bool cache_on_install;
+    std::string remote_source;
+    std::shared_ptr<void> remote_lifetime;
 };
 
 static std::string package_path(std::string_view root, std::string_view name) {
@@ -2446,10 +2456,12 @@ static std::string cached_package_path(const VJPackageManager* pm, std::string_v
 
 static std::vector<PackageInstallCandidate> package_install_candidates(
     VJPackageManager* pm, std::string_view name, bool allow_cache,
-    bool include_installed = true) {
+    bool include_installed = true, const VJVersion* remote_version = nullptr) {
     std::vector<PackageInstallCandidate> candidates;
     auto add_candidate = [&](std::string root, PackageInstallSource source,
-                             bool cache_on_install = false) {
+                             bool cache_on_install = false,
+                             std::string remote_source = {},
+                             std::shared_ptr<void> lifetime = {}) {
         auto const path = package_path(root, "vj.json");
         if (!file_exists(path.c_str())) {
             return;
@@ -2463,13 +2475,23 @@ static std::vector<PackageInstallCandidate> package_install_candidates(
                 return same_package_version(candidate.manifest->version, manifest->version);
             });
         if (!already_present) {
-            candidates.push_back({manifest, std::move(root), source, cache_on_install});
+            candidates.push_back({manifest, std::move(root), source, cache_on_install,
+                                  std::move(remote_source), std::move(lifetime)});
         }
     };
-    if (include_installed) {
+    bool https_source = false;
+    for (size_t i = 0; i < pm->registry_count; ++i) {
+        const auto* registry = pm->registries[i];
+        https_source = https_source || (registry && registry->config.url &&
+                                        strncmp(registry->config.url, "https://", 8) == 0);
+    }
+    if (https_source && !remote_version) {
+        pm->last_error = "HTTPS registry dependencies require an exact version or an existing lock entry";
+    }
+    if (include_installed && !https_source) {
         add_candidate(installed_package_path(pm, name), PackageInstallSource::Installed);
     }
-    if (allow_cache) {
+    if (allow_cache && !https_source) {
         add_candidate(cached_package_path(pm, name), PackageInstallSource::Cache);
     }
     for (size_t i = 0; i < pm->registry_count; ++i) {
@@ -2477,6 +2499,18 @@ static std::vector<PackageInstallCandidate> package_install_candidates(
         if (registry && registry->config.url && strncmp(registry->config.url, "file://", 7) == 0) {
             add_candidate(package_path(registry->config.url + 7, name), PackageInstallSource::Registry,
                           registry->config.use_cache);
+        } else if (registry && registry->config.url && remote_version &&
+                   strncmp(registry->config.url, "https://", 8) == 0) {
+            VjRegistryPackage fetched;
+            std::string error;
+            if (vj_registry_fetch_exact(registry->config.url,
+                    registry->config.artifact_origin ? registry->config.artifact_origin : "",
+                    name, *remote_version, fetched, error)) {
+                add_candidate(fetched.directory.string(), PackageInstallSource::Remote, false,
+                              std::move(fetched.artifact_url), std::move(fetched.lifetime));
+            } else {
+                pm->last_error = string_dup(pm->arena, error.c_str(), error.size());
+            }
         }
     }
     return candidates;
@@ -2488,6 +2522,41 @@ static bool install_package_candidate(VJPackageManager* pm, std::string_view nam
         return true;
     }
     auto const destination = installed_package_path(pm, name);
+    if (candidate.source == PackageInstallSource::Remote) {
+        namespace fs = std::filesystem;
+        std::error_code error;
+        const auto staged = destination + ".vjpm-stage";
+        const auto previous = destination + ".vjpm-previous";
+        fs::remove_all(staged, error);
+        if (error) return false;
+        if (fs::exists(previous, error)) {
+            if (fs::exists(destination, error)) {
+                fs::remove_all(previous, error);
+            } else {
+                fs::rename(previous, destination, error);
+            }
+        }
+        if (error || !copy_directory_recursive(candidate.root.c_str(), staged.c_str())) return false;
+        const bool had_previous = fs::exists(destination, error);
+        if (error) return false;
+        if (had_previous) {
+            fs::rename(destination, previous, error);
+            if (error) return false;
+        }
+        fs::rename(staged, destination, error);
+        if (error) {
+            if (had_previous) {
+                std::error_code rollback;
+                fs::rename(previous, destination, rollback);
+            }
+            return false;
+        }
+        if (had_previous) fs::remove_all(previous, error);
+        auto const manifest_path = package_path(destination, "vj.json");
+        candidate.manifest->path = string_dup(pm->arena, manifest_path.c_str(), manifest_path.size());
+        candidate.manifest->path_length = manifest_path.size();
+        return true;
+    }
     if (directory_exists(destination.c_str()) && !remove_directory_recursive(destination.c_str())) {
         return false;
     }
@@ -2629,6 +2698,7 @@ struct DependencyCandidates {
     VJLockEntry const* locked = nullptr;
     std::vector<PackageInstallCandidate> available;
     bool has_locked_version = false;
+    const char* remote_error = nullptr;
 };
 
 struct DependencyInstallGraph {
@@ -2727,14 +2797,24 @@ static constexpr char missing_locked_candidate[] = "Locked dependency version is
 
 static const DependencyCandidates& dependency_candidates(VJPackageManager* pm,
                                                         DependencyInstallGraph& graph,
-                                                        std::string_view name) {
+                                                        std::string_view name,
+                                                        const VJVersionConstraint* constraint) {
     auto const [entry, added] = graph.candidates.try_emplace(name);
     auto& candidates = entry->second;
     if (added) {
         candidates.locked = pm->lockfile
                                 ? lockfile_get_entry(pm->lockfile, name.data(), name.size()).value
                                 : nullptr;
-        candidates.available = package_install_candidates(pm, name, true);
+        const VJVersion* remote_version = nullptr;
+        if (pm->config.frozen_lockfile && candidates.locked) {
+            remote_version = &candidates.locked->version;
+        } else if (constraint && constraint->op == VJVersionOp::VERSION_OP_EQ &&
+                   !constraint->next) {
+            remote_version = &constraint->version;
+        }
+        pm->last_error = nullptr;
+        candidates.available = package_install_candidates(pm, name, true, true, remote_version);
+        candidates.remote_error = pm->last_error;
         if (candidates.locked) {
             auto const unlocked = std::stable_partition(candidates.available.begin(), candidates.available.end(),
                 [&](const PackageInstallCandidate& candidate) {
@@ -2757,11 +2837,12 @@ static bool validate_direct_candidates(VJPackageManager* pm, DependencyInstallGr
     for (size_t i = 0; i < graph.requirements.size(); ++i) {
         auto const& requirement = graph.requirements[i];
         auto const* constraint = requirement.dependency->constraint;
-        auto const& candidates = dependency_candidates(pm, graph, requirement.name());
+        auto const& candidates = dependency_candidates(pm, graph, requirement.name(), constraint);
         if (std::none_of(candidates.available.begin(), candidates.available.end(), [&](const auto& candidate) {
                 return !constraint || version_satisfies(&candidate.manifest->version, constraint);
             })) {
             return dependency_requirement_error(pm, graph, i,
+                candidates.remote_error ? candidates.remote_error :
                 locked_version_unavailable(candidates, constraint) ? missing_locked_candidate
                                                                    : missing_dependency_candidate);
         }
@@ -2805,7 +2886,7 @@ static bool resolve_install_dependencies(VJPackageManager* pm, DependencyInstall
             continue;
         }
 
-        auto const& candidates = dependency_candidates(pm, graph, name);
+        auto const& candidates = dependency_candidates(pm, graph, name, constraint);
         auto const* locked = candidates.locked;
         if (pm->config.frozen_lockfile &&
             (!locked || (constraint && !version_satisfies(&locked->version, constraint)))) {
@@ -2814,7 +2895,9 @@ static bool resolve_install_dependencies(VJPackageManager* pm, DependencyInstall
         }
         bool const missing_locked = locked_version_unavailable(candidates, constraint);
         if (pm->config.frozen_lockfile && missing_locked) {
-            return dependency_requirement_error(pm, graph, next, missing_locked_candidate);
+            return dependency_requirement_error(pm, graph, next,
+                                                candidates.remote_error ? candidates.remote_error
+                                                                        : missing_locked_candidate);
         }
         bool tried_candidate = false;
         size_t const requirement_count = graph.requirements.size();
@@ -2825,6 +2908,17 @@ static bool resolve_install_dependencies(VJPackageManager* pm, DependencyInstall
             }
             if (pm->config.frozen_lockfile) {
                 if (!same_package_version(package.version, locked->version)) {
+                    continue;
+                }
+                const auto locked_source = std::string_view(locked->resolved_url ? locked->resolved_url : "",
+                                                             locked->resolved_url_length);
+                if (candidate.source == PackageInstallSource::Remote &&
+                    candidate.remote_source != locked_source) {
+                    return dependency_requirement_error(pm, graph, next,
+                                                        "Frozen install differs from locked registry source");
+                }
+                if (candidate.source != PackageInstallSource::Remote &&
+                    locked_source.starts_with("https://")) {
                     continue;
                 }
                 if (!locked_edges_match(*locked, package)) {
@@ -2845,6 +2939,7 @@ static bool resolve_install_dependencies(VJPackageManager* pm, DependencyInstall
             graph.selected.erase(name);
         }
         return tried_candidate ? false : dependency_requirement_error(pm, graph, next,
+            candidates.remote_error ? candidates.remote_error :
             missing_locked ? missing_locked_candidate : missing_dependency_candidate);
     }
 
@@ -3458,8 +3553,12 @@ VJPackageInstallResult pm_install(VJPackageManager* pm) { // NOLINT(readability-
 
     const char* packages_dir = pm->config.packages_dir ? pm->config.packages_dir : "vj_packages";
     mkdir_recursive(installed_package_path(pm, ".cache").c_str());
+    std::unordered_map<std::string, std::string> registry_sources;
     for (auto const name : graph.install_order) {
         auto const& candidate = *graph.selected.at(name);
+        if (candidate.source == PackageInstallSource::Remote) {
+            registry_sources.emplace(std::string(name), candidate.remote_source);
+        }
         if (!install_package_candidate(pm, name, candidate)) {
             dependency_graph_error(pm, "Failed to copy package to vj_packages", {name});
             return package_install_failure(VJPackageInstallError::DEPENDENCY_INSTALL_FAILED,
@@ -3491,7 +3590,7 @@ VJPackageInstallResult pm_install(VJPackageManager* pm) { // NOLINT(readability-
         for (size_t i = 0; i < pm->project->dependency_count; i++) {
             VJDependency const* dep = &pm->project->dependencies[i];
             if (!lockfile_collect_installed_package(pm, pm->lockfile, packages_dir, dep->name,
-                                                    dep->name_length)) {
+                                                    dep->name_length, registry_sources)) {
                 pm->last_error = "Failed to collect installed package graph for vj.lock";
                 return package_install_failure(VJPackageInstallError::LOCKFILE_GRAPH_FAILED,
                                                pm->last_error);
@@ -3502,7 +3601,7 @@ VJPackageInstallResult pm_install(VJPackageManager* pm) { // NOLINT(readability-
             for (size_t i = 0; i < pm->project->dev_dependency_count; i++) {
                 VJDependency const* dep = &pm->project->dev_dependencies[i];
                 if (!lockfile_collect_installed_package(pm, pm->lockfile, packages_dir, dep->name,
-                                                        dep->name_length)) {
+                                                        dep->name_length, registry_sources)) {
                     pm->last_error = "Failed to collect installed package graph for vj.lock";
                     return package_install_failure(VJPackageInstallError::LOCKFILE_GRAPH_FAILED,
                                                    pm->last_error);
