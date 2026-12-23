@@ -41,7 +41,7 @@ inline constexpr VJFunctionEffectMask vj_std_fs_function_effect_for_trusted_expo
             (mutating ? VJ_FUNCTION_EFFECT_MUTATING : 0);
     }
     if (exported_name == "exists" || exported_name == "existsResult" ||
-        exported_name == "read" || exported_name == "readText" || exported_name == "readChecked" ||
+        exported_name == "read" || exported_name == "readText" || exported_name == "readBytes" || exported_name == "readChecked" ||
         exported_name == "readResult" ||
         exported_name == "readAsync" || exported_name == "writeAsync" ||
         exported_name == "listDirAsync" ||

@@ -33,6 +33,14 @@ TEST_CASE("native filesystem operations and detached worker results") {
     REQUIRE_FALSE(std::get<bool>(call(O::RemoveFile, "dir")));
     const std::array<std::uint8_t,4> payload{0, 42, 0, 255};
     REQUIRE(std::get<bool>(call(O::WriteBytesNew, "file", payload)));
+    REQUIRE(std::get<std::vector<std::uint8_t>>(
+        native_filesystem_call(O::ReadBytes, root, "file", {}, 4)) ==
+        std::vector<std::uint8_t>(payload.begin(), payload.end()));
+    REQUIRE(std::get<std::error_code>(
+        native_filesystem_call(O::ReadBytes, root, "file", {}, 3)) ==
+        std::make_error_code(std::errc::value_too_large));
+    REQUIRE(std::holds_alternative<std::error_code>(
+        native_filesystem_call(O::ReadBytes, root, "dir", {}, 4)));
     REQUIRE(!std::get<bool>(call(O::WriteBytesNew, "file", {})));
     auto metadata = std::get<NativeFileMetadata>(call(O::Metadata, "file"));
     REQUIRE((metadata.is_file && !metadata.is_directory && metadata.length == 4));

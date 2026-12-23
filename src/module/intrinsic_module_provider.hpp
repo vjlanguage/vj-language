@@ -237,7 +237,8 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func writeBytes(path: string, contents: Bytes) -> bool { return _vjFsWriteBytes(path, contents); }\n"
         "export func writeBytesNew(path: string, contents: Bytes) -> bool { return _vjFsWriteBytesNew(path, contents); }\n"
         "export func removeFile(path: string) -> bool { return _vjFsRemoveFile(path); }\n"
-        "export func readText(path: string) -> string { return _vjFsReadText(path); }\n";
+        "export func readText(path: string) -> string { return _vjFsReadText(path); }\n"
+        "export func readBytes(path: string, maxBytes: int) -> Bytes { return _vjFsReadBytes(path, maxBytes); }\n";
     static constexpr char bytes_source[] =
         "export func fromString(value: string) -> Bytes { return _vjBytesFromString(value); }\n"
         "export func length(value: Bytes) -> int { return _vjBytesLength(value); }\n"
@@ -455,6 +456,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"writeBytesNew", VJCompilerHostIdentity::FsWriteBytesNew},
         {"removeFile", VJCompilerHostIdentity::FsRemoveFile},
         {"readText", VJCompilerHostIdentity::FsReadText},
+        {"readBytes", VJCompilerHostIdentity::FsReadBytes},
     };
     static constexpr VJIntrinsicFunction bytes_functions[] = {
         {"fromString", VJCompilerHostIdentity::BytesFromString},

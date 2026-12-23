@@ -968,6 +968,21 @@ public:
             }
             owner->bindings_.emplace(binding_key(vj_fs_host_module, ordinal),Binding{{*graph.identity(type.children[1])},*graph.identity(type.children[0]),vj_fs_host_module,identity != VJCompilerHostIdentity::FsReadText});
         }
+        if (const auto signature = source.host_signature({vj_fs_host_module,
+                static_cast<unsigned>(VJCompilerHostIdentity::FsReadBytes)})) {
+            const auto& type = graph.nodes()[*signature];
+            if (type.kind != IR_TYPE_FUNCTION || type.children.size() != 3 ||
+                graph.nodes()[type.children[0]].kind != IR_TYPE_BYTES ||
+                graph.nodes()[type.children[1]].kind != IR_TYPE_STRING ||
+                graph.nodes()[type.children[2]].kind != IR_TYPE_I64) {
+                error = "filesystem byte-read binding requires String, Int -> Bytes";
+                return {};
+            }
+            owner->bindings_.emplace(binding_key(vj_fs_host_module,
+                static_cast<unsigned>(VJCompilerHostIdentity::FsReadBytes)),
+                Binding{{*graph.identity(type.children[1]), *graph.identity(type.children[2])},
+                    *graph.identity(type.children[0]), vj_fs_host_module, false});
+        }
         for (const auto identity : {VJCompilerHostIdentity::FsMetadata,
                  VJCompilerHostIdentity::FsWriteBytes, VJCompilerHostIdentity::FsWriteBytesNew}) {
             const auto ordinal = static_cast<unsigned>(identity);
@@ -2252,12 +2267,23 @@ public:
             case VJCompilerHostIdentity::FsWriteBytesNew: operation=NativeFilesystemOperation::WriteBytesNew;break;
             case VJCompilerHostIdentity::FsRemoveFile: operation=NativeFilesystemOperation::RemoveFile;break;
             case VJCompilerHostIdentity::FsReadText: operation=NativeFilesystemOperation::ReadText;break;
+            case VJCompilerHostIdentity::FsReadBytes: operation=NativeFilesystemOperation::ReadBytes;break;
             default: error="unsupported synchronous filesystem operation";return false;
             }
             const auto* cwd=current_directory(error);
             if(!cwd)return false;
             std::span<const std::uint8_t> contents;
-            if (binding.parameters.size() == 2) {
+            std::size_t read_limit = 0;
+            if (identity == VJCompilerHostIdentity::FsReadBytes) {
+                const auto data = frame.read(expected_body->call_arguments[op.first_call_argument + 1].value, error);
+                if (!error.empty() || data.size() != 1) return false;
+                const auto limit = std::bit_cast<std::int64_t>(data[0]);
+                if (limit <= 0 || limit > 64 * 1024 * 1024) {
+                    error = "filesystem read limit must be between 1 and 67108864 bytes";
+                    return false;
+                }
+                read_limit = static_cast<std::size_t>(limit);
+            } else if (binding.parameters.size() == 2) {
                 const auto data = frame.read(expected_body->call_arguments[op.first_call_argument + 1].value, error);
                 if (!error.empty() || data.size() != 1) return false;
                 const auto bytes = heap_->bytes({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), data[0]}, error);
@@ -2276,12 +2302,17 @@ public:
                 const auto cwd_path=std::filesystem::path(*cwd);
                 return mutating
                     ? ComponentFilesystemService::run_sync(filesystem_ownership_,cwd_path,operation,*path,contents)
-                    : native_filesystem_call(operation,cwd_path,*path,contents);
+                    : native_filesystem_call(operation,cwd_path,*path,contents,read_limit);
             }();
             if(const auto* failure=std::get_if<std::error_code>(&native)){error=failure->message();return false;}
             if(const auto* text=std::get_if<std::string>(&native)){
                 auto value=heap_->make_string(binding.result_word,*text,error);if(!value)return false;
                 return publish(op.result,std::array<std::uint64_t,1>{value->payload},error);
+            }
+            if (const auto* bytes = std::get_if<std::vector<std::uint8_t>>(&native)) {
+                auto value = heap_->make_bytes(binding.result_word, *bytes, error);
+                if (!value) return false;
+                return publish(op.result, std::array<std::uint64_t, 1>{value->payload}, error);
             }
             if(const auto* boolean=std::get_if<bool>(&native))
                 return publish(op.result,std::array<std::uint64_t,1>{static_cast<std::uint64_t>(*boolean)},error);

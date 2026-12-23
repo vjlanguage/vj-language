@@ -13,6 +13,7 @@
 #include <string_view>
 #include <system_error>
 #include <variant>
+#include <vector>
 #if defined(__unix__) || defined(__APPLE__)
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -22,14 +23,14 @@
 namespace vj::engine::cpp {
 enum class NativeFilesystemOperation {
     AbsolutePath, Canonicalize, Exists, Metadata, IsFile, IsDirectory,
-    CreateDirectory, WriteBytes, WriteBytesNew, RemoveFile, CommitFile, ReadText, HttpsTransfer, WritePrivateBytes, TryLock, Unlock
+    CreateDirectory, WriteBytes, WriteBytesNew, RemoveFile, CommitFile, ReadText, ReadBytes, HttpsTransfer, WritePrivateBytes, TryLock, Unlock
 };
 struct NativeFileMetadata {
     bool is_file, is_directory;
     std::int64_t length, modified_unix_seconds, modified_unix_milliseconds;
 };
 // Detached native output only. No ValueStore, task, or source type enters here.
-using NativeFilesystemResult = std::variant<bool, std::string, NativeFileMetadata, std::error_code>;
+using NativeFilesystemResult = std::variant<bool, std::string, std::vector<std::uint8_t>, NativeFileMetadata, std::error_code>;
 #if defined(__unix__) || defined(__APPLE__)
 inline bool native_filesystem_is_probe(NativeFilesystemOperation operation) noexcept {
     using O = NativeFilesystemOperation;
@@ -52,7 +53,7 @@ inline NativeFilesystemResult native_filesystem_probe(NativeFilesystemOperation 
 #endif
 inline NativeFilesystemResult native_filesystem_call(NativeFilesystemOperation operation,
     const std::filesystem::path& cwd, std::string_view raw,
-    std::span<const std::uint8_t> contents = {}) {
+    std::span<const std::uint8_t> contents = {}, std::size_t read_limit = 0) {
     if (raw.empty() || raw.find('\0') != std::string_view::npos)
         return std::make_error_code(std::errc::invalid_argument);
     std::filesystem::path path{raw};
@@ -137,7 +138,8 @@ inline NativeFilesystemResult native_filesystem_call(NativeFilesystemOperation o
     }
     if (queried < 0) {
         const auto failure = errno;
-        if ((failure == ENOENT || failure == ENOTDIR) && operation != O::Metadata && operation != O::ReadText)
+        if ((failure == ENOENT || failure == ENOTDIR) && operation != O::Metadata &&
+            operation != O::ReadText && operation != O::ReadBytes)
             return operation == O::RemoveFile;
         return os_error(failure);
     }
@@ -153,6 +155,20 @@ inline NativeFilesystemResult native_filesystem_call(NativeFilesystemOperation o
             return std::make_error_code(std::errc::io_error);
         if (!valid_utf8(data))
             return std::make_error_code(std::errc::illegal_byte_sequence);
+        return data;
+    }
+    case O::ReadBytes: {
+        if (!S_ISREG(status.st_mode) || read_limit == 0 || read_limit > 64 * 1024 * 1024)
+            return std::make_error_code(std::errc::invalid_argument);
+        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        const auto length = file.tellg();
+        if (length < 0) return std::make_error_code(std::errc::io_error);
+        if (static_cast<std::uintmax_t>(length) > read_limit)
+            return std::make_error_code(std::errc::value_too_large);
+        std::vector<std::uint8_t> data(static_cast<std::size_t>(length));
+        if (!file.seekg(0) || (!data.empty() && !file.read(
+                reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()))))
+            return std::make_error_code(std::errc::io_error);
         return data;
     }
     case O::RemoveFile:

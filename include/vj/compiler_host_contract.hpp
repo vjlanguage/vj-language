@@ -451,6 +451,7 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
         {I::FsWriteBytesNew, "_vjFsWriteBytesNew", vj_fs_host_module, T::Bool, {T::String, T::Bytes}, P::SourceIntrinsic},
         {I::FsRemoveFile, "_vjFsRemoveFile", vj_fs_host_module, T::Bool, {T::String}, P::SourceIntrinsic},
         {I::FsReadText, "_vjFsReadText", vj_fs_host_module, T::String, {T::String}, P::SourceIntrinsic},
+        {I::FsReadBytes, "_vjFsReadBytes", vj_fs_host_module, T::Bytes, {T::String, T::Int}, P::SourceIntrinsic},
         {I::FsExistsAsync, "_vjFsExistsAsync", vj_fs_async_host_module, T::BoolTask, {T::String}, P::SourceIntrinsic},
         {I::FsIsFileAsync, "_vjFsIsFileAsync", vj_fs_async_host_module, T::BoolTask, {T::String}, P::SourceIntrinsic},
         {I::FsIsDirectoryAsync, "_vjFsIsDirectoryAsync", vj_fs_async_host_module, T::BoolTask, {T::String}, P::SourceIntrinsic},

@@ -219,6 +219,7 @@ enum class VJCompilerHostIdentity : std::uint32_t {
     HttpSocketControl = 210,
     HttpSocketRead = 211,
     HttpSocketWrite = 212,
+    FsReadBytes = 217,
     HttpLiveNext = 189,
     HttpLiveWaitDrain = 190,
     HttpRouteResolve = 111,

@@ -1,6 +1,7 @@
 #pragma once
 #include "vj/checked_host_record.hpp"
 #include "vj/native_filesystem.hpp"
+#include <bit>
 
 namespace vj::engine::cpp {
 // One execution owns its captured directories and canonical metadata layout.
@@ -113,6 +114,7 @@ public:
         case I::FsWriteBytesNew: operation = O::WriteBytesNew; break;
         case I::FsRemoveFile: operation = O::RemoveFile; break;
         case I::FsReadText: operation = O::ReadText; break;
+        case I::FsReadBytes: operation = O::ReadBytes; break;
         default: error = "Filesystem operation is unsupported"; return VJ_STATUS_FAILED;
         }
         std::span<const std::uint8_t> contents;
@@ -121,12 +123,28 @@ public:
             if (!bytes) return VJ_STATUS_FAILED;
             contents = *bytes;
         }
-        auto native = native_filesystem_call(operation, cwd_, *raw, contents);
+        std::size_t read_limit = 0;
+        if (identity == I::FsReadBytes) {
+            if (arguments[1].tag != VJ_VALUE_INT || arguments[1].auxiliary != 0 ||
+                std::bit_cast<std::int64_t>(arguments[1].payload) <= 0 ||
+                arguments[1].payload > 64 * 1024 * 1024) {
+                error = "Filesystem read limit must be between 1 and 67108864 bytes";
+                return VJ_STATUS_FAILED;
+            }
+            read_limit = static_cast<std::size_t>(arguments[1].payload);
+        }
+        auto native = native_filesystem_call(operation, cwd_, *raw, contents, read_limit);
         if (const auto* failure = std::get_if<std::error_code>(&native)) {
             error = failure->message(); return VJ_STATUS_FAILED;
         }
         if (const auto* value = std::get_if<bool>(&native)) return boolean(*value, output);
         if (const auto* value = std::get_if<std::string>(&native)) return text(*value, output, error);
+        if (const auto* value = std::get_if<std::vector<std::uint8_t>>(&native)) {
+            auto bytes = values_->make_bytes(*value, error);
+            if (!bytes) return VJ_STATUS_FAILED;
+            output = *bytes;
+            return VJ_STATUS_OK;
+        }
         if (const auto* value = std::get_if<NativeFileMetadata>(&native); value && metadata_) {
             std::array<VjValue,5> fields{};
             fields[metadata_->fields[0]] = {VJ_VALUE_BOOL,0,value->is_file ? 1u : 0u};

@@ -12,6 +12,7 @@ import {
     writeBytesNew as runtimeWriteBytesNew,
     removeFile as runtimeRemoveFile,
     readText as runtimeReadText,
+    readBytes as runtimeReadBytes,
 } from "intrinsic.fs"
 
 import { FileMetadata } from "std.fsTypes"
@@ -81,6 +82,11 @@ export func removeFile(path: string) -> bool {
 /// Read a regular UTF-8 text file, propagating filesystem failures.
 export func readText(path: string) -> string {
     return runtimeReadText(path)
+}
+
+/// Read a regular file up to maxBytes, preserving arbitrary bytes; fail if it is larger.
+export func readBytes(path: string, maxBytes: int) -> Bytes {
+    return runtimeReadBytes(path, maxBytes)
 }
 
 /// Awaitable filesystem operations execute on the bounded native worker service.
