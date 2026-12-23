@@ -1,6 +1,6 @@
 # VJ package registry architecture
 
-Status: proposed product contract. No public registry, remote `vjpm` source, or deployable compiled third-party package is established by this document.
+Status: product contract with local implementation slices. No live registry, remote `vjpm` install, or published package is established by this document.
 
 ## Decision and product boundary
 
@@ -13,11 +13,11 @@ Reuse established HTTP, database, OSS signing and deployment code where its cont
 ## Current state
 
 - The selected product is the Zig-built C++ component runtime; the Rust package resolver is a separate scope: [current architecture](vj-current-architecture-2026-11-09.md).
-- The [current `vjpm` CLI](../../src/package/vjpm.cpp) accepts only `VJPM_REGISTRY=file://...`. Its public endpoint is unassigned. `search`, `info`, online `publish`, and registry authentication are not shipped: [package policy](../features/package-manager.md).
+- The [current `vjpm` CLI](../../src/package/vjpm.cpp) accepts only `VJPM_REGISTRY=file://...`. Local v1 workspaces and a graph lock are implemented; registry dependencies inside those workspaces are not. `search`, `info`, online `publish`, and registry authentication are not shipped: [package policy](../features/package-manager.md).
 - The [file-registry publisher](../../src/package/package.cpp) removes an existing package directory and copies its source tree. A public publisher must not call that path. Current file installs copy a directory, and the lockfile records local source identity; this does not establish an HTTPS archive install.
-- The selected C++ package resolver admits declared package imports from installed local roots. The [historical compiled-package proposal](vj-compiled-package-boundary-2026-10-12.md) explicitly does not establish a general source-free compiled-package import contract.
+- The selected C++ package resolver admits declared package imports from installed local roots. A focused checked-package fixture now imports two exports from a source-free package; the complete `backendBoot` candidate has not passed the same clean-consumer gate.
 - The [public distribution rule](../../AGENTS.md) permits approved compiled libraries and binary package payloads, while excluding implementation source, headers, examples and repository documentation, including inside archives. Every public package archive must be admitted after extraction outside the checkout with no source tree available.
-- The separate [website API](../../website/api/README.md) already demonstrates administrator sessions, SQLite, and private OSS uploads with signed public download redirects. It is evidence for reusable components, not for a deployed registry.
+- The independent [registry API](../../registry/api/README.md) implements operator-only publication, immutable version records, catalog reads, and private OSS artifact redirects. Its [React catalog](../../registry/web/) is built separately. Local fake-OSS tests do not establish a live deployment or published package.
 
 ## Deployment shapes considered
 
