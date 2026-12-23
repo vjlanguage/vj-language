@@ -1,0 +1,29 @@
+[Unit]
+Description=VJ Package Registry API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vj-registry
+Group=vj-registry
+WorkingDirectory=/opt/vj-registry
+EnvironmentFile=/etc/vj-registry/registry.env
+Environment=VJ_ENV=production
+Environment=VJ_ENV_FILE=/etc/vj-registry/registry.env
+Environment=VJ_REGISTRY_DB=/var/lib/vj-registry/catalog.sqlite3
+Environment=VJ_REGISTRY_PORT=8797
+UMask=0077
+StateDirectory=vj-registry
+StateDirectoryMode=0700
+ExecStart=/opt/vj-registry/bin/vj-run --no-env /opt/vj-registry/program/registry-api.vjp
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/vj-registry
+
+[Install]
+WantedBy=multi-user.target
