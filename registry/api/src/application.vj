@@ -1,0 +1,63 @@
+import boot from "backendBoot"
+import url from "std.url"
+import strings from "std.string"
+import storage from "./storage"
+import { problem, response } from "./http"
+import { Context, FrameworkError, Next, Outcome, Router } from "backendBoot"
+import { Database } from "std.db"
+import { JsonField, JsonValue } from "std.jsonValue"
+
+async func routeError(_error: FrameworkError, _context: Context, _next: Next) -> Outcome {
+    return problem(500, "internal_error", "The package registry could not complete the request.")
+}
+
+async func notFound(_context: Context, _next: Next) -> Outcome {
+    return problem(404, "not_found", "The requested package resource does not exist.")
+}
+
+async func health(_context: Context, _next: Next) -> Outcome {
+    return response(200, JsonValue::Object([
+        JsonField { key: "ok", value: JsonValue::Bool(true) },
+    ]))
+}
+
+async func list(database: Database, context: Context) -> Outcome {
+    let query = url.parseQuery(context.request.query)
+    let search = strings.trim(url.first(query, "query"))
+    let cursor = url.first(query, "cursor")
+    if strings.len(search) > 80 || strings.len(cursor) > 120 {
+        return problem(400, "invalid_query", "Search or cursor is too long.")
+    }
+    return response(200, await storage.list(database, search, cursor))
+}
+
+async func packageDetail(database: Database, context: Context) -> Outcome {
+    let name = boot.parameter(context.parameters, "name")
+    let item = await storage.packageDetail(database, name)
+    match item {
+        JsonValue::Null => { return problem(404, "not_found", "The requested package does not exist.") },
+        _ => { return response(200, item) },
+    }
+}
+
+async func versionDetail(database: Database, context: Context) -> Outcome {
+    let name = boot.parameter(context.parameters, "name")
+    let version = boot.parameter(context.parameters, "version")
+    let item = await storage.versionDetail(database, name, version)
+    match item {
+        JsonValue::Null => { return problem(404, "not_found", "The requested package version does not exist.") },
+        _ => { return response(200, item) },
+    }
+}
+
+export func application(database: Database) -> Router {
+    let catalog = boot.createRouter()
+        .get("/packages", (context: Context, _next: Next) => list(database, context))
+        .get("/packages/:name", (context: Context, _next: Next) => packageDetail(database, context))
+        .get("/packages/:name/versions/:version", (context: Context, _next: Next) => versionDetail(database, context))
+    return boot.createRouter()
+        .get("/api/health", health)
+        .mount("/api/v1", catalog)
+        .useMiddleware(notFound)
+        .useError(routeError)
+}

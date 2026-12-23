@@ -4,7 +4,7 @@ Status: proposed product contract. No public registry, remote `vjpm` source, or 
 
 ## Decision and product boundary
 
-Launch a dedicated package website and registry service at the proposed origin `https://packages.vjlang.com`. It has its own frontend, VJ API process, SQLite database, administrator identity, deployment, and Alibaba Cloud OSS bucket. The main VJ website adds a link to it and does not own package records or publication. The registry serves both a human catalog and a versioned machine API from one origin. Only the project operator can publish in the MVP.
+Launch a dedicated package website and registry service at the proposed origin `https://packages.vjlang.com`. Its frontend uses React and shadcn/ui; it has its own VJ API process, SQLite database, administrator identity, deployment, and Alibaba Cloud OSS bucket. The main VJ website adds a link to it and does not own package records or publication. The registry serves both a human catalog and a versioned machine API from one origin. Only the project operator can publish in the MVP.
 
 The public contract is package identity, versioned metadata, dependency source and lock semantics, and downloadable compiled artifacts. HTML layout and OSS object keys are private implementation details. The registry owns name/version publication state; OSS owns artifact bytes; `vjpm` owns dependency resolution, installation and `vj.lock`; the selected C++ product owns admission and import of an installed compiled package. A later publisher-registration system stays inside the registry boundary and does not require moving package data out of the editorial website.
 

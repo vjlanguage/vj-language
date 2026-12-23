@@ -1,0 +1,91 @@
+import db from "std.db"
+import { Database, SqlValue } from "std.db"
+import { JsonField, JsonValue } from "std.jsonValue"
+import { textField } from "./http"
+
+func sqlText(value: SqlValue) -> string {
+    match value {
+        SqlValue::String(text) => { return text },
+        _ => { throw "Package registry expected SQLite text" },
+    }
+}
+
+export async func open(path: string) -> Database {
+    let database = await db.open(`sqlite:${path}`)
+    mut initialized = false
+    defer { if !initialized { await db.close(database) } }
+    let _ = await db.execute(database,
+        "CREATE TABLE IF NOT EXISTS registry_packages (name TEXT PRIMARY KEY NOT NULL, summary TEXT NOT NULL, license TEXT NOT NULL, documentation_url TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('draft','published')))", [])
+    let _ = await db.execute(database,
+        "CREATE TABLE IF NOT EXISTS registry_versions (package_name TEXT NOT NULL REFERENCES registry_packages(name), version TEXT NOT NULL, required_vj TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('draft','published','suspended')), published_at TEXT, PRIMARY KEY (package_name, version), CHECK (status <> 'published' OR published_at IS NOT NULL))", [])
+    let _ = await db.execute(database,
+        "CREATE TABLE IF NOT EXISTS registry_artifacts (package_name TEXT NOT NULL, version TEXT NOT NULL, target TEXT NOT NULL, object_key TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('staged','admitted')), PRIMARY KEY (package_name, version, target), FOREIGN KEY (package_name, version) REFERENCES registry_versions(package_name, version))", [])
+    initialized = true
+    return database
+}
+
+func packageSummary(row: [SqlValue]) -> JsonValue {
+    return JsonValue::Object([
+        textField("name", sqlText(row[0])),
+        textField("summary", sqlText(row[1])),
+        textField("license", sqlText(row[2])),
+        textField("documentationUrl", sqlText(row[3])),
+    ])
+}
+
+export async func list(database: Database, search: string, cursor: string) -> JsonValue {
+    let rows = await db.query(database,
+        "SELECT p.name, p.summary, p.license, p.documentation_url FROM registry_packages p WHERE p.status = 'published' AND p.name > ? AND instr(lower(p.name), lower(?)) > 0 AND EXISTS (SELECT 1 FROM registry_versions v JOIN registry_artifacts a ON a.package_name = v.package_name AND a.version = v.version WHERE v.package_name = p.name AND v.status = 'published' AND a.status = 'admitted') ORDER BY p.name LIMIT 51",
+        [SqlValue::String(cursor), SqlValue::String(search)])
+    mut items: [JsonValue] = []
+    mut nextCursor = ""
+    for row in rows {
+        if items.length == 50 { break }
+        items.append(packageSummary(row))
+        nextCursor = sqlText(row[0])
+    }
+    if rows.length <= 50 { nextCursor = "" }
+    return JsonValue::Object([
+        JsonField { key: "items", value: JsonValue::Array(items) },
+        textField("nextCursor", nextCursor),
+    ])
+}
+
+export async func packageDetail(database: Database, name: string) -> JsonValue {
+    let rows = await db.query(database,
+        "SELECT name, summary, license, documentation_url FROM registry_packages WHERE name = ? AND status = 'published' AND EXISTS (SELECT 1 FROM registry_versions v JOIN registry_artifacts a ON a.package_name = v.package_name AND a.version = v.version WHERE v.package_name = name AND v.status = 'published' AND a.status = 'admitted')",
+        [SqlValue::String(name)])
+    if rows.length == 0 { return JsonValue::Null }
+    let versions = await db.query(database,
+        "SELECT v.version FROM registry_versions v WHERE v.package_name = ? AND v.status = 'published' AND EXISTS (SELECT 1 FROM registry_artifacts a WHERE a.package_name = v.package_name AND a.version = v.version AND a.status = 'admitted') ORDER BY v.published_at DESC, v.version DESC",
+        [SqlValue::String(name)])
+    mut values: [JsonValue] = []
+    for version in versions { values.append(JsonValue::String(sqlText(version[0]))) }
+    return JsonValue::Object([
+        textField("name", sqlText(rows[0][0])),
+        textField("summary", sqlText(rows[0][1])),
+        textField("license", sqlText(rows[0][2])),
+        textField("documentationUrl", sqlText(rows[0][3])),
+        JsonField { key: "versions", value: JsonValue::Array(values) },
+    ])
+}
+
+export async func versionDetail(database: Database, name: string, version: string) -> JsonValue {
+    let rows = await db.query(database,
+        "SELECT p.summary, p.license, p.documentation_url, v.required_vj FROM registry_versions v JOIN registry_packages p ON p.name = v.package_name WHERE v.package_name = ? AND v.version = ? AND p.status = 'published' AND v.status = 'published' AND EXISTS (SELECT 1 FROM registry_artifacts a WHERE a.package_name = v.package_name AND a.version = v.version AND a.status = 'admitted')",
+        [SqlValue::String(name), SqlValue::String(version)])
+    if rows.length == 0 { return JsonValue::Null }
+    let artifacts = await db.query(database,
+        "SELECT target FROM registry_artifacts WHERE package_name = ? AND version = ? AND status = 'admitted' ORDER BY target",
+        [SqlValue::String(name), SqlValue::String(version)])
+    mut targets: [JsonValue] = []
+    for artifact in artifacts { targets.append(JsonValue::String(sqlText(artifact[0]))) }
+    return JsonValue::Object([
+        textField("name", name), textField("version", version),
+        textField("summary", sqlText(rows[0][0])),
+        textField("license", sqlText(rows[0][1])),
+        textField("documentationUrl", sqlText(rows[0][2])),
+        textField("requiredVj", sqlText(rows[0][3])),
+        JsonField { key: "targets", value: JsonValue::Array(targets) },
+    ])
+}

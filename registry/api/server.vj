@@ -1,0 +1,47 @@
+import env from "std.env"
+import db from "std.db"
+import io from "std.io"
+import json from "std.json"
+import strings from "std.string"
+import storage from "./src/storage"
+import { application } from "./src/application"
+import { Database } from "std.db"
+import { JsonValue } from "std.jsonValue"
+import { ServerConfig } from "backendBoot"
+import { Plugin, withPlugin } from "backendBoot/plugins"
+
+func portNumber(value: string) -> int {
+    if value == "" { return 8797 }
+    if json.isValid(value) {
+        match json.parseValue(value) {
+            JsonValue::Integer(port) => {
+                if port >= 1 && port <= 65535 { return port }
+            },
+            _ => {},
+        }
+    }
+    throw "VJ_REGISTRY_PORT must be an integer from 1 to 65535"
+}
+
+async func run(database: Database, port: int) -> void {
+    let server = await application(database).listenOn(ServerConfig {
+        host: "127.0.0.1", port: port, maxRequestBodyBytes: 16384,
+    })
+    io.print(`Package registry API listening on http://127.0.0.1:${port}`)
+    let _ = await server.closed()
+}
+
+async func main() -> int {
+    let path = strings.trim(env.get("VJ_REGISTRY_DB"))
+    if path == "" || path == ":memory:" {
+        throw "VJ_REGISTRY_DB must point to a persistent SQLite file"
+    }
+    let port = portNumber(env.get("VJ_REGISTRY_PORT"))
+    let persistence: Plugin<Database> = Plugin {
+        name: "registry-sqlite",
+        start: () => storage.open(path),
+        stop: (database: Database) => db.close(database),
+    }
+    await withPlugin(persistence, (database: Database) => run(database, port))
+    return 0
+}

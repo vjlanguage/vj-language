@@ -1,0 +1,46 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-destructive: var(--destructive);
+}
+
+:root {
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --background: #f6f7fa;
+  --foreground: #19233c;
+  --card: #ffffff;
+  --card-foreground: #19233c;
+  --primary: #315bdb;
+  --primary-foreground: #ffffff;
+  --secondary: #e8efff;
+  --secondary-foreground: #2443a8;
+  --muted-foreground: #53617e;
+  --accent: #edf2ff;
+  --accent-foreground: #2443a8;
+  --border: #7887a4;
+  --input: #7887a4;
+  --ring: #315bdb;
+  --destructive: #b32637;
+}
+
+@layer base {
+  * { @apply border-border; }
+  body { @apply m-0 bg-background text-foreground antialiased; }
+  a { @apply no-underline; }
+}
+
+.eyebrow { color: #315bdb; font-size: .75rem; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; }
