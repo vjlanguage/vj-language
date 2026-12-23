@@ -3080,6 +3080,48 @@ TEST(pm_install_malformed_manifest_reports_structured_error) {
 // Version String Parsing in CLI Context
 // ============================================================================
 
+TEST(version_compare_orders_semver_prereleases) {
+    const char* ordered[] = {
+        "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta",
+        "1.0.0-beta.2", "1.0.0-beta.10", "1.0.0-beta.11", "1.0.0-rc.1",
+        "1.0.0-rc.2", "1.0.0-rc.10", "1.0.0",
+    };
+    for (size_t i = 1; i < sizeof(ordered) / sizeof(ordered[0]); ++i) {
+        VJVersionParseResult const previous = version_parse(ordered[i - 1], strlen(ordered[i - 1]));
+        VJVersionParseResult const current = version_parse(ordered[i], strlen(ordered[i]));
+        ASSERT_EQ(previous.error, VJVersionParseError::NONE);
+        ASSERT_EQ(current.error, VJVersionParseError::NONE);
+        ASSERT(version_compare(&previous.value, &current.value) < 0);
+        ASSERT(version_compare(&current.value, &previous.value) > 0);
+    }
+
+    VJVersionParseResult const numeric = version_parse("1.0.0-2", strlen("1.0.0-2"));
+    VJVersionParseResult const alphabetic = version_parse("1.0.0-alpha", strlen("1.0.0-alpha"));
+    ASSERT_EQ(numeric.error, VJVersionParseError::NONE);
+    ASSERT_EQ(alphabetic.error, VJVersionParseError::NONE);
+    ASSERT(version_compare(&numeric.value, &alphabetic.value) < 0);
+    return 0;
+}
+
+TEST(version_compare_ignores_build_metadata_for_precedence) {
+    const char* firstText = "1.0.0-rc.2+build.1";
+    const char* secondText = "1.0.0-rc.2+build.2";
+    VJVersionParseResult const first = version_parse(firstText, strlen(firstText));
+    VJVersionParseResult const second = version_parse(secondText, strlen(secondText));
+    ASSERT_EQ(first.error, VJVersionParseError::NONE);
+    ASSERT_EQ(second.error, VJVersionParseError::NONE);
+    ASSERT_EQ(version_compare(&first.value, &second.value), 0);
+    return 0;
+}
+
+TEST(version_parse_rejects_empty_prerelease_identifiers) {
+    const char* invalid[] = {"1.0.0-", "1.0.0-alpha.", "1.0.0-.alpha", "1.0.0-alpha..1"};
+    for (const char* text : invalid) {
+        ASSERT_EQ(version_parse(text, strlen(text)).error, VJVersionParseError::INVALID_FORMAT);
+    }
+    return 0;
+}
+
 TEST(parse_version_constraint_from_add) {
     // Test version constraint parsing like "lodash@^4.0.0"
     const char* input = "lodash@^4.0.0";
@@ -3292,6 +3334,9 @@ TEST(vjpm_install_frozen_cli_rejects_workspace_version_path_and_edge_drift) {
     write_workspace_member(root, "packages/domain", "domain", "1.2.3-beta.1+other",
                            R"({"store":{"path":"../store"}})");
     ASSERT(!run_vjpm_cli_in_dir(root.string().c_str(), "install --frozen", output, sizeof(output)));
+    write_workspace_member(root, "packages/domain", "domain", "1.2.3-beta.1.+local",
+                           R"({"store":{"path":"../store"}})");
+    ASSERT(!run_vjpm_cli_in_dir(root.string().c_str(), "install --frozen", output, sizeof(output)));
     write_workspace_member(root, "packages/domain", "domain", "1.2.3-beta.1+local", "{}");
     ASSERT(!run_vjpm_cli_in_dir(root.string().c_str(), "install --frozen", output, sizeof(output)));
     write_workspace(root);
@@ -3444,6 +3489,9 @@ static void run_pm_listing_and_error_tests() {
 }
 
 static void run_pm_parser_tests() {
+    RUN_TEST(version_compare_orders_semver_prereleases);
+    RUN_TEST(version_compare_ignores_build_metadata_for_precedence);
+    RUN_TEST(version_parse_rejects_empty_prerelease_identifiers);
     RUN_TEST(parse_version_constraint_from_add);
     RUN_TEST(parse_package_name_no_version);
     RUN_TEST(parse_scoped_package);

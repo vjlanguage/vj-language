@@ -664,7 +664,15 @@ VJVersionParseResult version_parse(const char* str, size_t len) {
         version.prerelease = str + pos;
         size_t const prerelease_start = pos;
         while (pos < len && str[pos] != '+') {
+            if (str[pos] == '.' && (pos == prerelease_start || str[pos - 1] == '.')) {
+                return version_parse_failure(VJVersionParseError::INVALID_FORMAT,
+                                             "version string has invalid format");
+            }
             pos++;
+        }
+        if (pos == prerelease_start || str[pos - 1] == '.') {
+            return version_parse_failure(VJVersionParseError::INVALID_FORMAT,
+                                         "version string has invalid format");
         }
         version.prerelease_length = pos - prerelease_start;
     }
@@ -683,6 +691,33 @@ VJVersionParseResult version_parse(const char* str, size_t len) {
     }
 
     return version_parse_success(version);
+}
+
+static int compare_prerelease_identifier(const char* a, size_t a_length, const char* b,
+                                         size_t b_length) {
+    bool a_numeric = a_length > 0;
+    bool b_numeric = b_length > 0;
+    for (size_t i = 0; i < a_length; ++i) {
+        a_numeric = a_numeric && is_digit(a[i]);
+    }
+    for (size_t i = 0; i < b_length; ++i) {
+        b_numeric = b_numeric && is_digit(b[i]);
+    }
+    if (a_numeric != b_numeric) {
+        return a_numeric ? -1 : 1;
+    }
+    if (a_numeric && a_length != b_length) {
+        return a_length < b_length ? -1 : 1;
+    }
+    size_t const min_length = a_length < b_length ? a_length : b_length;
+    int const compared = memcmp(a, b, min_length);
+    if (compared != 0) {
+        return compared;
+    }
+    if (a_length != b_length) {
+        return a_length < b_length ? -1 : 1;
+    }
+    return 0;
 }
 
 int version_compare(const VJVersion* a, const VJVersion* b) {
@@ -718,14 +753,35 @@ int version_compare(const VJVersion* a, const VJVersion* b) {
     }
 
     if (a_has_pre && b_has_pre) {
-        size_t const min_len = a->prerelease_length < b->prerelease_length ? a->prerelease_length
-                                                                           : b->prerelease_length;
-        int const cmp = memcmp(a->prerelease, b->prerelease, min_len);
-        if (cmp != 0) {
-            return cmp;
+        size_t a_pos = 0;
+        size_t b_pos = 0;
+        while (a_pos < a->prerelease_length && b_pos < b->prerelease_length) {
+            size_t const a_start = a_pos;
+            size_t const b_start = b_pos;
+            while (a_pos < a->prerelease_length && a->prerelease[a_pos] != '.') {
+                ++a_pos;
+            }
+            while (b_pos < b->prerelease_length && b->prerelease[b_pos] != '.') {
+                ++b_pos;
+            }
+            int const compared = compare_prerelease_identifier(
+                a->prerelease + a_start, a_pos - a_start, b->prerelease + b_start,
+                b_pos - b_start);
+            if (compared != 0) {
+                return compared;
+            }
+            if (a_pos < a->prerelease_length) {
+                ++a_pos;
+            }
+            if (b_pos < b->prerelease_length) {
+                ++b_pos;
+            }
         }
-        if (a->prerelease_length != b->prerelease_length) {
-            return a->prerelease_length > b->prerelease_length ? 1 : -1;
+        if (a_pos < a->prerelease_length) {
+            return 1;
+        }
+        if (b_pos < b->prerelease_length) {
+            return -1;
         }
     }
 
@@ -733,7 +789,11 @@ int version_compare(const VJVersion* a, const VJVersion* b) {
 }
 
 static bool same_package_version(const VJVersion& a, const VJVersion& b) {
-    return version_compare(&a, &b) == 0 && a.build_length == b.build_length &&
+    return a.major == b.major && a.minor == b.minor && a.patch == b.patch &&
+           a.prerelease_length == b.prerelease_length &&
+           (a.prerelease_length == 0 ||
+            memcmp(a.prerelease, b.prerelease, a.prerelease_length) == 0) &&
+           a.build_length == b.build_length &&
            (a.build_length == 0 || memcmp(a.build, b.build, a.build_length) == 0);
 }
 
