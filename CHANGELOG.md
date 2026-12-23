@@ -8,6 +8,22 @@ All notable changes to the VJ Language project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.0.0-rc.4] - 2026-12-23
+
+### Added
+
+- `vjpm` installs exact-version packages from an HTTPS registry and resolves declared local workspace dependencies, including transitive packages and frozen installs.
+- Release bundles include `vjpm` alongside `vj` and the private `vj-run` runtime.
+- The compiled standard library includes raw byte concatenation and process APIs used by agent integrations.
+- Checked units retain authenticated cross-package type references, enabling source-free packages such as `backendBoot` to compile in an independent consumer project.
+
+### Release Identity
+
+- Canonical release tag: `v1.0.0-rc.4`
+- Canonical CLI first line: `vjlanguage v1.0.0-rc.4`
+- Canonical artifact stem: `vj-v1.0.0-rc.4-<target>`
+- This is a release candidate, not public GA. Target availability follows the verified archive matrix.
+
 ## [v1.0.0-rc.1] - 2026-11-03
 
 ### Release Identity
