@@ -7,11 +7,12 @@
 #include <limits>
 #include <new>
 #include <stdexcept>
+#include <vector>
 
 namespace vj::engine::cpp {
 
 enum class BytesOperation : std::uint32_t {
-    FromString, Length, ByteAt, Slice, StartsWith, Contains, ContainsAsciiIgnoreCase,
+    FromString, Length, ByteAt, Slice, StartsWith, Contains, ContainsAsciiIgnoreCase, Concat,
 };
 
 // KMP keeps repeated-prefix payloads linear in the input plus needle length.
@@ -47,7 +48,8 @@ inline VjStatus call_bytes_runtime(ValueStore& values, BytesOperation operation,
     switch (operation) {
     case BytesOperation::FromString: case BytesOperation::Length: arity = 1; break;
     case BytesOperation::ByteAt: case BytesOperation::StartsWith:
-    case BytesOperation::Contains: case BytesOperation::ContainsAsciiIgnoreCase: arity = 2; break;
+    case BytesOperation::Contains: case BytesOperation::ContainsAsciiIgnoreCase:
+    case BytesOperation::Concat: arity = 2; break;
     case BytesOperation::Slice: arity = 3; break;
     default: return fail("C++ Bytes operation is invalid");
     }
@@ -90,6 +92,17 @@ inline VjStatus call_bytes_runtime(ValueStore& values, BytesOperation operation,
                 return fail("C++ Bytes slice requires a valid half-open integer range");
             return publish(input->subspan(static_cast<std::size_t>(arguments[1].payload),
                 static_cast<std::size_t>(arguments[2].payload - arguments[1].payload)));
+        }
+        if (operation == BytesOperation::Concat) {
+            const auto right = values.bytes_view(arguments[1], error);
+            if (!right) return VJ_STATUS_FAILED;
+            if (right->size() > std::numeric_limits<std::size_t>::max() - input->size())
+                return fail("C++ Bytes concatenation exceeds the container range");
+            std::vector<std::uint8_t> joined;
+            joined.reserve(input->size() + right->size());
+            joined.insert(joined.end(), input->begin(), input->end());
+            joined.insert(joined.end(), right->begin(), right->end());
+            return publish(joined);
         }
         std::span<const std::uint8_t> needle;
         if (operation == BytesOperation::ContainsAsciiIgnoreCase) {

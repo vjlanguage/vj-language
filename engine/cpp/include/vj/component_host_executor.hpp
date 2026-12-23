@@ -274,7 +274,8 @@ public:
              identity == VJCompilerHostIdentity::BytesSlice ||
              identity == VJCompilerHostIdentity::BytesStartsWith ||
              identity == VJCompilerHostIdentity::BytesContains ||
-             identity == VJCompilerHostIdentity::BytesContainsAsciiIgnoreCase);
+             identity == VJCompilerHostIdentity::BytesContainsAsciiIgnoreCase ||
+             identity == VJCompilerHostIdentity::BytesConcat);
         const bool scalar_integer = host_module == integer_runtime_module &&
             host_function >= static_cast<std::uint32_t>(IntegerOperation::Divide) &&
             host_function <= static_cast<std::uint32_t>(IntegerOperation::FloatRemainder);
@@ -2022,6 +2023,20 @@ public:
                 }
                 const auto value = heap_->make_bytes(binding.result_word,
                     input->subspan(static_cast<std::size_t>(start), static_cast<std::size_t>(end - start)), error);
+                return value && publish(op.result, std::array<std::uint64_t, 1>{value->payload}, error);
+            }
+            if (identity == VJCompilerHostIdentity::BytesConcat) {
+                const auto right = read_bytes(1);
+                if (!right) return false;
+                if (right->size() > std::numeric_limits<std::size_t>::max() - input->size()) {
+                    error = "Bytes concatenation exceeds the container range";
+                    return false;
+                }
+                std::vector<std::uint8_t> joined;
+                joined.reserve(input->size() + right->size());
+                joined.insert(joined.end(), input->begin(), input->end());
+                joined.insert(joined.end(), right->begin(), right->end());
+                const auto value = heap_->make_bytes(binding.result_word, joined, error);
                 return value && publish(op.result, std::array<std::uint64_t, 1>{value->payload}, error);
             }
             const auto second_bytes = identity == VJCompilerHostIdentity::BytesContainsAsciiIgnoreCase

@@ -98,6 +98,7 @@ inline VjStatus call_plain_host(ValueStore& values, std::uint32_t module,
         case Identity::BytesStartsWith: operation = Operation::StartsWith; break;
         case Identity::BytesContains: operation = Operation::Contains; break;
         case Identity::BytesContainsAsciiIgnoreCase: operation = Operation::ContainsAsciiIgnoreCase; break;
+        case Identity::BytesConcat: operation = Operation::Concat; break;
         default: error = "C++ Bytes host identity is invalid"; return VJ_STATUS_FAILED;
         }
         const auto* contract = vj_compiler_host_contract(static_cast<Identity>(ordinal));

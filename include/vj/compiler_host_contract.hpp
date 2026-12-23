@@ -390,6 +390,7 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
         {I::BytesStartsWith, "_vjBytesStartsWith", vj_bytes_host_module, T::Bool, {T::Bytes, T::Bytes}, P::SourceIntrinsic},
         {I::BytesContains, "_vjBytesContains", vj_bytes_host_module, T::Bool, {T::Bytes, T::Bytes}, P::SourceIntrinsic},
         {I::BytesContainsAsciiIgnoreCase, "_vjBytesContainsAsciiIgnoreCase", vj_bytes_host_module, T::Bool, {T::Bytes, T::String}, P::SourceIntrinsic},
+        {I::BytesConcat, "_vjBytesConcat", vj_bytes_host_module, T::Bytes, {T::Bytes, T::Bytes}, P::SourceIntrinsic},
         {I::HttpRateLimitConsume, "_vjHttpRateLimitConsume", vj_http_host_module, T::HttpRateLimitDecision, {T::String, T::String, T::Int, T::Int}, P::SourceIntrinsic},
         {I::HttpServe, "_vjHttpServe", vj_http_host_module, T::VoidTask,
             {T::HttpServerConfig, T::HttpHandler}, P::SourceIntrinsic, 2, {T::HttpHeader, T::HttpMultipartPart}},

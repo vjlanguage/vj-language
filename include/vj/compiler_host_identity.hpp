@@ -45,6 +45,7 @@ enum class VJCompilerHostIdentity : std::uint32_t {
     BytesStartsWith = 29,
     BytesContains = 30,
     BytesContainsAsciiIgnoreCase = 31,
+    BytesConcat = 225,
     HttpRateLimitConsume = 32,
     HttpServe = 33,
     FsEntryDirectory = 34,

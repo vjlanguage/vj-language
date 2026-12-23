@@ -254,7 +254,8 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func slice(value: Bytes, start: int, end: int) -> Bytes { return _vjBytesSlice(value, start, end); }\n"
         "export func startsWith(value: Bytes, prefix: Bytes) -> bool { return _vjBytesStartsWith(value, prefix); }\n"
         "export func contains(value: Bytes, needle: Bytes) -> bool { return _vjBytesContains(value, needle); }\n"
-        "export func containsAsciiIgnoreCase(value: Bytes, needle: string) -> bool { return _vjBytesContainsAsciiIgnoreCase(value, needle); }\n";
+        "export func containsAsciiIgnoreCase(value: Bytes, needle: string) -> bool { return _vjBytesContainsAsciiIgnoreCase(value, needle); }\n"
+        "export func concat(left: Bytes, right: Bytes) -> Bytes { return _vjBytesConcat(left, right); }\n";
     static constexpr char string_source[] =
         "export func byteLength(arg0: string) -> int { return _vjStringByteLength(arg0); }\n"
         "export func scalarLength(arg0: string) -> int { return _vjStringScalarLength(arg0); }\n"
@@ -481,6 +482,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"startsWith", VJCompilerHostIdentity::BytesStartsWith},
         {"contains", VJCompilerHostIdentity::BytesContains},
         {"containsAsciiIgnoreCase", VJCompilerHostIdentity::BytesContainsAsciiIgnoreCase},
+        {"concat", VJCompilerHostIdentity::BytesConcat},
     };
     static constexpr VJIntrinsicFunction string_functions[] = {
         {"byteLength", VJCompilerHostIdentity::StringHostByteLength},

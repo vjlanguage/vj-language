@@ -1,0 +1,13 @@
+import * as bytes from "std.bytes"
+
+func main() -> int {
+    let utf8 = bytes.fromString("é")
+    let first = bytes.slice(utf8, 0, 1)
+    let second = bytes.slice(utf8, 1, 2)
+    let joined = bytes.concat(first, second)
+    if bytes.len(joined) != 2 { return 1 }
+    if !bytes.contains(joined, utf8) { return 2 }
+    let withEmpty = bytes.concat(bytes.fromString(""), joined)
+    if bytes.len(withEmpty) != 2 || !bytes.contains(withEmpty, utf8) { return 3 }
+    return 17
+}
