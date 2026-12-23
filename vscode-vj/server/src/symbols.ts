@@ -1314,6 +1314,9 @@ export class VJSymbolTable {
         // blocks so `receiver.method()` inference works for both declaration forms.
         this.implTypeStack.push(node.name);
         node.children?.forEach(child => this.visitNode(child));
+        const methods = [...this.scopes[this.scopes.length - 1].values()]
+            .flat().filter(member => member.kind === 'method');
+        symbol.children!.push(...methods);
         this.implTypeStack.pop();
         this.popScope();
 
@@ -1393,6 +1396,7 @@ export class VJSymbolTable {
         node.children?.forEach(child => {
             this.visitNode(child);
         });
+        symbol.children = [...this.scopes[this.scopes.length - 1].values()].flat();
         this.popScope();
     }
 
@@ -1425,8 +1429,7 @@ export class VJSymbolTable {
                 p.defaultValue
                     ? `${p.name}: ${p.type} = ${p.defaultValue}`
                     : `${p.name}: ${p.type}`;
-            // MethodSignature locations start at `func`; name begins after `func `.
-            const nameColumn = child.location.start.column - 1 + 'func '.length;
+            const nameColumn = child.location.start.column - 1;
             methodChildren.push({
                 name: child.name,
                 kind: 'method',

@@ -453,7 +453,7 @@ export function fieldsFromLocalStruct(
     const local = symbolTable.lookup(normalizeStructTypeName(typeName) || typeName);
     if (local?.kind === 'struct' && local.children?.length) {
         const fields = local.children
-            .filter(child => !!child.name)
+            .filter(child => child.kind === 'field' && !!child.name)
             .map(child => ({ name: child.name, type: child.type || 'unknown' }));
         return instantiateStructFields(fields, local.typeParameters || [], typeName);
     }

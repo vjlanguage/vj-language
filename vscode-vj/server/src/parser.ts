@@ -10,6 +10,8 @@ export interface ASTNode {
     value?: any;
     raw?: string; // Original source text (for number literals, etc.)
     dataType?: string;
+    /** Callable return type without generic parameters. */
+    returnType?: string;
     children?: ASTNode[];
     modifiers?: string[];
     /** ConstructorPattern spelling was parsed as a named type pattern. */
@@ -146,6 +148,7 @@ export class VJParser {
 
         // Tokenize
         this.tokenize();
+        this.selectConditionalTokens();
 
         // Parse
         const ast = this.parseProgram();
@@ -169,6 +172,12 @@ export class VJParser {
             if (previous && previous.text === text) {
                 return { ...previous.result, parseMode: previous.result.parseMode || 'full' };
             }
+            return this.parse(text);
+        }
+
+        // A directive edit can change declarations outside the edited span.
+        if (/^\s*#\s*(?:if|ifdef|ifndef|elif|else|endif)\b/m.test(text) ||
+            /^\s*#\s*(?:if|ifdef|ifndef|elif|else|endif)\b/m.test(previous.text)) {
             return this.parse(text);
         }
 
@@ -780,6 +789,103 @@ export class VJParser {
         return { expr, errors: this.errors };
     }
 
+    private selectConditionalTokens(): void {
+        const macros = new Map<string, string>();
+        if (process.platform === 'darwin') macros.set('VJ_MACOS', '1');
+        if (process.platform === 'linux') macros.set('VJ_LINUX', '1');
+        if (process.platform === 'win32') macros.set('VJ_WINDOWS', '1');
+        if (process.arch === 'arm64') macros.set('VJ_AARCH64', '1');
+        if (process.arch === 'x64') macros.set('VJ_X86_64', '1');
+        const stack: Array<{ parentActive: boolean; branchTaken: boolean; active: boolean }> = [];
+        const selected: Token[] = [];
+        let active = true;
+        for (const token of this.tokens) {
+            if (token.type !== 'PREPROCESSOR') {
+                if (active || token.type === 'EOF') selected.push(token);
+                continue;
+            }
+            const directive = token.value.match(/^#\s*(\w+)\b\s*(.*)/s);
+            if (!directive) continue;
+            const [, command, value] = directive;
+            if (command === 'if' || command === 'ifdef' || command === 'ifndef') {
+                const condition = command === 'if'
+                    ? this.evaluatePreprocessorCondition(value, macros)
+                    : macros.has(value.trim()) === (command === 'ifdef');
+                const branch: { parentActive: boolean; branchTaken: boolean; active: boolean } =
+                    { parentActive: active, branchTaken: active && condition,
+                    active: active && condition };
+                stack.push(branch);
+                active = branch.active;
+            } else if (command === 'elif' && stack.length) {
+                const branch = stack[stack.length - 1];
+                branch.active = branch.parentActive && !branch.branchTaken &&
+                    this.evaluatePreprocessorCondition(value, macros);
+                branch.branchTaken ||= branch.active;
+                active = branch.active;
+            } else if (command === 'else' && stack.length) {
+                const branch = stack[stack.length - 1];
+                branch.active = branch.parentActive && !branch.branchTaken;
+                branch.branchTaken = true;
+                active = branch.active;
+            } else if (command === 'endif' && stack.length) {
+                stack.pop();
+                active = stack.length ? stack[stack.length - 1].active : true;
+            } else if (active && command === 'define') {
+                const definition = value.match(/^([A-Za-z_]\w*)(?:\s+(.*))?$/);
+                if (definition) macros.set(definition[1], definition[2]?.trim() || '1');
+                selected.push(token);
+            } else if (active && command === 'undef') {
+                macros.delete(value.trim());
+            } else if (active) {
+                selected.push(token);
+            }
+        }
+        this.tokens = selected;
+    }
+
+    private evaluatePreprocessorCondition(source: string, macros: Map<string, string>): boolean {
+        const parts = source.match(/defined|[A-Za-z_]\w*|\d+|&&|\|\||!|\(|\)/g) || [];
+        let index = 0;
+        const atom = (): boolean => {
+            const token = parts[index++];
+            if (token === '!') return !atom();
+            if (token === '(') {
+                const result = or();
+                if (parts[index] === ')') index++;
+                return result;
+            }
+            if (token === 'defined') {
+                const paren = parts[index] === '(';
+                if (paren) index++;
+                const name = parts[index++];
+                if (paren && parts[index] === ')') index++;
+                return macros.has(name);
+            }
+            if (!token) return false;
+            const value = macros.get(token) || (token === '1' ? '1' : '0');
+            return value !== '0' && value !== 'false';
+        };
+        const and = (): boolean => {
+            let result = atom();
+            while (parts[index] === '&&') {
+                index++;
+                const right = atom();
+                result = result && right;
+            }
+            return result;
+        };
+        const or = (): boolean => {
+            let result = and();
+            while (parts[index] === '||') {
+                index++;
+                const right = and();
+                result = result || right;
+            }
+            return result;
+        };
+        return or();
+    }
+
     private tokenize(): void {
         while (this.pos < this.text.length) {
             this.skipWhitespaceAndComments();
@@ -1037,8 +1143,8 @@ export class VJParser {
             // Error handling
             'try', 'catch', 'finally', 'throw',
             // Operators
-            'typeof', 'instanceof', 'new', 'delete', 'operator',
-            // Special (note: 'get' and 'set' are context-sensitive, allowed as identifiers)
+            'typeof', 'instanceof', 'new', 'delete', 'operator', 'get', 'set',
+            // Special
             // Note: '_' is intentionally NOT a keyword - it's an identifier used as discard pattern
             'comptime', 'macro',
             // Object
@@ -1219,6 +1325,9 @@ export class VJParser {
         if (this.startsWorkflowPublish()) {
             return this.parseWorkflowPublish();
         }
+        if (this.startsWorkflowTarget()) {
+            return this.parseWorkflowTarget();
+        }
         if (this.startsWorkflowBlock()) {
             return this.parseWorkflowBlock();
         }
@@ -1323,17 +1432,40 @@ export class VJParser {
         const token = this.currentToken();
         if (token.type !== 'IDENTIFIER') return false;
         const controls = new Set([
-            'parallel', 'race', 'join', 'retry', 'timeout', 'choose',
+            'parallel', 'race', 'join', 'retry', 'timeout', 'onTimeout',
+            'once', 'compensate', 'choose',
             'foreach', 'parallelFor', 'map'
         ]);
         if (!controls.has(token.value)) return false;
 
-        for (let offset = 1; offset <= 8; offset++) {
+        for (let offset = 1; offset <= 64; offset++) {
             const next = this.peek(offset);
             if (next.type === 'EOF' || next.line !== token.line) return false;
             if (next.type === 'PUNCTUATION' && next.value === ':') return true;
         }
         return false;
+    }
+
+    private startsWorkflowTarget(): boolean {
+        const token = this.currentToken();
+        if (token.type !== 'IDENTIFIER') return false;
+        return (token.value === 'wait' && this.peek(1).value === 'for') ||
+            (token.value === 'cancel' && this.peek(1).type === 'IDENTIFIER');
+    }
+
+    private parseWorkflowTarget(): ASTNode {
+        const start = this.consume();
+        if (start.value === 'wait') this.consume();
+        const target = this.parseExpression();
+        if (this.match('PUNCTUATION', ';')) this.consume();
+        return {
+            type: start.value === 'wait' ? 'WorkflowWait' : 'WorkflowCancel',
+            children: [target],
+            location: {
+                start: { line: start.line, column: start.column, offset: start.offset },
+                end: target.location.end
+            }
+        };
     }
 
     private startsWorkflowReduce(): boolean {
@@ -1523,7 +1655,7 @@ export class VJParser {
             });
         }
         let limit: number | undefined;
-        const limitIndex = isMap ? 6 : 5;
+        const limitIndex = isMap ? 6 : 4;
         if (headerParts.length > limitIndex && headerParts[limitIndex] === 'limit') {
             const parsed = Number(headerParts[limitIndex + 1]);
             if (!Number.isInteger(parsed) || parsed <= 0) {
@@ -1651,6 +1783,8 @@ export class VJParser {
             node = this.parseVariableDeclaration();
         } else if (this.match('KEYWORD', 'type')) {
             node = this.parseTypeAlias();
+        } else if (this.match('KEYWORD', 'mod')) {
+            node = this.parseModuleDeclaration();
         } else if (this.match('IDENTIFIER')) {
             const fieldName = this.consume();
             this.expect('PUNCTUATION', ':');
@@ -2243,14 +2377,31 @@ export class VJParser {
         return node;
     }
 
+    private isIdentifierLike(): boolean {
+        const token = this.currentToken();
+        return token.type === 'IDENTIFIER' ||
+            (token.type === 'KEYWORD' && ['new', 'get', 'set', 'delete', 'type'].includes(token.value));
+    }
+
+    private parseIdentifierLike(): Token {
+        if (this.isIdentifierLike()) return this.consume();
+        return this.expect('IDENTIFIER');
+    }
+
+    private parseCallableName(): Token {
+        return this.match('KEYWORD', 'use') ? this.consume() : this.parseIdentifierLike();
+    }
+
+    private parseMemberName(): Token {
+        return this.match('KEYWORD', 'try') ? this.consume() : this.parseCallableName();
+    }
+
     private parseFunctionDeclaration(): ASTNode {
         const start = this.currentToken();
         const originalKeyword = start.value; // Store 'func' or 'fn'
         this.consume(); // func/fn
 
-        // Allow certain keywords as function names (contextual keywords)
         let name;
-        const contextualKeywords = ['new', 'get', 'set', 'delete'];
         if (this.match('KEYWORD', 'operator')) {
             const operatorKeyword = this.consume();
             const operator = this.consume();
@@ -2274,11 +2425,8 @@ export class VJParser {
                 column: operatorKeyword.column,
                 offset: operatorKeyword.offset
             };
-        } else if (this.match('KEYWORD') && contextualKeywords.includes(this.currentToken().value)) {
-            name = this.currentToken();
-            this.consume();
         } else {
-            name = this.expect('IDENTIFIER');
+            name = this.parseCallableName();
         }
 
         // Parse optional generic type parameters: func name<T, U>(...)
@@ -2337,6 +2485,7 @@ export class VJParser {
             name: name.value,
             originalKeyword: originalKeyword, // Store the original keyword
             dataType: fullType,
+            returnType,
             children: [...params, body],
             location: {
                 start: { line: name.line, column: name.column, offset: name.offset },
@@ -2442,10 +2591,8 @@ export class VJParser {
             mutable = true;
         }
 
-        // Parameter names are identifiers; `self` is a normal identifier in VJ.
-        // Keywords such as `fn` / `func` are not parameter names — match native
-        // LL(*) (`Expected parameter name`) and do not invent an identifier.
-        if (!this.match('IDENTIFIER')) {
+        // Match native llstar_identifier_like_token for parameter names.
+        if (!this.isIdentifierLike()) {
             const token = this.currentToken();
             this.errors.push({
                 message: 'Expected parameter name',
@@ -2595,14 +2742,18 @@ export class VJParser {
             this.consume();
             type = 'func';
 
-            if (this.match('PUNCTUATION', '(')) {
+            if (!this.match('PUNCTUATION', '(')) {
+                const token = this.currentToken();
+                this.errors.push({ message: "Expected '(' after function type",
+                    line: token.line, column: token.column, length: token.value.length || 1, severity: 'error' });
+            } else {
                 this.consume();
                 type += '(';
                 let first = true;
                 while (!this.match('PUNCTUATION', ')') && !this.match('EOF')) {
                     if (!first) type += ', ';
                     first = false;
-                    if (this.match('IDENTIFIER') && this.peek(1).value === ':') {
+                    if (this.isIdentifierLike() && this.peek(1).value === ':') {
                         type += this.consume().value + ': ';
                         this.consume();
                     }
@@ -2624,8 +2775,13 @@ export class VJParser {
             }
         }
         // Regular type or identifier
-        else if (this.match('IDENTIFIER') || this.match('KEYWORD')) {
+        else if (this.isIdentifierLike() || this.match('KEYWORD', 'null')) {
             type = this.consume().value;
+        } else {
+            const token = this.currentToken();
+            this.errors.push({ message: `Expected type name, got '${token.value}'`,
+                line: token.line, column: token.column, length: token.value.length || 1, severity: 'error' });
+            if (token.type !== 'EOF') this.consume();
         }
 
         // Qualified type names are valid VJ types, for example
@@ -2633,7 +2789,7 @@ export class VJParser {
         // considering generic, optional, or union suffixes.
         while (this.match('PUNCTUATION', '.') || this.match('OPERATOR', '.') || this.match('OPERATOR', '::')) {
             const separator = this.consume().value;
-            const segment = this.expect('IDENTIFIER');
+            const segment = this.parseIdentifierLike();
             type += separator + segment.value;
         }
 
@@ -2773,6 +2929,10 @@ export class VJParser {
         }
 
         const end = this.match('PUNCTUATION', '}') ? this.consume() : this.currentToken();
+        if (end.type === 'EOF') {
+            this.errors.push({ message: "Expected '}' after block", line: end.line,
+                column: end.column, length: 1, severity: 'error' });
+        }
 
         return {
             type: 'Block',
@@ -2975,6 +3135,10 @@ export class VJParser {
         }
 
         const end = this.match('PUNCTUATION', '}') ? this.consume() : this.currentToken();
+        if (end.type === 'EOF') {
+            this.errors.push({ message: "Expected '}' after struct body", line: end.line,
+                column: end.column, length: 1, severity: 'error' });
+        }
 
         return {
             type: 'StructBody',
@@ -3171,7 +3335,7 @@ export class VJParser {
                 const funcStart = this.currentToken();
                 const originalKeyword = funcStart.value; // Store 'func' or 'fn'
                 this.consume(); // func/fn
-                const funcName = this.expect('IDENTIFIER');
+                const funcName = this.parseCallableName();
 
                 // Parse optional generic type parameters
                 let funcTypeParams: string[] = [];
@@ -3222,7 +3386,7 @@ export class VJParser {
                     dataType: fullType,
                     children: params,
                     location: {
-                        start: { line: funcStart.line, column: funcStart.column, offset: funcStart.offset },
+                        start: { line: funcName.line, column: funcName.column, offset: funcName.offset },
                         end: { line: endToken.line, column: endToken.column + 1, offset: endToken.offset + 1 }
                     }
                 });
@@ -3605,8 +3769,7 @@ export class VJParser {
         // Imported API names may be reserved VJ words (for example
         // `import { delete as deletePath } from "std/fs"`). They are legal in
         // an import specifier because the local binding is explicitly aliased.
-        if (token.type === 'IDENTIFIER' ||
-            (token.type === 'KEYWORD' && token.value !== 'from' && token.value !== 'as')) {
+        if (token.type === 'IDENTIFIER' || token.type === 'KEYWORD') {
             return this.consume();
         }
         return this.expect('IDENTIFIER');
@@ -4671,9 +4834,7 @@ export class VJParser {
             } else if (this.match('PUNCTUATION', '.')) {
                 // Member access
                 this.consume();
-                const member = (this.match('KEYWORD', 'new') || this.match('KEYWORD', 'delete'))
-                    ? this.consume()
-                    : this.expect('IDENTIFIER');
+                const member = this.parseMemberName();
                 expr = {
                     type: 'MemberExpression',
                     name: member.value,
@@ -4686,9 +4847,7 @@ export class VJParser {
             } else if (this.match('OPERATOR', '?.')) {
                 // Optional / safe member access: a?.b
                 this.consume();
-                const member = (this.match('KEYWORD', 'new') || this.match('KEYWORD', 'delete'))
-                    ? this.consume()
-                    : this.expect('IDENTIFIER');
+                const member = this.parseMemberName();
                 expr = {
                     type: 'OptionalMemberExpression',
                     name: member.value,
@@ -4732,7 +4891,7 @@ export class VJParser {
             } else if (this.match('OPERATOR', '::')) {
                 // Scope resolution
                 this.consume();
-                const member = this.expect('IDENTIFIER');
+                const member = this.parseMemberName();
                 expr = {
                     type: 'ScopeResolutionExpression',
                     name: member.value,
@@ -4771,7 +4930,8 @@ export class VJParser {
                 // - Field shorthand: Type { field, ...
                 // - Field shorthand closing: Type { field }
                 const looksLikeStruct = (nextToken.value === '}' &&
-                                           (!this.parsingBlockHeader || tokenAfterNext.value === '{')) ||
+                                           (!this.parsingBlockHeader || tokenAfterNext.value === '{' ||
+                                            tokenAfterNext.value === '.' || tokenAfterNext.value === '?.')) ||
                                        (nextToken.type === 'IDENTIFIER' &&
                                         (tokenAfterNext.value === ':' ||
                                          tokenAfterNext.value === ',' ||

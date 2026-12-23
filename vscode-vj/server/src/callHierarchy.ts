@@ -369,7 +369,6 @@ export function collectCallableDeclarations(ast: ASTNode): CallableDecl[] {
                 out.push(decl);
             }
         }
-        // MethodSignature locations start at `func`; name begins after `func `.
         if (
             node.type === 'MethodSignature' &&
             node.name &&
@@ -379,7 +378,7 @@ export function collectCallableDeclarations(ast: ASTNode): CallableDecl[] {
             const methodParams = (node.children || []).filter(child => child.type === 'Parameter');
             if (!methodParams.some(param => !param.dataType)) {
                 const range = toRange(node.location);
-                const nameStart = node.location.start.column - 1 + 'func '.length;
+                const nameStart = node.location.start.column - 1;
                 out.push({
                     name: node.name,
                     receiverType: nextReceiver,

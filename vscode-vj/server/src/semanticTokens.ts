@@ -166,10 +166,11 @@ export function collectSemanticTokenSpans(
         if (line < 0 || character < 0 || length <= 0) {
             return;
         }
-        const key = `${line}:${character}:${length}:${typeIndex}`;
+        // Symbol and call-site spans precede lexical fallbacks at the same range.
+        const key = `${line}:${character}:${length}`;
         const prev = byKey.get(key);
         if (prev) {
-            prev.modifiers |= modifiers;
+            if (prev.typeIndex === typeIndex) prev.modifiers |= modifiers;
             return;
         }
         byKey.set(key, { line, character, length, typeIndex, modifiers });
