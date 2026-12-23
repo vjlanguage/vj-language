@@ -18,6 +18,8 @@ The Rust and VS Code P0 workflow passed on macOS ARM64 in a clean VS Code profil
 
 Sources [LSP GA plan](vj-language-native-lsp-ga-plan-2026-08-07.md) and [Rust debugger](../../engine/rust/src/debugger.rs).
 
+The current editor syntax and diagnostic defects are scheduled as **EDITOR-08–EDITOR-19** in the [editor language parity plan](vj-editor-language-parity-plan-2026-12-23.md). These tasks cover the keyword matrix, workflow syntax, semantic diagnostics and focused installed-extension acceptance.
+
 ### EDITOR-01 through EDITOR-03 results
 
 - **EDITOR-01 passed on Linux ARM64 and Linux x86-64.** Clean VS Code profiles outside the checkout installed the 0.2.157 platform VSIX and used the extracted Rust release. Both language servers passed standard-library module and member completion, definition, formatting, run, and source debugging. Linux x86-64 used emulation for correctness.

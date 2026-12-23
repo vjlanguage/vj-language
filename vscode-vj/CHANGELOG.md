@@ -1,3 +1,13 @@
+## [0.2.160] - 2026-12-23
+
+- Recognize contextual parameter and qualified type names supported by the native parser, and preserve semantic method highlighting for keyword-shaped names.
+- Retain inline struct methods in their owner’s symbol list for editor navigation and highlighting.
+- Locate interface method names correctly with `fn` and multiline declarations.
+- Accept contextual API names such as `use` in function declarations, interface methods, and member access, matching the native parser.
+- Match native keyword and import positions, nested modules, and incomplete block diagnostics.
+- Select active preprocessor branches and parse workflow controls, choices, fan-out, and reduction without cascading errors.
+- Align return, overload, call argument, binding, scope, and builtin diagnostics with the compiler on targeted cases.
+
 ## [0.2.159] - 2026-12-22
 
 - Update Marketplace links to the official VJ website, documentation, and public release repository.
