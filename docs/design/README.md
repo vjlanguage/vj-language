@@ -6,6 +6,11 @@
 - [C++ parser owner map](PARSER.md)
 - [Executable grammar authority](grammar.md)
 
+## Active proposals
+
+- [Agent interoperability architecture](vj-agent-interoperability-architecture.md)
+- [Package registry architecture](vj-package-registry-architecture.md)
+
 ## Dated design records
 
 These records preserve decisions and proposals from their stated dates; they do
