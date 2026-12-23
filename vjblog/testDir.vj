@@ -1,6 +1,7 @@
 import fs from "std.fs";
+import { print } from "std.io";
 
 func main() {
-    println("Script dir: ");
-    println(fs.entryDirectory());
+    print("Script dir: ");
+    print(fs.entryDirectory());
 }
