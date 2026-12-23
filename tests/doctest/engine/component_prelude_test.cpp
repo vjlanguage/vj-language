@@ -9,6 +9,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <unordered_set>
 
 // Exact historical spellings are negative test data, not replacement VJ APIs.
 static constexpr const char* retired_functions[]{
@@ -19,6 +20,12 @@ static constexpr const char* retired_functions[]{
     "vec_get", "vec_set", "vec_size", "vec_remove", "vec_clear", "vec_contains",
     "vec_capacity", "vec_free",
 };
+
+TEST_CASE("compiler host contracts have unique identities") {
+    std::unordered_set<std::uint32_t> identities;
+    for (const auto& contract : vj_compiler_host_contracts())
+        REQUIRE_UNARY(identities.insert(static_cast<std::uint32_t>(contract.identity)).second);
+}
 
 TEST_CASE("product_prelude_declares_one_typed_core_capability") {
     auto* arena = arena_create(16 * 1024 * 1024);
@@ -64,7 +71,7 @@ TEST_CASE("product_prelude_declares_one_typed_core_capability") {
         ++compiler_private;
         REQUIRE_UNARY(!symbol_table_lookup(analyzer->symbol_table, contract.name));
     }
-    REQUIRE_UNARY(compiler_private == 7);
+    REQUIRE_UNARY(compiler_private == 9);
     const auto* task_close = symbol_table_lookup(analyzer->symbol_table, "_task_close");
     REQUIRE_UNARY(task_close && (task_close->flags & SYMBOL_FLAG_COMPILER_PRIVATE));
     for (const auto* name : {"int", "float", "bool", "string", "void", "Bytes", "Map", "Set"})
