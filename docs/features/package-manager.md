@@ -15,6 +15,11 @@ fallback manifests or command inventory as the selected future package contract.
 Inspect the exact tool's source and help before invoking it. No current public
 registry endpoint or package installation quick start is certified here.
 
+The next source-free RC bundle includes `bin/vjpm` alongside `bin/vj` for local
+package and workspace installation. Existing rc.3 archives predate this bundle
+change. Bundling the tool does not establish online registry installation or
+third-party publishing.
+
 Future package work needs reproducible identities, compatibility requirements, version-aligned API
 documentation, and explicit boundaries for dependency code execution. These are
 requirements to design and validate, not implemented capabilities claimed by this page.

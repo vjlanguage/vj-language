@@ -222,5 +222,12 @@ pub fn addAuxiliarySteps(context: *const Context) Auxiliary {
     if (base.install_aux_tools and base.release_subpath == null) {
         b.getInstallStep().dependOn(auxiliary);
     }
+    if (base.release_subpath) |sub| {
+        const release_vjpm = b.addInstallFile(
+            vjpm.executable.getEmittedBin(),
+            b.fmt("{s}/bin/vjpm", .{sub}),
+        );
+        b.getInstallStep().dependOn(&release_vjpm.step);
+    }
     return .{ .vjpm = vjpm.install, .vjfmt = vjfmt.install, .vjls = vjls.install };
 }

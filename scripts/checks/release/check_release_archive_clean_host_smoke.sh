@@ -27,6 +27,7 @@ tar -C "$smoke_root" -xzf "$archive_path"
 bundle_root="$smoke_root/$bundle_name"
 test -x "$bundle_root/bin/vj"
 test -x "$bundle_root/bin/vj-run"
+test -x "$bundle_root/bin/vjpm"
 if [ ! -f "$bundle_root/VERSION" ]; then
     echo "clean-host archive smoke is missing VERSION" >&2
     exit 1
@@ -60,6 +61,8 @@ EOF
         exit 1
     fi
     run_release_tool "$bundle_root/bin/vj" --help >/dev/null
+    test "$(run_release_tool "$bundle_root/bin/vjpm" --version)" = "vjpm $release_identity"
+    run_release_tool "$bundle_root/bin/vjpm" --help >/dev/null
     if run_release_tool "$bundle_root/bin/vj" __vj_cli_contract_unknown_command__ >/dev/null 2>&1; then
         echo "release CLI accepted an unknown command" >&2
         exit 1
@@ -79,5 +82,8 @@ EOF
             ;;
     esac
 )
+
+bash "$(dirname "$0")/check_release_stage_content_contract.sh" "$bundle_root"
+bash "$(dirname "$0")/check_release_vjpm_workspace_smoke.sh" "$bundle_root"
 
 echo "release archive clean-host smoke passed: $archive_path"

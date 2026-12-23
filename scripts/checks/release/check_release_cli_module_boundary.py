@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 
 
-TOOLS = ("vj",)
+TOOLS = ("vj", "vjpm")
 FORBIDDEN = ("llvm", "vj-linker", "net_backend", "workflow", "debug", "profiler", "observability")
 LINUX_GLIBC_SYSTEM = {
     "libc.so.6",

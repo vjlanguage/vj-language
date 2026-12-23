@@ -39,7 +39,7 @@ README, FAQ, stage overviews, release-governance docs, and other contributor-fac
 
 Run `make check-release-readiness-owner` after editing this section, `docs/README.md`, or `docs/stages/stage9-product-release-todo.md` so the canonical Stage 9 release-readiness path stays explicit.
 
-## Current Distribution Contract (2026-07-18)
+## Current Distribution Contract
 
 This section supersedes older current-looking platform, tool-bundle, and
 automatic-trigger wording elsewhere in this historical release record.
@@ -54,10 +54,12 @@ automatic-trigger wording elsewhere in this historical release record.
 - Developer instructions that install Zig, LLVM, Homebrew, APT packages, or
   build tools apply only to source checkouts. A promoted archive must work on a
   clean supported host without those prerequisites.
-- The formal portable-release stage carries only the `vj` product entrypoint.
-  `vjc`, `vjbuild`, `vjfmt`, and `vjdoc` remain explicit source/developer
-  install-lane tools, while `vjpm` remains source/developer-only and all are
-  deliberately absent from the public bundle. The current local candidate
+- The next formal portable-release stage carries `bin/vj` and `bin/vjpm`, with
+  `bin/vj-run` as a private runtime file. `vjpm` currently supports staged and
+  `file://` package sources plus declared local v1 workspaces; the stage does
+  not imply a public online registry. `vjc`, `vjbuild`, `vjfmt`, and `vjdoc`
+  remain source/developer install-lane tools. Existing published rc.3 archives
+  predate this bundle change. The current local candidate
   remains gated on its three native targets and dependency-closure
   verification; `NATIVE-PLATFORM-002`, `RLS-001`, and `RLS-007` are deferred
   until August 2026 before four-target production publication.
@@ -199,11 +201,12 @@ The shipped `vj` executable lives only under `bin/`; it must not be duplicated a
 The bundled `docs/` directory is the only public documentation subtree inside each target-specific archive. Retained acquisition evidence under `docs/plan/evidence/` is excluded from the bundle; it is repository evidence, not a shipped release payload.
 `SHA256SUMS` is a release-publication companion file that lives beside the published `vj-<version>-<target>.<ext>` assets, not inside every target-specific bundle root.
 The required shipped executable is `vj` on Unix-like targets and `vj.exe` on Windows targets.
-`vjpm` is not a release artifact and must remain absent from `bin/`.
+The next RC bundle also contains `bin/vjpm` for local package and workspace installation. Existing rc.3 archives predate this change.
 
 | Path | Bundle contract |
 | --- | --- |
 | `bin/vj` (or `bin/vj.exe`) | Required shipped executable path inside the target-specific bundle |
+| `bin/vjpm` | Required package manager executable in the next source-free RC bundle |
 | `lib/` | Required native-build runtime assets; dependency-closure and loader-path proof remains mandatory before publication |
 | `stdlib/std/`, `stdlib/express/` | Required public standard-library surface; fixture and experimental root modules are forbidden |
 | `docs/` | Required bundled documentation subtree; do not create parallel target-specific doc roots elsewhere in the archive |

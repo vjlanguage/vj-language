@@ -27,8 +27,8 @@ run_release_tool() {
         VJ_WORKFLOW_BACKEND_TRACE_FILE="${VJ_WORKFLOW_BACKEND_TRACE_FILE:-}" "$@"
 }
 
-if [ ! -x "$stage_root/bin/vj" ] || [ ! -f "$stage_root/VERSION" ]; then
-    echo "release stage is missing bin/vj or VERSION" >&2
+if [ ! -x "$stage_root/bin/vj" ] || [ ! -x "$stage_root/bin/vjpm" ] || [ ! -f "$stage_root/VERSION" ]; then
+    echo "release stage is missing bin/vj, bin/vjpm, or VERSION" >&2
     exit 1
 fi
 if [ ! -x "$stage_root/bin/vj-run" ]; then
@@ -41,10 +41,8 @@ if [ -z "$release_identity" ] || [ "${reported_version%%$'\n'*}" != "vjlanguage 
     echo "release stage CLI version does not match VERSION ($release_identity)" >&2
     exit 1
 fi
-if [ -e "$stage_root/bin/vjpm" ]; then
-    echo "release stage must not include developer-only vjpm" >&2
-    exit 1
-fi
+test "$(run_release_tool "$stage_root/bin/vjpm" --version)" = "vjpm $release_identity"
+run_release_tool "$stage_root/bin/vjpm" --help >/dev/null
 if [ -e "$stage_root/libexec/vj-toolchain" ]; then
     echo "release stage must not include a Zig toolchain" >&2
     exit 1
@@ -88,4 +86,5 @@ printf 'not a valid archive\n' > "$smoke_root/fixture-target/deps/libsodium/lib/
     test "$output" = binary-stdlib-ok
 )
 
+bash "$artifact_script_dir/check_release_vjpm_workspace_smoke.sh" "$stage_root"
 echo "release stage stable-tool smoke passed: $stage_root"

@@ -30,6 +30,7 @@ bash scripts/maintenance/vj_build.sh install-vj-release -Doptimize=ReleaseFast \
   -Dtarget="$triple" -Drelease_subpath="$target" -j3 2>&1 | tee "$target.log"
 export VJ_ARTIFACT_ROOT="$(sed -n 's/^Artifact root: //p' "$target.log" | tail -1)"
 test -x "$VJ_ARTIFACT_ROOT/$target/bin/vj"
+test -x "$VJ_ARTIFACT_ROOT/$target/bin/vjpm"
 bash scripts/build/release/stage_artifacts.sh "$target"
 ```
 
@@ -51,10 +52,10 @@ VJ_RELEASE_CHANNEL=production VJ_RELEASE_USE_STAGED=1 VJ_RELEASE_SKIP_BUILD=1 \
 (cd "$VJ_RELEASE_OUTPUT_DIR" && shasum -a 256 -c SHA256SUMS)
 ```
 
-Extract each final archive into a clean matching environment outside the checkout. Check VERSION and exact `vjlanguage <tag>` from bin/vj --version. Check bundled linker startup when the stage includes a linker. Run a std.io hello program from source, build it with `bin/vj build hello.vj -o checked` and run the result with `bin/vj run checked`. Build and execute both `--emit executable` and `--emit executable --aot` variants. Assert the expected output every time. Use clean Ubuntu and Alpine containers with explicit --platform, and native ARM64 macOS. Retain failures and rerun affected archive checks after changes.
+Extract each final archive into a clean matching environment outside the checkout. Check VERSION and exact `vjlanguage <tag>` from bin/vj --version, and the matching tag from bin/vjpm --version. Check bundled linker startup when the stage includes a linker. Run a std.io hello program from source, build it with `bin/vj build hello.vj -o checked` and run the result with `bin/vj run checked`. Build and execute both `--emit executable` and `--emit executable --aot` variants. Run `vjpm install` and `vjpm install --frozen` in a three-member local workspace, then execute its application with the bundled `vj`. Assert the expected output every time. Use clean Ubuntu and Alpine containers with explicit --platform, and native ARM64 macOS. Retain failures and rerun affected archive checks after changes.
 
 Deliver verified archives, SHA256SUMS and sbom together in a versioned Downloads directory. Verify the copied manifest there. Report targets, signing status, emulation and any gaps. Keep logs and retire only owned temporary products under the repository lock. Publishing and tagging require explicit authorization.
 
 ## Binary-only publication rule
 
-Source is private build input only. Ship bin/vj and bin/vj-run with their required compiled dependencies, binary stdlib, version, licenses and runtime inventory. Never include source, headers, nested source archives, examples, syntax guides, tutorials or repository documentation. Learning material belongs on the separate site. Run scripts/checks/release/check_release_stage_content_contract.sh on each clean extracted bundle before delivery or upload, including previously built archives. Block delivery if this check or any source-independent smoke test fails. Never restore source files to make a test pass.
+Source is private build input only. Ship bin/vj, bin/vj-run and bin/vjpm with their required compiled dependencies, binary stdlib, version, licenses and runtime inventory. Never include source, headers, nested source archives, examples, syntax guides, tutorials or repository documentation. Learning material belongs on the separate site. Run scripts/checks/release/check_release_stage_content_contract.sh on each clean extracted bundle before delivery or upload, including previously built archives. Block delivery if this check or any source-independent smoke test fails. Never restore source files to make a test pass.

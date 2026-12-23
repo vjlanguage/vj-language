@@ -12,7 +12,7 @@ linker = "libexec/vj-linker"
 directories = {"bin", "lib", "lib/vj", "stdlib", "libexec", linker, f"{linker}/bin",
                f"{linker}/lib", f"{linker}/sysroot", f"{linker}/sysroot/lib"}
 native = re.compile(
-    r"bin/vj(?:-run)?|libexec/vj-linker/bin/ld(?:64)?\.lld|"
+    r"bin/vj(?:-run|pm)?|libexec/vj-linker/bin/ld(?:64)?\.lld|"
     r"(?:lib(?:/vj)?|libexec/vj-linker/(?:sysroot/)?lib)/"
     r"(?:lib[\w.+-]+\.(?:a|dylib|so(?:\.\d+)*)|S?crt\w*\.o)"
 )

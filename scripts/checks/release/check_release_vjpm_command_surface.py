@@ -9,14 +9,13 @@ ROOT = Path(__file__).resolve().parents[3]
 VJPM_CPP = ROOT / "src/package/vjpm.cpp"
 PACKAGE_DOC = ROOT / "docs/features/package-manager.md"
 BUILD_GRAPH_FILES = (
-    ROOT / "build.zig",
-    ROOT / "build/tests/semantic.zig",
+    ROOT / "build/tools.zig",
 )
 
 SUPPORTED_HELP_LINES = [
     'printf("Commands (Stage 9 tier):\\n");',
     'printf("  init              [Beta]         Initialize a new project (creates vj.json)\\n");',
-    'printf("  install, i        [Beta]         Install from staged vj_packages/ or VJPM_REGISTRY, reusing vj.lock when present\\n");',
+    'printf("  install, i        [Beta]         Install legacy packages or resolve a v1 workspace path graph\\n");',
     'printf("  add <package>     [Beta]         Add and install a dependency from staged vj_packages/ or VJPM_REGISTRY\\n");',
     'printf("  remove <package>  [Beta]         Remove a dependency; does not run package scripts\\n");',
     'printf("  update [package]  [experimental] Update dependencies only; does not run package scripts\\n");',
@@ -28,23 +27,17 @@ SUPPORTED_HELP_LINES = [
     'printf("  help              Show this help message\\n");',
     'printf("\\nStage 9 support-tier note:\\n");',
     'printf("  No current vjpm command is GA; the shipped command surface remains Beta/experimental only.\\n");',
-    'printf("  vjpm itself remains a source/dev-install-only auxiliary tool; Stage 9 public install stays on\\n");',
-    'printf("  the unpacked release bundle\'s bin/vj path instead of package-manager onboarding.\\n");',
-    'printf("  Final Stage 9 GA decision: public onboarding stays on the release bundle path, and the first\\n");',
-    'printf("  shipped public package-distribution lane may be an explicit npm-style transition path.\\n");',
-    'printf("  A VJ-owned public registry remains later ecosystem work, not a first-GA requirement.\\n");',
-    'printf("  Without a shipped public package-distribution lane, this package-manager lane remains a Beta/manual source contract,\\n");',
-    'printf("  and it does not by itself close the GA distribution gate.\\n");',
+    'vjpm is bundled with the VJ release for local package and workspace installation.',
+    'Online registry installation and third-party publishing are not supported yet.',
     'printf("\\nRegistry/public-package surfaces still not shipped at Stage 9:\\n");',
     'printf("  publish remains limited to the focused VJPM_REGISTRY=file://... validation lane,\\n");',
     'printf("  not a shipped default-onboarding or public package-distribution command.\\n");',
     'printf("  search, info, login, config\\n");',
     'printf("  global package installation via -g/--global\\n");',
     'printf("  registry/private-package CLI flows that depend on those commands\\n");',
-    'printf("  Each dependency must already exist under vj_packages/<name> or a configured\\n");',
-    'printf("  %s=file://... registry source.\\n", VJPM_REGISTRY_ENV);',
-    'printf("  install/add/update only read from those shipped sources; there is no authenticated\\n");',
-    'printf("  remote/private package-source CLI path yet.\\n");',
+    'printf("  Legacy unversioned manifests install from vj_packages/<name> or a configured\\n");',
+    'printf("  A v1 workspace root can run install or install --frozen with declared members\\n");',
+    'printf("  Workspace install writes one root vj.lock and does not copy member packages.\\n");',
     'printf("  Missing dependencies fail closed; vjpm does not synthesize placeholder packages.\\n");',
     'printf("  Non-file VJPM_REGISTRY values fail closed instead of pretending a remote/auth registry\\n");',
     'printf("  workflow exists.\\n");',
@@ -52,7 +45,7 @@ SUPPORTED_HELP_LINES = [
     'printf("  vjpm add -D demo-dev-tool@0.4.0          # Add a dev dependency from the same shipped source contract\\n");',
     'printf("  VJPM_REGISTRY=file:///tmp/vj-registry \\\\\\n");',
     'printf("    vjpm install                           # Install from the configured file-backed registry\\n");',
-    'printf("  vjpm install                             # Install only when dependencies are already staged under vj_packages/\\n");',
+    'printf("  vjpm install                             # Install legacy staged packages or resolve a v1 workspace\\n");',
     'printf("  vjpm run test                # Run test script\\n");',
 ]
 
@@ -70,17 +63,13 @@ SUPPORTED_DOC_HEADINGS = [
 ]
 
 REQUIRED_DOC_LINES = [
-    "At Stage 9, the implemented CLI inventory is limited to the commands wired in `src/package/vjpm.cpp`:",
-    "The shipped `vjpm --help` output now mirrors the same manual-source contract so the CLI surface and package docs stay on one truth source.",
-    "At Stage 9, this is not a turnkey public-registry flow.",
-    "Package-name examples below are illustrative only; they are not promises of a live public",
-    "Until a broader registry story ships, that means the package-manager lane remains Beta/manual only",
-    "and does not by itself close the GA distribution gate.",
+    "Legacy unversioned `vj.json` manifests install packages staged under `vj_packages/<name>`",
+    "A schema-marked v1 workspace root supports `vjpm install`",
+    "remote registry installs are not supported",
     "VJPM_REGISTRY=file:///absolute/path/to/vj-registry vjpm install",
     "vjpm add demo-pkg@1.2.3",
     "vjpm add -D demo-dev-tool@0.4.0",
     "## Not In The Current CLI Inventory",
-    "The shipped `vjpm --help` output mirrors this exact not-shipped list so the auxiliary-tool CLI and package docs stay on the same truth surface.",
     "- `publish`",
     "- `search`",
     "- `info`",
@@ -92,8 +81,8 @@ REQUIRED_DOC_LINES = [
 ]
 
 REQUIRED_BUILD_SNIPPETS = [
-    'const vjpm_run_step = b.step("vjpm",',
-    'const install_vjpm_artifact = b.addInstallArtifact(vjpm_exe, .{});',
+    'addToolStep(b, "vjpm", "Build the VJ package manager", vjpm);',
+    'b.fmt("{s}/bin/vjpm", .{sub}),',
 ]
 
 FORBIDDEN_SOURCE_SNIPPETS = [

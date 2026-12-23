@@ -9,9 +9,9 @@ release_targets=(linux-x86_64 linux-aarch64 linux-musl-x86_64 linux-musl-aarch64
 # target set from whichever stage directories happen to exist on the host.
 release_candidate_targets=(linux-x86_64 linux-aarch64 linux-musl-x86_64 linux-musl-aarch64 macos-aarch64)
 release_production_targets=(linux-x86_64 linux-aarch64 linux-musl-x86_64 linux-musl-aarch64 macos-aarch64)
-# Formal release bundles expose vj as their product entrypoint. The paired
+# Formal release bundles expose the compiler and package manager. The paired
 # runner is a private runtime file required by `vj build --emit executable`.
-release_tools=(vj)
+release_tools=(vj vjpm)
 release_private_runtime_files=(bin/vj-run)
 # Public lib/ contains only native build inputs still required by vj build.
 # libnet_backend.a is private to libexec/vj-linker/sysroot/lib and is never a

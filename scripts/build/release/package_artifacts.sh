@@ -163,7 +163,9 @@ for target_spec in "${targets[@]}"; do
     fi
 
     create_release_archive "$stage_root" "$archive_path" "$bundle_name"
-    tar -tzf "$archive_path" | grep -Fx "$bundle_name/bin/$executable_name" >/dev/null
+    for tool in "${release_tools[@]}"; do
+        tar -tzf "$archive_path" | grep -Fx "$bundle_name/bin/$tool" >/dev/null
+    done
     for runtime_file in "${release_private_runtime_files[@]}"; do
         tar -tzf "$archive_path" | grep -Fx "$bundle_name/$runtime_file" >/dev/null
     done
