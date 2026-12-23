@@ -158,8 +158,9 @@ license, and build identity. The extracted-archive test starts the API and
 Nginx in a disposable Ubuntu container and verifies health, an empty catalog,
 the React entry, and a built asset. See
 [`scripts/product/registry/deployment/DEPLOYMENT.md`](../../scripts/product/registry/deployment/DEPLOYMENT.md)
-for the isolated service account, SQLite database, private OSS settings, and
-TLS ingress. Packaging does not publish a package or deploy the service.
+for the isolated service account, SQLite database, the `vj-packages` prefix in
+the existing private OSS bucket, and TLS ingress. Packaging does not publish a
+package or deploy the service.
 
 
 ## Rust language candidates

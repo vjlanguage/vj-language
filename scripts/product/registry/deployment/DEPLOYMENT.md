@@ -32,10 +32,13 @@ sudoedit /etc/vj-registry/registry.env
 ```
 
 Set `VJ_REGISTRY_OPERATOR_TOKEN` to a private random token shared only with the
-operator publisher when publication is ready. Set the registry's own OSS bucket,
-prefix, region, HTTPS endpoint, access keys, and scratch directory at that time.
-The bucket must remain private. Grant access to the registry prefix for signed
-upload, inspection, copy, download, and cleanup operations. Keep the environment
+operator publisher when publication is ready. Reuse the existing private OSS
+bucket: copy its endpoint, bucket name, and region into the `VJ_REGISTRY_OSS_*`
+settings. Set `VJ_REGISTRY_OSS_PREFIX=vj-packages` with the other OSS settings,
+separate from the website's
+`vj-website` prefix. Supply credentials authorized for signed upload, inspection,
+copy, download, and cleanup under `vj-packages/`; set the absolute scratch
+directory separately. Keep the environment
 file and SQLite database outside the document root. When the OSS settings are
 empty, public catalog reads still work and the catalog starts empty.
 

@@ -1,6 +1,6 @@
 # VJ package registry
 
-The registry is a separate application and deployment from the VJ website. `api/` owns package metadata, operator publication, and signed OSS artifact delivery. `web/` is a React, Vite, and shadcn/ui catalog that reads the API from the same origin. The production database starts empty.
+The registry is a separate application and deployment from the VJ website. `api/` owns package metadata, operator publication, and signed OSS artifact delivery. `web/` is a React, Vite, and shadcn/ui catalog that reads the API from the same origin. The production database starts empty. Registry artifacts use the `vj-packages` prefix in the existing private OSS bucket.
 
 ## Local API
 
