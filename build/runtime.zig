@@ -234,6 +234,7 @@ fn addCheckedHostLibraries(b: *std.Build, artifact: *std.Build.Step.Compile, tar
         "src/runtime/process_args.cpp",
         "src/runtime/process_args_interop.cpp",
         "engine/cpp/src/native_https.cpp",
+        "engine/cpp/src/component_child_process_service.cpp",
         "engine/cpp/src/ecmascript_regexp.cpp",
         "engine/cpp/src/entity_sha1.cpp",
     }, .flags = cpp_flags });
@@ -1284,6 +1285,24 @@ pub fn addSteps(context: *const Context) Result {
     includeIsolatedDoctest(b, context.doctest_step, component_process_environment_executable);
     b.step("test-component-process-environment", "Verify process uncaughtException listener ID ownership")
         .dependOn(focusedDoctestRun(b, component_process_environment_executable, run_component_process_environment_test));
+
+    const component_child_process_test = b.addExecutable(.{
+        .name = "vj-component-child-process-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(component_child_process_test.root_module, use_asan, use_ubsan, use_tsan);
+    component_child_process_test.root_module.addCSourceFiles(.{ .files = &.{
+        "engine/cpp/tests/component_child_process_service_test.cpp",
+        "engine/cpp/src/component_child_process_service.cpp",
+    }, .flags = cpp_flags });
+    component_child_process_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+    component_child_process_test.root_module.link_libc = true;
+    component_child_process_test.root_module.linkSystemLibrary("c++", .{});
+    const component_child_process_executable = host_link.finish(b, component_child_process_test, host_tools, host_sanitizers);
+    const run_component_child_process_test = component_child_process_executable.run(b);
+    includeIsolatedDoctest(b, context.doctest_step, component_child_process_executable);
+    b.step("test-component-child-process", "Verify raw POSIX child streams and lifecycle")
+        .dependOn(focusedDoctestRun(b, component_child_process_executable, run_component_child_process_test));
 
     const component_job_external_completion_test = b.addExecutable(.{
         .name = "vj-component-job-external-completion-test",
