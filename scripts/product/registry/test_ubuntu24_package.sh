@@ -53,6 +53,8 @@ if [[ "$ready" != true ]]; then
 fi
 curl --fail --silent http://127.0.0.1:8081/api/v1/packages >/tmp/packages.json
 curl --fail --silent http://127.0.0.1:8081/ | cmp - /opt/vj-registry/web/index.html
+curl --fail --silent http://127.0.0.1:8081/llms.txt | cmp - /opt/vj-registry/web/llms.txt
+curl --fail --silent http://127.0.0.1:8081/agent-install.txt | cmp - /opt/vj-registry/web/agent-install.txt
 asset="$(sed -n 's/.*src="\([^"]*\.js\)".*/\1/p' /opt/vj-registry/web/index.html | head -n 1)"
 test -n "$asset"
 curl --fail --silent "http://127.0.0.1:8081$asset" | cmp - "/opt/vj-registry/web/${asset#/}"
@@ -63,6 +65,6 @@ from pathlib import Path
 assert json.loads(Path('/tmp/health.json').read_text()) == {'ok': True}
 catalog = json.loads(Path('/tmp/packages.json').read_text())
 assert catalog['items'] == [], catalog
-print('Ubuntu 24.04 registry package HTTP acceptance passed: API health, empty catalog, React entry and asset')
+print('Ubuntu 24.04 registry package HTTP acceptance passed: API health, empty catalog, React entry, asset and agent guides')
 PY
 UBUNTU

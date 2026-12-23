@@ -1,0 +1,23 @@
+# VJ registry installation for coding agents
+
+The registry API is the source of published package versions and targets:
+
+1. GET /api/v1/packages?query=<name> to find a published package.
+2. GET /api/v1/packages/<name> to list published versions.
+3. GET /api/v1/packages/<name>/versions/<exact-version> to read requiredVj and targets.
+4. Select an exact version whose requiredVj equals the installed VJ release and whose target matches the local platform.
+
+In a VJ project with a versioned vj.json, add the selected package under dependencies. For example, replace the placeholders below with a version returned by the API:
+
+    "dependencies": { "PACKAGE_NAME": "EXACT_SEMVER_VERSION" }
+
+Configure the registry and the trusted HTTPS origin for its private OSS artifact redirects, then install:
+
+    export VJPM_REGISTRY=https://packages.vjlang.com
+    export VJPM_ARTIFACT_ORIGIN=https://YOUR_OSS_BUCKET_ORIGIN
+    vjpm install
+    vjpm install --frozen
+
+The operator supplies the exact OSS bucket origin; it has no path component. Commit vj.json and vj.lock. A clean checkout with the matching source-free VJ distribution can run vjpm install --frozen to retrieve every locked registry package again. The lock records exact versions, dependency edges, and stable registry artifact URLs. The installer rejects unavailable targets, mismatched VJ releases, source files in package archives, and redirects outside the configured artifact origin.
+
+Current HTTPS installation supports exact SemVer versions and a single selected target. The registry has no default vjpm origin or third-party publisher login. A package appears in the catalog only after an admitted artifact is published; an empty catalog is a valid initial state.

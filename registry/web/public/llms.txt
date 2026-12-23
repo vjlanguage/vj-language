@@ -1,0 +1,11 @@
+# VJ Package Registry
+
+The independent VJ package registry serves published package metadata and target artifacts. Its catalog can be empty before the operator publishes the first qualified package.
+
+## Agent resources
+
+- [Install and inspect packages](https://packages.vjlang.com/agent-install.txt): exact-version manifest, HTTPS environment, lockfile replay, and current limits.
+- [Package catalog API](https://packages.vjlang.com/api/v1/packages): published package names, summaries, and pagination.
+- [VJ language documentation](https://vjlanguage.github.io/vj-docs/llms.txt): language and standard-library reference.
+
+Read package versions from the API. Do not infer availability from a checkout directory or from this index.

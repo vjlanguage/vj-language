@@ -15,6 +15,8 @@ REQUIRED = {
     ROOT + "bin/vj-run",
     ROOT + "program/registry-api.vjp",
     ROOT + "web/index.html",
+    ROOT + "web/llms.txt",
+    ROOT + "web/agent-install.txt",
     ROOT + "deploy/nginx.conf",
     ROOT + "deploy/vj-registry.service",
     ROOT + "deploy/registry.env.example",

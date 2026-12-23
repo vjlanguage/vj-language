@@ -56,6 +56,8 @@ sudo systemctl enable --now vj-registry.service nginx
 curl --fail http://127.0.0.1:8081/api/health
 curl --fail http://127.0.0.1:8081/api/v1/packages
 curl --fail http://127.0.0.1:8081/
+curl --fail http://127.0.0.1:8081/llms.txt
+curl --fail http://127.0.0.1:8081/agent-install.txt
 ```
 
 Review `journalctl -u vj-registry.service` if startup fails. Back up
