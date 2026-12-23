@@ -2,7 +2,7 @@
 
 This plan closes the current editor defects recorded in the [source and diagnostic audit](evidence/editor-language-surface-scan-2026-12-23/findings.md). The C++ product parser and `vj check` define the currently selected language contract. The bundled TypeScript server is the default VS Code backend; native `vjls` needs its own focused check for each affected surface. The independent Rust engine is not an authority for this editor contract.
 
-The existing `0.2.160` contextual method-name changes are local and uncommitted. Preserve them while executing this plan. The 89 native-accepted/editor-rejected files are observations, not 89 independent tasks: workflow fixtures are duplicated between test directories and several files named `Invalid` intentionally fail semantic checks.
+The contextual method-name changes are included in the `0.2.160` editor release. The 89 native-accepted/editor-rejected files were observations, not 89 independent tasks: workflow fixtures are duplicated between test directories and several files named `Invalid` intentionally fail semantic checks.
 
 ## Execution order
 
@@ -95,4 +95,4 @@ Each task should land as a focused functional commit with its regression case an
 
 The TypeScript server changes for EDITOR-08–EDITOR-18 pass the focused syntax, semantic, contextual-name, and fanout tests on macOS ARM64. The syntax and semantic tests also pass on Linux x64 and ARM64. The 477 keyword-position probes have zero acceptance differences. A parser-only inventory of 4,937 tracked VJ files now has 22 files with errors; these are invalid or prototype inputs, including four native syntax-accepted but semantically rejected reserved-operator fixtures. No native-accepted valid workflow fixture has an editor parse error.
 
-The `0.2.160` macOS ARM64 VSIX was installed locally and passed clean-profile editor smoke with the TypeScript and native `vjls` backends outside the checkout. The Linux x64 and ARM64 VSIXs passed the package contract; their syntax, semantic and formatter checks passed in target containers. Marketplace publication and public listing verification remain open. This qualification is not a whole-repository test result.
+The `0.2.160` macOS ARM64 VSIX was installed locally and passed clean-profile editor smoke with the TypeScript and native `vjls` backends outside the checkout. The Linux x64 and ARM64 VSIXs passed the package contract; their syntax, semantic and formatter checks passed in target containers. All three packages were uploaded to Visual Studio Marketplace. The public version history lists `0.2.160`; the publisher dashboard still reports the version as `Verifying` because Linux ARM64 remains under review. Final platform publication verification remains open. This qualification is not a whole-repository test result.
