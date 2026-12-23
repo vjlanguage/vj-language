@@ -89,6 +89,25 @@ bool source_target(VjPackageResolutionSession& session, const fs::path& root,
     return canonical_path(root / relative, output, false, session) &&
            same_package(session, root, output);
 }
+
+bool checked_logical_target(VjPackageResolutionSession& session, const fs::path& root,
+                            const std::string& relative, const VjPackageManifest& manifest,
+                            fs::path& output) {
+    if (manifest.checked_interface.empty() || manifest.checked_program.empty()) return false;
+    std::string interface_path, program_path;
+    if (!vj_package_checked_paths(root.string(), manifest, interface_path, program_path)) return false;
+    std::error_code error;
+    if (!fs::is_regular_file(interface_path, error) || error ||
+        !fs::is_regular_file(program_path, error) || error) return false;
+    const auto candidate = root / relative;
+    const auto status = fs::symlink_status(candidate, error);
+    if (status.type() != fs::file_type::not_found ||
+        (error && error != std::errc::no_such_file_or_directory)) return false;
+    const auto resolved = fs::weakly_canonical(candidate, error);
+    if (error || !contains(root, resolved) || !same_package(session, root, resolved)) return false;
+    output = resolved;
+    return true;
+}
 } // namespace
 
 bool VjPackageResolutionSession::directory_contains_exact(
@@ -272,7 +291,21 @@ static bool resolve_package_input(const VjPackageResolverConfig* config,
         return copy_path(target, out_path, out_path_size);
     }
     fs::path from;
-    if (!canonical_path(from_path, from, false, session) || fs::path(request).is_absolute()) return false;
+    if (fs::path(request).is_absolute()) return false;
+    if (!canonical_path(from_path, from, false, session)) {
+        std::error_code error;
+        const fs::path spelling(from_path);
+        if (!spelling.is_absolute()) return false;
+        const auto logical = fs::weakly_canonical(spelling, error);
+        if (error) return false;
+        std::string logical_root;
+        std::shared_ptr<const VjPackageManifest> logical_manifest;
+        if (session.nearest_manifest(logical.string().c_str(), logical_root, logical_manifest) != 1 ||
+            !logical_manifest || !contains(logical_root, logical)) return false;
+        if (!checked_logical_target(session, logical_root,
+                                    logical.lexically_relative(logical_root).string(),
+                                    *logical_manifest, from)) return false;
+    }
     std::string owner_root;
     std::shared_ptr<const VjPackageManifest> owner;
     const int owner_status = session.nearest_manifest(from.string().c_str(), owner_root, owner);
@@ -281,7 +314,11 @@ static bool resolve_package_input(const VjPackageResolverConfig* config,
     if (request.starts_with("./") || request.starts_with("../")) {
         auto relative = request;
         if (!relative.ends_with(".vj")) relative += ".vj";
-        if (!canonical_path(from.parent_path() / relative, target, false, session)) return false;
+        const auto candidate = from.parent_path() / relative;
+        if (!canonical_path(candidate, target, false, session) &&
+            (!has_owner || !checked_logical_target(
+                session, owner_root, candidate.lexically_normal().lexically_relative(owner_root).string(),
+                *owner, target))) return false;
         if (has_owner) {
             if (!same_package(session, fs::path(owner_root), target)) return false;
         } else {
@@ -337,7 +374,9 @@ static bool resolve_package_input(const VjPackageResolverConfig* config,
     }
     const auto exported = dependency->exports.find(public_name);
     return exported != dependency->exports.end() &&
-           source_target(session, dependency_root, exported->second, target) &&
+           (source_target(session, dependency_root, exported->second, target) ||
+            checked_logical_target(session, dependency_root, exported->second,
+                                   *dependency, target)) &&
            copy_path(target, out_path, out_path_size);
 }
 

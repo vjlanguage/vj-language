@@ -541,6 +541,28 @@ bool declared_dependency_identity(const VJModuleLoader* loader,
     return false;
 }
 
+bool checked_logical_module(const std::filesystem::path& root,
+                            const std::filesystem::path& relative,
+                            const VjPackageManifest& manifest, std::string& resolved) {
+    if (manifest.checked_interface.empty() || manifest.checked_program.empty() ||
+        relative.extension() != ".vj") return false;
+    std::string interface_path, program_path;
+    if (!vj_package_checked_paths(root.string(), manifest, interface_path, program_path)) return false;
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(interface_path, error) || error ||
+        !std::filesystem::is_regular_file(program_path, error) || error) return false;
+    const auto candidate = root / relative;
+    const auto status = std::filesystem::symlink_status(candidate, error);
+    if (status.type() != std::filesystem::file_type::not_found ||
+        (error && error != std::errc::no_such_file_or_directory)) return false;
+    const auto canonical = std::filesystem::weakly_canonical(candidate, error);
+    if (error) return false;
+    const auto within = canonical.lexically_relative(root);
+    if (within.empty() || *within.begin() == ".." || within == ".") return false;
+    resolved = canonical.string();
+    return true;
+}
+
 bool resolve_declared_dependency(const VJModuleLoader* loader, std::string_view identity,
                                   std::string& resolved) {
     if (!loader->config.project_root) return false;
@@ -553,6 +575,7 @@ bool resolve_declared_dependency(const VJModuleLoader* loader, std::string_view 
     const std::filesystem::path private_path(relative);
     for (const auto& part : private_path) if (part == ".." || part == "." || part.empty()) return false;
     auto root = weak_canonical(loader->config.project_root);
+    VjPackageManifest selected_manifest;
     for (unsigned depth = 0; ; ++depth) {
         if (depth == 64) return false;
         const auto dot = chain.find('.');
@@ -566,12 +589,14 @@ bool resolve_declared_dependency(const VJModuleLoader* loader, std::string_view 
         VjPackageManifest target;
         if (!vj_package_manifest_read((root / "vj.json").string(), target, error) ||
             target.name != alias) return false;
-        if (dot == chain.npos) break;
+        if (dot == chain.npos) { selected_manifest = std::move(target); break; }
         chain.remove_prefix(dot + 1);
     }
     std::error_code error;
     const auto target = std::filesystem::canonical(root / private_path, error);
-    if (error || !std::filesystem::is_regular_file(target, error) || error) return false;
+    if (error || !std::filesystem::is_regular_file(target, error) || error) {
+        return checked_logical_module(root, private_path, selected_manifest, resolved);
+    }
     const auto within = target.lexically_relative(root);
     if (within.empty() || *within.begin() == "..") return false;
     resolved = target.string();
@@ -665,6 +690,13 @@ bool resolve_identity(const VJModuleLoader* loader, const std::string& identity,
             return true;
         }
         error.clear();
+        if (identity.starts_with("project/") && loader->config.project_root) {
+            VjPackageManifest manifest; std::string manifest_error;
+            const auto root = weak_canonical(loader->config.project_root);
+            if (vj_package_manifest_read((root / "vj.json").string(), manifest, manifest_error) &&
+                checked_logical_module(root, candidate.lexically_relative(root), manifest, *resolved))
+                return true;
+        }
     }
     return false;
 }
@@ -3378,11 +3410,26 @@ bool module_semantic_pack_load_for_entry(
         // both size and mtime. Authenticate the same source bytes against every
         // recorded content identity, including relocated installed providers.
         const auto std_root = std::filesystem::path(resolved).parent_path();
-        const bool binary_provider = kind == VJSemanticPackKind::INSTALLED_DEPENDENCIES &&
+        const bool binary_stdlib = kind == VJSemanticPackKind::INSTALLED_DEPENDENCIES &&
             identity.starts_with("std/") && vj_binary_stdlib(std_root) &&
             std::filesystem::equivalent(pack_path, std_root.parent_path() / "stdlib.vjsi") &&
             std::filesystem::equivalent(aggregate_path, std_root.parent_path() / "stdlib.vjp");
-        const bool source_matches = binary_provider || (
+        bool binary_package = false;
+        if (retained_manifest && package_root) {
+            const auto root = std::filesystem::path(retained_manifest->source_path).parent_path();
+            const auto source_status = std::filesystem::symlink_status(resolved);
+            std::string declared_interface, declared_program;
+            std::error_code file_error;
+            binary_package = source_status.type() == std::filesystem::file_type::not_found &&
+                root == weak_canonical(package_root) &&
+                vj_package_checked_paths(root.string(), *retained_manifest,
+                                         declared_interface, declared_program) &&
+                std::filesystem::equivalent(pack_path, declared_interface, file_error) &&
+                !file_error &&
+                std::filesystem::equivalent(aggregate_path, declared_program, file_error) &&
+                !file_error;
+        }
+        const bool source_matches = binary_stdlib || binary_package || (
             file_fingerprint(resolved, &source_hash, &source_size, &observed_digest) &&
             source_size == expected_source_size && source_hash == expected_source_hash &&
             observed_digest == source_digest);

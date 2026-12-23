@@ -138,6 +138,37 @@ TEST_CASE("resolution contract") {
     for (auto& thread : threads) thread.join();
     REQUIRE_MESSAGE((passed.load()), "immutable bindings under 800 concurrent resolutions");
 }
+TEST_CASE("declared checked exports resolve logical paths without source") {
+    Fixture fixture;
+    fixture.write("app/vj.json", R"({"manifestVersion":1,"name":"app","version":"1.0.0","entry":"entry.vj","exports":{".":"entry.vj"},"dependencies":{"provider":{"path":"../provider"}}})");
+    fixture.write("app/entry.vj", "entry");
+    fixture.write("provider/vj.json", R"({"manifestVersion":1,"name":"provider","version":"1.0.0","entry":"src/factory.vj","exports":{".":"src/core.vj","./extras":"src/extras.vj"},"checked":{"interface":"interfaces/provider.vjsi","program":"programs/provider.vjp"}})");
+    fixture.write("provider/interfaces/provider.vjsi", "interface");
+    fixture.write("provider/programs/provider.vjp", "program");
+    const auto root = fixture.root.string();
+    const auto importer = (fixture.root / "app/entry.vj").string();
+    VjPackageResolutionSession session;
+    const VjPackageResolverConfig config{root.c_str(), nullptr, 0, &session};
+    char output[4096];
+    REQUIRE_MESSAGE((vj_package_resolve(&config, "provider", importer.c_str(), output, sizeof(output))),
+                    "declared checked root resolves to a logical module");
+    const auto logical_importer = (fixture.root / "provider/src/core.vj").string();
+    REQUIRE_MESSAGE((output == logical_importer), "root identity retained");
+    REQUIRE_MESSAGE((vj_package_resolve(&config, "provider/extras", importer.c_str(), output, sizeof(output))),
+                    "declared checked subpath resolves to a logical module");
+    REQUIRE_MESSAGE((output == (fixture.root / "provider/src/extras.vj").string()), "subpath identity retained");
+    REQUIRE_MESSAGE((vj_package_resolve(&config, "./extras.vj", logical_importer.c_str(), output, sizeof(output))),
+                    "checked module resolves an internal relative import");
+    REQUIRE_MESSAGE((output == (fixture.root / "provider/src/extras.vj").string()),
+                    "internal import stays in the declared provider");
+    REQUIRE_MESSAGE((!vj_package_resolve(&config, "../../app/entry.vj", logical_importer.c_str(),
+                                         output, sizeof(output))), "internal import cannot escape provider");
+    REQUIRE_MESSAGE((!vj_package_resolve(&config, "provider/private", importer.c_str(), output, sizeof(output))),
+                    "undeclared subpath stays private");
+    fs::remove(fixture.root / "provider/programs/provider.vjp");
+    REQUIRE_MESSAGE((!vj_package_resolve(&config, "provider", importer.c_str(), output, sizeof(output))),
+                    "missing checked program cannot resolve a logical module");
+}
 TEST_CASE("boundary failures and standalone") {
     Fixture fixture;
     fixture.write("entry.vj", "entry");
