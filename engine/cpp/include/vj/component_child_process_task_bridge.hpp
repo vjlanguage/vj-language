@@ -98,7 +98,12 @@ public:
         auto task = ComponentServiceTask::create(shapes_, references_, roots_, tasks_, task_word, error);
         if (!task) return {};
         const auto handle = native_.submit(current, child, kind, max_bytes, input, error);
-        if (!handle) return {};
+        if (!handle) {
+            auto reason = std::move(error);
+            if (reason.empty()) reason = "child operation could not start";
+            if (!task->reject(reason, error)) return {};
+            return task->task();
+        }
         const auto slot = handle->slot();
         if (slot >= pending_.size() || pending_[slot]) std::terminate();
         const auto value = task->task();

@@ -1,0 +1,13 @@
+import process from "std.process"
+
+async func main() -> int {
+    let child = process.spawn("/bin/sh", ["-c", "printf ready; read line"], "")
+    let first = await process.readStdout(child, 64)
+    if !process.close(child) { return 1 }
+    try {
+        let _ = await process.readStderr(child, 64)
+        return 2
+    } catch (_error) {
+        return 0
+    }
+}

@@ -39,6 +39,10 @@ for label in cancelled_source cancelled_checked; do
     fi
 done
 
+expect_exit 0 post_close_read_source "$vj_binary" run "$repo_root/tests/fixtures/cppProcessPostCloseReadSource.vj"
+"$vj_binary" build "$repo_root/tests/fixtures/cppProcessPostCloseReadSource.vj" --emit program -o "$scratch/post-close-read.vjp" >"$scratch/post_close_read_build.out"
+expect_exit 0 post_close_read_checked "$vj_binary" run "$scratch/post-close-read.vjp"
+
 expect_exit 0 exchange_example "$vj_binary" run "$repo_root/examples/process/oneShotExchange.vj"
 expect_exit 0 cancel_example "$vj_binary" run "$repo_root/examples/process/cancelAndEof.vj"
 echo "std.process source, checked, cancellation, EOF, and examples passed"
