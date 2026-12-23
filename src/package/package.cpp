@@ -5,6 +5,7 @@
  */
 
 #include "../utils/vj_alloc.hpp"
+#include "../module/package_resolver.hpp"
 #include "vj/package.hpp"
 #include "vj/arena.hpp"
 #include "vj/hashtable.hpp"
@@ -17,12 +18,16 @@
 #include <cctype>
 #include <cerrno>
 #include <filesystem>
+#include <fstream>
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -725,6 +730,11 @@ int version_compare(const VJVersion* a, const VJVersion* b) {
     }
 
     return 0;
+}
+
+static bool same_package_version(const VJVersion& a, const VJVersion& b) {
+    return version_compare(&a, &b) == 0 && a.build_length == b.build_length &&
+           (a.build_length == 0 || memcmp(a.build, b.build, a.build_length) == 0);
 }
 
 static VJVersionToStringResult version_to_string_failure(VJVersionToStringError error,
@@ -1484,6 +1494,10 @@ VJPackageLoadResult package_load_manifest(Arena* arena, const char* path) { // N
                 pending_version = parsed.value;
                 has_pending_version = true;
             }
+        } else if (strcmp(key, "workspace") == 0) {
+            vj_heap_free(content);
+            return package_load_failure(VJPackageLoadError::INVALID_MANIFEST,
+                                        "invalid workspace manifest or unsupported package command");
         } else if (strcmp(key, "description") == 0) {
             char const* desc = json_parse_string(&parser);
             if (!desc) {
@@ -1783,8 +1797,8 @@ VJLockfileLoadResult lockfile_load(Arena* arena, const char* path) { // NOLINT(r
                                      "lockfile arena and path are required");
     }
 
-    FILE* f = fopen(path, "rb");
-    if (!f) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) {
         return lockfile_load_failure(errno == ENOENT ? VJLockfileLoadError::NOT_FOUND
                                                      : VJLockfileLoadError::OPEN_FAILED,
                                      errno == ENOENT ? "lockfile was not found"
@@ -1793,38 +1807,43 @@ VJLockfileLoadResult lockfile_load(Arena* arena, const char* path) { // NOLINT(r
 
     VJLockfileCreateResult const created = lockfile_create(arena);
     if (created.error != VJLockfileCreateError::NONE) {
-        fclose(f);
         return lockfile_load_failure(VJLockfileLoadError::OUT_OF_MEMORY,
                                      created.message);
     }
     VJLockFile* lockfile = created.value;
 
-    char line[1024];
+    std::string line;
     VJLockEntry current_entry = {};
     bool in_package = false;
+    bool has_version = false;
 
-    auto flush_entry = [&]() {
+    auto flush_entry = [&]() -> VJLockfileLoadResult {
+        if (in_package && !has_version) {
+            return lockfile_load_failure(VJLockfileLoadError::INVALID_LOCKFILE,
+                                         "lockfile package version is required");
+        }
         if (current_entry.name && current_entry.name_length > 0) {
             VJLockfileEntryAddResult const added = lockfile_add_entry(lockfile, &current_entry, arena);
             if (!added.value) {
-                return false;
+                return lockfile_load_failure(VJLockfileLoadError::OUT_OF_MEMORY,
+                                             "lockfile entry allocation failed");
             }
         }
         current_entry = {};
-        return true;
+        has_version = false;
+        return lockfile_load_success(lockfile);
     };
 
-    while (fgets(line, sizeof(line), f)) {
-        char* trimmed = trim_in_place(line);
+    while (std::getline(input, line)) {
+        char* trimmed = trim_in_place(line.data());
         if (*trimmed == '\0' || *trimmed == '#') {
             continue;
         }
 
         if (strcmp(trimmed, "[[package]]") == 0) {
-            if (!flush_entry()) {
-                fclose(f);
-                return lockfile_load_failure(VJLockfileLoadError::OUT_OF_MEMORY,
-                                             "lockfile entry allocation failed");
+            auto const flushed = flush_entry();
+            if (!flushed.value) {
+                return flushed;
             }
             in_package = true;
             continue;
@@ -1863,7 +1882,6 @@ VJLockfileLoadResult lockfile_load(Arena* arena, const char* path) { // NOLINT(r
             char* parsed_value = nullptr;
             size_t parsed_len = 0;
             if (!parse_lockfile_quoted_value(value, &parsed_value, &parsed_len)) {
-                fclose(f);
                 return lockfile_load_failure(VJLockfileLoadError::INVALID_LOCKFILE,
                                              "lockfile package name is invalid");
             }
@@ -1872,21 +1890,26 @@ VJLockfileLoadResult lockfile_load(Arena* arena, const char* path) { // NOLINT(r
         } else if (strcmp(key, "version") == 0) {
             char* parsed_value = nullptr;
             size_t parsed_len = 0;
-            VJVersionParseResult const parsed =
-                parse_lockfile_quoted_value(value, &parsed_value, &parsed_len)
-                    ? version_parse(parsed_value, parsed_len)
-                    : version_parse(nullptr, 0);
+            if (!parse_lockfile_quoted_value(value, &parsed_value, &parsed_len)) {
+                return lockfile_load_failure(VJLockfileLoadError::INVALID_LOCKFILE,
+                                             "lockfile package version is invalid");
+            }
+            const char* version_text = string_dup(arena, parsed_value, parsed_len);
+            if (!version_text) {
+                return lockfile_load_failure(VJLockfileLoadError::OUT_OF_MEMORY,
+                                             "lockfile package version could not be allocated");
+            }
+            VJVersionParseResult const parsed = version_parse(version_text, parsed_len);
             if (parsed.error != VJVersionParseError::NONE) {
-                fclose(f);
                 return lockfile_load_failure(VJLockfileLoadError::INVALID_LOCKFILE,
                                              "lockfile package version is invalid");
             }
             current_entry.version = parsed.value;
+            has_version = true;
         } else if (strcmp(key, "source") == 0) {
             char* parsed_value = nullptr;
             size_t parsed_len = 0;
             if (!parse_lockfile_quoted_value(value, &parsed_value, &parsed_len)) {
-                fclose(f);
                 return lockfile_load_failure(VJLockfileLoadError::INVALID_LOCKFILE,
                                              "lockfile package source is invalid");
             }
@@ -1896,7 +1919,6 @@ VJLockfileLoadResult lockfile_load(Arena* arena, const char* path) { // NOLINT(r
             char* parsed_value = nullptr;
             size_t parsed_len = 0;
             if (!parse_lockfile_quoted_value(value, &parsed_value, &parsed_len)) {
-                fclose(f);
                 return lockfile_load_failure(VJLockfileLoadError::INVALID_LOCKFILE,
                                              "lockfile package integrity is invalid");
             }
@@ -1905,20 +1927,17 @@ VJLockfileLoadResult lockfile_load(Arena* arena, const char* path) { // NOLINT(r
         } else if (strcmp(key, "dependencies") == 0) {
             if (!parse_lockfile_dependency_list(arena, value, &current_entry.dependencies,
                                                 &current_entry.dependency_count)) {
-                fclose(f);
                 return lockfile_load_failure(VJLockfileLoadError::INVALID_LOCKFILE,
                                              "lockfile dependency list is invalid");
             }
         }
     }
 
-    if (!flush_entry()) {
-        fclose(f);
-        return lockfile_load_failure(VJLockfileLoadError::OUT_OF_MEMORY,
-                                     "lockfile entry allocation failed");
+    if (input.bad()) {
+        return lockfile_load_failure(VJLockfileLoadError::INVALID_LOCKFILE,
+                                     "lockfile could not be read");
     }
-    fclose(f);
-    return lockfile_load_success(lockfile);
+    return flush_entry();
 }
 
 static VJLockfileEntryAddResult lockfile_entry_add_failure(VJLockfileEntryAddError error,
@@ -1998,6 +2017,16 @@ VJLockfileSaveResult lockfile_save(const VJLockFile* lockfile, const char* path)
                                      "lockfile and path are required");
     }
 
+    std::vector<const char*> versions;
+    versions.reserve(lockfile->entry_count);
+    for (size_t i = 0; i < lockfile->entry_count; ++i) {
+        auto const formatted = version_to_string(&lockfile->entries[i].version, lockfile->arena);
+        if (!formatted.value) {
+            return lockfile_save_failure(VJLockfileSaveError::WRITE_FAILED, formatted.message);
+        }
+        versions.push_back(formatted.value);
+    }
+
     FILE* f = fopen(path, "w");
     if (!f) {
         return lockfile_save_failure(VJLockfileSaveError::OPEN_FAILED,
@@ -2013,8 +2042,7 @@ VJLockfileSaveResult lockfile_save(const VJLockFile* lockfile, const char* path)
 
         fprintf(f, "[[package]]\n");
         fprintf(f, "name = \"%.*s\"\n", (int)entry->name_length, entry->name);
-        fprintf(f, "version = \"%u.%u.%u\"\n", entry->version.major, entry->version.minor,
-                entry->version.patch);
+        fprintf(f, "version = \"%s\"\n", versions[i]);
 
         if (entry->resolved_url) {
             fprintf(f, "source = \"%.*s\"\n", (int)entry->resolved_url_length, entry->resolved_url);
@@ -2357,7 +2385,8 @@ static std::string cached_package_path(const VJPackageManager* pm, std::string_v
 }
 
 static std::vector<PackageInstallCandidate> package_install_candidates(
-    VJPackageManager* pm, std::string_view name, bool allow_cache) {
+    VJPackageManager* pm, std::string_view name, bool allow_cache,
+    bool include_installed = true) {
     std::vector<PackageInstallCandidate> candidates;
     auto add_candidate = [&](std::string root, PackageInstallSource source,
                              bool cache_on_install = false) {
@@ -2371,13 +2400,15 @@ static std::vector<PackageInstallCandidate> package_install_candidates(
         }
         bool const already_present = std::any_of(candidates.begin(), candidates.end(),
             [&](const PackageInstallCandidate& candidate) {
-                return version_compare(&candidate.manifest->version, &manifest->version) == 0;
+                return same_package_version(candidate.manifest->version, manifest->version);
             });
         if (!already_present) {
             candidates.push_back({manifest, std::move(root), source, cache_on_install});
         }
     };
-    add_candidate(installed_package_path(pm, name), PackageInstallSource::Installed);
+    if (include_installed) {
+        add_candidate(installed_package_path(pm, name), PackageInstallSource::Installed);
+    }
     if (allow_cache) {
         add_candidate(cached_package_path(pm, name), PackageInstallSource::Cache);
     }
@@ -2422,7 +2453,7 @@ static VJRegistryInstallResult registry_install_package(VJPackageManager* pm, co
                                         "package manager and package name are required");
     }
     std::string_view const identity(name, name_len);
-    for (auto const& candidate : package_install_candidates(pm, identity, allow_cache)) {
+    for (auto const& candidate : package_install_candidates(pm, identity, allow_cache, false)) {
         if (constraint && !version_satisfies(&candidate.manifest->version, constraint)) {
             continue;
         }
@@ -2432,8 +2463,19 @@ static VJRegistryInstallResult registry_install_package(VJPackageManager* pm, co
         }
         return registry_install_success(candidate.manifest->version);
     }
-    pm->last_error = "Package not found in staged local packages or configured registries";
+    pm->last_error = "Package not found in configured registries";
     return registry_install_failure(VJRegistryInstallError::PACKAGE_NOT_FOUND, pm->last_error);
+}
+
+static bool registry_has_update_candidate(VJPackageManager* pm, const VJDependency& dependency) {
+    std::string_view const name(dependency.name, dependency.name_length);
+    for (auto const& candidate : package_install_candidates(pm, name, false, false)) {
+        if (!dependency.constraint ||
+            version_satisfies(&candidate.manifest->version, dependency.constraint)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static VJRegistryPublishResult registry_publish_failure(VJRegistryPublishError error,
@@ -2526,6 +2568,7 @@ struct DependencyRequirement {
 struct DependencyCandidates {
     VJLockEntry const* locked = nullptr;
     std::vector<PackageInstallCandidate> available;
+    bool has_locked_version = false;
 };
 
 struct DependencyInstallGraph {
@@ -2560,7 +2603,7 @@ static bool dependency_requirement_error(VJPackageManager* pm, const DependencyI
     return dependency_graph_error(pm, reason, path);
 }
 
-enum class DependencyVisit { Active, Ordered };
+enum class DependencyVisit { Unvisited, Active, Ordered };
 
 static bool order_install_dependencies(
     VJPackageManager* pm, DependencyInstallGraph& graph, std::string_view name,
@@ -2620,6 +2663,7 @@ static void sort_requirements(std::vector<DependencyRequirement>& requirements, 
 
 static constexpr char missing_dependency_candidate[] =
     "Package not found in staged local packages or configured registries";
+static constexpr char missing_locked_candidate[] = "Locked dependency version is unavailable";
 
 static const DependencyCandidates& dependency_candidates(VJPackageManager* pm,
                                                         DependencyInstallGraph& graph,
@@ -2632,25 +2676,57 @@ static const DependencyCandidates& dependency_candidates(VJPackageManager* pm,
                                 : nullptr;
         candidates.available = package_install_candidates(pm, name, true);
         if (candidates.locked) {
-            std::stable_partition(candidates.available.begin(), candidates.available.end(),
+            auto const unlocked = std::stable_partition(candidates.available.begin(), candidates.available.end(),
                 [&](const PackageInstallCandidate& candidate) {
-                    return version_compare(&candidate.manifest->version,
-                                           &candidates.locked->version) == 0;
+                    return same_package_version(candidate.manifest->version,
+                                                candidates.locked->version);
                 });
+            candidates.has_locked_version = unlocked != candidates.available.begin();
         }
     }
     return candidates;
+}
+
+static bool locked_version_unavailable(const DependencyCandidates& candidates,
+                                       const VJVersionConstraint* constraint) {
+    return candidates.locked && !candidates.has_locked_version &&
+           (!constraint || version_satisfies(&candidates.locked->version, constraint));
 }
 
 static bool validate_direct_candidates(VJPackageManager* pm, DependencyInstallGraph& graph) {
     for (size_t i = 0; i < graph.requirements.size(); ++i) {
         auto const& requirement = graph.requirements[i];
         auto const* constraint = requirement.dependency->constraint;
-        auto const& candidates = dependency_candidates(pm, graph, requirement.name()).available;
-        if (std::none_of(candidates.begin(), candidates.end(), [&](const auto& candidate) {
+        auto const& candidates = dependency_candidates(pm, graph, requirement.name());
+        if (std::none_of(candidates.available.begin(), candidates.available.end(), [&](const auto& candidate) {
                 return !constraint || version_satisfies(&candidate.manifest->version, constraint);
             })) {
-            return dependency_requirement_error(pm, graph, i, missing_dependency_candidate);
+            return dependency_requirement_error(pm, graph, i,
+                locked_version_unavailable(candidates, constraint) ? missing_locked_candidate
+                                                                   : missing_dependency_candidate);
+        }
+    }
+    return true;
+}
+
+static bool validate_missing_locked_versions(VJPackageManager* pm,
+                                             const DependencyInstallGraph& graph) {
+    std::unordered_set<std::string_view> superseded;
+    for (auto const& requirement : graph.requirements) {
+        auto const name = requirement.name();
+        auto const& candidates = graph.candidates.at(name);
+        auto const* constraint = requirement.dependency->constraint;
+        if (candidates.locked && !candidates.has_locked_version && constraint &&
+            !version_satisfies(&candidates.locked->version, constraint)) {
+            superseded.insert(name);
+        }
+    }
+    for (size_t i = 0; i < graph.requirements.size(); ++i) {
+        auto const& requirement = graph.requirements[i];
+        auto const name = requirement.name();
+        if (locked_version_unavailable(graph.candidates.at(name), requirement.dependency->constraint) &&
+            !superseded.contains(name)) {
+            return dependency_requirement_error(pm, graph, i, missing_locked_candidate);
         }
     }
     return true;
@@ -2676,6 +2752,10 @@ static bool resolve_install_dependencies(VJPackageManager* pm, DependencyInstall
             return dependency_requirement_error(pm, graph, next,
                                                 "Frozen install requires a compatible lock entry");
         }
+        bool const missing_locked = locked_version_unavailable(candidates, constraint);
+        if (pm->config.frozen_lockfile && missing_locked) {
+            return dependency_requirement_error(pm, graph, next, missing_locked_candidate);
+        }
         bool tried_candidate = false;
         size_t const requirement_count = graph.requirements.size();
         for (auto const& candidate : candidates.available) {
@@ -2684,7 +2764,7 @@ static bool resolve_install_dependencies(VJPackageManager* pm, DependencyInstall
                 continue;
             }
             if (pm->config.frozen_lockfile) {
-                if (version_compare(&package.version, &locked->version) != 0) {
+                if (!same_package_version(package.version, locked->version)) {
                     continue;
                 }
                 if (!locked_edges_match(*locked, package)) {
@@ -2704,11 +2784,13 @@ static bool resolve_install_dependencies(VJPackageManager* pm, DependencyInstall
             graph.requirements.resize(requirement_count);
             graph.selected.erase(name);
         }
-        return tried_candidate ? false
-                               : dependency_requirement_error(pm, graph, next,
-                                                              missing_dependency_candidate);
+        return tried_candidate ? false : dependency_requirement_error(pm, graph, next,
+            missing_locked ? missing_locked_candidate : missing_dependency_candidate);
     }
 
+    if (!pm->config.frozen_lockfile && !validate_missing_locked_versions(pm, graph)) {
+        return false;
+    }
     graph.install_order.clear();
     std::vector<std::string_view> active;
     std::unordered_map<std::string_view, DependencyVisit> visits;
@@ -2982,6 +3064,247 @@ static VJPackageInstallResult package_install_success() {
     return {.value = true, .error = VJPackageInstallError::NONE, .message = nullptr};
 }
 
+struct WorkspaceMember {
+    std::string root;
+    std::string path;
+    std::shared_ptr<const VjPackageManifest> manifest;
+    VJVersion version;
+    std::vector<size_t> dependencies;
+};
+
+struct WorkspaceGraph {
+    std::vector<WorkspaceMember> members;
+    std::map<std::string_view, size_t> names;
+};
+
+static std::string load_workspace_graph(VjPackageResolutionSession& session,
+                                        const std::string& root,
+                                        const VjPackageManifest& workspace, WorkspaceGraph& graph) {
+    std::unordered_map<std::string, size_t> member_roots;
+    graph.members.reserve(workspace.workspace_members.size());
+
+    auto add_member = [&](const std::string& location) -> std::string {
+        auto const spelling = std::filesystem::path(root) / location;
+        std::string member_root;
+        if (!session.admit_root(spelling.string().c_str(), member_root)) {
+            return "Cannot resolve workspace member: " + location;
+        }
+        auto const relative = std::filesystem::path(member_root).lexically_relative(root);
+        if (relative.empty() || *relative.begin() == "..") {
+            return "Workspace member is outside the root: " + location;
+        }
+        auto manifest = session.admit_manifest(member_root);
+        if (!manifest || manifest->name.empty() || (manifest->workspace && member_root != root)) {
+            return "Invalid workspace member manifest: " + location;
+        }
+        auto const& version_text = manifest->version;
+        auto const parsed = version_parse(version_text.data(), version_text.size());
+        if (parsed.error != VJVersionParseError::NONE) {
+            return "Invalid workspace member version: " + manifest->name;
+        }
+        size_t const index = graph.members.size();
+        if (!member_roots.emplace(member_root, index).second) {
+            return "Duplicate workspace member path: " + location;
+        }
+        if (!graph.names.emplace(manifest->name, index).second) {
+            return "Duplicate workspace package name: " + manifest->name;
+        }
+        graph.members.push_back({std::move(member_root), relative.generic_string(),
+                                 std::move(manifest), parsed.value, {}});
+        return {};
+    };
+    for (auto const& location : workspace.workspace_members) {
+        auto const error = add_member(location);
+        if (!error.empty()) {
+            return error;
+        }
+    }
+    if (!workspace.name.empty() && !member_roots.contains(root)) {
+        auto const error = add_member(".");
+        if (!error.empty()) {
+            return error;
+        }
+    }
+
+    for (auto& member : graph.members) {
+        for (auto const& [name, path] : member.manifest->dependencies) {
+            auto const edge = member.manifest->name + " -> " + name;
+            if (member.manifest->installed_versions.contains(name)) {
+                return "Workspace dependency requires a local path: " + edge;
+            }
+            auto const spelling = std::filesystem::path(member.root) / path;
+            std::string target_root;
+            if (!session.admit_root(spelling.string().c_str(), target_root)) {
+                return "Cannot resolve workspace dependency: " + edge + " (" + path + ")";
+            }
+            auto const target = member_roots.find(target_root);
+            if (target == member_roots.end()) {
+                return "Workspace dependency is not a declared member: " + edge;
+            }
+            if (graph.members[target->second].manifest->name != name) {
+                return "Workspace dependency name does not match target: " + edge;
+            }
+            member.dependencies.push_back(target->second);
+        }
+    }
+    return {};
+}
+
+static bool visit_workspace_member(VJPackageManager* pm, const WorkspaceGraph& graph, size_t index,
+                                    std::vector<DependencyVisit>& visits,
+                                    std::vector<std::string_view>& active) {
+    if (visits[index] == DependencyVisit::Ordered) {
+        return true;
+    }
+    auto const& member = graph.members[index];
+    active.push_back(member.manifest->name);
+    if (visits[index] == DependencyVisit::Active) {
+        return dependency_graph_error(pm, "Dependency cycle", active);
+    }
+    visits[index] = DependencyVisit::Active;
+    for (size_t const dependency : member.dependencies) {
+        if (!visit_workspace_member(pm, graph, dependency, visits, active)) {
+            return false;
+        }
+    }
+    visits[index] = DependencyVisit::Ordered;
+    active.pop_back();
+    return true;
+}
+
+static bool workspace_lock_matches(const VJLockEntry& entry, const WorkspaceMember& member,
+                                    const WorkspaceGraph& graph) {
+    if (!same_package_version(entry.version, member.version) ||
+        !entry.resolved_url ||
+        std::string_view(entry.resolved_url, entry.resolved_url_length) != member.path ||
+        entry.dependency_count != member.dependencies.size()) {
+        return false;
+    }
+    std::vector<std::string_view> locked_names;
+    locked_names.reserve(entry.dependency_count);
+    for (size_t i = 0; i < entry.dependency_count; ++i) {
+        locked_names.emplace_back(entry.dependencies[i]);
+    }
+    std::sort(locked_names.begin(), locked_names.end());
+    return std::equal(locked_names.begin(), locked_names.end(), member.dependencies.begin(),
+                      [&](std::string_view name, size_t index) {
+                          return name == graph.members[index].manifest->name;
+                      });
+}
+
+static bool build_workspace_lock(VJLockFile& lockfile, const WorkspaceGraph& graph) {
+    auto* arena = lockfile.arena;
+    if (!graph.members.empty()) {
+        lockfile.entries =
+            static_cast<VJLockEntry*>(arena_alloc(arena, graph.members.size() * sizeof(VJLockEntry)));
+        if (!lockfile.entries) {
+            return false;
+        }
+    }
+    for (auto const& [name, index] : graph.names) {
+        auto const& member = graph.members[index];
+        auto const& version = member.manifest->version;
+        VJLockEntry entry{};
+        entry.name = string_dup(arena, name.data(), name.size());
+        entry.name_length = name.size();
+        entry.resolved_url = string_dup(arena, member.path.data(), member.path.size());
+        entry.resolved_url_length = member.path.size();
+        auto const* version_text = string_dup(arena, version.data(), version.size());
+        if (!entry.name || !entry.resolved_url || !version_text) {
+            return false;
+        }
+        entry.version = version_parse(version_text, version.size()).value;
+        entry.dependency_count = member.dependencies.size();
+        if (entry.dependency_count != 0) {
+            entry.dependencies = static_cast<const char**>(
+                arena_alloc(arena, entry.dependency_count * sizeof(const char*)));
+            if (!entry.dependencies) {
+                return false;
+            }
+        }
+        for (size_t i = 0; i < entry.dependency_count; ++i) {
+            auto const& dependency = graph.members[member.dependencies[i]].manifest->name;
+            entry.dependencies[i] = string_dup(arena, dependency.data(), dependency.size());
+            if (!entry.dependencies[i]) {
+                return false;
+            }
+        }
+        lockfile.entries[lockfile.entry_count++] = entry;
+    }
+    return true;
+}
+
+static VJPackageInstallResult install_workspace(VJPackageManager* pm,
+                                                 VjPackageResolutionSession& session,
+                                                 const std::string& root,
+                                                 const VjPackageManifest& workspace) {
+    auto fail = [&](VJPackageInstallError code, std::string_view message) {
+        pm->last_error = string_dup(pm->arena, message.data(), message.size());
+        return package_install_failure(code, pm->last_error);
+    };
+    WorkspaceGraph graph;
+    auto const error = load_workspace_graph(session, root, workspace, graph);
+    if (!error.empty()) {
+        return fail(VJPackageInstallError::MANIFEST_LOAD_FAILED, error);
+    }
+    std::vector<DependencyVisit> visits(graph.members.size(), DependencyVisit::Unvisited);
+    std::vector<std::string_view> active;
+    for (auto const& [name, index] : graph.names) {
+        if (!visit_workspace_member(pm, graph, index, visits, active)) {
+            return package_install_failure(VJPackageInstallError::DEPENDENCY_INSTALL_FAILED,
+                                           pm->last_error);
+        }
+    }
+
+    auto const lock_path = (std::filesystem::path(root) / "vj.lock").string();
+    if (pm->config.frozen_lockfile) {
+        auto const loaded = lockfile_load(pm->arena, lock_path.c_str());
+        if (!loaded.value) {
+            if (loaded.error == VJLockfileLoadError::NOT_FOUND) {
+                return fail(VJPackageInstallError::FROZEN_LOCKFILE_MISSING,
+                            "Frozen install requires an existing vj.lock");
+            }
+            return fail(VJPackageInstallError::LOCKFILE_LOAD_FAILED, loaded.message);
+        }
+        auto const& lockfile = *loaded.value;
+        if (!lockfile.lockfile_version || strcmp(lockfile.lockfile_version, "1") != 0 ||
+            lockfile.entry_count != graph.members.size()) {
+            return fail(VJPackageInstallError::FROZEN_MANIFEST_MISMATCH,
+                        "Frozen install requires vj.lock to match the workspace member list");
+        }
+        std::vector<bool> locked(graph.members.size());
+        for (size_t i = 0; i < lockfile.entry_count; ++i) {
+            auto const& entry = lockfile.entries[i];
+            std::string_view const name(entry.name, entry.name_length);
+            auto const member = graph.names.find(name);
+            if (member == graph.names.end() || locked[member->second] ||
+                !workspace_lock_matches(entry, graph.members[member->second], graph)) {
+                return fail(VJPackageInstallError::FROZEN_MANIFEST_MISMATCH,
+                            "Frozen install differs from locked workspace package: " +
+                            std::string(name));
+            }
+            locked[member->second] = true;
+        }
+        pm->lockfile = loaded.value;
+    } else {
+        auto const created = lockfile_create(pm->arena);
+        if (!created.value) {
+            return fail(VJPackageInstallError::LOCKFILE_CREATE_FAILED, created.message);
+        }
+        if (!build_workspace_lock(*created.value, graph)) {
+            return fail(VJPackageInstallError::LOCKFILE_GRAPH_FAILED,
+                        "Workspace lock entries could not be allocated");
+        }
+        auto const saved = lockfile_save(created.value, lock_path.c_str());
+        if (saved.error != VJLockfileSaveError::NONE) {
+            return fail(VJPackageInstallError::LOCKFILE_SAVE_FAILED, saved.message);
+        }
+        pm->lockfile = created.value;
+    }
+    printf("Resolved %zu workspace packages.\n", graph.members.size());
+    return package_install_success();
+}
+
 VJPackageInstallResult pm_install(VJPackageManager* pm) { // NOLINT(readability-function-size): install transaction is intentionally linear.
     if (!pm) {
         return package_install_failure(VJPackageInstallError::INVALID_ARGUMENT,
@@ -2998,6 +3321,14 @@ VJPackageInstallResult pm_install(VJPackageManager* pm) { // NOLINT(readability-
         VJPackageLoadResult const manifest = package_load_manifest(pm->arena, path);
         pm->project = manifest.value;
         if (!pm->project) {
+            VjPackageResolutionSession session;
+            std::string workspace_root;
+            if (session.admit_root(root, workspace_root)) {
+                auto const workspace = session.admit_manifest(workspace_root);
+                if (workspace && workspace->workspace) {
+                    return install_workspace(pm, session, workspace_root, *workspace);
+                }
+            }
             pm->last_error = manifest.message ? manifest.message
                                                : "Failed to load vj.json";
             return package_install_failure(VJPackageInstallError::MANIFEST_LOAD_FAILED,
@@ -3619,6 +3950,10 @@ VJPackageUpdateResult pm_update(VJPackageManager* pm, const char* package_name) 
                                       "package manager is required");
     }
     pm->last_error = nullptr;
+    if (pm->config.frozen_lockfile) {
+        pm->last_error = "Cannot update packages with --frozen";
+        return package_update_failure(VJPackageUpdateError::INVALID_ARGUMENT, pm->last_error);
+    }
 
     // Load manifest if not loaded
     if (!pm->project) {
@@ -3672,13 +4007,6 @@ VJPackageUpdateResult pm_update(VJPackageManager* pm, const char* package_name) 
                                           pm->last_error);
         }
 
-        // Remove existing package to force re-fetch
-        char pkg_path[512];
-        snprintf(pkg_path, sizeof(pkg_path), "%s/%s", packages_dir, package_name);
-        if (directory_exists(pkg_path)) {
-            remove_directory_recursive(pkg_path);
-        }
-
         // Re-install with latest compatible version
         VJRegistryInstallResult const installed = registry_install_package(
             pm, found_dep->name, found_dep->name_length, found_dep->constraint, false);
@@ -3698,17 +4026,26 @@ VJPackageUpdateResult pm_update(VJPackageManager* pm, const char* package_name) 
         printf("Updating all packages...\n");
         size_t failed_count = 0;
 
+        for (size_t i = 0; i < pm->project->dependency_count; i++) {
+            if (!registry_has_update_candidate(pm, pm->project->dependencies[i])) {
+                pm->last_error = "Package not found in configured registries";
+                return package_update_failure(VJPackageUpdateError::DEPENDENCY_UPDATE_FAILED,
+                                              pm->last_error);
+            }
+        }
+        if (!pm->config.production) {
+            for (size_t i = 0; i < pm->project->dev_dependency_count; i++) {
+                if (!registry_has_update_candidate(pm, pm->project->dev_dependencies[i])) {
+                    pm->last_error = "Package not found in configured registries";
+                    return package_update_failure(VJPackageUpdateError::DEPENDENCY_UPDATE_FAILED,
+                                                  pm->last_error);
+                }
+            }
+        }
+
         // Update regular dependencies
         for (size_t i = 0; i < pm->project->dependency_count; i++) {
             VJDependency const* dep = &pm->project->dependencies[i];
-
-            // Remove existing to force re-fetch
-            char pkg_path[512];
-            snprintf(pkg_path, sizeof(pkg_path), "%s/%.*s", packages_dir, (int)dep->name_length,
-                     dep->name);
-            if (directory_exists(pkg_path)) {
-                remove_directory_recursive(pkg_path);
-            }
 
             VJRegistryInstallResult const installed = registry_install_package(
                 pm, dep->name, dep->name_length, dep->constraint, false);
@@ -3727,13 +4064,6 @@ VJPackageUpdateResult pm_update(VJPackageManager* pm, const char* package_name) 
         if (!pm->config.production) {
             for (size_t i = 0; i < pm->project->dev_dependency_count; i++) {
                 VJDependency const* dep = &pm->project->dev_dependencies[i];
-
-                char pkg_path[512];
-                snprintf(pkg_path, sizeof(pkg_path), "%s/%.*s", packages_dir, (int)dep->name_length,
-                         dep->name);
-                if (directory_exists(pkg_path)) {
-                    remove_directory_recursive(pkg_path);
-                }
 
                 VJRegistryInstallResult const installed = registry_install_package(
                     pm, dep->name, dep->name_length, dep->constraint, false);

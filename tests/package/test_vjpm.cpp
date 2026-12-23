@@ -19,6 +19,7 @@
 #include <system_error>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #ifdef _WIN32
@@ -1555,6 +1556,76 @@ TEST(vjpm_install_cli_plain_reinstall_reuses_existing_lockfile_state) {
     return 0;
 }
 
+TEST(vjpm_install_cli_rejects_missing_locked_version_without_upgrading) {
+    DependencyRegistryFixture fixture{};
+    ASSERT(create_dependency_registry_fixture(&fixture, "*"));
+    auto const root = std::filesystem::path(fixture.temp_dir);
+    char output[512];
+    ASSERT(run_vjpm_cli_in_dir_with_registry(fixture.temp_dir, "install", fixture.registry_url,
+                                             output, sizeof(output)));
+    auto const lock = (root / "vj.lock").string();
+    char before[4096];
+    ASSERT(read_text_file(lock.c_str(), before, sizeof(before)));
+    remove_temp_dir((root / "vj_packages").string().c_str());
+    create_registry_package(fixture.registry_dir, "demo-pkg", "2.0.0");
+
+    ASSERT(run_vjpm_cli_status_in_dir_with_registry(fixture.temp_dir, "install",
+                                                    fixture.registry_url, output, sizeof(output),
+                                                    true) != 0);
+#ifndef _WIN32
+    char diagnostic[1024];
+    ASSERT(read_text_file(output, diagnostic, sizeof(diagnostic)));
+    ASSERT(strstr(diagnostic, "Locked dependency version is unavailable: demo-pkg") != nullptr);
+#endif
+    char after[4096];
+    ASSERT(read_text_file(lock.c_str(), after, sizeof(after)));
+    ASSERT_STR_EQ(before, after);
+    ASSERT(!file_exists((root / "vj_packages/demo-pkg").string().c_str()));
+    remove_temp_dir(fixture.temp_dir);
+    return 0;
+}
+
+TEST(vjpm_install_cli_replaces_missing_lock_version_excluded_by_new_branch) {
+    for (bool broad_first : {true, false}) {
+        DependencyRegistryFixture fixture{};
+        ASSERT(create_dependency_registry_fixture(&fixture, "1.2.3"));
+        const char* broad = broad_first ? "alpha-pkg" : "zulu-pkg";
+        const char* exact = broad_first ? "zulu-pkg" : "alpha-pkg";
+        create_registry_package_with_dependency(fixture.registry_dir, broad, "1.0.0",
+                                                "leaf-pkg", "^1.0.0");
+        create_registry_package(fixture.registry_dir, "leaf-pkg", "1.0.0");
+        auto const initial = std::string(R"({"name":"test","version":"1.0.0","dependencies":{")") +
+                             broad + R"(":"1.0.0"}})";
+        create_vj_json(fixture.temp_dir, initial.c_str());
+        char output[512];
+        ASSERT(run_vjpm_cli_in_dir_with_registry(fixture.temp_dir, "install", fixture.registry_url,
+                                                output, sizeof(output)));
+        auto const root = std::filesystem::path(fixture.temp_dir);
+        auto const packages = root / "vj_packages";
+        remove_temp_dir(packages.string().c_str());
+        create_registry_package_with_dependency(fixture.registry_dir, exact, "1.0.0",
+                                                "leaf-pkg", "1.1.0");
+        create_registry_package(fixture.registry_dir, "leaf-pkg", "1.1.0");
+        create_vj_json(fixture.temp_dir,
+                       R"({"name":"test","version":"1.0.0","dependencies":{"alpha-pkg":"1.0.0","zulu-pkg":"1.0.0"}})");
+
+        ASSERT(run_vjpm_cli_in_dir_with_registry(fixture.temp_dir, "install", fixture.registry_url,
+                                                output, sizeof(output)));
+        Arena arena;
+        arena_init(&arena, 8192);
+        ASSERT(package_manifest_has_version(&arena, (packages / "leaf-pkg/vj.json").string().c_str(),
+                                            1, 1, 0));
+        auto const lockfile = lockfile_load(&arena, (root / "vj.lock").string().c_str());
+        ASSERT_NOT_NULL(lockfile.value);
+        auto const leaf = lockfile_get_entry(lockfile.value, "leaf-pkg", 8);
+        ASSERT_NOT_NULL(leaf.value);
+        ASSERT_EQ(leaf.value->version.minor, 1U);
+        arena_destroy_contents(&arena);
+        remove_temp_dir(fixture.temp_dir);
+    }
+    return 0;
+}
+
 TEST(vjpm_install_cli_honors_registry_env_for_focused_validation) {
     char const* temp_dir = create_temp_dir();
 
@@ -2118,14 +2189,14 @@ TEST(pm_cache_clean_result_classifies_failures) {
 TEST(vjpm_help_examples_match_manual_stage9_source_contract) {
     char const* temp_dir = create_temp_dir();
 
-    char stdout_text[8192];
+    char stdout_text[16384];
     ASSERT(read_vjpm_help(temp_dir, stdout_text, sizeof(stdout_text)));
     const char* required[] = {
         "Add and install a dependency from staged vj_packages/ or VJPM_REGISTRY",
         "demo-pkg@1.2.3", "demo-dev-tool@0.4.0", "VJPM_REGISTRY=file:///tmp/vj-registry",
         "Only file:// local registry paths are accepted today; authenticated",
         "remote/private registries are not a shipped Stage 9 CLI contract.",
-        "Install only when dependencies are already staged under vj_packages/",
+        "Install legacy staged packages or resolve a v1 workspace",
         "Non-file VJPM_REGISTRY values fail closed instead of pretending a remote/auth registry",
         "workflow exists.", "Registry/public-package surfaces still not shipped at Stage 9:",
         "publish remains limited to the focused VJPM_REGISTRY=file://... validation lane,",
@@ -2253,15 +2324,16 @@ TEST(vjpm_package_doc_examples_match_manual_stage9_source_contract) {
 }
 
 static int verify_local_path_help_contract(const char* temp_dir) {
-    char help_text[8192];
+    char help_text[16384];
     ASSERT(read_vjpm_help(temp_dir, help_text, sizeof(help_text)));
     const char* required[] = {
-        "Local path sources are limited to project-local staged directories under",
-        "vj_packages/<name>.",
-        "Arbitrary relative paths, absolute filesystem paths, and manifest/CLI path",
-        "dependency syntax are not a shipped Stage 9 contract.",
-        "When install succeeds, vj.lock records the installed project-relative source",
-        "path vj_packages/<name>, not the original host-local staging path.",
+        "Legacy unversioned manifests install from vj_packages/<name> or a configured",
+        "Workspace install writes one root vj.lock and does not copy member packages.",
+        "Workspace dependencies must point to listed members and match their package names.",
+        "add, update, remove, list, and package scripts are not workspace commands.",
+        "Standalone path dependencies, workspace registry dependencies, and remote registry",
+        "Older development vjpm versions wrote v1 lock versions without prerelease/build",
+        "the package sources available, review the regenerated lock, then run install --frozen.",
     };
     return assert_contains_all(help_text, required, sizeof(required) / sizeof(required[0]));
 }
@@ -2270,14 +2342,18 @@ static int verify_local_path_doc_contract(void) {
     char doc_text[65536];
     ASSERT(read_package_manager_doc(doc_text, sizeof(doc_text)));
     const char* required[] = {
-        "## Stage 9 Local Path Source Behavior",
-        "Treat `docs/project/RELEASE.md#stage-9-vjpm-local-path-source-behavior` as the canonical owner",
-        "At Stage 9, the only shipped local-path package source is the staged project directory",
-        "`vj_packages/<name>/`.",
-        "Arbitrary `../pkg`, `./vendor/pkg`, absolute filesystem paths, and manifest-level path",
-        "dependency syntax are not a shipped `vjpm` contract yet.",
-        "When install succeeds, `vj.lock` records the installed project-relative source path",
-        "`source = \"vj_packages/<name>\"` instead of preserving a host-local staging path.",
+        "## Local package sources",
+        "Legacy unversioned `vj.json` manifests install packages staged under `vj_packages/<name>`",
+        "A schema-marked v1 workspace root supports `vjpm install` and `vjpm install --frozen`",
+        "Each member declares a local dependency with `{ \"path\": \"relative/path\" }`.",
+        "The root owns one `vj.lock` containing all members and their dependency edges.",
+        "Installation validates the graph and does not copy workspace members into `vj_packages`.",
+        "Workspace install is a local path workflow.",
+        "Standalone manifest path dependencies, registry dependencies inside workspaces, and remote registry installs are not supported.",
+        "## Refreshing older vjpm lock files",
+        "Older development `vjpm` builds wrote lockfile version `1` without prerelease or build suffixes.",
+        "Back up or remove `vj.lock`, run ordinary `vjpm install` while the declared package sources are available",
+        "review the regenerated full versions and dependency graph, then run `vjpm install --frozen`.",
     };
     return assert_contains_all(doc_text, required, sizeof(required) / sizeof(required[0]));
 }
@@ -2701,6 +2777,138 @@ TEST(vjpm_update_cli_reinstalls_specific_package_from_constraint) {
     return 0;
 }
 
+static int update_without_registry_preserves_staged_package(const char* command) {
+    char const* temp_dir = create_temp_dir();
+    create_vj_json(temp_dir,
+                   "{\n"
+                   "  \"name\": \"test\",\n"
+                   "  \"version\": \"1.0.0\",\n"
+                   "  \"dependencies\": {\"demo-pkg\": \"*\"}\n"
+                   "}\n");
+    create_staged_local_package(temp_dir, "demo-pkg", "1.2.3");
+
+    char stdout_path[512];
+    ASSERT(run_vjpm_cli_in_dir(temp_dir, "install", stdout_path, sizeof(stdout_path)));
+
+    char manifest_path[512];
+    snprintf(manifest_path, sizeof(manifest_path), "%s/vj_packages/demo-pkg/vj.json", temp_dir);
+    char lock_path[512];
+    snprintf(lock_path, sizeof(lock_path), "%s/vj.lock", temp_dir);
+    char manifest_before[1024];
+    char lock_before[1024];
+    ASSERT(read_text_file(manifest_path, manifest_before, sizeof(manifest_before)));
+    ASSERT(read_text_file(lock_path, lock_before, sizeof(lock_before)));
+
+    ASSERT(!run_vjpm_cli_in_dir(temp_dir, command, stdout_path, sizeof(stdout_path)));
+    char manifest_after[1024];
+    char lock_after[1024];
+    ASSERT(read_text_file(manifest_path, manifest_after, sizeof(manifest_after)));
+    ASSERT(read_text_file(lock_path, lock_after, sizeof(lock_after)));
+    ASSERT_STR_EQ(manifest_before, manifest_after);
+    ASSERT_STR_EQ(lock_before, lock_after);
+
+    remove_temp_dir(temp_dir);
+    return 0;
+}
+
+TEST(vjpm_update_cli_preserves_staged_package_when_no_registry_candidate) {
+    return update_without_registry_preserves_staged_package("update demo-pkg");
+}
+
+TEST(vjpm_update_all_cli_preserves_staged_package_when_no_registry_candidate) {
+    return update_without_registry_preserves_staged_package("update");
+}
+
+TEST(vjpm_update_all_cli_preserves_graph_when_one_candidate_is_missing) {
+    char const* temp_dir = create_temp_dir();
+    create_vj_json(temp_dir,
+                   "{\n"
+                   "  \"name\": \"test\",\n"
+                   "  \"version\": \"1.0.0\",\n"
+                   "  \"dependencies\": {\"first-pkg\": \"*\", \"second-pkg\": \"*\"}\n"
+                   "}\n");
+    create_staged_local_package(temp_dir, "first-pkg", "1.0.0");
+    create_staged_local_package(temp_dir, "second-pkg", "1.0.0");
+    char stdout_path[512];
+    ASSERT(run_vjpm_cli_in_dir(temp_dir, "install", stdout_path, sizeof(stdout_path)));
+
+    char registry_dir[512];
+    snprintf(registry_dir, sizeof(registry_dir), "%s/registry", temp_dir);
+    MKDIR(registry_dir);
+    create_registry_package(registry_dir, "first-pkg", "2.0.0");
+    char registry_url[512];
+    snprintf(registry_url, sizeof(registry_url), "file://%s", registry_dir);
+
+    char first_path[512];
+    snprintf(first_path, sizeof(first_path), "%s/vj_packages/first-pkg/vj.json", temp_dir);
+    char second_path[512];
+    snprintf(second_path, sizeof(second_path), "%s/vj_packages/second-pkg/vj.json", temp_dir);
+    char lock_path[512];
+    snprintf(lock_path, sizeof(lock_path), "%s/vj.lock", temp_dir);
+    char first_before[1024];
+    char second_before[1024];
+    char lock_before[2048];
+    ASSERT(read_text_file(first_path, first_before, sizeof(first_before)));
+    ASSERT(read_text_file(second_path, second_before, sizeof(second_before)));
+    ASSERT(read_text_file(lock_path, lock_before, sizeof(lock_before)));
+
+    ASSERT(!run_vjpm_cli_in_dir_with_registry(temp_dir, "update", registry_url, stdout_path,
+                                              sizeof(stdout_path)));
+    char first_after[1024];
+    char second_after[1024];
+    char lock_after[2048];
+    ASSERT(read_text_file(first_path, first_after, sizeof(first_after)));
+    ASSERT(read_text_file(second_path, second_after, sizeof(second_after)));
+    ASSERT(read_text_file(lock_path, lock_after, sizeof(lock_after)));
+    ASSERT_STR_EQ(first_before, first_after);
+    ASSERT_STR_EQ(second_before, second_after);
+    ASSERT_STR_EQ(lock_before, lock_after);
+
+    remove_temp_dir(temp_dir);
+    return 0;
+}
+
+TEST(vjpm_update_cli_rejects_frozen_before_replacing_package) {
+    char const* temp_dir = create_temp_dir();
+    create_vj_json(temp_dir,
+                   "{\n"
+                   "  \"name\": \"test\",\n"
+                   "  \"version\": \"1.0.0\",\n"
+                   "  \"dependencies\": {\"demo-pkg\": \"*\"}\n"
+                   "}\n");
+    create_staged_local_package(temp_dir, "demo-pkg", "1.0.0");
+    char stdout_path[512];
+    ASSERT(run_vjpm_cli_in_dir(temp_dir, "install", stdout_path, sizeof(stdout_path)));
+
+    char registry_dir[512];
+    snprintf(registry_dir, sizeof(registry_dir), "%s/registry", temp_dir);
+    MKDIR(registry_dir);
+    create_registry_package(registry_dir, "demo-pkg", "2.0.0");
+    char registry_url[512];
+    snprintf(registry_url, sizeof(registry_url), "file://%s", registry_dir);
+
+    char manifest_path[512];
+    snprintf(manifest_path, sizeof(manifest_path), "%s/vj_packages/demo-pkg/vj.json", temp_dir);
+    char lock_path[512];
+    snprintf(lock_path, sizeof(lock_path), "%s/vj.lock", temp_dir);
+    char manifest_before[1024];
+    char lock_before[1024];
+    ASSERT(read_text_file(manifest_path, manifest_before, sizeof(manifest_before)));
+    ASSERT(read_text_file(lock_path, lock_before, sizeof(lock_before)));
+
+    ASSERT(!run_vjpm_cli_in_dir_with_registry(temp_dir, "update demo-pkg --frozen", registry_url,
+                                              stdout_path, sizeof(stdout_path)));
+    char manifest_after[1024];
+    char lock_after[1024];
+    ASSERT(read_text_file(manifest_path, manifest_after, sizeof(manifest_after)));
+    ASSERT(read_text_file(lock_path, lock_after, sizeof(lock_after)));
+    ASSERT_STR_EQ(manifest_before, manifest_after);
+    ASSERT_STR_EQ(lock_before, lock_after);
+
+    remove_temp_dir(temp_dir);
+    return 0;
+}
+
 TEST(vjpm_list_cli_reports_installed_package_manifests) {
     char const* temp_dir = create_temp_dir();
 
@@ -2950,6 +3158,205 @@ static void run_pm_init_and_dependency_tests() {
     RUN_TEST(pm_audit_result_classifies_failures);
 }
 
+static void write_workspace_member(const std::filesystem::path& root, const char* path,
+                                   const char* name, const char* version, const char* dependencies) {
+    auto const directory = root / path;
+    std::filesystem::create_directories(directory);
+    auto const manifest = std::string(R"({"manifestVersion":1,"name":")") + name +
+                          R"(","version":")" + version +
+                          R"(","entry":"main.vj","exports":{".":"main.vj"},"dependencies":)" +
+                          dependencies + "}";
+    create_vj_json(directory.string().c_str(), manifest.c_str());
+}
+
+static void write_workspace(const std::filesystem::path& root) {
+    create_vj_json(root.string().c_str(),
+                   R"({"manifestVersion":1,"workspace":{"members":["tools/isolated","packages/store","apps/api","packages/domain"]}})");
+    write_workspace_member(root, "apps/api", "api", "1.0.0",
+                           R"({"domain":{"path":"../../packages/domain"}})");
+    write_workspace_member(root, "packages/domain", "domain", "1.2.3-beta.1+local",
+                           R"({"store":{"path":"../store"}})");
+    write_workspace_member(root, "packages/store", "store", "2.0.0", "{}");
+    write_workspace_member(root, "tools/isolated", "isolated", "0.1.0", "{}");
+}
+
+TEST(vjpm_install_cli_locks_workspace_members_and_path_edges) {
+    auto const root = std::filesystem::path(create_temp_dir());
+    write_workspace(root);
+
+    char output[512];
+    ASSERT(run_vjpm_cli_in_dir(root.string().c_str(), "install", output, sizeof(output)));
+    auto const lock = (root / "vj.lock").string();
+    char before[4096];
+    ASSERT(read_text_file(lock.c_str(), before, sizeof(before)));
+    ASSERT(strstr(before, "name = \"api\"\nversion = \"1.0.0\"\nsource = \"apps/api\"\n"
+                          "dependencies = [\"domain\"]\n") != nullptr);
+    ASSERT(strstr(before, "name = \"domain\"\nversion = \"1.2.3-beta.1+local\"\n"
+                          "source = \"packages/domain\"\ndependencies = [\"store\"]\n") != nullptr);
+    ASSERT(strstr(before, "name = \"store\"\nversion = \"2.0.0\"\nsource = \"packages/store\"\n"
+                          "dependencies = []\n") != nullptr);
+    ASSERT(strstr(before, "name = \"isolated\"\nversion = \"0.1.0\"\n"
+                          "source = \"tools/isolated\"\ndependencies = []\n") != nullptr);
+    ASSERT(!file_exists((root / "vj_packages").string().c_str()));
+    ASSERT(!file_exists((root / "apps/api/vj.lock").string().c_str()));
+
+    ASSERT(run_vjpm_cli_in_dir(root.string().c_str(), "install --frozen", output, sizeof(output)));
+    char after[4096];
+    ASSERT(read_text_file(lock.c_str(), after, sizeof(after)));
+    ASSERT_STR_EQ(before, after);
+    remove_temp_dir(root.string().c_str());
+    return 0;
+}
+
+TEST(vjpm_install_cli_locks_named_workspace_root_once) {
+    auto const root = std::filesystem::path(create_temp_dir());
+    write_workspace_member(root, "packages/store", "store", "2.0.0", "{}");
+    const char* manifests[] = {
+        R"({"manifestVersion":1,"name":"app","version":"1.0.0","entry":"main.vj","exports":{".":"main.vj"},"dependencies":{"store":{"path":"packages/store"}},"workspace":{"members":["packages/store"]}})",
+        R"({"manifestVersion":1,"name":"app","version":"1.0.0","entry":"main.vj","exports":{".":"main.vj"},"dependencies":{"store":{"path":"packages/store"}},"workspace":{"members":[".","packages/store"]}})",
+    };
+    auto const lock = (root / "vj.lock").string();
+    char output[512];
+    for (const char* manifest : manifests) {
+        create_vj_json(root.string().c_str(), manifest);
+        ASSERT(run_vjpm_cli_in_dir(root.string().c_str(), "install", output, sizeof(output)));
+        Arena arena;
+        arena_init(&arena, 8192);
+        auto const result = lockfile_load(&arena, lock.c_str());
+        ASSERT_NOT_NULL(result.value);
+        ASSERT_EQ(result.value->entry_count, 2U);
+        auto const app = lockfile_get_entry(result.value, "app", 3);
+        ASSERT_NOT_NULL(app.value);
+        ASSERT_NOT_NULL(app.value->resolved_url);
+        ASSERT_STR_EQ(app.value->resolved_url, ".");
+        ASSERT_EQ(app.value->dependency_count, 1U);
+        ASSERT_STR_EQ(app.value->dependencies[0], "store");
+        arena_destroy_contents(&arena);
+        ASSERT(run_vjpm_cli_in_dir(root.string().c_str(), "install --frozen", output,
+                                  sizeof(output)));
+    }
+    char before[4096];
+    ASSERT(read_text_file(lock.c_str(), before, sizeof(before)));
+    create_vj_json(root.string().c_str(),
+                   R"({"manifestVersion":1,"name":"app","version":"1.0.0","entry":"main.vj","exports":{".":"main.vj"},"dependencies":{"store":{"path":"missing"}},"workspace":{"members":["packages/store"]}})");
+    ASSERT(!run_vjpm_cli_in_dir(root.string().c_str(), "install", output, sizeof(output)));
+    char after[4096];
+    ASSERT(read_text_file(lock.c_str(), after, sizeof(after)));
+    ASSERT_STR_EQ(before, after);
+    remove_temp_dir(root.string().c_str());
+    return 0;
+}
+
+TEST(vjpm_install_frozen_cli_rejects_missing_workspace_lock_version) {
+    auto const root = std::filesystem::path(create_temp_dir());
+    create_vj_json(root.string().c_str(),
+                   R"({"manifestVersion":1,"workspace":{"members":["packages/leaf"]}})");
+    write_workspace_member(root, "packages/leaf", "leaf", "0.0.0", "{}");
+    char output[512];
+    ASSERT(run_vjpm_cli_in_dir(root.string().c_str(), "install", output, sizeof(output)));
+    ASSERT(run_vjpm_cli_in_dir(root.string().c_str(), "install --frozen", output, sizeof(output)));
+
+    auto const lock = (root / "vj.lock").string();
+    char before[4096];
+    ASSERT(read_text_file(lock.c_str(), before, sizeof(before)));
+    std::string invalid(before);
+    std::string_view const version_line = "version = \"0.0.0\"\n";
+    auto const position = invalid.find(version_line);
+    ASSERT(position != std::string::npos);
+    invalid.erase(position, version_line.size());
+    write_text_file(lock.c_str(), invalid.c_str());
+
+    ASSERT(run_vjpm_cli_status_in_dir_with_registry(root.string().c_str(), "install --frozen",
+                                                    nullptr, output, sizeof(output), true) != 0);
+#ifndef _WIN32
+    char diagnostic[1024];
+    ASSERT(read_text_file(output, diagnostic, sizeof(diagnostic)));
+    ASSERT(strstr(diagnostic, "lockfile package version is required") != nullptr);
+#endif
+    char after[4096];
+    ASSERT(read_text_file(lock.c_str(), after, sizeof(after)));
+    ASSERT_STR_EQ(invalid.c_str(), after);
+    remove_temp_dir(root.string().c_str());
+    return 0;
+}
+
+TEST(vjpm_install_frozen_cli_rejects_workspace_version_path_and_edge_drift) {
+    auto const root = std::filesystem::path(create_temp_dir());
+    write_workspace(root);
+    char output[512];
+    ASSERT(run_vjpm_cli_in_dir(root.string().c_str(), "install", output, sizeof(output)));
+    auto const lock = (root / "vj.lock").string();
+    char before[4096];
+    ASSERT(read_text_file(lock.c_str(), before, sizeof(before)));
+
+    write_workspace_member(root, "packages/domain", "domain", "1.2.3-beta.1+other",
+                           R"({"store":{"path":"../store"}})");
+    ASSERT(!run_vjpm_cli_in_dir(root.string().c_str(), "install --frozen", output, sizeof(output)));
+    write_workspace_member(root, "packages/domain", "domain", "1.2.3-beta.1+local", "{}");
+    ASSERT(!run_vjpm_cli_in_dir(root.string().c_str(), "install --frozen", output, sizeof(output)));
+    write_workspace(root);
+    ASSERT(run_vjpm_cli_in_dir(root.string().c_str(), "install --frozen", output, sizeof(output)));
+    std::filesystem::rename(root / "tools/isolated", root / "tools/moved");
+    create_vj_json(root.string().c_str(),
+                   R"({"manifestVersion":1,"workspace":{"members":["apps/api","packages/domain","packages/store","tools/moved"]}})");
+    ASSERT(!run_vjpm_cli_in_dir(root.string().c_str(), "install --frozen", output, sizeof(output)));
+
+    char after[4096];
+    ASSERT(read_text_file(lock.c_str(), after, sizeof(after)));
+    ASSERT_STR_EQ(before, after);
+    remove_temp_dir(root.string().c_str());
+    return 0;
+}
+
+TEST(vjpm_install_cli_rejects_workspace_cycle_without_writing_lock) {
+    auto const root = std::filesystem::path(create_temp_dir());
+    write_workspace(root);
+    write_workspace_member(root, "packages/store", "store", "2.0.0",
+                           R"({"api":{"path":"../../apps/api"}})");
+
+    char output[512];
+    ASSERT(run_vjpm_cli_status_in_dir_with_registry(root.string().c_str(), "install", nullptr,
+                                                    output, sizeof(output), true) != 0);
+#ifndef _WIN32
+    char diagnostic[1024];
+    ASSERT(read_text_file(output, diagnostic, sizeof(diagnostic)));
+    ASSERT(strstr(diagnostic, "api -> domain -> store -> api") != nullptr);
+#endif
+    ASSERT(!file_exists((root / "vj.lock").string().c_str()));
+    ASSERT(!file_exists((root / "vj_packages").string().c_str()));
+    remove_temp_dir(root.string().c_str());
+    return 0;
+}
+
+TEST(vjpm_install_cli_rejects_unlisted_and_mismatched_workspace_paths) {
+    auto const root = std::filesystem::path(create_temp_dir());
+    write_workspace(root);
+    write_workspace_member(root, "packages/unlisted", "unlisted", "1.0.0", "{}");
+    const char* invalid_dependencies[] = {
+        R"({"unlisted":{"path":"../../packages/unlisted"}})",
+        R"({"alias":{"path":"../../packages/domain"}})",
+        R"({"domain":{"path":"../../packages/Domain"}})",
+        R"({"domain":"1.2.3"})",
+    };
+    char output[512];
+    for (const char* dependencies : invalid_dependencies) {
+        write_workspace_member(root, "apps/api", "api", "1.0.0", dependencies);
+        ASSERT(!run_vjpm_cli_in_dir(root.string().c_str(), "install", output, sizeof(output)));
+        ASSERT(!file_exists((root / "vj.lock").string().c_str()));
+    }
+    write_workspace(root);
+    write_workspace_member(root, "tools/isolated", "store", "0.1.0", "{}");
+    ASSERT(!run_vjpm_cli_in_dir(root.string().c_str(), "install", output, sizeof(output)));
+    ASSERT(!file_exists((root / "vj.lock").string().c_str()));
+    write_workspace(root);
+    create_vj_json(root.string().c_str(),
+                   R"({"manifestVersion":1,"workspace":{"members":["apps/api","./apps/api","packages/domain","packages/store"]}})");
+    ASSERT(!run_vjpm_cli_in_dir(root.string().c_str(), "install", output, sizeof(output)));
+    ASSERT(!file_exists((root / "vj.lock").string().c_str()));
+    remove_temp_dir(root.string().c_str());
+    return 0;
+}
+
 static void run_pm_install_core_tests() {
     RUN_TEST(pm_install_no_deps);
     RUN_TEST(pm_install_creates_lock);
@@ -2957,6 +3364,12 @@ static void run_pm_install_core_tests() {
     RUN_TEST(vjpm_install_cli_alias_creates_lock);
     RUN_TEST(vjpm_install_cli_first_install_records_expected_lockfile_state);
     RUN_TEST(vjpm_install_cli_reinstalls_locked_version_from_vj_lock);
+    RUN_TEST(vjpm_install_cli_locks_workspace_members_and_path_edges);
+    RUN_TEST(vjpm_install_cli_locks_named_workspace_root_once);
+    RUN_TEST(vjpm_install_frozen_cli_rejects_missing_workspace_lock_version);
+    RUN_TEST(vjpm_install_frozen_cli_rejects_workspace_version_path_and_edge_drift);
+    RUN_TEST(vjpm_install_cli_rejects_workspace_cycle_without_writing_lock);
+    RUN_TEST(vjpm_install_cli_rejects_unlisted_and_mismatched_workspace_paths);
 }
 
 static void run_pm_install_registry_tests() {
@@ -2970,6 +3383,8 @@ static void run_pm_install_registry_tests() {
     RUN_TEST(vjpm_install_cli_rejects_same_version_with_changed_locked_edges);
     RUN_TEST(vjpm_install_cli_reports_dependency_cycle);
     RUN_TEST(vjpm_install_cli_plain_reinstall_reuses_existing_lockfile_state);
+    RUN_TEST(vjpm_install_cli_rejects_missing_locked_version_without_upgrading);
+    RUN_TEST(vjpm_install_cli_replaces_missing_lock_version_excluded_by_new_branch);
     RUN_TEST(vjpm_install_cli_honors_registry_env_for_focused_validation);
     RUN_TEST(vjpm_install_and_update_cli_refresh_from_registry_env_on_clean_project);
     RUN_TEST(vjpm_publish_and_install_cli_roundtrip_via_file_registry_on_clean_projects);
@@ -3009,6 +3424,10 @@ static void run_pm_dependency_command_tests() {
     RUN_TEST(vjpm_add_dev_cli_rewrites_manifest_and_installs_dev_dependency);
     RUN_TEST(vjpm_add_dev_cli_long_option_rewrites_manifest_and_installs_dev_dependency);
     RUN_TEST(vjpm_update_cli_reinstalls_specific_package_from_constraint);
+    RUN_TEST(vjpm_update_cli_preserves_staged_package_when_no_registry_candidate);
+    RUN_TEST(vjpm_update_all_cli_preserves_staged_package_when_no_registry_candidate);
+    RUN_TEST(vjpm_update_all_cli_preserves_graph_when_one_candidate_is_missing);
+    RUN_TEST(vjpm_update_cli_rejects_frozen_before_replacing_package);
     RUN_TEST(vjpm_list_cli_reports_installed_package_manifests);
     RUN_TEST(vjpm_list_cli_ls_alias_reports_installed_package_manifests);
 }

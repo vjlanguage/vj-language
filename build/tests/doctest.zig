@@ -3038,8 +3038,14 @@ pub fn addSteps(
         .files = &.{
             "tests/doctest/package/package_api_test.cpp",
             "src/package/package.cpp",
+            "src/module/package_manifest.cpp",
+            "src/module/package_resolver.cpp",
         },
         .flags = base.cpp_flags,
+    });
+    package_api.root_module.addCSourceFile(.{
+        .file = b.path("src/vendor/yyjson/src/yyjson.c"),
+        .flags = base.c_flags,
     });
     compiler_core.addCompilerCoreUtils(b, package_api, base.c_flags, base.cpp_flags, false, false, false);
     compiler_core.addCompilerCorePlatform(b, package_api, base.cpp_flags);

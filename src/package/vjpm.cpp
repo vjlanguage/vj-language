@@ -18,7 +18,7 @@
  * 
  * Usage:
  *   vjpm init              Initialize a new project
- *   vjpm install           Install from staged vj_packages/ or VJPM_REGISTRY
+ *   vjpm install           Install staged packages or resolve a v1 workspace
  *   vjpm add <pkg>         Add a dependency from an existing staged/manual source
  *   vjpm add -D <pkg>      Add a dev dependency from an existing staged/manual source
  *   vjpm remove <pkg>      Remove a dependency
@@ -50,7 +50,7 @@ static void print_usage(void) { // NOLINT(readability-function-size): CLI help t
     printf("Usage: vjpm <command> [options]\n\n");
     printf("Commands (Stage 9 tier):\n");
     printf("  init              [Beta]         Initialize a new project (creates vj.json)\n");
-    printf("  install, i        [Beta]         Install from staged vj_packages/ or VJPM_REGISTRY, reusing vj.lock when present\n");
+    printf("  install, i        [Beta]         Install legacy packages or resolve a v1 workspace path graph\n");
     printf("  add <package>     [Beta]         Add and install a dependency from staged vj_packages/ or VJPM_REGISTRY\n");
     printf("  remove <package>  [Beta]         Remove a dependency; does not run package scripts\n");
     printf("  update [package]  [experimental] Update dependencies only; does not run package scripts\n");
@@ -103,16 +103,19 @@ static void print_usage(void) { // NOLINT(readability-function-size): CLI help t
     printf("                  Only file:// local registry paths are accepted today; authenticated\n");
     printf("                  remote/private registries are not a shipped Stage 9 CLI contract.\n");
     printf("\nStage 9 install source contract:\n");
-    printf("  Each dependency must already exist under vj_packages/<name> or a configured\n");
-    printf("  %s=file://... registry source.\n", VJPM_REGISTRY_ENV);
-    printf("  Local path sources are limited to project-local staged directories under\n");
-    printf("  vj_packages/<name>.\n");
-    printf("  Arbitrary relative paths, absolute filesystem paths, and manifest/CLI path\n");
-    printf("  dependency syntax are not a shipped Stage 9 contract.\n");
-    printf("  When install succeeds, vj.lock records the installed project-relative source\n");
-    printf("  path vj_packages/<name>, not the original host-local staging path.\n");
-    printf("  install/add/update only read from those shipped sources; there is no authenticated\n");
-    printf("  remote/private package-source CLI path yet.\n");
+    printf("  Legacy unversioned manifests install from vj_packages/<name> or a configured\n");
+    printf("  %s=file://... source. Their locks record vj_packages/<name>.\n", VJPM_REGISTRY_ENV);
+    printf("  A v1 workspace root can run install or install --frozen with declared members\n");
+    printf("  and relative {\"path\": \"...\"} dependencies between those members.\n");
+    printf("  Workspace install writes one root vj.lock and does not copy member packages.\n");
+    printf("  Workspace dependencies must point to listed members and match their package names.\n");
+    printf("  add, update, remove, list, and package scripts are not workspace commands.\n");
+    printf("  Standalone path dependencies, workspace registry dependencies, and remote registry\n");
+    printf("  installation are not supported.\n");
+    printf("  No authenticated remote/private package-source CLI path is shipped.\n");
+    printf("  Older development vjpm versions wrote v1 lock versions without prerelease/build\n");
+    printf("  suffixes. For those locks, back up or remove vj.lock, run ordinary install with\n");
+    printf("  the package sources available, review the regenerated lock, then run install --frozen.\n");
     printf("  No shipped auth input is wired into vjpm yet: login/token/credential workflows stay\n");
     printf("  future work until the real CLI dispatches and verifies private registry auth.\n");
     printf("  Missing dependencies fail closed; vjpm does not synthesize placeholder packages.\n");
@@ -157,7 +160,7 @@ static void print_usage(void) { // NOLINT(readability-function-size): CLI help t
     printf("  vjpm add -D demo-dev-tool@0.4.0          # Add a dev dependency from the same shipped source contract\n");
     printf("  VJPM_REGISTRY=file:///tmp/vj-registry \\\n");
     printf("    vjpm install                           # Install from the configured file-backed registry\n");
-    printf("  vjpm install                             # Install only when dependencies are already staged under vj_packages/\n");
+    printf("  vjpm install                             # Install legacy staged packages or resolve a v1 workspace\n");
     printf("  vjpm run test                # Run test script\n");
 }
 

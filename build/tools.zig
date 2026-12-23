@@ -169,8 +169,12 @@ fn addPackageTool(base: *const build_context.BuildContext, name: []const u8, sou
         .root_module = b.createModule(.{ .target = base.target, .optimize = base.optimize }),
     });
     executable.root_module.addCSourceFiles(.{
-        .files = &.{ source, "src/package/package.cpp" },
+        .files = &.{ source, "src/package/package.cpp", "src/module/package_manifest.cpp", "src/module/package_resolver.cpp" },
         .flags = base.cpp_flags,
+    });
+    executable.root_module.addCSourceFile(.{
+        .file = b.path("src/vendor/yyjson/src/yyjson.c"),
+        .flags = base.c_flags,
     });
     executable.root_module.linkSystemLibrary("c++", .{});
     executable.root_module.link_libc = true;

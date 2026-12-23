@@ -85,21 +85,23 @@ No current `vjpm` command is GA; every shipped command is explicitly `Beta` or `
 Stage 9 support tier: `Beta`
 Stage 9 support tier: `experimental`
 
-## Stage 9 Local Path Source Behavior
+## Local package sources
 
-Treat `docs/project/RELEASE.md#stage-9-vjpm-local-path-source-behavior` as the canonical owner for
-At Stage 9, the only shipped local-path package source is the staged project directory
-`vj_packages/<name>/`.
-- Arbitrary `../pkg`, `./vendor/pkg`, absolute filesystem paths, and manifest-level path
-dependency syntax are not a shipped `vjpm` contract yet.
-When install succeeds, `vj.lock` records the installed project-relative source path
-`source = "vj_packages/<name>"` instead of preserving a host-local staging path.
+Legacy unversioned `vj.json` manifests install packages staged under `vj_packages/<name>` or from the focused `VJPM_REGISTRY=file://...` source. Their `vj.lock` entries record installed project-relative paths such as `vj_packages/<name>`. Legacy `vjpm add` and `update` use this source contract.
+
+A schema-marked v1 workspace root supports `vjpm install` and `vjpm install --frozen` for declared local workspace members. Each member declares a local dependency with `{ "path": "relative/path" }`. The path is resolved relative to the declaring member. Its target must appear in the root workspace member list, and the dependency key must match the target package name. The root owns one `vj.lock` containing all members and their dependency edges. Installation validates the graph and does not copy workspace members into `vj_packages`.
+
+Workspace install is a local path workflow. `vjpm add`, `update`, `remove`, `list`, and package scripts do not operate on workspace members. Standalone manifest path dependencies, registry dependencies inside workspaces, and remote registry installs are not supported.
 
 ### Local dependency graph
 
-For staged `vj_packages/<name>` and `file://` sources, `vjpm install` resolves the complete dependency graph before copying selected packages. Runtime dependencies of development packages are included in a normal install. One package name selects one version across the graph. Compatible candidates can be reconsidered when a later dependency adds a tighter version constraint. A cycle, missing package, or incompatible range fails the install and reports the requesting package chain.
+For legacy staged `vj_packages/<name>` and `file://` sources, `vjpm install` resolves the complete dependency graph before copying selected packages. Runtime dependencies of development packages are included in a normal install. One package name selects one version across the graph. Compatible candidates can be reconsidered when a later dependency adds a tighter version constraint. A cycle, missing package, or incompatible range fails the install and reports the requesting package chain.
 
-`vjpm install --frozen` checks selected versions and each package's recorded dependency names before copying packages. A normal frozen install also rejects entries in `vj.lock` that are no longer reachable from `vj.json`. `--production` can leave locked development packages unused because the v1 lockfile has no separate root lists. These checks preserve installed packages when graph validation fails; a later file-copy failure or lifecycle script can still have effects.
+For legacy installs, `vjpm install --frozen` checks selected versions and each package's recorded dependency names before copying packages. It also rejects lock entries that are no longer reachable from `vj.json`. `--production` can leave locked development packages unused because the v1 lockfile has no separate root lists. These checks preserve installed packages when graph validation fails; a later file-copy failure or lifecycle script can still have effects. For workspace installs, frozen mode checks the root lock against declared member versions, paths, and dependency edges without copying members.
+
+### Refreshing older vjpm lock files
+
+Older development `vjpm` builds wrote lockfile version `1` without prerelease or build suffixes. If a package uses such a suffix, the current installer can report that its locked version is unavailable. Back up or remove `vj.lock`, run ordinary `vjpm install` while the declared package sources are available, review the regenerated full versions and dependency graph, then run `vjpm install --frozen`. Keep the backup until frozen install succeeds. Frozen install never repairs or rewrites the old lock.
 
 
 ### Additional Stage 9 package-manager contract notes
