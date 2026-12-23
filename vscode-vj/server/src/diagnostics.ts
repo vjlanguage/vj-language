@@ -148,6 +148,10 @@ export class VJDiagnostics {
         return symbolTable.lookup(name)?.type;
     }
 
+    private hasScopedBinding(name: string): boolean {
+        return this.typeScopes.slice(1).some(scope => scope.has(name));
+    }
+
     private analyzeNode(node: ASTNode, symbolTable: VJSymbolTable): void {
         if (this.problems.length >= this.maxProblems) return;
 
@@ -337,7 +341,7 @@ export class VJDiagnostics {
             try {
                 const parsed = JSON.parse(node.value);
                 isConst = parsed.kind === 'const';
-                isMutable = parsed.mutable === true;
+                isMutable = parsed.mutable === true || parsed.kind === 'mut';
             } catch {
                 isConst = node.value === 'const';
             }
@@ -645,13 +649,14 @@ export class VJDiagnostics {
                 this.addProblem(DiagnosticSeverity.Error, node.location,
                     `Expected at least 2 arguments, but got ${callArgs.length}`, 'wrong-arg-count');
             }
-            const candidates = this.topLevelFunctions(callee.name);
+            const candidates = this.hasScopedBinding(callee.name) ? [] :
+                this.topLevelFunctions(callee.name);
             if (candidates.length > 0 && !candidates.some(candidate =>
                 this.callMatches(candidate, callArgs, symbolTable))) {
                 this.addProblem(DiagnosticSeverity.Error, node.location,
                     `No overload of '${callee.name}' accepts ${callArgs.length} argument(s)`,
                     'wrong-arg-count');
-            } else if (candidates.length === 0) {
+            } else if (candidates.length === 0 && !this.hasScopedBinding(callee.name)) {
                 const symbol = symbolTable.lookup(callee.name);
                 if (symbol?.kind === 'function' && symbol.parameters) {
                     const required = symbol.parameters.filter(parameter =>
@@ -718,7 +723,8 @@ export class VJDiagnostics {
             const param = params[Math.min(index, params.length - 1)];
             const actual = this.inferArgumentTypeName(arg, symbolTable);
             const expected = param?.dataType?.replace(/\.\.\.$/, '');
-            if (!actual || !expected || expected === 'any' || expected === actual) return true;
+            if (!actual || actual === 'unknown' || !expected || expected === 'any' || expected === actual ||
+                (expected.endsWith('?') && actual === expected.slice(0, -1))) return true;
             const numeric = new Set(['int', 'uint', 'float', 'i8', 'i16', 'i32', 'i64',
                 'u8', 'u16', 'u32', 'u64', 'f32', 'f64']);
             return numeric.has(actual) && numeric.has(expected);
@@ -737,6 +743,8 @@ export class VJDiagnostics {
             return 'bool';
         }
         if (expr.type === 'Identifier' && expr.name) {
+            if (!this.hasScopedBinding(expr.name) &&
+                symbolTable.lookup(expr.name)?.kind === 'function') return '';
             return this.lookupBindingType(expr.name, symbolTable) || '';
         }
         return '';
@@ -867,7 +875,8 @@ export class VJDiagnostics {
         this.pushTypeScope();
         if (node.name) {
             this.declareBinding(node.name, node.location, 'variable');
-            this.declareBindingType(node.name, node.dataType || 'int');
+            this.declareBindingType(node.name, node.dataType ||
+                (node.type === 'ForRangeStatement' ? 'int' : 'unknown'));
         }
 
         for (const child of node.children || []) {

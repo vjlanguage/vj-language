@@ -3095,7 +3095,7 @@ export class VJParser {
             // Check for method modifiers
             if (this.match('KEYWORD', 'pub') ||
                 this.match('KEYWORD', 'static') || this.match('KEYWORD', 'override') ||
-                this.match('KEYWORD', 'readonly')) {
+                this.match('KEYWORD', 'readonly') || this.match('KEYWORD', 'async')) {
                 members.push(this.parseWithModifier(this.currentToken().value));
             }
             // Check for method (func or fn)
@@ -5606,7 +5606,8 @@ export class VJParser {
                 this.tokenIndex++;
                 continue;
             }
-            if (this.match('KEYWORD', 'pub') || this.match('KEYWORD', 'static')) {
+            if (this.match('KEYWORD', 'pub') || this.match('KEYWORD', 'static') ||
+                this.match('KEYWORD', 'async')) {
                 methods.push(this.parseWithModifier(this.currentToken().value));
             } else if (this.match('KEYWORD', 'func') || this.match('KEYWORD', 'fn')) {
                 methods.push(this.parseFunctionDeclaration());

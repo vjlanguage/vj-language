@@ -17,6 +17,14 @@ function codes(source) {
 function has(source, code) { assert.ok(codes(source).includes(code), `${code}: ${source}`); }
 function lacks(source, code) { assert.ok(!codes(source).includes(code), `${code}: ${source}`); }
 
+function diagnostics(source) {
+    const parsed = new VJParser().parse(source);
+    assert.deepEqual(parsed.errors.filter(error => error.severity === 'error'), []);
+    const symbols = new VJSymbolTable();
+    symbols.buildFromAST(parsed.ast);
+    return new VJDiagnostics(1000).analyze(parsed, symbols);
+}
+
 for (const source of [
     'func noOp<T>() -> void {}',
     'func noOp<T>() {}',
@@ -38,6 +46,7 @@ lacks('struct Router { func route(self: Router, value: int) {} }\n' +
     'func main() { let router = Router {}; router.route(1); }', 'wrong-arg-count');
 
 has('func main() { const x = 1; x = 2; }', 'assign-to-const');
+lacks('func main() { mut x = 1; x = 2; }', 'assign-to-const');
 lacks('const value = 1; func main() { let mut value = 2; value = 3; }', 'assign-to-const');
 has('func main() { let a: any = 1; let mut x: int = 0; x = a; }', 'hard-any-assign');
 has('func consume(value: int) {} func first() { let local = 1; }\n' +
@@ -52,4 +61,11 @@ has('func main() { assert(true); }', 'wrong-arg-count');
 lacks('func main() { assert(true, "ok"); }', 'wrong-arg-count');
 lacks('import { println } from "std.io"; func main() { println("ok"); }',
     'undefined-variable');
+
+for (const name of ['application', 'response', 'dispatch', 'files', 'server', 'views']) {
+    const source = fs.readFileSync(
+        path.join(root, `vj_packages/backendBoot/src/${name}.vj`), 'utf8');
+    const errors = diagnostics(source).filter(diagnostic => diagnostic.severity === 1);
+    assert.deepEqual(errors, [], `backendBoot ${name} must have no editor errors`);
+}
 console.log('VS Code semantic parity: PASS');
