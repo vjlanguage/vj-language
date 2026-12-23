@@ -1533,30 +1533,37 @@ pub fn linkThirdPartyCrypto(
         "libsodium",
         if (target.os.tag == .windows) "lib/libsodium-static.lib" else "lib/libsodium.a",
     ));
-    const libsodium_build = b.addSystemCommand(&.{
-        b.graph.zig_exe,
-        "build",
-        "-Doptimize=ReleaseFast",
-        "-Dstatic=true",
-        "-Dshared=false",
-        "-Dtest=false",
-        b.fmt("-Dtarget={s}", .{target.zigTriple(b.allocator) catch @panic("unable to determine libsodium target triple")}),
-        "--prefix",
-        libsodium_prefix,
-    });
-    libsodium_build.setCwd(b.path("src/vendor/libsodium"));
-    libsodium_build.step.name = b.fmt("vj-libsodium-build:{s}", .{exe.name});
-    exe.step.dependOn(&libsodium_build.step);
-    if (target.os.tag == .macos) {
-        const repack = b.addSystemCommand(&.{
-            "scripts/build/repack_macho_archive.sh",
-            b.pathFromRoot(artifact_layout.dependencyPath(b, "libsodium", "lib/libsodium.a")),
+    const archive_key = b.fmt("vj-libsodium-archive-{s}", .{target.zigTriple(b.allocator) catch @panic("unable to determine libsodium target triple")});
+    const archive = b.named_lazy_paths.get(archive_key) orelse blk: {
+        const libsodium_build = b.addSystemCommand(&.{
+            b.graph.zig_exe,
+            "build",
+            "-Doptimize=ReleaseFast",
+            "-Dstatic=true",
+            "-Dshared=false",
+            "-Dtest=false",
+            b.fmt("-Dtarget={s}", .{target.zigTriple(b.allocator) catch @panic("unable to determine libsodium target triple")}),
+            "--prefix",
+            libsodium_prefix,
         });
-        repack.step.dependOn(&libsodium_build.step);
-        exe.step.dependOn(&repack.step);
-    }
+        libsodium_build.setCwd(b.path("src/vendor/libsodium"));
+        libsodium_build.step.name = "vj-libsodium-build";
+        const built_archive: std.Build.LazyPath = if (target.os.tag == .macos) result: {
+            const repack = b.addSystemCommand(&.{"scripts/build/repack_macho_archive.sh"});
+            repack.addFileArg(.{ .cwd_relative = libsodium_lib });
+            repack.step.dependOn(&libsodium_build.step);
+            break :result repack.addOutputFileArg("libsodium.a");
+        } else result: {
+            const copy = b.addWriteFiles();
+            copy.step.dependOn(&libsodium_build.step);
+            break :result copy.addCopyFile(.{ .cwd_relative = libsodium_lib }, "libsodium.a");
+        };
+        b.addNamedLazyPath(archive_key, built_archive);
+        break :blk built_archive;
+    };
+    archive.addStepDependencies(&exe.step);
     if (!opts.skip_external_archives) {
-        exe.root_module.addObjectFile(.{ .cwd_relative = libsodium_lib });
+        exe.root_module.addObjectFile(archive);
     }
 
     const mbedtls_root = "src/vendor/mbedtls";

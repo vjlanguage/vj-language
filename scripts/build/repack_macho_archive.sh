@@ -2,6 +2,7 @@
 set -eu
 
 archive="$1"
+output="$2"
 case "$archive" in
     /*) ;;
     *) archive="$PWD/$archive" ;;
@@ -18,3 +19,4 @@ cd "$work"
 chmod u+rw ./*.o
 /usr/bin/ar -rcs "$archive.repacked" ./*.o
 mv "$archive.repacked" "$archive"
+cp "$archive" "$output"
