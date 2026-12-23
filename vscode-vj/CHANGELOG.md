@@ -1,3 +1,9 @@
+## [0.2.161] - 2026-12-23
+
+- Correct mutable binding diagnostics for `mut` declarations and typed `for in` bindings.
+- Preserve `async` on struct and implementation methods so valid `await` expressions are accepted.
+- Resolve local callable shadowing, optional parameter types, and function values without false call errors.
+
 ## [0.2.160] - 2026-12-23
 
 - Recognize contextual parameter and qualified type names supported by the native parser, and preserve semantic method highlighting for keyword-shaped names.
