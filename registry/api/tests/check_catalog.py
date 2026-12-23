@@ -55,7 +55,7 @@ def seed(path):
                 (name, f"Fixture package {number}", "MIT", f"https://docs.example.test/{name}"),
             )
             connection.execute(
-                "INSERT INTO registry_versions VALUES (?, '1.2.3', 'v1.0.0-rc.3', 'published', '2026-01-01T00:00:00Z')",
+                "INSERT INTO registry_versions (package_name, version, required_vj, summary, license, documentation_url, status, published_at) VALUES (?, '1.2.3', 'v1.0.0-rc.3', '', 'MIT', '', 'published', '2026-01-01T00:00:00Z')",
                 (name,),
             )
             connection.execute(
@@ -64,14 +64,14 @@ def seed(path):
             )
         connection.execute("INSERT INTO registry_packages VALUES ('draftOnly', '', 'MIT', '', 'draft')")
         connection.execute(
-            "INSERT INTO registry_versions VALUES ('draftOnly', '1.0.0', 'v1.0.0-rc.3', 'published', '2026-01-01T00:00:00Z')"
+            "INSERT INTO registry_versions (package_name, version, required_vj, summary, license, documentation_url, status, published_at) VALUES ('draftOnly', '1.0.0', 'v1.0.0-rc.3', '', 'MIT', '', 'published', '2026-01-01T00:00:00Z')"
         )
         connection.execute(
             "INSERT INTO registry_artifacts VALUES ('draftOnly', '1.0.0', 'macos-aarch64', 'draft/key', 'admitted')"
         )
         connection.execute("INSERT INTO registry_packages VALUES ('unadmitted', '', 'MIT', '', 'published')")
         connection.execute(
-            "INSERT INTO registry_versions VALUES ('unadmitted', '1.0.0', 'v1.0.0-rc.3', 'published', '2026-01-01T00:00:00Z')"
+            "INSERT INTO registry_versions (package_name, version, required_vj, summary, license, documentation_url, status, published_at) VALUES ('unadmitted', '1.0.0', 'v1.0.0-rc.3', '', 'MIT', '', 'published', '2026-01-01T00:00:00Z')"
         )
         connection.execute(
             "INSERT INTO registry_artifacts VALUES ('unadmitted', '1.0.0', 'macos-aarch64', 'pending/key', 'staged')"

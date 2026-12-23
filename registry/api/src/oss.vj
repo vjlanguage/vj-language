@@ -1,0 +1,152 @@
+import bytes from "std.bytes"
+import clock from "std.clock"
+import crypto from "std.crypto"
+import datetime from "std.datetime"
+import env from "std.env"
+import fs from "std.fs"
+import https from "std.https"
+import json from "std.json"
+import strings from "std.string"
+import url from "std.url"
+import { Header } from "std.http"
+import { JsonValue } from "std.jsonValue"
+import { QueryParameter } from "std.url"
+import endpoint from "vjblog/src/services/ossEndpoint"
+import signature from "vjblog/src/services/ossSignature"
+import { Origin } from "vjblog/src/services/ossEndpoint"
+import { Credentials } from "vjblog/src/services/ossSignature"
+
+export struct Configuration {
+    enabled: bool,
+    bucket: string,
+    prefix: string,
+    region: string,
+    endpoint: Origin,
+    scratch: string,
+    credentials: Credentials,
+}
+
+export struct Metadata {
+    status: int,
+    headers: JsonValue,
+    body: string,
+}
+
+export struct Download {
+    status: int,
+    bytes: Bytes,
+}
+
+func setting(name: string) -> string { return strings.trim(env.get(`VJ_REGISTRY_OSS_${name}`)) }
+
+export func configuration() -> Configuration {
+    let bucket = setting("BUCKET")
+    let prefix = setting("PREFIX")
+    let region = setting("REGION")
+    let service = endpoint.origin(setting("ENDPOINT"), true)
+    let scratch = setting("SCRATCH_DIR")
+    let credentials = Credentials {
+        accessKeyId: setting("ACCESS_KEY_ID"), secret: setting("ACCESS_KEY_SECRET"), securityToken: setting("STS_TOKEN"),
+    }
+    let configured = bucket != "" || prefix != "" || region != "" || service.value != "" ||
+        credentials.accessKeyId != "" || credentials.secret != ""
+    if configured {
+        let allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+        if bucket == "" || prefix == "" || region == "" || service.value == "" ||
+            credentials.accessKeyId == "" || credentials.secret == "" || !strings.startsWith(scratch, "/") ||
+            !strings.allAsciiIn(bucket, "abcdefghijklmnopqrstuvwxyz0123456789-") ||
+            !strings.allAsciiIn(region, "abcdefghijklmnopqrstuvwxyz0123456789-") {
+            throw "VJ_REGISTRY_OSS_* must configure a private bucket, HTTPS endpoint, region, credentials and scratch directory"
+        }
+        for segment in strings.split(prefix, "/") {
+            if segment == "" || !strings.allAsciiIn(segment, allowed) { throw "VJ_REGISTRY_OSS_PREFIX contains an invalid segment" }
+        }
+    }
+    return Configuration {
+        enabled: configured, bucket: bucket, prefix: prefix, region: region,
+        endpoint: service, scratch: scratch, credentials: credentials,
+    }
+}
+
+func timestamp() -> string { return datetime.formatUtc(clock.now(), "%Y%m%dT%H%M%SZ") }
+
+func resource(config: Configuration, key: string) -> string {
+    return signature.objectPath(`${config.bucket}/${config.prefix}/${key}`)
+}
+
+func target(config: Configuration, key: string) -> string {
+    return `${endpoint.upstreamOrigin(config.endpoint, config.bucket)}${endpoint.originPath(config.endpoint, config.bucket, `${config.prefix}/${key}`)}`
+}
+
+export func signedUrl(config: Configuration, method: string, key: string,
+    headers: [Header], lifetime: int) -> string {
+    let signed = signature.presignWithHeaders(config.credentials, config.region, timestamp(),
+        method, resource(config, key), [], lifetime, headers)
+    return `${target(config, key)}?${signed}`
+}
+
+func failure() -> Metadata { return Metadata { status: 503, headers: JsonValue::Null, body: "" } }
+
+async func request(config: Configuration, method: string, key: string, headers: [Header], readBody: bool) -> Metadata {
+    if !await fs.createDirectoryAsync(config.scratch) { return failure() }
+    let base = `${config.scratch}/${crypto.uuid()}`
+    let resultPath = `${base}.result`
+    if !await fs.writeBytesNewAsync(resultPath, bytes.fromString("")) { return failure() }
+    defer { let _ = await fs.removeFileAsync(resultPath) }
+    mut bodyPath = ""
+    if readBody {
+        bodyPath = `${base}.body`
+        if !await fs.writeBytesNewAsync(bodyPath, bytes.fromString("")) { return failure() }
+    }
+    defer { if bodyPath != "" { let _ = await fs.removeFileAsync(bodyPath) } }
+    let signed = signature.authorize(config.credentials, config.region, timestamp(), method, resource(config, key), "", headers)
+    if !await https.transfer(method, target(config, key), signed, "", bodyPath, resultPath, 65536, 0) { return failure() }
+    let result = json.parseValue(fs.readText(resultPath))
+    let status = url.positiveQueryInteger(json.objectGetString(result, "status"), 503)
+    mut body = ""
+    if readBody { body = fs.readText(bodyPath) }
+    return Metadata { status: status, headers: json.objectGet(result, "headers"), body: body }
+}
+
+export async func inspect(config: Configuration, key: string) -> Metadata {
+    return await request(config, "HEAD", key, [], false)
+}
+
+export async func fetch(config: Configuration, key: string, maxBytes: int) -> Download {
+    let empty = bytes.fromString("")
+    if !await fs.createDirectoryAsync(config.scratch) { return Download { status: 503, bytes: empty } }
+    let base = `${config.scratch}/${crypto.uuid()}`
+    let resultPath = `${base}.result`
+    let bodyPath = `${base}.archive`
+    if !await fs.writeBytesNewAsync(resultPath, empty) { return Download { status: 503, bytes: empty } }
+    defer { let _ = await fs.removeFileAsync(resultPath) }
+    if !await fs.writeBytesNewAsync(bodyPath, empty) { return Download { status: 503, bytes: empty } }
+    defer { let _ = await fs.removeFileAsync(bodyPath) }
+    let signed = signature.authorize(config.credentials, config.region, timestamp(), "GET", resource(config, key), "", [])
+    if !await https.transfer("GET", target(config, key), signed, "", bodyPath, resultPath, maxBytes, 0) {
+        return Download { status: 503, bytes: empty }
+    }
+    let result = json.parseValue(fs.readText(resultPath))
+    let status = url.positiveQueryInteger(json.objectGetString(result, "status"), 503)
+    if status != 200 { return Download { status: status, bytes: empty } }
+    return Download { status: status, bytes: fs.readBytes(bodyPath, maxBytes) }
+}
+
+export async func copy(config: Configuration, staging: string, permanent: string, etag: string) -> Metadata {
+    return await request(config, "PUT", permanent, [
+        Header { name: "x-oss-copy-source", value: resource(config, staging) },
+        Header { name: "x-oss-copy-source-if-match", value: etag },
+        Header { name: "x-oss-object-acl", value: "private" },
+        Header { name: "x-oss-storage-class", value: "Standard" },
+        Header { name: "x-oss-server-side-encryption", value: "AES256" },
+    ], true)
+}
+
+export func verified(metadata: Metadata, size: int, contentType: string) -> bool {
+    return metadata.status == 200 &&
+        json.objectGetString(metadata.headers, "content-length") == strings.fromInt(size) &&
+        json.objectGetString(metadata.headers, "content-type") == contentType &&
+        json.objectGetString(metadata.headers, "etag") != ""
+}
+
+export func etag(metadata: Metadata) -> string { return json.objectGetString(metadata.headers, "etag") }

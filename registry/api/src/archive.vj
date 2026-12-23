@@ -1,0 +1,138 @@
+import bytes from "std.bytes"
+import compression from "std.compression"
+import encoding from "std.encoding"
+import json from "std.json"
+import strings from "std.string"
+import url from "std.url"
+
+const MAX_INFLATED: int = 67108864
+
+func textField(data: Bytes, start: int, length: int) -> string {
+    let decoded = encoding.decode(bytes.slice(data, start, start + length), "utf-8") ?? ""
+    let end = strings.indexOf(decoded, "\0")
+    if end >= 0 { return strings.substring(decoded, 0, end) }
+    return decoded
+}
+
+func octal(data: Bytes, start: int, length: int) -> int {
+    mut result = 0
+    mut found = false
+    mut index = start
+    while index < start + length {
+        let digit = bytes.at(data, index) ?? -1
+        if digit == 0 || digit == 32 {
+            if found { break }
+        } else {
+            if digit < 48 || digit > 55 { return -1 }
+            found = true
+            result = result * 8 + digit - 48
+            if result > MAX_INFLATED { return -1 }
+        }
+        index = index + 1
+    }
+    return result
+}
+
+func zeroBlock(data: Bytes, start: int) -> bool {
+    mut index = start
+    while index < start + 512 {
+        if (bytes.at(data, index) ?? -1) != 0 { return false }
+        index = index + 1
+    }
+    return true
+}
+
+func endedArchive(data: Bytes, start: int) -> bool {
+    if bytes.len(data) - start < 1024 { return false }
+    mut index = start
+    while index < bytes.len(data) {
+        if (bytes.at(data, index) ?? -1) != 0 { return false }
+        index = index + 1
+    }
+    return true
+}
+
+func contains(values: [string], needle: string) -> bool {
+    for value in values { if value == needle { return true } }
+    return false
+}
+
+func containedRelative(path: string) -> bool {
+    if path == "" || strings.startsWith(path, "/") || strings.contains(path, "\0") { return false }
+    for segment in strings.split(path, "/") {
+        if segment == "" || segment == "." || segment == ".." { return false }
+    }
+    return true
+}
+
+func supportedPax(value: string) -> bool {
+    let space = strings.indexOf(value, " ")
+    if space <= 0 || url.positiveQueryInteger(strings.substring(value, 0, space), -1) != strings.len(value) {
+        return false
+    }
+    let field = strings.substring(value, space + 1, strings.len(value))
+    if !strings.startsWith(field, "mtime=") || !strings.endsWith(field, "\n") { return false }
+    return !strings.contains(strings.substring(field, 0, strings.len(field) - 1), "\n")
+}
+
+export func admitted(compressed: Bytes, name: string, version: string) -> bool {
+    if bytes.len(compressed) == 0 || bytes.len(compressed) > 33554432 { return false }
+    let inflated = compression.inflate(compressed, "gzip", MAX_INFLATED)
+    if inflated.status != 0 { return false }
+    let data = inflated.bytes
+    mut position = 0
+    mut names: [string] = []
+    mut manifest = ""
+    mut ended = false
+    while position + 512 <= bytes.len(data) {
+        if zeroBlock(data, position) { ended = endedArchive(data, position); break }
+        let size = octal(data, position + 124, 12)
+        let kind = bytes.at(data, position + 156) ?? -1
+        if size < 0 || position + 512 + size > bytes.len(data) { return false }
+        let path = textField(data, position, 100)
+        if kind == 120 {
+            let pax = encoding.decode(bytes.slice(data, position + 512, position + 512 + size), "utf-8") ?? ""
+            if !supportedPax(pax) { return false }
+        } else if kind == 0 || kind == 48 {
+            if textField(data, position + 345, 155) != "" ||
+                !strings.startsWith(path, `${name}/`) { return false }
+            let relative = strings.substring(path, strings.len(name) + 1, strings.len(path))
+            if !containedRelative(relative) || contains(names, relative) { return false }
+            names.append(relative)
+            if relative == "vj.json" {
+                manifest = encoding.decode(bytes.slice(data, position + 512, position + 512 + size), "utf-8") ?? ""
+            }
+        } else { return false }
+        position = position + 512 + ((size + 511) / 512) * 512
+        if names.length > 16 { return false }
+    }
+    if !ended || manifest == "" || !json.isValid(manifest) { return false }
+    let value = json.parseValue(manifest)
+    let entryPath = json.objectGetString(value, "entry")
+    if json.objectGetInteger(value, "manifestVersion") != 1 ||
+        json.objectGetString(value, "name") != name || json.objectGetString(value, "version") != version ||
+        !strings.endsWith(entryPath, ".vj") || !containedRelative(entryPath) { return false }
+    let exports = json.objectGet(value, "exports")
+    let publicNames = json.objectKeys(exports)
+    if publicNames.length == 0 || !contains(publicNames, ".") { return false }
+    for publicName in publicNames {
+        if publicName != "." && !strings.startsWith(publicName, "./") { return false }
+        let modulePath = json.objectGetString(exports, publicName)
+        if !strings.endsWith(modulePath, ".vj") || !containedRelative(modulePath) { return false }
+    }
+    let checked = json.objectGet(value, "checked")
+    let interfacePath = json.objectGetString(checked, "interface")
+    let program = json.objectGetString(checked, "program")
+    if !containedRelative(interfacePath) || !containedRelative(program) ||
+        !strings.endsWith(interfacePath, ".vjsi") || !strings.endsWith(program, ".vjp") ||
+        !contains(names, interfacePath) || !contains(names, program) { return false }
+    mut licenses = 0
+    for path in names {
+        if path == "vj.json" || path == interfacePath || path == program { continue }
+        if path == "licenses/LICENSE" || path == "licenses/LICENSE.txt" ||
+            path == "licenses/THIRD_PARTY_LICENSES.txt" || path == "licenses/MIME-LICENSE.txt" {
+            licenses = licenses + 1
+        } else { return false }
+    }
+    return licenses > 0
+}

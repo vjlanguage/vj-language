@@ -1,0 +1,208 @@
+import boot from "backendBoot"
+import requests from "backendBoot/request"
+import bytes from "std.bytes"
+import clock from "std.clock"
+import crypto from "std.crypto"
+import datetime from "std.datetime"
+import encoding from "std.encoding"
+import json from "std.json"
+import strings from "std.string"
+import { Context, Header, Outcome, Response } from "backendBoot"
+import { Database } from "std.db"
+import { JsonField, JsonValue } from "std.jsonValue"
+import oss from "./oss"
+import archive from "./archive"
+import storage from "./storage"
+import { Configuration } from "./oss"
+import { PublicationDraft, PublicationTarget } from "./storage"
+import { problem, response, textField } from "./http"
+
+const ARCHIVE_TYPE: string = "application/gzip"
+
+func validSegment(value: string, allowed: string) -> bool {
+    return value != "" && strings.len(value) <= 120 && strings.allAsciiIn(value, allowed)
+}
+
+func digits(value: string) -> bool {
+    return value != "" && strings.allAsciiIn(value, "0123456789") &&
+        (strings.len(value) == 1 || !strings.startsWith(value, "0"))
+}
+
+func identifiers(value: string, prerelease: bool) -> bool {
+    if value == "" { return false }
+    for identifier in strings.split(value, ".") {
+        if !validSegment(identifier, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-") { return false }
+        if prerelease && strings.allAsciiIn(identifier, "0123456789") && !digits(identifier) { return false }
+    }
+    return true
+}
+
+func semver(value: string) -> bool {
+    if strings.len(value) > 120 { return false }
+    let plus = strings.indexOf(value, "+")
+    mut core = value
+    if plus >= 0 {
+        if !identifiers(strings.substring(value, plus + 1, strings.len(value)), false) { return false }
+        core = strings.substring(value, 0, plus)
+    }
+    let dash = strings.indexOf(core, "-")
+    if dash >= 0 {
+        if !identifiers(strings.substring(core, dash + 1, strings.len(core)), true) { return false }
+        core = strings.substring(core, 0, dash)
+    }
+    let pieces = strings.split(core, ".")
+    return pieces.length == 3 && digits(pieces[0]) && digits(pieces[1]) && digits(pieces[2])
+}
+
+func invalidDraft(id: string) -> PublicationDraft {
+    return PublicationDraft { id: id, name: "", version: "", summary: "", license: "",
+        documentationUrl: "", requiredVj: "", targets: [] }
+}
+
+func parseDraft(value: JsonValue, id: string) -> PublicationDraft {
+    let name = json.objectGetString(value, "name")
+    let version = json.objectGetString(value, "version")
+    let summary = json.objectGetString(value, "summary")
+    let license = json.objectGetString(value, "license")
+    let documentationUrl = json.objectGetString(value, "documentationUrl")
+    let requiredVj = json.objectGetString(value, "requiredVj")
+    if !validSegment(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-") ||
+        !semver(version) ||
+        strings.len(summary) > 500 || !validSegment(license, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.+") ||
+        strings.len(documentationUrl) > 500 || !strings.startsWith(documentationUrl, "https://") ||
+        !strings.startsWith(requiredVj, "v") ||
+        !semver(strings.substring(requiredVj, 1, strings.len(requiredVj))) {
+        return invalidDraft(id)
+    }
+    mut targets: [PublicationTarget] = []
+    match json.objectGet(value, "targets") {
+        JsonValue::Array(items) => {
+            if items.length == 0 || items.length > 8 { return invalidDraft(id) }
+            for item in items {
+                let target = json.objectGetString(item, "target")
+                let size = json.objectGetInteger(item, "size")
+                if !validSegment(target, "abcdefghijklmnopqrstuvwxyz0123456789-_") || size <= 0 || size > 33554432 {
+                    return invalidDraft(id)
+                }
+                for prior in targets { if prior.target == target { return invalidDraft(id) } }
+                targets.append(PublicationTarget {
+                    target: target, size: size, contentType: ARCHIVE_TYPE,
+                    objectKey: `staging/${id}/${target}.tar.gz`,
+                })
+            }
+        },
+        _ => { return invalidDraft(id) },
+    }
+    return PublicationDraft {
+        id: id, name: name, version: version, summary: summary, license: license,
+        documentationUrl: documentationUrl, requiredVj: requiredVj, targets: targets,
+    }
+}
+
+export async func create(database: Database, config: Configuration, context: Context) -> Outcome {
+    if !config.enabled { return problem(503, "registry_unavailable", "Package storage is not configured.") }
+    let body = encoding.decode(await requests.readBodyBytes(context.request), "utf-8") ?? ""
+    if !json.isValid(body) { return problem(400, "invalid_publication", "A JSON publication is required.") }
+    let selected = parseDraft(json.parseValue(body), crypto.uuid())
+    if selected.name == "" { return problem(400, "invalid_publication", "Publication metadata or target list is invalid.") }
+    return await createSelected(database, config, selected)
+}
+
+async func createSelected(database: Database, config: Configuration, selected: PublicationDraft) -> Outcome {
+    mut active = selected
+    let prior = await storage.pendingCoordinate(database, selected.name, selected.version)
+    if prior.name != "" {
+        if prior.summary != selected.summary || prior.license != selected.license ||
+            prior.documentationUrl != selected.documentationUrl || prior.requiredVj != selected.requiredVj ||
+            prior.targets.length != selected.targets.length {
+            return problem(409, "version_reserved", "A different pending publication owns this package version.")
+        }
+        for target in selected.targets {
+            mut found = false
+            for existing in prior.targets {
+                if existing.target == target.target && existing.size == target.size { found = true }
+            }
+            if !found { return problem(409, "version_reserved", "A different pending publication owns this package version.") }
+        }
+        active = prior
+    } else if !await storage.reserve(database, selected) {
+        return problem(409, "version_exists", "This package version is already published.")
+    }
+    mut uploads: [JsonValue] = []
+    for target in active.targets {
+        let headers = [Header { name: "content-type", value: ARCHIVE_TYPE },
+                       Header { name: "x-oss-object-acl", value: "private" }]
+        uploads.append(JsonValue::Object([
+            textField("target", target.target),
+            textField("url", oss.signedUrl(config, "PUT", target.objectKey, headers, 600)),
+            JsonField { key: "headers", value: JsonValue::Object([
+                textField("content-type", ARCHIVE_TYPE), textField("x-oss-object-acl", "private"),
+            ]) },
+        ]))
+    }
+    return response(201, JsonValue::Object([
+        textField("id", active.id),
+        JsonField { key: "uploads", value: JsonValue::Array(uploads) },
+    ]))
+}
+
+export async func abort(database: Database, id: string) -> Outcome {
+    if !await storage.abort(database, id) {
+        return problem(404, "not_found", "The pending publication does not exist.")
+    }
+    return response(200, JsonValue::Object([textField("id", id)]))
+}
+
+export async func complete(database: Database, config: Configuration, id: string) -> Outcome {
+    if !config.enabled { return problem(503, "registry_unavailable", "Package storage is not configured.") }
+    let draft = await storage.pending(database, id)
+    if draft.name == "" { return problem(404, "not_found", "The pending publication does not exist.") }
+    return await completePending(database, config, draft)
+}
+
+async func completePending(database: Database, config: Configuration, draft: PublicationDraft) -> Outcome {
+    mut admitted: [PublicationTarget] = []
+    for target in draft.targets {
+        let staging = await oss.inspect(config, target.objectKey)
+        if !oss.verified(staging, target.size, target.contentType) {
+            return problem(409, "upload_incomplete", "A declared target archive is missing or differs from its metadata.")
+        }
+        let downloaded = await oss.fetch(config, target.objectKey, 33554432)
+        if downloaded.status != 200 || !archive.admitted(downloaded.bytes, draft.name, draft.version) {
+            return problem(409, "invalid_archive", "The uploaded target is not an admitted source-free package archive.")
+        }
+        let permanent = `objects/${draft.name}/${draft.version}/${target.target}/${draft.id}.tar.gz`
+        let copied = await oss.copy(config, target.objectKey, permanent, oss.etag(staging))
+        if copied.status != 200 || !oss.verified(await oss.inspect(config, permanent), target.size, target.contentType) {
+            return problem(503, "storage_unavailable", "The target archive could not be admitted.")
+        }
+        admitted.append(PublicationTarget {
+            target: target.target, size: target.size, contentType: target.contentType, objectKey: permanent,
+        })
+    }
+    let published = PublicationDraft {
+        id: draft.id, name: draft.name, version: draft.version, summary: draft.summary,
+        license: draft.license, documentationUrl: draft.documentationUrl,
+        requiredVj: draft.requiredVj, targets: admitted,
+    }
+    if !await storage.publish(database, published, datetime.formatUtc(clock.now(), "%Y-%m-%dT%H:%M:%SZ")) {
+        return problem(409, "version_exists", "This package version was already published.")
+    }
+    return response(200, JsonValue::Object([
+        textField("name", draft.name), textField("version", draft.version),
+    ]))
+}
+
+export async func download(database: Database, config: Configuration, name: string,
+    version: string, target: string) -> Outcome {
+    let key = await storage.artifactKey(database, name, version, target)
+    if key == "" { return problem(404, "not_found", "The package artifact does not exist.") }
+    if !config.enabled { return problem(503, "registry_unavailable", "Package storage is not configured.") }
+    return Outcome::Respond(Response {
+        status: 307, body: "", filePath: "", removeFileAfterOpen: false,
+        headers: [
+            Header { name: "location", value: oss.signedUrl(config, "GET", key, [], 300) },
+            Header { name: "cache-control", value: "private, no-store" },
+        ],
+    })
+}

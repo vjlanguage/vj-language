@@ -4,5 +4,8 @@
   "version": "0.1.0",
   "entry": "server.vj",
   "exports": { ".": "server.vj" },
-  "dependencies": { "backendBoot": { "path": "../../vj_packages/backendBoot" } }
+  "dependencies": {
+    "backendBoot": { "path": "../../vj_packages/backendBoot" },
+    "vjblog": { "path": "../../vjblog" }
+  }
 }

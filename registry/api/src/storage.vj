@@ -3,6 +3,24 @@ import { Database, SqlValue } from "std.db"
 import { JsonField, JsonValue } from "std.jsonValue"
 import { textField } from "./http"
 
+export struct PublicationTarget {
+    target: string,
+    size: int,
+    objectKey: string,
+    contentType: string,
+}
+
+export struct PublicationDraft {
+    id: string,
+    name: string,
+    version: string,
+    summary: string,
+    license: string,
+    documentationUrl: string,
+    requiredVj: string,
+    targets: [PublicationTarget],
+}
+
 func sqlText(value: SqlValue) -> string {
     match value {
         SqlValue::String(text) => { return text },
@@ -17,9 +35,13 @@ export async func open(path: string) -> Database {
     let _ = await db.execute(database,
         "CREATE TABLE IF NOT EXISTS registry_packages (name TEXT PRIMARY KEY NOT NULL, summary TEXT NOT NULL, license TEXT NOT NULL, documentation_url TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('draft','published')))", [])
     let _ = await db.execute(database,
-        "CREATE TABLE IF NOT EXISTS registry_versions (package_name TEXT NOT NULL REFERENCES registry_packages(name), version TEXT NOT NULL, required_vj TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('draft','published','suspended')), published_at TEXT, PRIMARY KEY (package_name, version), CHECK (status <> 'published' OR published_at IS NOT NULL))", [])
+        "CREATE TABLE IF NOT EXISTS registry_versions (package_name TEXT NOT NULL REFERENCES registry_packages(name), version TEXT NOT NULL, required_vj TEXT NOT NULL, summary TEXT NOT NULL, license TEXT NOT NULL, documentation_url TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('draft','published','suspended')), published_at TEXT, PRIMARY KEY (package_name, version), CHECK (status <> 'published' OR published_at IS NOT NULL))", [])
     let _ = await db.execute(database,
         "CREATE TABLE IF NOT EXISTS registry_artifacts (package_name TEXT NOT NULL, version TEXT NOT NULL, target TEXT NOT NULL, object_key TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('staged','admitted')), PRIMARY KEY (package_name, version, target), FOREIGN KEY (package_name, version) REFERENCES registry_versions(package_name, version))", [])
+    let _ = await db.execute(database,
+        "CREATE TABLE IF NOT EXISTS registry_publications (id TEXT PRIMARY KEY NOT NULL, package_name TEXT NOT NULL, version TEXT NOT NULL, summary TEXT NOT NULL, license TEXT NOT NULL, documentation_url TEXT NOT NULL, required_vj TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('pending','complete')), UNIQUE (package_name, version))", [])
+    let _ = await db.execute(database,
+        "CREATE TABLE IF NOT EXISTS registry_publication_targets (publication_id TEXT NOT NULL REFERENCES registry_publications(id), target TEXT NOT NULL, size INTEGER NOT NULL, content_type TEXT NOT NULL, object_key TEXT NOT NULL, PRIMARY KEY (publication_id, target))", [])
     initialized = true
     return database
 }
@@ -72,7 +94,7 @@ export async func packageDetail(database: Database, name: string) -> JsonValue {
 
 export async func versionDetail(database: Database, name: string, version: string) -> JsonValue {
     let rows = await db.query(database,
-        "SELECT p.summary, p.license, p.documentation_url, v.required_vj FROM registry_versions v JOIN registry_packages p ON p.name = v.package_name WHERE v.package_name = ? AND v.version = ? AND p.status = 'published' AND v.status = 'published' AND EXISTS (SELECT 1 FROM registry_artifacts a WHERE a.package_name = v.package_name AND a.version = v.version AND a.status = 'admitted')",
+        "SELECT v.summary, v.license, v.documentation_url, v.required_vj FROM registry_versions v JOIN registry_packages p ON p.name = v.package_name WHERE v.package_name = ? AND v.version = ? AND p.status = 'published' AND v.status = 'published' AND EXISTS (SELECT 1 FROM registry_artifacts a WHERE a.package_name = v.package_name AND a.version = v.version AND a.status = 'admitted')",
         [SqlValue::String(name), SqlValue::String(version)])
     if rows.length == 0 { return JsonValue::Null }
     let artifacts = await db.query(database,
@@ -88,4 +110,98 @@ export async func versionDetail(database: Database, name: string, version: strin
         textField("requiredVj", sqlText(rows[0][3])),
         JsonField { key: "targets", value: JsonValue::Array(targets) },
     ])
+}
+
+export async func reserve(database: Database, draft: PublicationDraft) -> bool {
+    let existing = await db.query(database,
+        "SELECT 1 FROM registry_versions WHERE package_name = ? AND version = ? UNION SELECT 1 FROM registry_publications WHERE package_name = ? AND version = ?",
+        [SqlValue::String(draft.name), SqlValue::String(draft.version), SqlValue::String(draft.name), SqlValue::String(draft.version)])
+    if existing.length > 0 { return false }
+    mut statements = ["INSERT INTO registry_publications (id, package_name, version, summary, license, documentation_url, required_vj, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')"]
+    mut parameters: [[SqlValue]] = [[
+        SqlValue::String(draft.id), SqlValue::String(draft.name), SqlValue::String(draft.version),
+        SqlValue::String(draft.summary), SqlValue::String(draft.license),
+        SqlValue::String(draft.documentationUrl), SqlValue::String(draft.requiredVj),
+    ]]
+    for target in draft.targets {
+        statements.append("INSERT INTO registry_publication_targets (publication_id, target, size, content_type, object_key) VALUES (?, ?, ?, ?, ?)")
+        parameters.append([
+            SqlValue::String(draft.id), SqlValue::String(target.target), SqlValue::Integer(target.size),
+            SqlValue::String(target.contentType), SqlValue::String(target.objectKey),
+        ])
+    }
+    return await db.executeBatchOrNull(database, statements, parameters) != null
+}
+
+export async func pending(database: Database, id: string) -> PublicationDraft {
+    let rows = await db.query(database,
+        "SELECT package_name, version, summary, license, documentation_url, required_vj FROM registry_publications WHERE id = ? AND status = 'pending'",
+        [SqlValue::String(id)])
+    if rows.length == 0 {
+        return PublicationDraft { id: id, name: "", version: "", summary: "", license: "",
+            documentationUrl: "", requiredVj: "", targets: [] }
+    }
+    let targets = await db.query(database,
+        "SELECT target, size, content_type, object_key FROM registry_publication_targets WHERE publication_id = ? ORDER BY target",
+        [SqlValue::String(id)])
+    mut values: [PublicationTarget] = []
+    for row in targets {
+        mut size = 0
+        match row[1] { SqlValue::Integer(value) => { size = value }, _ => { throw "Package registry expected SQLite integer" } }
+        values.append(PublicationTarget {
+            target: sqlText(row[0]), size: size, contentType: sqlText(row[2]), objectKey: sqlText(row[3]),
+        })
+    }
+    return PublicationDraft {
+        id: id, name: sqlText(rows[0][0]), version: sqlText(rows[0][1]),
+        summary: sqlText(rows[0][2]), license: sqlText(rows[0][3]),
+        documentationUrl: sqlText(rows[0][4]), requiredVj: sqlText(rows[0][5]), targets: values,
+    }
+}
+
+export async func pendingCoordinate(database: Database, name: string, version: string) -> PublicationDraft {
+    let rows = await db.query(database,
+        "SELECT id FROM registry_publications WHERE package_name = ? AND version = ? AND status = 'pending'",
+        [SqlValue::String(name), SqlValue::String(version)])
+    if rows.length == 0 { return await pending(database, "") }
+    return await pending(database, sqlText(rows[0][0]))
+}
+
+export async func abort(database: Database, id: string) -> bool {
+    let existing = await pending(database, id)
+    if existing.name == "" { return false }
+    return await db.executeBatchOrNull(database, [
+        "DELETE FROM registry_publication_targets WHERE publication_id = ?",
+        "DELETE FROM registry_publications WHERE id = ? AND status = 'pending'",
+    ], [
+        [SqlValue::String(id)], [SqlValue::String(id)],
+    ]) != null
+}
+
+export async func publish(database: Database, draft: PublicationDraft, publishedAt: string) -> bool {
+    mut statements = [
+        "INSERT OR IGNORE INTO registry_packages (name, summary, license, documentation_url, status) VALUES (?, ?, ?, ?, 'published')",
+        "UPDATE registry_packages SET summary = ?, license = ?, documentation_url = ?, status = 'published' WHERE name = ?",
+        "INSERT INTO registry_versions (package_name, version, required_vj, summary, license, documentation_url, status, published_at) VALUES (?, ?, ?, ?, ?, ?, 'published', ?)",
+    ]
+    mut parameters: [[SqlValue]] = [
+        [SqlValue::String(draft.name), SqlValue::String(draft.summary), SqlValue::String(draft.license), SqlValue::String(draft.documentationUrl)],
+        [SqlValue::String(draft.summary), SqlValue::String(draft.license), SqlValue::String(draft.documentationUrl), SqlValue::String(draft.name)],
+        [SqlValue::String(draft.name), SqlValue::String(draft.version), SqlValue::String(draft.requiredVj), SqlValue::String(draft.summary), SqlValue::String(draft.license), SqlValue::String(draft.documentationUrl), SqlValue::String(publishedAt)],
+    ]
+    for target in draft.targets {
+        statements.append("INSERT INTO registry_artifacts (package_name, version, target, object_key, status) VALUES (?, ?, ?, ?, 'admitted')")
+        parameters.append([SqlValue::String(draft.name), SqlValue::String(draft.version), SqlValue::String(target.target), SqlValue::String(target.objectKey)])
+    }
+    statements.append("UPDATE registry_publications SET status = 'complete' WHERE id = ? AND status = 'pending'")
+    parameters.append([SqlValue::String(draft.id)])
+    return await db.executeBatchOrNull(database, statements, parameters) != null
+}
+
+export async func artifactKey(database: Database, name: string, version: string, target: string) -> string {
+    let rows = await db.query(database,
+        "SELECT a.object_key FROM registry_artifacts a JOIN registry_versions v ON v.package_name = a.package_name AND v.version = a.version JOIN registry_packages p ON p.name = a.package_name WHERE a.package_name = ? AND a.version = ? AND a.target = ? AND a.status = 'admitted' AND v.status = 'published' AND p.status = 'published'",
+        [SqlValue::String(name), SqlValue::String(version), SqlValue::String(target)])
+    if rows.length == 0 { return "" }
+    return sqlText(rows[0][0])
 }

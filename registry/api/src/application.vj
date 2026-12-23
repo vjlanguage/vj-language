@@ -2,10 +2,13 @@ import boot from "backendBoot"
 import url from "std.url"
 import strings from "std.string"
 import storage from "./storage"
+import publications from "./publications"
+import requests from "backendBoot/request"
 import { problem, response } from "./http"
 import { Context, FrameworkError, Next, Outcome, Router } from "backendBoot"
 import { Database } from "std.db"
 import { JsonField, JsonValue } from "std.jsonValue"
+import { Configuration } from "./oss"
 
 async func routeError(_error: FrameworkError, _context: Context, _next: Next) -> Outcome {
     return problem(500, "internal_error", "The package registry could not complete the request.")
@@ -50,11 +53,41 @@ async func versionDetail(database: Database, context: Context) -> Outcome {
     }
 }
 
-export func application(database: Database) -> Router {
+func operatorAllowed(token: string, context: Context) -> bool {
+    return token != "" && (requests.header(context.request, "authorization") ?? "") == `Bearer ${token}`
+}
+
+async func createPublication(database: Database, config: Configuration, token: string, context: Context) -> Outcome {
+    if !operatorAllowed(token, context) { return problem(401, "unauthorized", "Operator credentials are required.") }
+    return await publications.create(database, config, context)
+}
+
+async func completePublication(database: Database, config: Configuration, token: string, context: Context) -> Outcome {
+    if !operatorAllowed(token, context) { return problem(401, "unauthorized", "Operator credentials are required.") }
+    return await publications.complete(database, config, boot.parameter(context.parameters, "id"))
+}
+
+async func abortPublication(database: Database, token: string, context: Context) -> Outcome {
+    if !operatorAllowed(token, context) { return problem(401, "unauthorized", "Operator credentials are required.") }
+    return await publications.abort(database, boot.parameter(context.parameters, "id"))
+}
+
+async func artifact(database: Database, config: Configuration, context: Context) -> Outcome {
+    return await publications.download(database, config,
+        boot.parameter(context.parameters, "name"),
+        boot.parameter(context.parameters, "version"),
+        boot.parameter(context.parameters, "target"))
+}
+
+export func application(database: Database, config: Configuration, token: string) -> Router {
     let catalog = boot.createRouter()
         .get("/packages", (context: Context, _next: Next) => list(database, context))
         .get("/packages/:name", (context: Context, _next: Next) => packageDetail(database, context))
         .get("/packages/:name/versions/:version", (context: Context, _next: Next) => versionDetail(database, context))
+        .get("/packages/:name/versions/:version/artifacts/:target", (context: Context, _next: Next) => artifact(database, config, context))
+        .post("/operator/publications", (context: Context, _next: Next) => createPublication(database, config, token, context))
+        .post("/operator/publications/:id/complete", (context: Context, _next: Next) => completePublication(database, config, token, context))
+        .post("/operator/publications/:id/abort", (context: Context, _next: Next) => abortPublication(database, token, context))
     return boot.createRouter()
         .get("/api/health", health)
         .mount("/api/v1", catalog)
