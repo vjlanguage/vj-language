@@ -5,6 +5,26 @@ import test from 'node:test'
 const bootstrap = JSON.parse(await readFile(new URL('./bootstrap.json', import.meta.url), 'utf8'))
 const destinations = new Map(bootstrap.destinations.map(destination => [destination.id, destination]))
 
+test('packages links use the shared registry destination in both locales', () => {
+  assert.deepEqual(destinations.get('packages'), {
+    id: 'packages',
+    url: 'https://packages.vjlang.com/',
+    enabled: true,
+    newTab: true,
+  })
+
+  for (const [locale, label] of [['en', 'Packages'], ['zh', '软件包']]) {
+    const site = bootstrap.sites.find(entry => entry.locale === locale)
+    const footer = site.footerGroups.find(group => group.id === 'tools')
+    for (const links of [site.navigation, footer.links]) {
+      const packages = links.filter(link => link.id === 'packages')
+      assert.equal(packages.length, 1, locale)
+      assert.equal(packages[0].label, label)
+      assert.deepEqual(packages[0].target, { kind: 'external', destinationId: 'packages' })
+    }
+  }
+})
+
 test('enabled destinations do not point to the private repository', () => {
   const privateRepo = /^https:\/\/github\.com\/vjlanguage\/vj(?:\/|$)/
   for (const destination of bootstrap.destinations) {

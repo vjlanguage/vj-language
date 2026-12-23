@@ -3712,6 +3712,14 @@
           }
         },
         {
+          "id": "packages",
+          "label": "Packages",
+          "target": {
+            "kind": "external",
+            "destinationId": "packages"
+          }
+        },
+        {
           "id": "releases",
           "label": "Releases",
           "target": {
@@ -3844,6 +3852,14 @@
               }
             },
             {
+              "id": "packages",
+              "label": "Packages",
+              "target": {
+                "kind": "external",
+                "destinationId": "packages"
+              }
+            },
+            {
               "id": "repository",
               "label": "GitHub",
               "target": {
@@ -3926,6 +3942,14 @@
           "target": {
             "kind": "route",
             "routeId": "blog"
+          }
+        },
+        {
+          "id": "packages",
+          "label": "软件包",
+          "target": {
+            "kind": "external",
+            "destinationId": "packages"
           }
         },
         {
@@ -4061,6 +4085,14 @@
               }
             },
             {
+              "id": "packages",
+              "label": "软件包",
+              "target": {
+                "kind": "external",
+                "destinationId": "packages"
+              }
+            },
+            {
               "id": "repository",
               "label": "GitHub",
               "target": {
@@ -4116,6 +4148,12 @@
     }
   ],
   "destinations": [
+    {
+      "id": "packages",
+      "url": "https://packages.vjlang.com/",
+      "enabled": true,
+      "newTab": true
+    },
     {
       "id": "githubReleases",
       "url": "https://github.com/vjlanguage/vj-language/releases",
