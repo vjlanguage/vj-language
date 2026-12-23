@@ -23,6 +23,7 @@ scratch="$(mktemp -d "$output_dir/.vj-registry.XXXXXX")"
 trap 'rm -rf -- "$scratch"' EXIT
 stage="$scratch/handoff/vj-registry"
 mkdir -p "$stage/bin" "$stage/program" "$stage/web" "$stage/deploy"
+mkdir -p "$scratch/programs"
 cp "$compiler/bin/vj-run" "$stage/bin/vj-run"
 cp -R "$frontend/." "$stage/web/"
 cp "$script_dir/deployment/DEPLOYMENT.md" "$scratch/handoff/DEPLOYMENT.md"
@@ -32,13 +33,14 @@ cp "$repo_root/LICENSE" "$stage/LICENSE"
 
 docker run --rm --platform linux/amd64 --network none --user "$(id -u):$(id -g)" \
     -v "$repo_root:/workspace:ro" -v "$compiler:$compiler_mount:ro" \
-    -v "$stage/program:/program" -w /workspace -e VJ_ARTIFACT_ROOT="$compiler_mount" \
+    -v "$scratch/programs:/program" -w /workspace -e VJ_ARTIFACT_ROOT="$compiler_mount" \
     "$image" sh -ec '
         test "$(uname -m)" = x86_64
         "$VJ_ARTIFACT_ROOT/bin/vj" build-info > /program/runtime-build-info.json
         "$VJ_ARTIFACT_ROOT/bin/vj" build --no-env /workspace/registry/api/server.vj --emit program -o /program/registry-api.vjp
     '
-python3 - "$repo_root" "$stage/program/runtime-build-info.json" "$scratch/handoff/BUILD-INFO.json" <<'PY'
+cp "$scratch/programs/registry-api.vjp" "$stage/program/registry-api.vjp"
+python3 - "$repo_root" "$scratch/programs/runtime-build-info.json" "$scratch/handoff/BUILD-INFO.json" <<'PY'
 import json
 import subprocess
 import sys
