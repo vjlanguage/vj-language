@@ -471,6 +471,16 @@ static const char* semantic_resolve_default_stdlib_path(Arena* arena, const char
             snprintf(candidate, sizeof(candidate), "%s/../stdlib/std", exe_dir);
 #endif
             vj_heap_free(exe_dir);
+#ifdef VJ_CPP_PRODUCT_EXECUTION
+            // A checked installed aggregate owns its virtual module paths even
+            // when the build artifact also retains a source standard library.
+            const std::filesystem::path sibling = std::filesystem::path(candidate).parent_path().parent_path().parent_path() / "stdlib/std";
+            if (vj_binary_stdlib(sibling)) {
+                if (const char* resolved = semantic_canonical_stdlib_path(arena, sibling.string().c_str())) {
+                    return resolved;
+                }
+            }
+#endif
             if (const char* resolved = semantic_canonical_stdlib_path(arena, candidate)) {
                 return resolved;
             }
@@ -478,7 +488,6 @@ static const char* semantic_resolve_default_stdlib_path(Arena* arena, const char
             // A binary release uses a virtual module root at
             // `<bundle>/stdlib/std`, while the repository-backed image uses
             // `<bundle>/cpp-runtime/stdlib/std`.
-            const std::filesystem::path sibling = std::filesystem::path(candidate).parent_path().parent_path().parent_path() / "stdlib/std";
             if (const char* resolved = semantic_canonical_stdlib_path(arena, sibling.string().c_str())) {
                 return resolved;
             }

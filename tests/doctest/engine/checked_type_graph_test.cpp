@@ -1,5 +1,6 @@
 #include "doctest/doctest.h"
 #include "vj/checked_type_graph.hpp"
+#include "vj/checked_type_graph_linker.hpp"
 #include "vj/checked_value_layout.hpp"
 #include "vj/checked_function_signature_admission.hpp"
 #include "vj/checked_cfg_host_admission.hpp"
@@ -10,6 +11,44 @@
 #include <unordered_set>
 
 using vj::engine::cpp::CheckedTypeGraph;
+
+TEST_CASE("type graph linker relocates only declared standard library owners") {
+    using namespace vj::engine::cpp;
+    const auto make_graph = [](std::string_view owner) {
+        CheckedTypeNode integer; integer.kind = IR_TYPE_I64;
+        CheckedTypeNode nominal; nominal.kind = IR_TYPE_STRUCT;
+        nominal.name = "JsonValue"; nominal.defining_module = owner;
+        nominal.has_declaration_offset = true; nominal.declaration_offset = 66;
+        nominal.nominal_declaration_id = 1;
+        nominal.field_names = {"value"}; nominal.children = {0};
+        std::string error;
+        auto graph = CheckedTypeGraph::admit_owned({integer, nominal}, {1}, error);
+        REQUIRE_MESSAGE(graph, error);
+        return std::move(*graph);
+    };
+    auto installed = make_graph("/bundle/stdlib/std/jsonValue.vj");
+    auto source = make_graph("/bundle/cpp-runtime/stdlib/std/jsonValue.vj");
+    const CheckedTypeGraph* graphs[]{&installed, &source};
+    std::string error;
+    auto unmatched = CheckedTypeGraphLinker::link(graphs, error);
+    REQUIRE_MESSAGE(unmatched, error);
+    CHECK_FALSE(unmatched->graph.equivalent(unmatched->remaps[0][1], unmatched->remaps[1][1]));
+
+    const CheckedTypePathRelocations mapping{{
+        "/bundle/cpp-runtime/stdlib/std/jsonValue.vj", "/bundle/stdlib/std/jsonValue.vj"}};
+    const CheckedTypePathRelocations* mappings[]{nullptr, &mapping};
+    auto relocated = CheckedTypeGraphLinker::link(graphs, error, {}, mappings);
+    REQUIRE_MESSAGE(relocated, error);
+    CHECK(relocated->graph.equivalent(relocated->remaps[0][1], relocated->remaps[1][1]));
+
+    const CheckedTypePathRelocations wrong{{
+        "/bundle/cpp-runtime/stdlib/std/jsonValue.vj", "/other/stdlib/std/jsonValue.vj"}};
+    const CheckedTypePathRelocations* wrong_mappings[]{nullptr, &wrong};
+    auto rejected = CheckedTypeGraphLinker::link(graphs, error, {}, wrong_mappings);
+    REQUIRE_MESSAGE(rejected, error);
+    CHECK_FALSE(rejected->graph.equivalent(rejected->remaps[0][1], rejected->remaps[1][1]));
+}
+
 
 TEST_CASE("checked type graph admits open object values") {
     Type any{};
@@ -231,7 +270,7 @@ TEST_CASE("checked type graph preserves recursive source identity") {
     auto large = CheckedTypeGraph::capture(deep_roots, error);
     REQUIRE((large && large->nodes().size() == deep.size()));
 
-    IRType invalid{}; invalid.kind = static_cast<IRTypeKind>(IR_TYPE_BYTES + 1);
+    IRType invalid{}; invalid.kind = static_cast<IRTypeKind>(IR_TYPE_DYNAMIC_OBJECT + 1);
     const IRType* invalid_roots[] = {&invalid};
     REQUIRE((!CheckedTypeGraph::capture(invalid_roots, error) && !error.empty()));
     invalid.kind = IR_TYPE_NULLABLE;

@@ -11,6 +11,7 @@ using CheckedTypeGraphRemapRow = std::vector<std::uint32_t,
     ComponentCandidateAllocator<std::uint32_t>>;
 using CheckedTypeGraphRemaps = std::vector<CheckedTypeGraphRemapRow,
     ComponentCandidateAllocator<CheckedTypeGraphRemapRow>>;
+using CheckedTypePathRelocations = std::map<std::string, std::string>;
 
 struct CheckedTypeGraphLinkResult final {
     CheckedTypeGraph graph;
@@ -24,9 +25,13 @@ class CheckedTypeGraphLinker final {
 public:
     static std::optional<CheckedTypeGraphLinkResult> link(
         std::span<const CheckedTypeGraph* const> inputs, std::string& error,
-        std::shared_ptr<ComponentCandidateMemory> candidate_memory = {}) {
+        std::shared_ptr<ComponentCandidateMemory> candidate_memory = {},
+        std::span<const CheckedTypePathRelocations* const> path_relocations = {}) {
         error.clear();
         if (inputs.empty()) { error = "type graph link requires at least one package"; return std::nullopt; }
+        if (!path_relocations.empty() && path_relocations.size() != inputs.size()) {
+            error = "type graph relocation table does not match its package inputs"; return std::nullopt;
+        }
         CheckedTypeGraph::OwnedNodeVector nodes{
             ComponentCandidateAllocator<CheckedTypeNode>{candidate_memory}};
         CheckedTypeGraph::OwnedRootVector roots{
@@ -38,20 +43,31 @@ public:
             ? static_cast<std::pmr::memory_resource*>(candidate_memory.get())
             : std::pmr::get_default_resource();
         std::pmr::map<StableNominalKey, std::uint32_t> stable_nominals{resource};
-        for (const auto* input : inputs) {
+        const auto relocated_path = [&](std::size_t input_index,
+                                        std::string_view path) -> std::pmr::string {
+            const auto* mapping = path_relocations.empty() ? nullptr : path_relocations[input_index];
+            if (mapping) {
+                const auto found = mapping->find(std::string(path));
+                if (found != mapping->end()) return std::pmr::string(found->second, resource);
+            }
+            return std::pmr::string(path, resource);
+        };
+        for (std::size_t input_index = 0; input_index < inputs.size(); ++input_index) {
+            const auto* input = inputs[input_index];
             if (!input) { error = "type graph link contains an invalid package graph"; return std::nullopt; }
             for (const auto& node : input->nodes())
                 if (node.nominal_declaration_id && node.nominal_alternative == UINT32_MAX &&
                     node.has_declaration_offset &&
                     !node.defining_module.empty() && !node.name.empty())
                     stable_nominals.emplace(StableNominalKey{
-                        std::pmr::string{node.defining_module, resource},
+                        relocated_path(input_index, node.defining_module),
                         std::pmr::string{node.name, resource}, node.declaration_offset}, 0);
         }
         std::uint32_t stable_id = 0;
         for (auto& [key, id] : stable_nominals) id = ++stable_id;
         std::uint32_t nominal_base = stable_id;
-        for (const auto* input : inputs) {
+        for (std::size_t input_index = 0; input_index < inputs.size(); ++input_index) {
+            const auto* input = inputs[input_index];
             if (!input || input->nodes().size() > UINT32_MAX - nodes.size()) {
                 error = "type graph link contains an invalid package graph"; return std::nullopt;
             }
@@ -60,7 +76,7 @@ public:
             for (const auto& node : input->nodes()) {
                 if (!node.nominal_declaration_id || node.nominal_alternative != UINT32_MAX ||
                     !node.has_declaration_offset || node.defining_module.empty() || node.name.empty()) continue;
-                const StableNominalKey key{std::pmr::string{node.defining_module, resource},
+                const StableNominalKey key{relocated_path(input_index, node.defining_module),
                     std::pmr::string{node.name, resource}, node.declaration_offset};
                 const auto found = stable_nominals.find(key);
                 if (found == stable_nominals.end()) {
@@ -75,6 +91,8 @@ public:
             for (const auto& source : input->nodes()) {
                 CheckedTypeNode node{resource};
                 node = source;
+                if (!node.defining_module.empty())
+                    node.defining_module = relocated_path(input_index, node.defining_module);
                 // Authenticated source declarations use a stable identity
                 // across packages. Package-local IDs are only a fallback for
                 // records without declaration provenance; rebasing those IDs

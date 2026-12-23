@@ -728,9 +728,41 @@ std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> compile_checked_gra
         inputs.push_back({&source->owned_tables(),layout->body_order()});
         owners.push_back({source->construction_identity()->digest,source,std::move(layout)});
     }
+    CheckedTypePathRelocations dependency_type_paths;
     if (dependency) {
+        const auto* loader = graph.nodes().empty() || !graph.nodes().front().analyzer
+            ? nullptr : static_cast<const VJModuleLoader*>(
+                graph.nodes().front().analyzer->module_loader);
+        if (loader && loader->cache && loader->config.std_lib_path) {
+            const std::filesystem::path installed_root(loader->config.std_lib_path);
+            const auto semantic_pack = installed_root.parent_path() / "stdlib.vjsi";
+            const auto program_pack = installed_root.parent_path() / "stdlib.vjp";
+            std::error_code path_error;
+            if (installed_root.filename() == "std" &&
+                !std::filesystem::exists(installed_root, path_error) && !path_error &&
+                std::filesystem::is_regular_file(semantic_pack, path_error) && !path_error &&
+                std::filesystem::is_regular_file(program_pack, path_error) && !path_error) {
+                constexpr std::string_view source_marker = "/cpp-runtime/stdlib/std/";
+                for (const auto& node : dependency->program->checked_types().nodes()) {
+                    const std::string_view path(node.defining_module);
+                    const auto at = path.rfind(source_marker);
+                    if (at == std::string_view::npos) continue;
+                    const auto relative = path.substr(at + source_marker.size());
+                    if (relative.empty() || !relative.ends_with(".vj")) continue;
+                    const auto installed = (installed_root / std::string(relative)).lexically_normal().string();
+                    const auto* owner = module_cache_get(loader->cache, installed.c_str());
+                    if (!owner) continue;
+                    if (!module_is_authenticated_executable_owner(owner)) continue;
+                    if (!owner->resolved_path || installed != owner->resolved_path) continue;
+                    if (!owner->semantic_pack_owner_path ||
+                        std::filesystem::path(owner->semantic_pack_owner_path) != program_pack) continue;
+                    dependency_type_paths.emplace(path, installed);
+                }
+            }
+        }
         inputs.push_back({&dependency->program->owned_tables(),dependency->metadata->body_order(),
-            &dependency->program->admitted_storage_types(),&dependency->program->admitted_types()});
+            &dependency->program->admitted_storage_types(),&dependency->program->admitted_types(),
+            dependency_type_paths.empty() ? nullptr : &dependency_type_paths});
         owners.push_back({dependency->storage_generation,dependency->program,dependency->metadata});
 
     }

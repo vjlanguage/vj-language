@@ -61,6 +61,7 @@ public:
         std::span<const CheckedFunctionId> function_identities;
         const CheckedStorageTypeRows* admitted_storage_types = nullptr;
         const CheckedTypeTransferResult* admitted_types = nullptr;
+        const CheckedTypePathRelocations* type_path_relocations = nullptr;
     };
 
     struct FunctionRelocationBases final {
@@ -284,7 +285,8 @@ public:
         std::span<const CheckedProgramTables* const> packages, std::string& error,
         CheckedTypeGraphRemaps* remaps_out = nullptr,
         CandidateGlobalMaps* global_maps_out = nullptr,
-        std::shared_ptr<ComponentCandidateMemory> candidate_memory = {}) {
+        std::shared_ptr<ComponentCandidateMemory> candidate_memory = {},
+        std::span<const CheckedTypePathRelocations* const> path_relocations = {}) {
         error.clear();
         if (packages.empty()) { error = "program table link requires at least one storage chunk"; return std::nullopt; }
 
@@ -308,7 +310,8 @@ public:
             }
             graphs.push_back(&package->checked_types_);
         }
-        auto linked_graph = CheckedTypeGraphLinker::link(graphs, error, candidate_memory);
+        auto linked_graph = CheckedTypeGraphLinker::link(
+            graphs, error, candidate_memory, path_relocations);
         if (!linked_graph) return std::nullopt;
         CheckedProgramTables result{std::move(candidate_memory)};
         result.checked_types_ = std::move(linked_graph->graph);
@@ -675,7 +678,12 @@ public:
             ComponentCandidateAllocator<CheckedTypeGraphRemapRow>{candidate_memory}};
         CandidateGlobalMaps global_maps{
             ComponentCandidateAllocator<CandidateGlobalMap>{candidate_memory}};
-        auto linked = link(tables, error, &remaps, &global_maps, candidate_memory);
+        std::pmr::vector<const CheckedTypePathRelocations*> path_relocations{candidate_resource};
+        path_relocations.reserve(inputs.size());
+        for (const auto& input : inputs)
+            path_relocations.push_back(input.type_path_relocations);
+        auto linked = link(tables, error, &remaps, &global_maps, candidate_memory,
+            path_relocations);
         if (!linked) return std::nullopt;
         for (const auto& relocation : metadata.relocations()) {
             const auto caller = functions.find(relocation.caller);
