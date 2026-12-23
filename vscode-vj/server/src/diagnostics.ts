@@ -25,6 +25,7 @@ export class VJDiagnostics {
     private importedBindings: Map<string, ASTNode['location']> = new Map();
     /** Scoped binding types for GRAMMAR-045 (explicit `any` only). */
     private typeScopes: Map<string, string>[] = [new Map()];
+    private mutableScopes: Map<string, boolean>[] = [new Map()];
     /** Nesting depth of `async func` bodies for await-outside-async checks. */
     private asyncDepth = 0;
     private currentAst: ASTNode | null = null;
@@ -49,6 +50,7 @@ export class VJDiagnostics {
         this.importedNames.clear();
         this.importedBindings.clear();
         this.typeScopes = [new Map()];
+        this.mutableScopes = [new Map()];
         this.asyncDepth = 0;
         this.currentAst = parseResult.ast;
 
@@ -121,11 +123,13 @@ export class VJDiagnostics {
 
     private pushTypeScope(): void {
         this.typeScopes.push(new Map());
+        this.mutableScopes.push(new Map());
     }
 
     private popTypeScope(): void {
         if (this.typeScopes.length > 1) {
             this.typeScopes.pop();
+            this.mutableScopes.pop();
         }
     }
 
@@ -328,14 +332,17 @@ export class VJDiagnostics {
 
         // Check for const without initializer
         let isConst = false;
+        let isMutable = false;
         if (node.value) {
             try {
                 const parsed = JSON.parse(node.value);
                 isConst = parsed.kind === 'const';
+                isMutable = parsed.mutable === true;
             } catch {
                 isConst = node.value === 'const';
             }
         }
+        this.mutableScopes[this.mutableScopes.length - 1].set(node.name, !isConst && isMutable);
         if (isConst && (!node.children || node.children.length === 0)) {
             this.addProblem(
                 DiagnosticSeverity.Error,
@@ -367,25 +374,24 @@ export class VJDiagnostics {
 
         // Register function name as declared (kind drives unused message wording)
         this.declareBinding(node.name, node.location, 'function');
+        this.declareBindingType(node.name, node.dataType || 'function');
         // Program entry points are invoked by the runtime, not by source call sites.
         if (node.name === 'main') {
             this.usedVariables.add(node.name);
         }
 
         // Check for duplicate function — suppress for struct methods and conditional compilation
-        const existing = symbolTable.lookup(node.name);
-        if (existing && existing.kind === 'function' && existing.location) {
-            const existingLine = existing.location.line;
-            const currentLine = node.location.start.line - 1;
-
-            if (existingLine !== currentLine && this.insideStruct === 0 && !this.hasConditionalCompilation) {
+        const declarations = this.topLevelFunctions(node.name);
+        if (this.insideStruct === 0 && !this.hasConditionalCompilation &&
+            declarations.some(previous => previous !== node &&
+                previous.location.start.offset < node.location.start.offset &&
+                this.sameCallableParameters(previous, node))) {
                 this.addProblem(
                     DiagnosticSeverity.Warning,
                     node.location,
                     `Function '${node.name}' is already defined`,
                     'duplicate-function'
                 );
-            }
         }
 
         // Track function parameters in a type scope that outlives nested Block scopes.
@@ -422,13 +428,12 @@ export class VJDiagnostics {
         }
 
         // Check for missing return (if return type specified)
-        if (node.dataType && node.dataType !== 'void') {
-            const hasReturn = this.hasReturnStatement(body);
-            if (!hasReturn) {
+        if (node.returnType && node.returnType !== 'void') {
+            if (!body || !this.statementExitsUnconditionally(body)) {
                 this.addProblem(
                     DiagnosticSeverity.Warning,
                     node.location,
-                    `Function '${node.name}' should return a value of type '${node.dataType}'`,
+                    `Function '${node.name}' should return a value of type '${node.returnType}'`,
                     'missing-return'
                 );
             }
@@ -505,10 +510,7 @@ export class VJDiagnostics {
             const finallyBlock = kids.find(
                 (c, index) => index > 0 && c.type === 'Block'
             );
-            // `finally` always runs; only it decides whether later code is dead.
-            if (finallyBlock) {
-                return this.statementExitsUnconditionally(finallyBlock);
-            }
+            if (finallyBlock && this.statementExitsUnconditionally(finallyBlock)) return true;
             if (catches.length === 0) {
                 return this.statementExitsUnconditionally(tryBlock);
             }
@@ -520,16 +522,6 @@ export class VJDiagnostics {
             );
         }
         return false;
-    }
-
-    private hasReturnStatement(node: ASTNode | undefined): boolean {
-        if (!node) return false;
-
-        if (node.type === 'ReturnStatement') {
-            return true;
-        }
-
-        return node.children?.some(child => this.hasReturnStatement(child)) || false;
     }
 
     private analyzeScopeResolution(node: ASTNode, symbolTable: VJSymbolTable): void {
@@ -583,9 +575,6 @@ export class VJDiagnostics {
             return true;
         }
         if (this.importedNames.has(name)) {
-            return true;
-        }
-        if (this.declaredVariables.has(name)) {
             return true;
         }
         if (this.isBuiltin(name)) {
@@ -652,33 +641,88 @@ export class VJDiagnostics {
 
         // Check function call
         if (callee.type === 'Identifier' && callee.name) {
-            const symbol = symbolTable.lookup(callee.name);
-
-            if (symbol && symbol.kind === 'function' && symbol.parameters) {
-                const actualCount = callArgs.length;
-                const variadicIndex = symbol.parameters.findIndex(
-                    (p) => typeof p.type === 'string' && p.type.endsWith('...')
-                );
-                if (variadicIndex >= 0) {
-                    // Fixed params before `T...` are required; extras bind to the variadic.
-                    if (actualCount < variadicIndex) {
-                        this.addProblem(
-                            DiagnosticSeverity.Error,
-                            node.location,
-                            `Expected at least ${variadicIndex} arguments, but got ${actualCount}`,
-                            'wrong-arg-count'
-                        );
+            if (callee.name === 'assert' && callArgs.length < 2) {
+                this.addProblem(DiagnosticSeverity.Error, node.location,
+                    `Expected at least 2 arguments, but got ${callArgs.length}`, 'wrong-arg-count');
+            }
+            const candidates = this.topLevelFunctions(callee.name);
+            if (candidates.length > 0 && !candidates.some(candidate =>
+                this.callMatches(candidate, callArgs, symbolTable))) {
+                this.addProblem(DiagnosticSeverity.Error, node.location,
+                    `No overload of '${callee.name}' accepts ${callArgs.length} argument(s)`,
+                    'wrong-arg-count');
+            } else if (candidates.length === 0) {
+                const symbol = symbolTable.lookup(callee.name);
+                if (symbol?.kind === 'function' && symbol.parameters) {
+                    const required = symbol.parameters.filter(parameter =>
+                        !parameter.defaultValue && !parameter.type.endsWith('...')).length;
+                    const variadic = symbol.parameters.at(-1)?.type.endsWith('...') === true;
+                    if (callArgs.length < required || (!variadic && callArgs.length > symbol.parameters.length)) {
+                        this.addProblem(DiagnosticSeverity.Error, node.location,
+                            `Expected ${required}${variadic ? ' or more' : ` to ${symbol.parameters.length}`} ` +
+                            `arguments, but got ${callArgs.length}`, 'wrong-arg-count');
                     }
-                } else if (actualCount !== symbol.parameters.length) {
-                    this.addProblem(
-                        DiagnosticSeverity.Error,
-                        node.location,
-                        `Expected ${symbol.parameters.length} arguments, but got ${actualCount}`,
-                        'wrong-arg-count'
-                    );
                 }
             }
         }
+        if ((callee.type === 'MemberExpression' || callee.type === 'OptionalMemberExpression') &&
+            callee.name && callee.children?.[0]) {
+            const receiver = callee.children[0];
+            const receiverType = receiver.type === 'Identifier' && receiver.name
+                ? (this.lookupBindingType(receiver.name, symbolTable) === 'unknown'
+                    ? symbolTable.getBindingType(receiver.name)
+                    : this.lookupBindingType(receiver.name, symbolTable))
+                : receiver.type === 'StructInstantiation' ? receiver.name : undefined;
+            const candidates = this.memberFunctions(receiverType, callee.name);
+            if (candidates.length > 0 && !candidates.some(candidate =>
+                this.callMatches(candidate, callArgs, symbolTable, true))) {
+                this.addProblem(DiagnosticSeverity.Error, node.location,
+                    `No method '${callee.name}' accepts ${callArgs.length} argument(s)`,
+                    'wrong-arg-count');
+            }
+        }
+    }
+
+    private topLevelFunctions(name: string): ASTNode[] {
+        return (this.currentAst?.children || []).flatMap(child =>
+            child.type === 'ExportDeclaration' ? child.children || [] : [child])
+            .filter(child => child.type === 'FunctionDeclaration' && child.name === name);
+    }
+
+    private sameCallableParameters(left: ASTNode, right: ASTNode): boolean {
+        const types = (node: ASTNode): string[] =>
+            (node.children || []).filter(child => child.type === 'Parameter')
+                .map(child => child.dataType || 'unknown');
+        return JSON.stringify(types(left)) === JSON.stringify(types(right));
+    }
+
+    private memberFunctions(ownerType: string | undefined, name: string): ASTNode[] {
+        if (!ownerType) return [];
+        const ownerName = ownerType.replace(/<.*$/, '').replace(/\?$/, '');
+        return (this.currentAst?.children || []).flatMap(child =>
+            child.type === 'ExportDeclaration' ? child.children || [] : [child])
+            .filter(child => (child.type === 'StructDeclaration' || child.type === 'ImplBlock') &&
+                child.name === ownerName)
+            .flatMap(child => child.children || [])
+            .filter(child => child.type === 'FunctionDeclaration' && child.name === name);
+    }
+
+    private callMatches(declaration: ASTNode, args: ASTNode[], symbolTable: VJSymbolTable,
+        memberCall = false): boolean {
+        const allParams = (declaration.children || []).filter(child => child.type === 'Parameter');
+        const params = memberCall && allParams[0]?.name === 'self' ? allParams.slice(1) : allParams;
+        const variadic = params.at(-1)?.dataType?.endsWith('...') === true;
+        const required = params.filter(param => !param.value && !param.dataType?.endsWith('...')).length;
+        if (args.length < required || (!variadic && args.length > params.length)) return false;
+        return args.every((arg, index) => {
+            const param = params[Math.min(index, params.length - 1)];
+            const actual = this.inferArgumentTypeName(arg, symbolTable);
+            const expected = param?.dataType?.replace(/\.\.\.$/, '');
+            if (!actual || !expected || expected === 'any' || expected === actual) return true;
+            const numeric = new Set(['int', 'uint', 'float', 'i8', 'i16', 'i32', 'i64',
+                'u8', 'u16', 'u32', 'u64', 'f32', 'f64']);
+            return numeric.has(actual) && numeric.has(expected);
+        });
     }
 
     private inferArgumentTypeName(expr: ASTNode, symbolTable: VJSymbolTable): string {
@@ -719,7 +763,14 @@ export class VJDiagnostics {
         // Check if assigning to const
         if (left.type === 'Identifier' && left.name) {
             const symbol = symbolTable.lookup(left.name);
-            if (symbol && symbol.kind === 'constant') {
+            let localMutable: boolean | undefined;
+            for (let index = this.mutableScopes.length - 1; index >= 0; index--) {
+                if (this.mutableScopes[index].has(left.name)) {
+                    localMutable = this.mutableScopes[index].get(left.name);
+                    break;
+                }
+            }
+            if (localMutable === false || (localMutable === undefined && symbol?.kind === 'constant')) {
                 this.addProblem(
                     DiagnosticSeverity.Error,
                     node.location,
@@ -727,12 +778,13 @@ export class VJDiagnostics {
                     'assign-to-const'
                 );
             }
-            if (symbol && symbol.type && this.isConcreteProductType(symbol.type) &&
+            const targetType = this.lookupBindingType(left.name, symbolTable);
+            if (targetType && this.isConcreteProductType(targetType) &&
                 this.expressionIsBareAny(right, symbolTable)) {
                 this.addProblem(
                     DiagnosticSeverity.Error,
                     node.location,
-                    `Cannot soft-assign any to '${symbol.type}'; narrow with \`as ${symbol.type}\``,
+                    `Cannot soft-assign any to '${targetType}'; narrow with \`as ${targetType}\``,
                     'hard-any-assign'
                 );
             }
@@ -976,9 +1028,8 @@ export class VJDiagnostics {
         // (std.math, std.collections, std.promise, …) require imports.
         // Underscore natives are already accepted above via startsWith('_').
         const builtins = new Set([
-            // Global I/O + utilities
-            'print', 'println', 'eprint', 'eprintln', 'flush', 'clear', 'readln',
-            'len', 'assert', 'str',
+            // Language assertion builtin
+            'assert',
             // Literals
             'true', 'false', 'null', 'undefined',
             // Contextual names
@@ -1006,12 +1057,14 @@ export class VJDiagnostics {
             if (arm.type !== 'MatchArm' || !arm.children || arm.children.length < 2) continue;
 
             const [pattern, body] = arm.children;
+            this.pushTypeScope();
 
             // Extract and register pattern variables
             const patternVars = this.extractPatternVariables(pattern);
             for (const varName of patternVars) {
                 // Register the variable as declared and used (pattern variables are used by definition)
                 this.declareBinding(varName, pattern.location, 'variable');
+                this.declareBindingType(varName);
                 this.usedVariables.add(varName);
             }
 
@@ -1025,6 +1078,7 @@ export class VJDiagnostics {
                 this.declaredBindingKinds.delete(varName);
                 this.usedVariables.delete(varName);
             }
+            this.popTypeScope();
         }
     }
 
