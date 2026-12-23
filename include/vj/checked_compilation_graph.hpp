@@ -171,6 +171,67 @@ public:
         return false;
     }
 
+    [[nodiscard]] bool has_external_enum_payload_declaration(
+        std::string_view module_path, std::string_view name, std::size_t offset,
+        std::uint32_t alternative, const ASTDecl* declaration,
+        const ASTEnumDecl* enumeration) const noexcept {
+        if (!declaration || !enumeration) return false;
+        const auto separator = name.find("::");
+        if (separator == std::string_view::npos || separator == 0 ||
+            separator + 2 == name.size()) return false;
+        const auto enum_name = name.substr(0, separator);
+        const auto variant_name = name.substr(separator + 2);
+        for (const auto& node : nodes_) {
+            const auto* owner = node.external_executable_owner ? node.definition_owner : nullptr;
+            if (!owner || !owner->resolved_path || module_path != owner->resolved_path ||
+                !owner->ast) continue;
+            for (std::size_t index = 0; index < owner->ast->decl_count; ++index) {
+                const ASTDecl* candidate = owner->ast->declarations[index];
+                if (candidate && candidate->type == ASTDeclType::DECL_EXPORT &&
+                    candidate->as.export_decl &&
+                    candidate->as.export_decl->kind == EXPORT_DECLARATION)
+                    candidate = candidate->as.export_decl->as.decl.declaration;
+                if (candidate != declaration || candidate->type != ASTDeclType::DECL_ENUM ||
+                    enumeration != &candidate->as.enum_decl) continue;
+                const auto& owner_enum = candidate->as.enum_decl;
+                if (!owner_enum.name ||
+                    std::string_view(owner_enum.name, owner_enum.name_length) != enum_name ||
+                    alternative >= owner_enum.variant_count || !owner_enum.variants) continue;
+                const auto& variant = owner_enum.variants[alternative];
+                if (variant.name && variant.location.offset == offset && variant.has_data &&
+                    std::string_view(variant.name, variant.name_length) == variant_name &&
+                    (variant.is_struct_variant ? variant.field_count != 0
+                                               : variant.tuple_type_count >= 2)) return true;
+            }
+        }
+        return false;
+    }
+
+    [[nodiscard]] const Type* external_complete_nominal_type(
+        std::string_view module_path, std::string_view name,
+        std::size_t offset) const {
+        if (!has_external_nominal_declaration(module_path, name, offset)) return nullptr;
+        const std::string symbol_name(name);
+        for (const auto& node : nodes_) {
+            const auto* owner = node.external_executable_owner ? node.definition_owner : nullptr;
+            if (!owner || !owner->resolved_path || module_path != owner->resolved_path ||
+                !owner->semantic_symbol_table) continue;
+            const auto* symbol = symbol_table_lookup(
+                static_cast<const SymbolTable*>(owner->semantic_symbol_table),
+                symbol_name.c_str());
+            if (!symbol || (symbol->kind != SYMBOL_STRUCT && symbol->kind != SYMBOL_ENUM) ||
+                !symbol->type || symbol->type->kind != TypeKind::TYPE_STRUCT) continue;
+            const auto& type = symbol->type->as.structure;
+            if (!type.name || !type.defining_module_path ||
+                std::string_view(type.name, type.name_length) != name ||
+                std::string_view(type.defining_module_path) != module_path ||
+                !type.has_declaration_offset || type.declaration_offset != offset ||
+                (!type.enum_declaration && !type.field_count && !type.method_count)) continue;
+            return symbol->type;
+        }
+        return nullptr;
+    }
+
     static std::optional<CheckedCompilationGraph> admit(
         const SemanticAnalyzer& root, std::string& error,
         const ReadOnlyDeclarations* accepted = nullptr) {

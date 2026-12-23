@@ -15518,7 +15518,17 @@ static void authenticated_external_nominals_normalize_before_construction() {
     auto* leaf=symbol_table_lookup(analyzer->symbol_table,"leaf");REQUIRE_UNARY(leaf);
     ASTDecl declaration{};declaration.type=ASTDeclType::DECL_STRUCT;declaration.location.offset=7;
     declaration.as.struct_decl.name="Remote";declaration.as.struct_decl.name_length=6;
-    ASTDecl* declarations[]{&declaration};ASTProgram program{};program.declarations=declarations;program.decl_count=1;
+    ASTEnumVariant variant{};variant.name="Use";variant.name_length=3;
+    variant.has_data=true;variant.tuple_type_count=2;variant.location.offset=53;
+    ASTDecl enumeration{};enumeration.type=ASTDeclType::DECL_ENUM;enumeration.location.offset=40;
+    enumeration.as.enum_decl.name="Layer";enumeration.as.enum_decl.name_length=5;
+    enumeration.as.enum_decl.variants=&variant;enumeration.as.enum_decl.variant_count=1;
+    ASTEnumVariant state_variant{};state_variant.name="Ready";state_variant.name_length=5;
+    ASTDecl state_enum{};state_enum.type=ASTDeclType::DECL_ENUM;state_enum.location.offset=80;
+    state_enum.as.enum_decl.name="State";state_enum.as.enum_decl.name_length=5;
+    state_enum.as.enum_decl.variants=&state_variant;state_enum.as.enum_decl.variant_count=1;
+    ASTDecl* declarations[]{&declaration,&enumeration,&state_enum};ASTProgram program{};
+    program.declarations=declarations;program.decl_count=3;
     VJModule provider{};provider.status=MODULE_STATUS_LOADED;provider.semantic_interface_only=true;
     provider.semantic_pack_owner_path="/checked/provider.program";
     provider.semantic_pack_ownership=VJSemanticPackOwnership::INSTALLED_AGGREGATE;
@@ -15529,11 +15539,70 @@ static void authenticated_external_nominals_normalize_before_construction() {
     leaf->definition_owner=&provider;
     auto proof=vj::semantic::CheckedCompilationGraph::admit(*analyzer,error);REQUIRE_UNARY(proof);
     REQUIRE_UNARY(proof->has_external_nominal_declaration(provider.resolved_path,"Remote",7));
+    REQUIRE_UNARY(proof->has_external_enum_payload_declaration(
+        provider.resolved_path,"Layer::Use",53,0,&enumeration,&enumeration.as.enum_decl));
+    REQUIRE_UNARY(!proof->has_external_enum_payload_declaration(
+        provider.resolved_path,"Layer::Use",54,0,&enumeration,&enumeration.as.enum_decl));
+    REQUIRE_UNARY(!proof->has_external_enum_payload_declaration(
+        provider.resolved_path,"Layer::Other",53,0,&enumeration,&enumeration.as.enum_decl));
+    REQUIRE_UNARY(!proof->has_external_enum_payload_declaration(
+        provider.resolved_path,"Layer::Use",53,1,&enumeration,&enumeration.as.enum_decl));
+    REQUIRE_UNARY(!proof->has_external_enum_payload_declaration(
+        provider.resolved_path,"Layer::Use",53,0,&declaration,&enumeration.as.enum_decl));
     Type integer{};integer.kind=TypeKind::TYPE_INT;Type text{};text.kind=TypeKind::TYPE_STRING;
     TypeField field{};field.name="value";field.name_length=5;field.type=&integer;
     Type first{};first.kind=TypeKind::TYPE_STRUCT;auto& nominal=first.as.structure;
     nominal.name="Remote";nominal.name_length=6;nominal.defining_module_path=provider.resolved_path;
     nominal.declaration_offset=7;nominal.has_declaration_offset=true;nominal.fields=&field;nominal.field_count=1;
+    auto* remote_symbol=symbol_table_define(analyzer->symbol_table,"Remote",SYMBOL_STRUCT,0,SourceLocation{});
+    REQUIRE_UNARY(remote_symbol);
+    remote_symbol->type=&first;remote_symbol->declaration=&declaration;
+    remote_symbol->definition_owner=&provider;
+    REQUIRE_UNARY(proof->external_complete_nominal_type(provider.resolved_path,"Remote",7)==&first);
+    REQUIRE_UNARY(!proof->external_complete_nominal_type(provider.resolved_path,"Remote",8));
+    Type shell=first;shell.as.structure.fields=nullptr;shell.as.structure.field_count=0;
+    shell.as.structure.definition_declaration=&declaration;
+    const Type* shell_roots[]{&shell,&first};
+    std::unordered_map<const Type*,std::uint32_t> shell_ids;
+    auto merged_shell=CheckedTypeGraph::capture_source(shell_roots,error,&shell_ids,nullptr,&*proof);
+    REQUIRE_UNARY(merged_shell && merged_shell->equivalent(shell_ids.at(&shell),shell_ids.at(&first)));
+    Type wrong_owner_shell=shell;wrong_owner_shell.as.structure.declaration_offset=8;
+    wrong_owner_shell.as.structure.definition_declaration=nullptr;
+    const Type* wrong_owner_roots[]{&wrong_owner_shell,&first};
+    std::unordered_map<const Type*,std::uint32_t> wrong_owner_ids;
+    auto wrong_owner_graph=CheckedTypeGraph::capture_source(
+        wrong_owner_roots,error,&wrong_owner_ids,nullptr,&*proof);
+    REQUIRE_UNARY(wrong_owner_graph && !wrong_owner_graph->equivalent(
+        wrong_owner_ids.at(&wrong_owner_shell),wrong_owner_ids.at(&first)));
+    Type state_full{};state_full.kind=TypeKind::TYPE_STRUCT;
+    auto& state_nominal=state_full.as.structure;
+    state_nominal.name="State";state_nominal.name_length=5;
+    state_nominal.defining_module_path=provider.resolved_path;
+    state_nominal.declaration_offset=80;state_nominal.has_declaration_offset=true;
+    state_nominal.enum_declaration=&state_enum.as.enum_decl;
+    state_nominal.checked_enum_constructor_count=1;
+    auto* state_symbol=symbol_table_define(analyzer->symbol_table,"State",SYMBOL_ENUM,0,SourceLocation{});
+    REQUIRE_UNARY(state_symbol);
+    state_symbol->type=&state_full;state_symbol->declaration=&state_enum;
+    state_symbol->definition_owner=&provider;
+    Type* state_constructors[]{&integer};
+    Type state_shell=state_full;
+    state_shell.as.structure.enum_declaration=nullptr;
+    state_shell.as.structure.checked_enum_constructors=state_constructors;
+    const Type* state_roots[]{&state_shell,&state_full};
+    std::unordered_map<const Type*,std::uint32_t> state_ids;
+    auto merged_state=CheckedTypeGraph::capture_source(state_roots,error,&state_ids,nullptr,&*proof);
+    REQUIRE_UNARY(merged_state && merged_state->equivalent(
+        state_ids.at(&state_shell),state_ids.at(&state_full)));
+    Type wrong_state_count=state_shell;
+    wrong_state_count.as.structure.checked_enum_constructor_count=2;
+    const Type* wrong_state_roots[]{&wrong_state_count,&state_full};
+    REQUIRE_UNARY(!CheckedTypeGraph::capture_source(
+        wrong_state_roots,error,nullptr,nullptr,&*proof));
+    Type conflict=first;TypeField wrong_field=field;wrong_field.name="other";
+    wrong_field.name_length=5;conflict.as.structure.fields=&wrong_field;
+    const Type* conflicting_roots[]{&first,&conflict};
+    REQUIRE_UNARY(!CheckedTypeGraph::capture_source(conflicting_roots,error,nullptr,nullptr,&*proof));
     Type second=first;const Type* roots[]{&first,&second};
     std::unordered_map<const Type*,std::uint32_t> ids;
     std::vector<SourceNominalOrigin> origins;
@@ -15560,7 +15629,8 @@ static void authenticated_external_nominals_normalize_before_construction() {
     auto foreign=CheckedTypeGraph::capture_source(roots,error,&ids,nullptr,&*proof);REQUIRE_UNARY(foreign);
     CheckedFunctionConstruction foreign_construction(*foreign);
     REQUIRE_UNARY(!foreign_construction.type_key(*foreign->identity(ids.at(&second)),error));
-    second=first;TypeField conflict=field;conflict.type=&text;second.as.structure.fields=&conflict;
+    second=first;TypeField conflicting_field=field;conflicting_field.type=&text;
+    second.as.structure.fields=&conflicting_field;
     REQUIRE_UNARY(!CheckedTypeGraph::capture_source(roots,error,nullptr,nullptr,&*proof));
     second=first;
     unsigned failures=0;bool recovered=false;

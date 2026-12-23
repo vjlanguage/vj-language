@@ -352,6 +352,24 @@ public:
                 } else source = source->as.var.resolved;
             }
             if (!source) { error = "source type graph has a missing or unresolved type"; return std::nullopt; }
+            if (sources && source->kind == TypeKind::TYPE_STRUCT) {
+                const auto& nominal = source->as.structure;
+                if (!nominal.enum_declaration &&
+                    !nominal.field_count && !nominal.method_count &&
+                    !nominal.type_param_count && !nominal.applied_arg_count && nominal.name &&
+                    nominal.defining_module_path && nominal.has_declaration_offset) {
+                    if (const Type* complete = sources->external_complete_nominal_type(
+                            nominal.defining_module_path,
+                            std::string_view(nominal.name, nominal.name_length),
+                            nominal.declaration_offset)) {
+                        const auto& owner = complete->as.structure;
+                        if (!nominal.checked_enum_constructor_count ||
+                            (owner.enum_declaration && nominal.checked_enum_constructors &&
+                             nominal.checked_enum_constructor_count ==
+                                 owner.checked_enum_constructor_count)) source = complete;
+                    }
+                }
+            }
             const auto id = intern_key({source, nullable});
             if (id) source_ids[original] = *id;
             return id;

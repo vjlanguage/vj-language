@@ -35,6 +35,7 @@
 #include <string_view>
 #include <unordered_set>
 #include <iterator>
+#include <limits>
 #include "../vendor/libsodium/src/libsodium/include/sodium/crypto_hash_sha256.h"
 #include <string>
 #include <unordered_map>
@@ -103,7 +104,7 @@ constexpr unsigned char kMagic[] = {'V', 'J', 'S', 'E', 'M', 'P', 'K', '1'};
 // variadic interface method requirements. Version 23 preserves literal struct
 // field defaults and records non-literal defaults that cannot be reconstructed
 // from the exported type graph.
-constexpr uint32_t kVersion = 23;
+constexpr uint32_t kVersion = 24;
 constexpr uint32_t kMaxItems = 1u << 20;
 constexpr uint64_t kFnvOffset = 1469598103934665603ULL;
 constexpr uint64_t kFnvPrime = 1099511628211ULL;
@@ -385,6 +386,7 @@ void write_enum_decl(Writer& out, const Symbol* symbol) {
     for (uint32_t i = 0; i < count; ++i) {
         const ASTEnumVariant& variant = declaration->variants[i];
         out.string(variant.name, variant.name_length);
+        out.u64(variant.location.offset);
         out.u8(variant.has_data);
         out.u8(variant.is_struct_variant);
         out.u32(static_cast<uint32_t>(variant.tuple_type_count));
@@ -429,6 +431,9 @@ bool read_enum_decl(Reader& in, Arena* arena, ASTDecl* declaration) {
             return false;
         }
         variant.name_length = name.size();
+        const uint64_t offset = in.u64();
+        if (offset > std::numeric_limits<size_t>::max()) return false;
+        variant.location.offset = static_cast<size_t>(offset);
         variant.has_data = in.u8();
         variant.is_struct_variant = in.u8();
         const uint32_t tuple_count = in.u32();
@@ -823,6 +828,7 @@ bool skip_enum_decl(Reader& in) {
     if (!in.count(count)) return false;
     for (uint32_t i = 0; i < count; ++i) {
         (void)in.string();
+        (void)in.u64();
         (void)in.u8();
         (void)in.u8();
         const uint32_t tuple_count = in.u32();
@@ -1954,6 +1960,35 @@ bool module_semantic_pack_write(VJModuleLoader* loader, const char* output_path,
         record.bodies.universe.types = static_cast<std::uint32_t>(graph.types.size());
         for (auto& image : record.bodies.bodies) image.universe = record.bodies.universe;
     }
+    std::unordered_set<std::string> packed_paths;
+    for (const auto& record : modules) packed_paths.emplace(record.module->resolved_path);
+    constexpr std::string_view nominal_witness_prefix = "nominal-owner/";
+    std::map<std::string, std::string> nominal_witnesses;
+    for (const Type* type : graph.types) {
+        if (!type || type->kind != TypeKind::TYPE_STRUCT ||
+            !type->as.structure.defining_module_path ||
+            packed_paths.contains(type->as.structure.defining_module_path)) continue;
+        const VJModule* owner = module_cache_get(loader->cache,
+                                                 type->as.structure.defining_module_path);
+        std::string identity;
+        if (!owner || (!module_is_authenticated_executable_owner(owner) &&
+                       !module_is_body_complete_owner(owner)) ||
+            !relative_identity(loader, owner->resolved_path, &identity)) return false;
+        const std::string digest = owner->checked_source_digest
+            ? owner->checked_source_digest
+            : owner->source ? source_sha256(std::string_view(owner->source, owner->source_length))
+                            : std::string();
+        if (digest.size() != 64) return false;
+        const auto [found, inserted] = nominal_witnesses.emplace(std::move(identity), digest);
+        if (!inserted && found->second != digest) return false;
+    }
+    for (auto& record : modules) {
+        for (const auto& [identity, digest] : nominal_witnesses) {
+            if (!dependency_budget) return false;
+            --dependency_budget;
+            record.dependencies.push_back({std::string(nominal_witness_prefix) + identity, digest});
+        }
+    }
     vj::semantic::body_image::detail::Budget body_budget;
     for (const auto& record : modules) body_budget.field(record.bodies);
     if (!body_budget.good) return false;
@@ -2946,6 +2981,7 @@ bool module_semantic_pack_load_for_entry(
             if (selected[current]) continue;
             selected[current] = true;
             for (const auto& dependency : module_index[current].dependencies) {
+                if (dependency.module.starts_with("nominal-owner/")) continue;
                 // The authenticated index already resolved each represented
                 // identity using this loader and rejected conflicting paths.
                 const auto indexed = identity_paths.find(dependency.module);
@@ -2970,6 +3006,38 @@ bool module_semantic_pack_load_for_entry(
         }
     }
     trace_pack_phase("module.semantic-pack.selection", phase_started);
+    if (package_root && loader->config.std_lib_path &&
+        vj_binary_stdlib(loader->config.std_lib_path)) {
+        std::vector<std::string> stdlib_imports;
+        for (std::size_t module_id = 0; module_id < module_index.size(); ++module_id) {
+            if (!selected[module_id]) continue;
+            for (const auto& dependency : module_index[module_id].dependencies) {
+                std::string_view identity(dependency.module);
+                if (identity.starts_with("nominal-owner/"))
+                    identity.remove_prefix(sizeof("nominal-owner/") - 1);
+                if (!identity.starts_with("std/") || !identity.ends_with(".vj")) continue;
+                identity.remove_prefix(4);
+                identity.remove_suffix(3);
+                std::string import = "std.";
+                for (char character : identity)
+                    import += character == '/' ? '.' : character;
+                stdlib_imports.push_back(std::move(import));
+            }
+        }
+        std::sort(stdlib_imports.begin(), stdlib_imports.end());
+        stdlib_imports.erase(std::unique(stdlib_imports.begin(), stdlib_imports.end()),
+                            stdlib_imports.end());
+        if (!stdlib_imports.empty()) {
+            const auto pack = (std::filesystem::path(loader->config.std_lib_path)
+                .parent_path() / "stdlib.vjsi").string();
+            ASTProgram empty_entry{};
+            const auto expected_kind = VJSemanticPackKind::INSTALLED_DEPENDENCIES;
+            if (!module_semantic_pack_load_for_entry(
+                    owning_loader, type_ctx, pack.c_str(),
+                    expected_compile_input_fingerprint, entry_path, &empty_entry,
+                    nullptr, nullptr, nullptr, &expected_kind, &stdlib_imports)) return false;
+        }
+    }
     if (debug_enabled() && entry_path && entry_path[0] != '\0') {
         for (size_t index = 0; index < module_index.size(); ++index) {
             if (module_index[index].resolved_path.find("express/appServer.vj") ==
@@ -3343,6 +3411,7 @@ bool module_semantic_pack_load_for_entry(
             body_bindings->module_paths.emplace(declaration.module, std::move(path));
         }
         for (const auto& dependency : indexed.dependencies) {
+            if (dependency.module.starts_with("nominal-owner/")) continue;
             if (body_bindings->module_paths.contains(dependency.module)) continue;
             std::string path;
             if (!resolve_identity(loader, dependency.module, &path)) return false;
@@ -3517,7 +3586,10 @@ bool module_semantic_pack_load_for_entry(
         }
         auto body_store = std::make_unique<vj::semantic::SemanticBodyStore>();
         body_store->catalogue = std::move(module_index[module_index_position].bodies);
-        body_store->dependencies = std::move(module_index[module_index_position].dependencies);
+        for (const auto& dependency : module_index[module_index_position].dependencies) {
+            if (!dependency.module.starts_with("nominal-owner/"))
+                body_store->dependencies.push_back(dependency);
+        }
         body_store->bindings = body_bindings;
         body_store->manifest = std::move(retained_manifest);
         module->checked_body_store = body_store.get();
@@ -3851,29 +3923,12 @@ bool module_semantic_pack_load_for_entry(
         if (debug_enabled()) fprintf(stderr, "[semantic-pack] malformed selected module payload at %zu/%zu\n", in.at, in.size);
         return false;
     }
-    // A nominal owner must belong to an admitted source record, not merely
-    // a resolvable file supplied by the type payload.
-    for (const Type* type : types) {
-        if (!type || type->kind != TypeKind::TYPE_STRUCT ||
-            !type->as.structure.defining_module_path) continue;
-        const auto owner = authenticated_owner_sizes.find(type->as.structure.defining_module_path);
-        const VJModule* cached_owner = owner == authenticated_owner_sizes.end()
-            ? module_cache_get(loader->cache, type->as.structure.defining_module_path)
-            : nullptr;
-        const bool authenticated_external_owner =
-            module_is_authenticated_executable_owner(cached_owner);
-        if ((!authenticated_external_owner && owner == authenticated_owner_sizes.end()) ||
-            (!authenticated_external_owner &&
-             (!type->as.structure.has_declaration_offset ||
-              type->as.structure.declaration_offset >= owner->second))) {
-            return false;
-        }
-    }
     const clock_t publish_start = clock();
     // Validate all collisions before publishing any module from this pack.
     const auto equal_text = [](const char* a, const char* b) {
         return a && b && std::strcmp(a, b) == 0;
     };
+    std::unordered_map<std::string, uint64_t> witnessed_owner_sizes;
     for (const VJModule* module : modules) {
         const VJModule* prior = module_cache_get(loader->cache, module->resolved_path);
         if (!prior) continue;
@@ -3895,6 +3950,39 @@ bool module_semantic_pack_load_for_entry(
         auto* prior=module_cache_get(loader->cache,module->resolved_path);
         canonical_modules.emplace(module->resolved_path,prior?prior:module);
     }
+    for (std::size_t module_id = 0; module_id < module_index.size(); ++module_id) {
+        if (!selected[module_id]) continue;
+        for (const auto& dependency : module_index[module_id].dependencies) {
+            constexpr std::string_view prefix = "nominal-owner/";
+            if (!dependency.module.starts_with(prefix)) continue;
+            std::string path;
+            if (!resolve_identity(loader, dependency.module.substr(prefix.size()), &path) ||
+                canonical_modules.contains(path)) return false;
+            VJModule* owner = module_cache_get(loader->cache, path.c_str());
+            if (!owner || owner->compile_phase == MODULE_COMPILE_PHASE_PARSED) {
+                struct RestoreParseMode {
+                    VJModuleLoader* loader;
+                    bool previous;
+                    ~RestoreParseMode() { loader->parse_only = previous; }
+                } restore{owning_loader, owning_loader->parse_only};
+                owning_loader->parse_only = false;
+                owner = module_loader_load_resolved(owning_loader, path.c_str());
+            }
+            if (!owner || !owner->resolved_path || path != owner->resolved_path ||
+                (!module_is_authenticated_executable_owner(owner) &&
+                 !module_is_body_complete_owner(owner))) return false;
+            const std::string digest = owner->checked_source_digest
+                ? owner->checked_source_digest
+                : owner->source ? source_sha256(std::string_view(owner->source, owner->source_length))
+                                : std::string();
+            if (digest != dependency.generation) return false;
+            uint64_t owner_size = 0, owner_time = 0;
+            if (!file_metadata(path.c_str(), &owner_size, &owner_time) &&
+                !module_is_authenticated_executable_owner(owner)) return false;
+            const auto [found, inserted] = witnessed_owner_sizes.emplace(path, owner_size);
+            if (!inserted && found->second != owner_size) return false;
+        }
+    }
     for (const VJModule* module : modules) {
         const auto* store = module->checked_body_store;
         if (!store || !store->bindings) return false;
@@ -3902,7 +3990,10 @@ bool module_semantic_pack_load_for_entry(
         for (const auto& dependency : store->dependencies) {
             const auto path = store->bindings->module_paths.find(dependency.module);
             if (path == store->bindings->module_paths.end() ||
-                !dependency_paths.emplace(path->second).second) return false;
+                !dependency_paths.emplace(path->second).second) {
+                if (debug_enabled()) fprintf(stderr, "[semantic-pack] dependency path rejected\n");
+                return false;
+            }
             const auto staged = canonical_modules.find(path->second);
             VJModule* owner = staged == canonical_modules.end()
                 ? module_cache_get(loader->cache, path->second.c_str()) : staged->second;
@@ -3915,20 +4006,61 @@ bool module_semantic_pack_load_for_entry(
             if (!owner || !owner->resolved_path || path->second != owner->resolved_path ||
                 (!module_is_authenticated_executable_owner(owner) && !module_is_body_complete_owner(owner)) ||
                 !module_loader_checked_context_identity(loader, owner, generation, error) ||
-                generation != dependency.generation) return false;
+                generation != dependency.generation) {
+                if (debug_enabled()) fprintf(stderr,
+                    "[semantic-pack] dependency owner rejected: %s owner=%p phase=%u authenticated=%d body=%d expected=%s observed=%s error=%s\n",
+                    path->second.c_str(), static_cast<void*>(owner),
+                    owner ? static_cast<unsigned>(owner->compile_phase) : 0,
+                    owner && module_is_authenticated_executable_owner(owner),
+                    owner && module_is_body_complete_owner(owner),
+                    dependency.generation.c_str(), generation.c_str(), error.c_str());
+                return false;
+            }
+            uint64_t owner_size = 0, owner_time = 0;
+            if (staged == canonical_modules.end() &&
+                !file_metadata(owner->resolved_path, &owner_size, &owner_time) &&
+                !module_is_authenticated_executable_owner(owner)) return false;
+            if (staged == canonical_modules.end())
+                witnessed_owner_sizes.emplace(path->second, owner_size);
         }
+    }
+    for (const Type* type : types) {
+        if (!type || type->kind != TypeKind::TYPE_STRUCT ||
+            !type->as.structure.defining_module_path) continue;
+        const auto packed = authenticated_owner_sizes.find(type->as.structure.defining_module_path);
+        const auto witnessed = witnessed_owner_sizes.find(type->as.structure.defining_module_path);
+        const bool external = packed == authenticated_owner_sizes.end();
+        const uint64_t source_size = external
+            ? (witnessed == witnessed_owner_sizes.end() ? 0 : witnessed->second)
+            : packed->second;
+        if ((!external || witnessed != witnessed_owner_sizes.end()) &&
+            type->as.structure.has_declaration_offset &&
+            (source_size == 0 || type->as.structure.declaration_offset < source_size)) continue;
+        if (debug_enabled()) fprintf(stderr, "[semantic-pack] nominal owner rejected: %s offset=%zu size=%zu\n",
+            type->as.structure.defining_module_path,
+            static_cast<std::size_t>(type->as.structure.declaration_offset),
+            static_cast<std::size_t>(source_size));
+        return false;
     }
     for (VJModule* module:modules) for (size_t i=0;i<module->symbol_count;++i) {
         auto& exported=module->symbols[i];
         if (!exported.is_function) continue;
         if (!exported.origin_module_path || !exported.link_name || !exported.link_name_length) return false;
         const auto found=canonical_modules.find(exported.origin_module_path);
-        if (found==canonical_modules.end() || !found->second->semantic_symbol_table) return false;
+        if (found==canonical_modules.end() || !found->second->semantic_symbol_table) {
+            if (debug_enabled()) fprintf(stderr, "[semantic-pack] function origin rejected: %s\n",
+                exported.origin_module_path);
+            return false;
+        }
         const std::string name(exported.link_name,exported.link_name_length);
         const auto* binding=symbol_table_lookup(
             static_cast<SymbolTable*>(found->second->semantic_symbol_table),name.c_str());
         if (!binding || binding->kind!=SYMBOL_FUNCTION || !binding->type ||
-            !type_is_function(binding->type) || !binding->declaration) return false;
+            !type_is_function(binding->type) || !binding->declaration) {
+            if (debug_enabled()) fprintf(stderr, "[semantic-pack] function binding rejected: %s in %s\n",
+                name.c_str(), exported.origin_module_path);
+            return false;
+        }
         exported.checked_binding=binding;
         exported.declaration=binding->declaration;
     }

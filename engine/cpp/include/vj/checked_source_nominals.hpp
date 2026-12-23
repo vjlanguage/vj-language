@@ -43,8 +43,12 @@ inline bool authenticate_source_nominals(const vj::semantic::CheckedCompilationG
             continue;
         }
         const auto* owner = sources.declaration_owner(origin.declaration);
-        bool external_owner = !owner && sources.has_external_nominal_declaration(
-            node.defining_module, node.name, node.declaration_offset);
+        const bool external_owner = !owner && (origin.alternative == UINT32_MAX
+            ? sources.has_external_nominal_declaration(
+                node.defining_module, node.name, node.declaration_offset)
+            : sources.has_external_enum_payload_declaration(
+                node.defining_module, node.name, node.declaration_offset,
+                origin.alternative, origin.declaration, origin.enum_declaration));
         if (!owner && origin.declaration && !external_owner) {
             error = "nominal type refers to a declaration outside the admitted source graph: ";
             error.append(node.name.data(), node.name.size());
@@ -52,13 +56,6 @@ inline bool authenticate_source_nominals(const vj::semantic::CheckedCompilationG
             error.append(node.defining_module.data(), node.defining_module.size());
             return false;
         }
-        // Hydrated interface types can legitimately omit the borrowed AST
-        // declaration pointer. Their checked graph still carries the
-        // authenticated nominal identity, so resolve external ownership from
-        // that persisted identity directly.
-        if (!owner && !external_owner)
-            external_owner = sources.has_external_nominal_declaration(
-                node.defining_module, node.name, node.declaration_offset);
         if ((!owner && !external_owner) || (owner && (!owner->source_path || node.defining_module != owner->source_path)) ||
             !node.has_declaration_offset) {
             error = "nominal type lacks an admitted canonical declaration owner: ";
