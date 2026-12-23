@@ -1,7 +1,8 @@
 # VJ Product Artifact Release SOP
 
-This procedure covers Linux deployment artifacts for VJ Blog (`blog.vjlang.com`)
-and the official website (`vjlang.com`). The package scripts assemble artifacts;
+This procedure covers Linux deployment artifacts for VJ Blog (`blog.vjlang.com`),
+the official website (`vjlang.com`), and the independent package registry
+(`packages.vjlang.com`). The package scripts assemble artifacts;
 they do not install or deploy them to a live host.
 
 ## Release filenames
@@ -14,6 +15,7 @@ increments the revision immediately after the date:
 ```text
 vjblog-vYYYY.MM.DD[-rN]-ubuntu24.04-amd64.tar.gz
 vj-website-vYYYY.MM.DD[-rN]-ubuntu24.04-amd64.tar.gz
+vj-registry-vYYYY.MM.DD[-rN]-ubuntu24.04-amd64.tar.gz
 ```
 
 Use `-r2` for the second package, `-r3` for the third, and continue incrementing
@@ -131,6 +133,33 @@ any unavailable external service integration. Container correctness evidence
 does not establish production deployment, TLS configuration, performance, or
 live OSS access. Do not publish, push, restart, or install a live service unless
 the user separately requests that operation.
+
+## Independent package registry
+
+Build `registry/web/` with its committed React and shadcn/ui lockfile:
+
+```sh
+npm --prefix registry/web ci
+npm --prefix registry/web run build
+```
+
+Use a matching Linux AMD64 glibc 2.35 release compiler root containing
+`bin/vj` and `bin/vj-run`, then create the separate service archive:
+
+```sh
+scripts/product/registry/package_single_linux.sh \
+  <amd64-build-root> registry/web/dist <new-output.tar.gz>
+scripts/product/registry/test_ubuntu24_package.sh <new-output.tar.gz>
+```
+
+The packager compiles `registry/api/server.vj` as a checked program in Ubuntu
+24.04 and bundles it with `vj-run`, the catalog, Nginx and systemd templates,
+license, and build identity. The extracted-archive test starts the API and
+Nginx in a disposable Ubuntu container and verifies health, an empty catalog,
+the React entry, and a built asset. See
+[`scripts/product/registry/deployment/DEPLOYMENT.md`](../../scripts/product/registry/deployment/DEPLOYMENT.md)
+for the isolated service account, SQLite database, private OSS settings, and
+TLS ingress. Packaging does not publish a package or deploy the service.
 
 
 ## Rust language candidates
