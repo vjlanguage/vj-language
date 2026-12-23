@@ -9,7 +9,7 @@ fi
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/../../.." && pwd)"
 compiler="$(cd "$1" && pwd)"
-compiler_mount="$(python3 "$script_dir/../compiler_mount.py" "$compiler")"
+compiler_mount="$compiler"
 frontend="$(cd "$2" && pwd)"
 output_dir="$(cd "$(dirname "$3")" && pwd)"
 output="$output_dir/$(basename "$3")"
