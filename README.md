@@ -6,7 +6,7 @@
 
 A language distribution for running VJ programs and building standalone executables on Linux and macOS.
 
-[Download VJ](https://github.com/vjlanguage/vj-language/releases) · [Documentation](https://vjlanguage.github.io/vj-docs/) · [Quick start](#quick-start) · [Release notes](https://github.com/vjlanguage/vj-language/releases)
+[Download VJ](https://github.com/vjlanguage/vj-language/releases/tag/v1.2.0-rc.3) · [Documentation](https://vjlanguage.github.io/vj-docs/) · [Quick start](#quick-start) · [Release notes](https://github.com/vjlanguage/vj-language/releases/tag/v1.2.0-rc.3)
 
 </div>
 
@@ -14,25 +14,25 @@ A language distribution for running VJ programs and building standalone executab
 
 ## Get VJ
 
-Open the releases page and choose the v1.1.0 release, then download the archive that matches your machine. Every archive includes `bin/vjpm` for installing VJ packages. The compiler supports ahead-of-time (AOT) executables.
+Open the releases page and choose the v1.2.0-rc.3 release candidate, then download the archive that matches your machine. Every archive includes `bin/vjpm` for installing VJ packages. The compiler supports ahead-of-time (AOT) executables.
 
 | Platform | Archive suffix | Requirements |
 | :--- | :--- | :--- |
-| Linux · x86-64 · glibc | [`linux-x86_64.tar.gz`](https://github.com/vjlanguage/vj-language/releases) | glibc 2.35+ |
-| Linux · ARM64 · glibc | [`linux-aarch64.tar.gz`](https://github.com/vjlanguage/vj-language/releases) | glibc 2.35+ |
-| Linux · x86-64 · musl | [`linux-musl-x86_64.tar.gz`](https://github.com/vjlanguage/vj-language/releases) | musl-based Linux |
-| Linux · ARM64 · musl | [`linux-musl-aarch64.tar.gz`](https://github.com/vjlanguage/vj-language/releases) | musl-based Linux |
-| macOS · Apple silicon | [`macos-aarch64.tar.gz`](https://github.com/vjlanguage/vj-language/releases) | macOS 11+ |
+| Linux · x86-64 · glibc | [`linux-x86_64.tar.gz`](https://github.com/vjlanguage/vj-language/releases/tag/v1.2.0-rc.3) | glibc 2.35+ |
+| Linux · ARM64 · glibc | [`linux-aarch64.tar.gz`](https://github.com/vjlanguage/vj-language/releases/tag/v1.2.0-rc.3) | glibc 2.35+ |
+| Linux · x86-64 · musl | [`linux-musl-x86_64.tar.gz`](https://github.com/vjlanguage/vj-language/releases/tag/v1.2.0-rc.3) | musl-based Linux |
+| Linux · ARM64 · musl | [`linux-musl-aarch64.tar.gz`](https://github.com/vjlanguage/vj-language/releases/tag/v1.2.0-rc.3) | musl-based Linux |
+| macOS · Apple silicon | [`macos-aarch64.tar.gz`](https://github.com/vjlanguage/vj-language/releases/tag/v1.2.0-rc.3) | macOS 13.3+ |
 
-The [releases page](https://github.com/vjlanguage/vj-language/releases) provides SHA-256 checksums for the platform archives.
+The [releases page](https://github.com/vjlanguage/vj-language/releases/tag/v1.2.0-rc.3) provides SHA-256 checksums for the platform archives.
 
 ## Quick start
 
 Extract the archive you downloaded, then enter the extracted directory. For example, on Apple silicon:
 
 ```sh
-tar -xzf vj-v1.1.0-macos-aarch64.tar.gz
-cd vj-v1.1.0-macos-aarch64
+tar -xzf vj-v1.2.0-rc.3-macos-aarch64.tar.gz
+cd vj-v1.2.0-rc.3-macos-aarch64
 ./bin/vj --version
 ./bin/vjpm --version
 ```
@@ -75,7 +75,7 @@ Browse published packages at [packages.vjlang.com](https://packages.vjlang.com/)
 
 ## Verify your download
 
-Download `SHA256SUMS` from the same release page and place it beside the five archives. Then run:
+Download `SHA256SUMS` from the same release page and place it beside all seven archives (five platform bundles, the documentation MCP package and the skills archive). Then run:
 
 ```sh
 # macOS
@@ -89,12 +89,12 @@ If you downloaded only one archive, compare its SHA-256 digest with the matching
 
 ## Release status
 
-**v1.1.0 is the current stable release.** Native acceptance covers macOS Apple silicon and Linux x86-64. All published archives pass release content and source-free packaging checks. The macOS binaries are ad-hoc signed and have not been notarized.
+**v1.2.0-rc.3 is the latest release candidate.** [v1.1.0](https://github.com/vjlanguage/vj-language/releases/tag/v1.1.0) remains the stable release. All published archives pass release content and source-free packaging checks. The macOS binaries are ad-hoc signed and have not been notarized.
 
 ---
 
 <div align="center">
 
-[Explore the release →](https://github.com/vjlanguage/vj-language/releases)
+[Explore the release →](https://github.com/vjlanguage/vj-language/releases/tag/v1.2.0-rc.3)
 
 </div>
